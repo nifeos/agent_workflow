@@ -33,6 +33,7 @@ orchestrator lines in a dry run
 orchestrator lines of a running sweep
 orchestrator lines, none
 orchestrator pass.json malformed
+seats other fleet
 sonnet ended wait
 waited_for notes a failed waiting graph read when none was read
 waited_for reads the waiting graph when none was read

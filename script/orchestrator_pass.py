@@ -46,7 +46,10 @@ issue last could not be written, or null). `seats`, `checked` and `untriaged` dr
 is not in a list that has names; the names under `holds` stay. `idle`, there only while one is under
 24 hours old, holds per pull request, in lower case, the times of the starts of the idle lanes.
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
-the time of the wait line whose review a pass asked for. `remainders` holds, per issue that only
+the time of the wait line whose review a pass asked for. `other_fleet`, there while a pass skipped
+a pull request of another fleet, holds per pull request, in lower case, the time the pass skipped
+it; a body of this fleet removes the key, and a key older than 48 hours is dropped. `remainders`
+holds, per issue that only
 merged pull requests hold, `merged`, its newest merge, and `seated`, the time of the start of its
 last seat, or null ("THE SEATS"). `blockers` holds, per issue in lower case, `at` and `seats`,
 there only while under `BLOCKER_HOURS` old. `standing.json` (0600) holds the standing lanes that
@@ -84,7 +87,9 @@ and leaves it otherwise.
 
 THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and the idle lanes (with
 the review asks) order the open pull requests they start or ask for by level, highest first, then
-by the order of that step. The reviews that wait are ordered by the stored rank of their pull
+by the order of that step. A pull request whose lane line names another fleet is skipped and
+counted `other-fleet <n>`; a fleet check without a body (a hand-off or a watch target) uses the
+pass's one read of the open board, and no other GitHub read is made for it. The reviews that wait are ordered by the stored rank of their pull
 requests, highest rank first and then oldest queued, with a missing or damaged rank read as medium
 (`REVIEW_RANK_DEFAULT`); when two or more wait and do not rest, a pass sets their ranks from their
 pull requests' levels before `script/review_wait next`, and with fewer than two it reads nothing
@@ -134,7 +139,10 @@ so the word of the fleet's provider does not stop the others. Between those ends
 limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
 (`daily-limit`, `[pass] starts_per_day`) after the issue-state step.
 
-THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
+THE REVIEWS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
+other GitHub read is made for it. When a review waits and does not rest after a failure, run
+`script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
 Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the
 level of their pull requests (`Round.review_ranks` and `set_review_ranks`), highest rank first and
@@ -151,8 +159,10 @@ Later in the pass `script/orchestrator_idle.py` queues a review that a lane wait
 nobody asked for ("THE REVIEWS" there), and the line of the pass then counts `review-asked`,
 `review-ask-held`, `review-ask-parked` or `review-ask-failed`.
 
-THE HAND-OFFS. Run `script/opencode_junior junior-start` for each record while a slot is free and
-the limits allow one more. `junior-start` makes every check itself; `TABLE` below says what each of
+THE HAND-OFFS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body (a hand-off) uses the pass's one read of the open
+board, and no other GitHub read is made for it. Run `script/opencode_junior junior-start` for each
+record while a slot is free and the limits allow one more. `junior-start` makes every check itself; `TABLE` below says what each of
 its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass. While
 no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that begins
 `no start on ` is one of a session that began on Vercel: it stops only that hand-off, which waits
@@ -171,7 +181,12 @@ looks for opencode (`host-refused`), since `drain` takes the entry off the queue
 does. A refusal of the host or of a person (`paused`, `host-refused`) ends the pass, so that no seat
 meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here too.
 
-THE RETURNS. A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
+THE RETURNS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
+other GitHub read is made for it. `one_return` does not mark it done and `waiting` leaves it out;
+`pass.json` keeps the skipped pull requests under `other_fleet`, so that `waiting` leaves them out
+without a read, a body of this fleet removes the key, and a handover back starts its senior.
+A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
 it start, after the queued starts and before the sweep; it calls no model and waits for nothing. It
 takes, highest level first, then oldest end, each session of a `junior-engineer` that ended
 between `RETURN_MINUTES` and
@@ -247,13 +262,14 @@ failure that finds such a senior makes the record `started`. Each time it counts
 slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
 `daily-limit` or `credit-<word>`) leaves it for a later pass.
 
-THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the next Flash senior
-of each open draft that is due per `script/orchestrator_idle.py`, "THE RULE": its last senior on
-this host ended and left nothing to wait for, its last run is an ended junior, or no run of it is
-known on this host, save that a lane whose `**Fleet:**` field names another host is held when no
-run is known, and an ended junior whose ledger record names a parent that the ledger lacks is
-held, with no `WAITING`, `STOP` or open `Ask:`, no comment that another account edited, no hold in
-its labels or body, and an owner line that names nobody else. A pass starts these lanes highest
+THE IDLE LANES. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
+other GitHub read is made for it. After the Claude seniors and before the sweep, a pass starts the
+next Flash senior of each open draft that is due per `script/orchestrator_idle.py`, "THE RULE":
+its last senior on this host ended and left nothing to wait for, its last run is an ended junior,
+or no run of it is known on this host, save that an ended junior whose ledger record names a parent
+that the ledger lacks is held, with no `WAITING`, `STOP` or open `Ask:`, no comment that another
+account edited, no hold in its labels or body, and an owner line that names nobody else. A pass starts these lanes highest
 level first and then oldest end, or oldest last touch when no run is known, and asks for their
 reviews highest level first and then oldest wait line first. The step reads the shared `OPEN_BOARD`
 once (`script/orchestrator_idle.py`, "THE RULE"), also when no senior ended on this host within
@@ -297,9 +313,11 @@ no date. A bot's pull request is listed the same way. A dry run prints `deadline
 `deadline.json` with no GitHub call. Early ends leave it old as the `BUGS` section of
 `script/orchestrator_deadline.py` says.
 
-THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
-of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
-"THE SONNET SENIORS"). `classes` and `security` are None at any `claude_seniors`, so a lane with
+THE SONNET SENIORS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
+other GitHub read is made for it. After the returns and before the sweep, a pass starts the Claude
+Sonnet senior of each lane that is due, or releases the lane for the next pass
+(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). `classes` and `security` are None at any `claude_seniors`, so a lane with
 the STOP is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
 0 the step still rests its Sonnet starts after a refusal (`claude-rests`). A named wait that has
 ended makes the lane due too; an item of it that cannot be read leaves the lane, and the pass's
@@ -322,9 +340,12 @@ started, except `sweep-later`, for which a dry run prints nothing either. A star
 answer with a session ends the pass. A ledger that cannot be read at this step counts
 `sweep-ledger-unread` and ends the pass too, with what it had started.
 
-THE WATCH RUNS. A pull request that is ready, with checks that still run, needs a shepherd that
-waits on it and arms it ("The watch run" in `skills/queue/SKILL.md`), which a run asks for with a
-line `WAITING watch <owner>/<repo>#<N>` in its last message. A pass starts that run after the sweep
+THE WATCH RUNS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body (a watch target) uses the pass's one read of the
+open board, and no other GitHub read is made for it. A pull request that is ready, with checks that
+still run, needs a shepherd that waits on it and arms it ("The watch run" in
+`skills/queue/SKILL.md`), which a run asks for with a line `WAITING watch <owner>/<repo>#<N>` in
+its last message. A pass starts that run after the sweep
 and before the seats, with the slots that are not spoken for, and hands the rest to the seats. A
 pass that started a sweep, or in a dry run would, starts none, since that sweep's report comes
 next. The step reads nothing unless two slots are free beyond those spoken for, the day has a start
@@ -388,7 +409,10 @@ end in a refusal or a failed read bound one pass (`proof-limit`), and it writes
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` (`script/orchestrator_opus_issues.py`,
 "WHAT IT DOES"). Per-issue rest, runs, starts and ask stay.
 
-THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
+THE SEATS. A pull request whose lane line names another fleet is skipped and counted
+`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
+other GitHub read is made for it. The slots spoken for come off the slots that seats may use: one
+for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
 work that already waits and the first lane of a seat keep their slots. What waits starts first and
 may take the slot kept for a seat's lane. A pass ends this step with `seat-slots` while fewer than
@@ -723,7 +747,8 @@ for a pass. It starts one step, the one that the senior's last message waits for
 `WAITING plan-review` or `WAITING final-review`, only when the same line stands on the pull request
 by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
 the senior started. It queues that review with `review_wait add` and then runs `review_wait next`,
-which also starts the other waiting reviews that fit. `Round.chain` also calls `Round.reviews`, so
+which also starts the other waiting reviews that fit. A chain that starts a hand-off reads the open
+board once, to read the lane's fleet. `Round.chain` also calls `Round.reviews`, so
 a chain sets the ranks and makes the same waiting-graph and open-board reads as a pass when two or
 more reviews wait.
 
@@ -873,6 +898,14 @@ both run can each file an issue for the same run. The step added about 75 s to a
 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in a row
 does not bound reads that are slow and succeed. The check reads one REST request for each repository
 every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+A hand-off or watch target whose board cannot be read, or whose pull request is not on the open
+board, is not skipped. A start queued before a handover still runs on this host. A handover back
+more than 24 hours after the junior ended starts no senior from that end, and the sweep routes the
+lane. A hand-off of another fleet that no step reaches for 48 hours (the slots stay full) counts a
+kept slot again until a step skips it.
+
+Name: provisional, `Round.fleet_skip`, `Round.fleet_skipped` and the words `other-fleet` and
+`other_fleet`, minted 2026-12-30 (UTC) by lane/919-fleet-scope.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
@@ -1944,8 +1977,9 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks`, `sweep_counted`, `new_work_held_since`, `new_work_held_at`, `remainders`,
-    `blockers`, `red_runs` and `red_repositories` have their shapes."""
+    `review_asks`, `other_fleet`, `sweep_counted`, `new_work_held_since`, `new_work_held_at`,
+    `remainders`, `blockers`, `red_runs` and `red_repositories` have their shapes. `other_fleet`
+    is a dict whose keys are strings and whose values `parse_time` accepts."""
     red_runs = memory.get('red_runs', {})
     if not (isinstance(red_runs, dict) and all(
             isinstance(entry, dict)
@@ -1962,6 +1996,10 @@ def well_formed(memory):
             isinstance(red_repositories, dict) and parse_time(red_repositories.get('at'))
             and isinstance(red_repositories.get('names'), list)
             and all(isinstance(name, str) for name in red_repositories['names'])):
+        return False
+    other_fleet = memory.get('other_fleet', {})
+    if not (isinstance(other_fleet, dict) and all(
+            isinstance(key, str) and parse_time(at) for key, at in other_fleet.items())):
         return False
     if 'sweep_counted' in memory and not isinstance(memory['sweep_counted'], str):
         return False
@@ -2824,6 +2862,8 @@ class Round:
         self.waiting_whole = None
         # the asks that this pass has posted, or in a dry run would
         self.asks_posted = 0
+        # the pull requests of another fleet that this pass skipped, in lower case
+        self.fleet_skipped = set()
         # What the two security steps found in this pass. As they stand, nobody looked, and a
         # reader must take that as security work that waits; nothing reads them yet (#556).
         # `claude_live` means something only when `security_issues` is a list.
@@ -2844,7 +2884,8 @@ class Round:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
             for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
-                        'capped_seats', 'sonnets', 'untriaged', 'remainders', 'red_runs'):
+                        'capped_seats', 'sonnets', 'untriaged', 'remainders', 'red_runs',
+                        'other_fleet'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -2859,6 +2900,9 @@ class Round:
         memory.setdefault('holds', {'since': stamp(self.clock()), 'repositories': {}})
         day_ago = self.clock() - datetime.timedelta(hours=24)
         memory['starts'] = [at for at in memory['starts'] if parse_time(at) > day_ago]
+        cutoff = self.clock() - datetime.timedelta(hours=48)
+        memory['other_fleet'] = {
+            key: at for key, at in memory['other_fleet'].items() if parse_time(at) > cutoff}
         self.memory = memory
 
     def read_directions(self):
@@ -2947,6 +2991,38 @@ class Round:
 
     # -- the steps --
 
+    def fleet_skip(self, pull_request, body=None):
+        """True when the pull request is of another fleet, and note it as skipped and counted
+        `other-fleet` once in this pass. `body` is its lane line's body; when None it is read from
+        the node of `board_nodes()`, and a pull request not on the board, or a board that cannot be
+        read, gives False. A body of this fleet removes the key from `other_fleet` and gives
+        False. `self.memory` None writes and removes no key."""
+        key = pull_request.lower()
+        if body is None:
+            try:
+                nodes = self.board_nodes()
+            except Exception:
+                return False
+            node = next((node for node in nodes
+                         if isinstance(node, dict)
+                         and str(node.get('pull_request')).lower() == key), None)
+            if node is None:
+                return False
+            body = node.get('body')
+        fleet = load_fleet_owner()
+        if fleet.fleet_of(body or '', fleet.local_fleet()) == fleet.local_fleet():
+            if self.memory is not None:
+                self.memory.setdefault('other_fleet', {}).pop(key, None)
+            return False
+        if self.memory is not None:
+            self.memory.setdefault('other_fleet', {})[key] = stamp(self.clock())
+        if key not in self.fleet_skipped:
+            self.fleet_skipped.add(key)
+            self.count('other-fleet')
+            if self.dry:
+                print(f'skip {pull_request} other-fleet')
+        return True
+
     def count(self, reason, detail=''):
         self.tally[reason, detail] = self.tally.get((reason, detail), 0) + 1
 
@@ -2979,14 +3055,18 @@ class Round:
         # what a dry run said it would start from the reviews and the queue is still in the state
         count = (len(self.module.startable_reviews(state)) + len(state['queue'])
                  - self.foretold)
+        other = (self.memory or {}).get('other_fleet', {})
         count += sum(1 for record in self.junior.hand_offs()
-                     if self.unfit(record) is None and record['session'] not in self.begun)
+                     if self.unfit(record) is None and record['session'] not in self.begun
+                     and str(record.get('pull_request')).lower() not in other)
         try:
             ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
         except self.junior.Failure:
             ends = []
         for found in ends:
             if found['session'] in self.begun:
+                continue
+            if str(found.get('pull_request')).lower() in other:
                 continue
             entry = return_entry(self.memory, found)
             age = self.age(found['ended'])
@@ -3433,6 +3513,8 @@ class Round:
             if why is not None:
                 self.skip(record, why)
                 continue
+            if self.fleet_skip(record['pull_request']):
+                continue
             reason, detail = self.start(record)
             if reason == 'started':
                 self.begun.add(record['session'])
@@ -3761,6 +3843,9 @@ class Round:
             self.done(found)
             self.skip_return(pull_request, 'closed')
             return None
+        if self.fleet_skip(pull_request, answer.body):
+            self.skip_return(pull_request, 'other-fleet')
+            return None
         named = self.junior.OWNER_LINE.search(answer.body)
         if named is None:
             self.no_owner_line(found)
@@ -4016,8 +4101,8 @@ class Round:
         """Queue each review that a lane waits for and nobody queued, and start a senior for each
         idle lane that is due: its last senior ended with nothing to wait for, its last run is an
         ended junior, no run of it is known on this host, or an answered review has no senior after
-        it, save that another fleet's lane with no run known and an ended junior whose ledger
-        lacks its parent are held, and an ended junior without a result keeps ten minutes
+        it, save that an ended junior whose ledger lacks its parent is held, and an ended junior
+        without a result keeps ten minutes
         (`script/orchestrator_idle.py`, "THE RULE"): `(free, allowed, stop)`, where `stop` ends the
         pass's new starts."""
         step = self.load_step('orchestrator_idle')
@@ -4174,6 +4259,8 @@ class Round:
         for pull_request in targets:
             if self.limited(free, limit, allowed) is not None:
                 break
+            if self.fleet_skip(pull_request):
+                continue
             # one admission of the passes' own owner stays for the next sweep
             if self.policy['per_owner'] - unowned - number < 2:
                 self.count('watch-owner-cap')
@@ -5301,13 +5388,19 @@ class Round:
         """Per repository in lower case, the ends of the blocker chains of the issues that the
         open pull requests board waits for: `(issue, pull request, between)`, where `issue` is the
         graph's issue dict, `pull request` is `<owner>/<repo>#<N>` and `between` is what
-        `chain_ends` gives. The docstring above says the rule."""
+        `chain_ends` gives. The docstring above says the rule. A pull request of another fleet is
+        skipped and counted `other-fleet`; `board_refs` and `taken` still read all of the board."""
         if self.board is None:
             return {}
         cap = self.cap()
+        board = [pull for pull in self.board
+                 if not self.fleet_skip(
+                     pull.get('pull_request')
+                     or f"{pull['repository']['nameWithOwner']}#{pull['number']}",
+                     pull.get('body'))]
 
         def asks_any():
-            for pull in cap.counted(self.board, lambda _author: True):
+            for pull in cap.counted(board, lambda _author: True):
                 if (cap.waited_items({**pull, 'comments': {'nodes': []}},
                                      lambda _author: True, scripts.deps.refs) - board_refs):
                     return True
@@ -5331,7 +5424,7 @@ class Round:
 
         def computation():
             kept = []
-            for pull in cap.counted(self.board, trusted):
+            for pull in cap.counted(board, trusted):
                 waited = cap.waited_items(pull, trusted, scripts.deps.refs) - board_refs
                 if waited:
                     kept.append((pull, waited))
@@ -7168,6 +7261,30 @@ def selftest(junior, module, chosen_part):
                            [('junior-start', b), ('junior-start', c), ('junior-start', a)])
 
                 with scratch():
+                    hand_off(a)
+                    gh = Allowance(world=World())
+                    gh.world.lanes = [{
+                        'number': 3, 'repository': {'nameWithOwner': 'o/r'},
+                        'body': '**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `none` '
+                                'since 2026-12-01T09:00Z\n'}]
+                    r = once(gh=gh)
+                    expect('pass hand-off other fleet',
+                           (r.commands.made(), 'other-fleet 1' in r.parts),
+                           ([], True))
+
+                with scratch():
+                    hand_off(a)
+                    gh = Allowance(world=World())
+                    gh.world.lanes = [{
+                        'number': 3, 'repository': {'nameWithOwner': 'o/r'},
+                        'body': '**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `none` '
+                                'since 2026-12-01T09:00Z\n'}]
+                    r = once(gh=gh, dry=True)
+                    expect('pass hand-off other fleet dry run',
+                           (r.commands.made(), 'skip o/r#3 other-fleet' in r.lines),
+                           ([], True))
+
+                with scratch():
                     state_with(rows=3)
                     hand_off(a, 20)
                     hand_off(b, 10)
@@ -8281,9 +8398,9 @@ def selftest(junior, module, chosen_part):
                     expect('pass part 1 memory still reads',
                            (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                            (0, one, ['capped_seats', 'checked', 'hand_offs', 'holds', 'opus_issues',
-                                     'red_repositories', 'red_runs', 'remainders', 'repositories',
-                                     'returns', 'seats', 'sonnets', 'starts', 'sweep', 'untriaged',
-                                     'watches'], 2))
+                                     'other_fleet', 'red_repositories', 'red_runs', 'remainders',
+                                     'repositories', 'returns', 'seats', 'sonnets', 'starts',
+                                     'sweep', 'untriaged', 'watches'], 2))
 
                 got = []
                 damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -11834,6 +11951,22 @@ def selftest(junior, module, chosen_part):
 
                 with scratch(swept=55):
                     watch_policy()
+                    source('a', [f'WAITING watch {pr(1)}'], minutes=50)
+                    gh = Allowance(world=World())
+                    gh.world.lanes = [{
+                        'number': 1, 'repository': {'nameWithOwner': 'nifeos/r'},
+                        'body': '**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `none` '
+                                'since 2026-12-01T09:00Z\n'}]
+                    r = once(Commands({('start', detached): watch_start}), gh)
+                    reads = sum(1 for args in gh.reads
+                                if 'query=' + stale_query in args
+                                and 'q=' + open_board_text in args)
+                    expect('watch target other fleet',
+                           (watched(r), reads <= 1, 'other-fleet 1' in r.parts),
+                           ([], True, True))
+
+                with scratch(swept=55):
+                    watch_policy()
                     source('a', [f'**WAITING watch {pr(1)}**', f'- WAITING watch {pr(2)}',
                                  f'`WAITING watch {pr(3)}`', '**WAITING watch:** none.',
                                  f'it said WAITING watch {pr(4)} before'])
@@ -12710,13 +12843,14 @@ def selftest(junior, module, chosen_part):
                 return dict(junior.read_state(junior.session_path(sid(name), '.json')),
                             senior=senior_id)
 
-            def lane_line(owner, since='2026-12-01T09:00Z'):
-                fleet = load_fleet_owner().local_fleet()
+            def lane_line(owner, since='2026-12-01T09:00Z', fleet=None):
+                if fleet is None:
+                    fleet = load_fleet_owner().local_fleet()
                 return (f'**Lane:** `lane/x` \u00b7 **Fleet:** `{fleet}` \u00b7 **Owner:** '
                         f'`{owner}` since {since}')
 
-            def body_of(owner, since='2026-12-01T09:00Z'):
-                return (lane_line(owner, since)
+            def body_of(owner, since='2026-12-01T09:00Z', fleet=None):
+                return (lane_line(owner, since, fleet)
                         + '\r\n\r\nThe rest, `kept` since 2026-12-01T00:00Z.\r\n')
 
             def minute(**span):
@@ -12874,11 +13008,13 @@ def selftest(junior, module, chosen_part):
 
                 with scratch():
                     state = ended()
-                    older = f'**Lane:** `lane/x` \u00b7 **Owner:** `{state["owner"]}` (older)\nbody\n'
+                    local = load_fleet_owner().local_fleet()
+                    older = (f'**Lane:** `lane/x` \u00b7 **Fleet:** `{local}` \u00b7 **Owner:** '
+                             f'`{state["owner"]}` (older)\nbody\n')
                     gh = Pulls().open(state, body=older)
                     passed(returning(), gh)
                     expect('return started: a line with no time', gh.edits,
-                           [(pr, f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** '
+                           [(pr, f'**Lane:** `lane/x` \u00b7 **Fleet:** `{local}` \u00b7 **Owner:** '
                              f'`none` since {now_minutes} (older)\nbody\n')])
 
                 got, want = [], []
@@ -12894,6 +13030,39 @@ def selftest(junior, module, chosen_part):
                         got.append((contents(returns_brief()), len(seniors(r))))
                         want.append((junior.return_brief(state, 'def') + '\n' + line + '\n', 1))
                 expect('return brief may arm', got, want)
+
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, body=body_of(state['owner'], fleet='elsewhere'))
+                    r = passed(returning(), gh)
+                    first = (seniors(r), recorded(), 'other-fleet 1' in r.parts,
+                             memory().get('other_fleet', {}).get(pr.lower()))
+                    gh.pulls[pr]['body'] = body_of(state['owner'])
+                    r2 = passed(returning(), gh, at=later(1))
+                    expect('return other fleet',
+                           (first[:3], first[3] is not None, len(seniors(r2)),
+                            (recorded() or (None,))[0]),
+                           (([], None, True), True, 1, 'started'))
+
+                with scratch():
+                    state_with(rows=4)
+                    hand_off(a)
+                    ended('j', minutes=30)
+                    remember(other_fleet={'o/r#3': ago(minutes=1),
+                                          pr.lower(): ago(minutes=1)})
+                    gh = Allowance()
+                    r = passed(returning(), gh)
+                    with_key = (r.line, r.commands.calls, gh.reads)
+                with scratch():
+                    state_with(rows=4)
+                    hand_off(a)
+                    ended('j', minutes=30)
+                    gh = Allowance()
+                    r = passed(returning(), gh)
+                    without = r.line
+                expect('slot count other fleet',
+                       ('kept' in with_key[0], with_key[1], with_key[2], 'kept 2' in without),
+                       (False, [], [], True))
 
             def ends(**options):
                 """One pass over one ended junior: whether it was read, and the senior starts."""
@@ -14946,10 +15115,10 @@ def selftest(junior, module, chosen_part):
             def lane(number=3, owner='none', comments=None, reviews=(), labels=(), draft=True,
                      fork=False, author=member, branch='lane/x', security=True, edited=None,
                      stated=None, commits=None, merge_state='CLEAN', merge_queue=None,
-                     auto_merge=None, closes=(), timelineItems=()):
+                     auto_merge=None, closes=(), timelineItems=(), fleet=None):
                 if stated is None:
                     stated = 'Security: no' if security else None
-                body = body_of(owner) + ('' if stated is None else f'\n{stated}\n')
+                body = body_of(owner, fleet=fleet) + ('' if stated is None else f'\n{stated}\n')
                 created = '2026-12-01T08:00:00Z'
                 if commits is None:
                     commits = {'nodes': [{'commit': {'committedDate': created,
@@ -15248,6 +15417,13 @@ def selftest(junior, module, chosen_part):
                                            reviews=[reviewed(author=stranger)])))
                     expect('sonnet untrusted review does not answer',
                            (sonnet_starts_in(r), entries()), ([], {}))
+
+                with lanes():
+                    gh = Board(lane(comments=[stop_comment], fleet='elsewhere'))
+                    r = passing(gh)
+                    expect('sonnet other fleet',
+                           (sonnet_starts_in(r), entries(), 'other-fleet 1' in r.parts),
+                           ([], {}, True))
 
             def junior_ended(owner_is_junior=False, minutes=30, worktree=tree, **fields):
                 """A STOP, a hand-off and the end of its junior: `(gh, state)`."""
@@ -16703,6 +16879,24 @@ def selftest(junior, module, chosen_part):
                         young_subagent(lambda: parent_state(minutes=1), lock=True)],
                        [(0, ['idle-skipped 1 (subagent)'])] * 2)
 
+                with lanes(seniors=False):
+                    old_end()
+                    r = passing(Board(idle_lane_of(fleet='elsewhere')))
+                    expect('idle other fleet',
+                           (idle_starts_in(r), rows_of(), 'other-fleet 1' in r.parts),
+                           ([], [], True))
+
+                with lanes(seniors=False):
+                    idle_senior(minutes=35)
+                    node = idle_lane_of(
+                        comments=[said(f'WAITING plan-review on {sonnet_pr}', 10, 30)],
+                        fleet='elsewhere')
+                    r = passing(Board(node))
+                    expect('idle other fleet review wait',
+                           ([call for call in r.commands.calls if call[2] == 'add'],
+                            memory().get('review_asks'), 'other-fleet 1' in r.parts),
+                           ([], None, True))
+
             # -- the reviews that a lane waits for --
 
             waiting_line_of = f'WAITING final-review on {sonnet_pr}'
@@ -17455,6 +17649,16 @@ def selftest(junior, module, chosen_part):
                     'not asked': (0, ['add'], why + 'review-not-asked', True),
                     'refused': (0, ['junior-start'], why + 'not-started', True),
                     'hold': (0, [], why + 'not-started', True)})
+
+                with lanes(seniors=False):
+                    ended_senior(chain_junior)
+                    chain_record()
+                    state_with(rows=4)
+                    remember(other_fleet={sonnet_pr.lower(): ago(minutes=1)})
+                    got = chaining(Chained(lane(fleet='elsewhere')), Commands())
+                    expect('chain other fleet',
+                           (got[0], got[1], got[2][-1]),
+                           (0, [], why + 'not-started'))
 
                 with lanes(seniors=False):
                     ended_senior(chain_junior)
@@ -18256,6 +18460,27 @@ def selftest(junior, module, chosen_part):
                        (ready_started, quiet, explicit),
                        ((True, 'watch nifeos/r#3\n', []), [],
                         [ready_pr(4), ready_pr(3)]))
+
+                with scratch(swept=55):
+                    watch_policy()
+                    gh = Board(ready_lane(fleet='elsewhere'))
+                    r = passing(gh, Commands({('start', detached): watch_start}))
+                    expect('ready watch other fleet',
+                           (watched(r), gh.edits, 'other-fleet 1' in r.parts),
+                           ([], [], True))
+
+                with scratch(swept=55):
+                    watch_policy()
+                    gh = Board(lane(draft=False, edited=ago(minutes=5)))
+                    r = passing(gh)
+                    reads = sum(1 for args in gh.reads
+                                if 'query=' + stale_query in args
+                                and 'q=' + open_board_text in args)
+                    expect('reads own fleet board',
+                           (gh.views(), reads <= 1, 'other-fleet' not in r.line,
+                            [call for call in r.commands.calls
+                             if call[2] in ('start', 'add')]),
+                           ([], True, True, []))
 
                 got, want = {}, {}
 
@@ -19287,6 +19512,13 @@ def selftest(junior, module, chosen_part):
                          'its senior or the shepherd', False), None))
 
                 with lanes(seniors=False, claude_seniors=0):
+                    node = deadline_lane(opened='2026-12-01T05:00:00Z', fleet='elsewhere')
+                    r = passing(Board(node))
+                    expect('deadline other fleet',
+                           (deadline_data(), 'other-fleet 1' in r.parts),
+                           ({'at': '2026-12-01T12:00:00Z', 'pull_requests': []}, True))
+
+                with lanes(seniors=False, claude_seniors=0):
                     idle_senior()
                     node = idle_lane_of()
                     node['createdAt'] = '2026-12-01T05:00:00Z'
@@ -20103,6 +20335,48 @@ def selftest(junior, module, chosen_part):
                            (blocker_world.waiting_reads, round_.waiting_whole, wanted,
                             round_.tally),
                            (1, False, {}, {('unblock-unread', 'boom'): 1}))
+
+                with lanes():
+                    blocker_world = World('nifeos/s')
+                    remember(checked={'nifeos/s': blocker_checked},
+                             seats={'nifeos/s': {'at': ago(hours=2)}})
+                    seat_ran('1', 'nifeos/s', minutes=60, lane=False, started=120)
+                    blocker_gh = Board(blocker_draft(fleet='elsewhere'), world=blocker_world)
+                    blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                    seat_got = (seated_in(blocker_r), 'other-fleet 1' in blocker_r.parts,
+                                [part for part in blocker_r.parts
+                                 if part.startswith('unblocks')])
+                with scratch():
+                    blocker_world = World().add(
+                        'nifeos/s', ready=[1, 2],
+                        edges=[('nifeos/s#2', 'nifeos/s#1', True)])
+                    own = blocker_draft(number=9, body='\nBlocked-by: nifeos/s#1\n')
+                    foreign = blocker_draft(number=8, body='\nBlocked-by: nifeos/s#1\n',
+                                            fleet='elsewhere', branch='lane/2-x')
+                    foreign['repository'] = {'nameWithOwner': 'nifeos/s'}
+                    blocker_gh = Board(own, foreign, world=blocker_world)
+                    round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                                   None, blocker_gh.world.scripts)
+                    round_.board = blocker_gh.world.lanes
+                    wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                    with_foreign = (wanted, dict(round_.tally))
+                with scratch():
+                    blocker_world = World().add(
+                        'nifeos/s', ready=[1, 2],
+                        edges=[('nifeos/s#2', 'nifeos/s#1', True)])
+                    own = blocker_draft(number=9, body='\nBlocked-by: nifeos/s#1\n')
+                    blocker_gh = Board(own, world=blocker_world)
+                    round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                                   None, blocker_gh.world.scripts)
+                    round_.board = blocker_gh.world.lanes
+                    wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                    without_foreign = (sorted(wanted),
+                                       [issue['ref'] for issue, _pull, _between
+                                        in wanted.get('nifeos/s', [])])
+                expect('seats other fleet',
+                       (seat_got, with_foreign, without_foreign),
+                       (([], True, []), ({}, {('other-fleet', ''): 1}),
+                        (['nifeos/s'], ['nifeos/s#2'])))
 
                 with lanes():
                     blocker_world = World('nifeos/s', 'o/a')

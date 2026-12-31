@@ -22,6 +22,7 @@ sonnet no waiter output rests
 sonnet no worktree
 sonnet not due
 sonnet not releasable
+sonnet other fleet
 sonnet pass.json malformed
 sonnet pass.json with no key
 sonnet per_owner met, then free

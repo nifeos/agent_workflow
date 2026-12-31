@@ -1496,9 +1496,8 @@ five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
-host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
-names another fleet is held when no run is known, and an ended junior whose ledger record names a
-parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
+host, or an answered review has no senior after it, save that an ended junior whose ledger record
+names a parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs,
@@ -1572,7 +1571,13 @@ request> <age>m <task|waits> <reason>` for each row and writes no file. Every pa
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
-runs it, or the timer below, once a person has turned that on.
+runs it, or the timer below, once a person has turned that on. The pass, its returns, hand-offs,
+Claude seniors, idle lanes, standing lanes, watch runs and seats act only on this host's fleet and
+count skipped pull requests as `other-fleet <n>`, making no GitHub read for them beyond the open
+board a fleet check without a body reads once. A returned junior of another fleet is not marked
+done, so a handover back starts its senior; `pass.json` keeps the skipped pull requests under
+`other_fleet`; `script/review_wait run` and `add` refuse another fleet's pull request (`event <pr>
+review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
 `status` name a program that ended, a second stop within an hour, a line not taken and a held
