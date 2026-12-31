@@ -27,7 +27,9 @@ needs-owner` and returns 0 when the item carries neither label; it prints
 item; otherwise it removes `needs-architect` and adds `architect-ruled`, and prints the ruling to
 record, or removes `needs-owner` alone and prints the ruling to record. With `--dry-run` it prints
 that it would remove the label, add `architect-ruled` where it would, and record the ruling, and
-changes nothing.
+changes nothing. When another reason keeps `needs-owner`, whoever rules takes it off and adds it
+again after the ruling: the new label event is newer than the ruling, so `pending` and `apply` pass
+the item by.
 
 `release` removes a labeler's `needs-architect` from one pull request under rulings that the
 architect gave elsewhere. It reads all of its proof at the moment of the release: the newest final
@@ -113,7 +115,9 @@ provisional (<date>)`) is read as the owner's, so the item keeps `needs-architec
 `Ruling:` line without the mark is posted. `pending`, `apply` and rule 10 of
 `script/sonnet_fallback.py` do not read the `Ruling (<who>, <when>):` form, so such an item keeps
 `needs-architect`, and the launcher still refuses it, until a `Ruling:` line is posted; while the
-item keeps `needs-architect`, `asks` goes on listing it.
+item keeps `needs-architect`, `asks` goes on listing it. `pending`, `apply` and `asks` list no item
+that keeps `needs-owner` after a ruling of an ask that fails the two-way test, so whoever rules such
+an ask takes the label off by hand.
 
 `release` reads what its proof says, not who wrote it. Every agent shares one GitHub login with the
 architect, so it cannot tell his ruling from one that an agent wrote, nor a reviewer's review from
@@ -1776,8 +1780,14 @@ def selftest():
         comment(1111, '2027-03-01T01:00:00Z', ask_plain),
         comment(1112, '2027-03-01T02:00:00Z', 'Ruling: K.'),
         comment(1113, '2027-03-01T03:00:00Z', 'Hello.', editor=app)]])
+    add('o/owner', 13, [OWNER_HOLD], events=[[
+        event('labeled', '2027-03-01T00:00:00Z', OWNER_HOLD),
+        event('unlabeled', '2027-03-01T03:00:00Z', OWNER_HOLD),
+        event('labeled', '2027-03-01T04:00:00Z', OWNER_HOLD)]], comments=[[
+            comment(1121, '2027-03-01T01:00:00Z', ask_plain),
+            comment(1122, '2027-03-01T02:00:00Z', 'Ruling: L (provisional).')]])
     listing('o/owner', LABEL, [8, 9])
-    listing('o/owner', OWNER_HOLD, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    listing('o/owner', OWNER_HOLD, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
 
     report = trust.HOSTILE_REPORT
     add('o/report', 1, comments=[[comment(970, asked, report, bot),
@@ -2347,7 +2357,8 @@ def selftest():
         for number, name in ((3, 'a ruling older than its label event'),
                              (4, 'no ruling'),
                              (5, 'only an untrusted ruling'),
-                             (7, 'a ruling older than the newest ask')):
+                             (7, 'a ruling older than the newest ask'),
+                             (13, 'a label event newer than the ruling')):
             rc, out, err, made_calls, made_writes = run_main(['apply', f'o/owner#{number}'])
             cases.append((
                 f'an owner-held ask with {name} gets no trusted ruling',

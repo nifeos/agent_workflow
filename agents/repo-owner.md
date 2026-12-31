@@ -729,8 +729,8 @@ link and one sentence on how it decides. Then remove `needs-architect` if the it
 is not a labeler hold, and the ask's hold, unless a trusted comment gives another reason for it,
 such as a date, a missing fact or a lane that returned with no pull request; a dependency holds
 the item by its edge alone. A `Blocked-by:` line holds a pull request so too.
-`ruling.py apply` releases `needs-owner` only as its docstring says.
-List the ruling in your report. Start the work it unblocks as "Rulings" says.
+When another reason keeps `needs-owner`, take it off and add it again after ruling, so `ruling.py`
+passes the item by. List the ruling in your report; start what it unblocks as "Rulings" says.
 
 ## Rulings
 

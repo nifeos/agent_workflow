@@ -20947,11 +20947,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         text.endswith('\n'))
                 expect('issue ask text', got, dict.fromkeys(got, (True,) * 9))
                 expect('issue ask names and causes',
-                       (asks.ISSUE_ASK, asks.NAMES['issue'], 'needs-owner',
+                       (asks.ISSUE_ASK, asks.NAMES['issue'],
                         asks.cause_text('issue', 'runs'), asks.cause_text('issue', 'starts'),
                         asks.event_of(issue_event)),
                        ('Ask: how does this issue go on, since an unattended pass cannot start its '
-                    'ordinary engineer?', 'ordinary', 'needs-owner',
+                    'ordinary engineer?', 'ordinary',
                         'two ordinary engineers ended without moving the issue',
                         'the launcher refused three starts of the ordinary engineer; the log of the '
                     'pass on its host has the reasons', issue_event))

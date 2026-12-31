@@ -790,8 +790,8 @@ hold, with a comment counted only from a trusted author ("Trusted authors"):
 - it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
   comment or body line that keeps the arming for someone.
 
-Mark it ready in one turn, in this order: take the owner line, remove the `needs-owner` label if it
-has one (not `blocked`), run `gh pr ready <N>`, arm it by its row, and set the owner to `none`. In
+Mark it ready in one turn, in this order: take the owner line, run `gh pr ready <N>`, arm it by its
+row, and set the owner to `none`. In
 `nifeos/nife` the row
 waits for the ready run, and a sweep starts no watcher, so set the owner to `none` right after `gh
 pr ready <N>`, record `parked: sweep (no watch run)` and report `WAITING watch <owner>/<repo>#<N>`:
