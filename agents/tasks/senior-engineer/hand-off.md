@@ -1,7 +1,18 @@
 6. **Hand off, or make the change itself.** When the conditions in "Making the
    change itself" hold, or the body says `Senior made the change: yes`, make the change yourself as
    that section says, and start no junior. Otherwise hand off to `junior-engineer`.
-   By default the lane is bracketed: a junior under opencode on
+   An owner with a helper server (`skills/queue/senior.md`, "The owner's session") does not hand
+   off. It writes the brief as the bullets below say, with the lane's owner (its own owner string,
+   which the lane line names), the worktree, the branch, the junior's attribution trailer, the whole
+   specification, each gate alone on its line and the outcome line first, and runs `script/helper
+   junior <owner>/<repo>#<N> <worktree> <brief-file>` as the last command of its shell call, with
+   no pipe after it. Exit 76 means the junior still runs: run exactly the same command again at
+   once, with no other call and no text before it. The call prints the junior's report, its commits
+   and its commands and exits with the junior's status; the owner judges them in this session as
+   step 7 says, and sends a fix with `script/helper fix <owner>/<repo>#<N> <worktree>
+   <message-file>`. The mint, the hand-off and the `WAITING junior` line below are the safety net
+   for a session without a helper server.
+   A lane whose senior has no helper server is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
    checkout of nifeos/agent_workflow at current `main`, never from a lane's worktree of it, whose
    launcher can be older than `main`:
@@ -99,7 +110,9 @@ small it is.
 
 Then edit the files, commit, run each gate the specification names, push, start the final review as
 step 8 says, and mark the pull request ready and arm it as step 9 says once the final review is
-clean on the current head. Start no junior. When the branch already holds part of the change, because
+clean on the current head. Prove a falsification with the part of `script/orchestrator --selftest`
+or `script/opencode_junior --selftest` that holds its case, and run every part once, at the end.
+Start no junior. When the branch already holds part of the change, because
 an earlier session ended, go on from there. The final review is always due, also when step 5 calls
 the work mechanical, and it stays with Claude in a session of its own. Make the fix for a finding of
 the final review, or of a review thread, yourself.

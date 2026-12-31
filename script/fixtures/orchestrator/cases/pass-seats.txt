@@ -1,0 +1,242 @@
+cap rest
+cap rest
+cap rest
+cap rest
+cap rest once
+capped seats are recorded
+capped seats are recorded
+capped seats are recorded
+capped seats are recorded
+directions absent
+directions after main red
+directions after seat_first
+directions brief is the skill's
+directions form
+directions form
+directions form
+directions form
+directions form
+directions form
+directions form
+directions ignored
+directions ignored
+directions ignored
+directions lift nothing
+directions lift nothing
+directions name the issue
+directions name the issue
+directions name the issue
+directions name the issue
+directions order
+main-red title and body
+main-red: a blank repository line is skipped
+main-red: a cancelled newer run is looked past
+main-red: a dry run
+main-red: a failed organization list counts main-red-unread
+main-red: a failed read counts main-red-unread
+main-red: a failed run is raised
+main-red: a failed schedule run is not red
+main-red: a failed write rests the repository
+main-red: a failed write rests the repository
+main-red: a failed write rests the repository
+main-red: a later success clears it
+main-red: a malformed repository line is counted
+main-red: a new failed run raises a new issue
+main-red: a pause during the step ends the pass
+main-red: a refused Priority write keeps the issue
+main-red: a refused label create is passed over
+main-red: a run that did not run is not red
+main-red: a run that did not run is not red
+main-red: a run that did not run is not red
+main-red: a run without a workflow id
+main-red: a skipped newer run is looked past
+main-red: a stale newer run is looked past
+main-red: a success resets the failed reads in a row
+main-red: action_required is not red
+main-red: an existing issue is named
+main-red: an open issue of another workflow keeps the stored run
+main-red: an open issue of the same workflow stores the newer run
+main-red: an untrusted issue is not counted
+main-red: another workflow files once no issue is open
+main-red: another workflow passing does not clear it
+main-red: archived, disabled and issue-less repositories are left out
+main-red: failed reads in a row stop the step
+main-red: issues_fails {'o/r'}
+main-red: issues_raw [{"number": "7"}]
+main-red: issues_raw {}
+main-red: neutral is not red
+main-red: one issue per failed run
+main-red: runs_raw ["x"]
+main-red: runs_raw {}
+main-red: slots freed during the step are seen
+main-red: startup_failure is red
+main-red: success is not red
+main-red: timed_out is red
+pass ask architect does not seat
+pass ask architect does not seat
+pass ask owner seats
+pass ask owner seats
+pass ask owner seats
+pass ask owner seats
+pass ask review seats
+pass ask review seats
+pass brief is the skill's
+pass changed is checked again
+pass credit unproven starts one in all
+pass daily limit counts seats
+pass damaged seats memory refuses
+pass dry run seats write nothing
+pass empty list is not kept
+pass github failed keeps earlier seats
+pass github hangs
+pass hand-off takes the last slot
+pass hand-offs before seats
+pass keeps a slot for each seat
+pass leaves a handed finding alone
+pass main red already has a pull request
+pass main red at the cap
+pass main red brief is the skill's
+pass main red by a stranger
+pass main red comes first
+pass main red held
+pass main red is named
+pass main red lifts a rest
+pass main red malformed
+pass main red needs the label
+pass main red over nothing-new
+pass main red respects a Not before line
+pass main red rests after its seat
+pass main red seats twice
+pass main red unread
+pass main red with a lane
+pass nothing new
+pass odd repository name refused
+pass part 1 memory still reads
+pass probe failed reads the list again
+pass probe in two parts
+pass probe query counts needs-owner among the held labels
+pass queue takes slots
+pass queue takes slots
+pass queued brief survives
+pass ready malformed
+pass repositories kept an hour
+pass rest allowance low
+pass rests after a failed start
+pass rests after a seat
+pass rests after a seat
+pass rests longer after a failed seat
+pass rests longer after a failed seat
+pass rests longer after an idle seat
+pass seat failed stops
+pass seat queued stops
+pass seat time limit
+pass seat without a lane keeps a slot
+pass seat without a lane keeps a slot
+pass seat without a lane keeps a slot
+pass seat without a lane keeps a slot
+pass seated during the reads
+pass seats a launchable repository
+pass seats a launchable repository
+pass seats a repository for a finding
+pass seats every qualifying repository
+pass slots filled during the reads
+pass stopped hand-off seats nobody
+pass test 1 leased
+pass test 1 stale lease seats
+pass test 2 dead row seats
+pass test 2 queued
+pass test 2 queued
+pass test 2 row
+pass test 4 blocked edge
+pass test 4 open closer
+pass test 4 second issue passes
+pass test 4 untrusted author
+pass unreadable repository does not hold the rest
+pass waiting reviews take slots
+pass waiting reviews take slots
+pass waiting reviews take slots
+policy new work status
+policy new work status refused
+policy seat keys
+policy seat keys
+policy seat keys
+policy start_backlog default
+policy start_backlog read
+policy start_backlog refused
+read limit
+remainder brief is the skill's
+remainder: a closing pull request
+remainder: a dry run
+remainder: a due main-red issue
+remainder: a merged part and an open one
+remainder: a pass.json with a malformed entry
+remainder: a startable issue with a higher number
+remainder: an edge of the graph into it
+remainder: an open native blocker
+remainder: an open one alone
+remainder: an untrusted author
+remainder: another organization
+remainder: before an ask
+remainder: its place is that of the newer merge
+remainder: its seat ended with exit 1, with exit 0
+remainder: only a merged part
+remainder: seated and not due
+remainder: seated, nothing changed
+remainder: seated, then a blocker that opened and closed
+remainder: seated, then a hold that came off
+remainder: seated, then a newer merge
+remainder: seated, then an edge of the graph into it
+remainder: the cap refuses its lane
+remainder: the cleanup issue
+remainder: the read of the refusals fails
+remainder: the start fails
+remainder: the start is queued
+remainder: two remainders
+seat at the cap
+seat at the cap
+seat cap exceptions
+seat cap exempt
+seat cap exempt
+seat cap memory
+seat cap memory
+seat cap memory
+seat cap unread
+seat cap unread
+seat first
+seat first
+seat first
+seat skip
+seat skip
+seat text absent
+seat text all
+seat text blank
+seat text both
+seat text dry run
+seat text is the skill's
+seat text not started
+seat text one
+seat text refused
+seat text refused
+seat text refused
+seat text refused
+seat text refused
+seat text refused
+seat text refused
+seat under the cap
+seat values dry run
+seat values dry run
+seats max
+seats max
+seats max
+seats max
+seats max
+seats max
+seats max
+pass edges read once
+pass shared edges read once
+pass test 4 reads ready issues in one call
+pass test 4 broken batch falls back to single reads
+pass split-query moves keeps login fields with the login
+pass probe login query matches the App query
+pass probe one answer is not startable
+pass probe same issue in both answers is startable

@@ -1,13 +1,31 @@
 ## Review wait and send-back
 
+   An owner with a helper server (`skills/queue/senior.md`, "The owner's session") calls
+   `script/helper review plan` or `review final` and answers the review in its own session: exit 0
+   names the review, which it reads at its URL and answers as below; exit 2 means the reviewer
+   ended and left no review, which it reports and starts no second reviewer for that wait; exit 76
+   means the review still runs, and it runs the same command again at once; exit 4 or 3
+   (`review-queued` or `review-refused`) follows the rules below, which are the safety net for a
+   session without a helper server. On `n = 1` it edits the specification and calls `script/helper
+   review plan` again instead of posting `WAITING plan-review`; on `n = 2` a Flash senior still
+   posts `STOP sonnet-fallback`, releases the owner line and stops; on `n = 3` or more it hands off
+   to a junior as step 6 says, with `script/helper junior`.
+
    A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
    `start` names), or whose `review_wait` prints `review-queued`, which it does when no slot is
    free, or when a Sonnet or Flash run left no review that counts and too little time is left for
    the run on Opus (in both cases the review starts without it), posts a comment whose last line is
    `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
-   time) and ends its turn, reporting it to whoever launched you. A Claude senior that the launcher
-   started starts no reviewer: it posts the wait, releases the owner line and ends. While the
+   time) and then, unless `review_wait` printed `review-queued`, runs
+   `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <your uuid>` as its
+   last step, and ends its turn, reporting it to whoever launched you. The line comes first, so
+   that no review is older than the wait that it answers. Run it from a checkout of
+   nifeos/agent_workflow. Exit 4 with `review-queued` means that it worked. At any other exit the
+   senior names the line that `add` printed and ends, since a later pass or the sweep asks for the
+   review. A Claude senior that the
+   launcher started starts no reviewer and does not run `add`, which refuses it: it posts the
+   wait, releases the owner line and ends. While the
    Claude subscription's
    limit is reached, the wait stands, save that for the final review of a low-risk pull request.
    A plan review whose verdict is `hand off after the
@@ -37,7 +55,9 @@
 
 A brief whose first line, after any `Agent:` line, is `plan-review <review URL> <owner>/<repo>#<N>`
 or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
-take the lane, as `skills/queue/senior.md` says, before any edit.
+take the lane, as `skills/queue/senior.md` says, before any edit. A senior with a helper server gets
+its review result from the `script/helper` call in its own session and goes on as the section above
+says; the return briefs below are the safety net for a bracketed lane without a helper server.
 
 When no further review is due and you still cannot hand off or go on, because you wait for an issue
 or a pull request, first decide whether this pull request can merge a part while it waits. When it
@@ -48,14 +68,23 @@ request, release the owner line (`none`, with the time) and end your turn. Witho
 pass starts you again for the review that is already answered.
 
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
-  and the review at the URL, and answer every finding by editing the specification in place. A
-  verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
+  and the review at the URL, and answer every finding by editing the specification in place. When
+  the review has findings, post a comment whose first line is `Plan answers: <review URL>` (on a
+  send-back, the `Plan send-back <n>: <review URL>` comment carries the lines instead, when the
+  senior that posts it has answered the findings; a senior that takes the lane over after
+  `STOP sonnet-fallback` posts `Plan answers:` for that review), with one line
+  `- Finding <N>: <the answer>` for each finding; each
+  answer begins with the change, as `Fixed in <sha>` or `specification: <the new text in backticks>`
+  as it now stands, or begins `Declined:`. A verdict of `hand off after the blocking items` is a
+  send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, a Flash senior also posts
   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops; on `n = 3` or
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
   the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for any
   other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment,
-  release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to
+  release the owner line (`none`, with the time) and then, unless you are a Claude senior that the
+  launcher started, run `script/review_wait add <owner>/<repo>#<N> plan <worktree> --parent <your
+  uuid>` as your last step, and end your turn. On `hand off as is`, hand off to
   a junior or make the change yourself, as step 6 says. On `needs the architect`, put the review's question on the pull request
   as an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
   the time) and end reporting the wait: the review came before the ask, so it is not a review of it.
@@ -63,7 +92,9 @@ pass starts you again for the review that is already answered.
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. On a lane you make yourself, make each code fix
   yourself as "Making the change itself" says. Reply on and resolve each review thread whose
-  finding is answered, as "Review threads" says. When the review finds that an applied text does
+  finding is answered, as "Review threads" says, and post the `Finding answers: <review URL>`
+  comment for a finding without an inline thread; each answer begins with the commit or the
+  specification edit, or `Declined:`. When the review finds that an applied text does
   not match the plan review's text verbatim, as step 8 says, send no fix to the junior: put the
   plan on the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names
   that finding and every other open one with what you would do about it, release the owner line

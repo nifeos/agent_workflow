@@ -138,8 +138,10 @@ have not read whole by the latest time is flagged as too large to review.
 - Never edit an existing checkout or worktree. To read or run code, make your own clone or worktree
   (only the bare clone, where "Running the code" asks for it) under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}/pr-review/<owner>-<repo>-<N>/` and work there;
-  remove it when done. When the brief says keep, make it beside the review file ("Output") with an
-  empty `.keep` in it, for `script/scratch_sweep`.
+  remove it when done. Another owner's code runs only inside a
+  `script/sandbox run --runtime runsc` session directory, as "Running the code" says. When the brief
+  says keep, make it beside the review file ("Output") with an empty `.keep` in it, for
+  `script/scratch_sweep`.
 - Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
   testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
   checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
@@ -194,7 +196,8 @@ in the brief, under the upstream rule below.
   <start file> <review file> [<comments file>]`, never `gh`. It posts as the reviewer's App: an
   approval for `merge as is`, a request for changes for a Blocking finding, otherwise a comment, and
   never an approval when the head or the base changed after `start`. The comments file is a JSON
-  list with `path`, `line` and `body` for each finding that has a line.
+  list with `path`, `line` and `body` for each finding that has a line; the `body` of finding `<N>`
+  begins `<Severity> (finding <N>):`.
 - Any other review: one with event `COMMENT` through `gh api repos/<o>/<r>/pulls/<N>/reviews`, with
   the head SHA as `commit_id` and each finding that has a line as an inline comment.
 - GitHub keeps at most one unsubmitted review for each login on a pull request, and refuses yours

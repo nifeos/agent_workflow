@@ -546,9 +546,10 @@ ESCAPED_FIELDS = (
     ('Should have caught', ('should have caught',)),
 )
 ESCAPED_CHECK_SINCE = '2026-12-31T00:00:00Z'
-# The value of `viewerCanSetFields` is not used. The word `viewer` keeps this read on the login's
-# token (`WHO_ASKS` in `script/gh_reads.py`): a token that cannot see the Priority field gets an
-# answer without it and no error, which reads as unset.
+# The value of `viewerCanSetFields` is not used. The word `viewer` and the native `Priority` field
+# through `issueFieldValues` keep this read on the login's token (`WHO_ASKS` in
+# `script/gh_reads.py`): a token that cannot see the Priority field gets an answer without it and
+# no error, which reads as unset.
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -590,7 +591,8 @@ ISSUES_BLOCKERS_QUERY = ISSUES_QUERY.replace(
     '        blockedBy(first: 100) { nodes { state url } }\n'
     '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {')
 # The value of `viewerCanSetFields` is read: without it the writes are not tried. The word `viewer`
-# also keeps this read on the login's token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
+# and the native `Priority` field through `issueFieldValues` also keep this read on the login's
+# token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
 NATIVE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     owner {
@@ -1437,7 +1439,7 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
         found = refusals
     else:
         import deps  # here, since deps imports this module
-        found = deps.read_refusals(repo, issue['number'], run=run or gh)
+        found = deps.read_refusals(repo, issue['number'], run=run or gh, trusted=trusted)
     for line, merged_at in found:
         words = line.split()
         if len(words) >= 2 and words[1] == 'OPEN':
@@ -1527,7 +1529,8 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
     timeline_fields = (
         'timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{'
         '... on CrossReferencedEvent{source{... on PullRequest{number state body '
-        'headRefName mergedAt repository{nameWithOwner}}}}}}')
+        'headRefName mergedAt isCrossRepository author{__typename login} '
+        'repository{nameWithOwner}}}}}}')
     parts = []
     for key in order:
         group = groups[key]
@@ -1573,7 +1576,9 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
             events = timeline['nodes'] if isinstance(timeline, dict) else None
             if not isinstance(events, list):
                 raise TypeError
-            issue_refusals[number] = deps.lane_refusals(repo, number, events)
+            issue_refusals[number] = deps.lane_refusals(repo, number, events, trusted)
+        except Failure as err:
+            issue_refusals[number] = err
         except (AttributeError, KeyError, TypeError):
             issue_refusals[number] = Failure(
                 f'{repo}#{number}: the read of test 4 is malformed')
@@ -2245,7 +2250,7 @@ def blockers(repo, settings):
                               else f'Not before {day.isoformat()}')
                 else:
                     try:
-                        found = deps.refusals(repo, issue['number'], run=gh)
+                        found = deps.refusals(repo, issue['number'], run=gh, trusted=trusted)
                     except Failure:
                         reason = 'deps.py refusals unread'
                     else:
@@ -2407,7 +2412,8 @@ def main(argv):
             for start in range(0, len(numbers), deps.REFUSALS_TOGETHER):
                 chunk = numbers[start:start + deps.REFUSALS_TOGETHER]
                 try:
-                    refusals.update(deps.read_refusals_of(args.repo, chunk, run=gh))
+                    refusals.update(deps.read_refusals_of(args.repo, chunk, run=gh,
+                                                          trusted=trusted))
                 except Failure:
                     pass
             for issue in ordered:
@@ -2418,7 +2424,8 @@ def main(argv):
                         if issue['number'] in refusals:
                             found = refusals[issue['number']]
                         else:
-                            found = deps.read_refusals(args.repo, issue['number'], run=gh)
+                            found = deps.read_refusals(args.repo, issue['number'], run=gh,
+                                                       trusted=trusted)
                         parts = deps.merged_parts(found, settings['trust']['organizations'])
                         if parts:
                             mark = f" merged part: {' '.join(parts)}"
@@ -3679,11 +3686,14 @@ def selftest():
                          'triage: #60: Not before line has no valid date: '
                          'Not before: 2026-02-30; second'])))
 
-            def part(number, state='MERGED', repo='nifeos/x'):
+            def part(number, state='MERGED', repo='nifeos/x', fork=False, author=None):
+                if author is None:
+                    author = {'__typename': 'User', 'login': 'calef'}
                 return {'source': {
                     'number': 38, 'state': state, 'headRefName': 'lane/40-y',
                     'body': f'**Lane:** `lane/40-y`\n\nPart of o/r#{number}',
                     'mergedAt': '2026-12-20T00:00:00Z' if state == 'MERGED' else None,
+                    'isCrossRepository': fork, 'author': author,
                     'repository': {'nameWithOwner': repo}}}
 
             def part_run(events, fixture, blocked=()):
@@ -3730,6 +3740,11 @@ def selftest():
             got, _ = part_run({4: part(4, repo='stranger/x')}, [ready_issue(4)])
             cases.append(('ready does not mark a part of stranger/x', got,
                           (0, ['#4 issue 4 [no priority]'], [])))
+            got, _ = part_run(
+                {8: part(8, fork=True, author={'__typename': 'User', 'login': 'stranger'})},
+                [ready_issue(8)])
+            cases.append(('ready does not mark a fork part by an untrusted author', got,
+                          (0, ['#8 issue 8 [no priority]'], [])))
             cleanup = ready_issue(5, title='Cleanup: small findings')
             cases.append(('ready neither reads nor marks the cleanup issue',
                           part_run({5: part(5)}, [cleanup]),
@@ -4042,7 +4057,7 @@ def selftest():
                             'number': 24, 'state': 'OPEN',
                             'headRefName': 'lane/9-x',
                             'body': '**Lane:** `lane/9-x`\n\nPart of o/r#9',
-                            'mergedAt': None,
+                            'mergedAt': None, 'isCrossRepository': False,
                             'repository': {'nameWithOwner': 'o/r'}}}]}}})
                 cases.append((
                     'claimed omits an issue whose open lane draft holds it',
@@ -4228,6 +4243,7 @@ def selftest():
                             'headRefName': 'lane/18-x',
                             'body': '**Lane:** `lane/18-x`\n\nPart of o/r#18',
                             'mergedAt': '2026-12-19T23:00:00Z',
+                            'isCrossRepository': False,
                             'repository': {'nameWithOwner': 'o/r'}}}]}}})
                 cases.append((
                     'claimed omits a lane with a later part merged an hour ago',
@@ -4240,6 +4256,7 @@ def selftest():
                             'headRefName': 'lane/19-x',
                             'body': '**Lane:** `lane/19-x`\n\nPart of o/r#19',
                             'mergedAt': '2026-12-19T23:00:00Z',
+                            'isCrossRepository': False,
                             'repository': {'nameWithOwner': 'o/r'}}}]}}})
                 cases.append((
                     'claimed omits an assignment whose later part merged an hour ago',
@@ -4294,6 +4311,9 @@ def selftest():
                                 'timelineItems': {'nodes': []}}}}})
                         query = query_arg[len('query='):]
                         if query.startswith('query Claims'):
+                            if 'mergedAt isCrossRepository author{__typename login} ' not in query:
+                                raise AssertionError(
+                                    'the claims query lacks the pull request fields')
                             if fail_batch:
                                 raise Failure('claim read refused')
                             data = {}
@@ -4383,11 +4403,24 @@ def selftest():
                 parts={9: [{'number': 24, 'state': 'OPEN',
                             'headRefName': 'lane/9-x',
                             'body': '**Lane:** `lane/9-x`\n\nPart of o/r#9',
-                            'mergedAt': None,
+                            'mergedAt': None, 'isCrossRepository': False,
                             'repository': {'nameWithOwner': 'o/r'}}]})
             cases.append((
                 'lapsed_claims omits an open lane pull',
                 (len(calls), got), (1, ([], []))))
+            calls, got = lapsed_case(
+                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',)),
+                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',))],
+                {},
+                parts={1: [{'number': 24, 'state': 'OPEN',
+                            'headRefName': 'lane/1-x',
+                            'body': '**Lane:** `lane/1-x`\n\nPart of o/r#1',
+                            'mergedAt': None, 'isCrossRepository': True,
+                            'repository': {'nameWithOwner': 'o/r'}}]})
+            cases.append((
+                'lapsed_claims leaves one unreadable author to its own issue',
+                (len(calls), got),
+                (1, ([(2, 'assigned to @calef, no claim comment')], [1]))))
 
             calls = []
             got = lapsed_claims(

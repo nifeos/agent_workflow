@@ -1,0 +1,53 @@
+answered ask is left alone
+architect ask matches the two-way test
+architect-ruled removed before needs-architect
+architect-ruled removed with needs-architect
+architect_asks adds no note for the word github_word returns
+ask about security once on a lane
+ask about the runs again only for a new event
+ask after a junior whose launcher died
+ask after three refused starts
+ask already carrying needs-architect is left alone
+ask at most three in a pass
+ask by nifeos-agents (Bot) is labelled
+ask causes of the real security test
+ask each cause
+ask holds no path
+ask in a dry run
+ask interrupted before the comment
+ask known without pass.json
+ask labelled with no free slot
+ask not about a lane that moves: a Claude senior already runs on 
+ask not about a lane that moves: a Sonnet senior already runs on 
+ask not about a lane that moves: a senior already runs or waits on 
+ask not about these outcomes
+ask of a stranger does not count
+ask of an untrusted host once
+ask on a pull request of another fleet is left alone
+ask on a pull request of this fleet is labelled
+ask read again before the post
+ask ruled and the cause still there
+ask search fails
+ask search over 1000 items
+ask search trust read fails
+ask search with a body that is not a string
+ask unanswered once
+ask whole text
+ask with a malformed count
+ask with a ruling by a stranger
+ask with an event that is not published
+ask with no author is left alone
+ask with the comment refused
+ask with the label refused
+ask with the two-way line is whole for the gate
+ask without label gets needs-architect
+dry run labels nothing
+edited trusted comment is left alone
+incomplete ask is named and left alone
+label write fails
+malformed ask search answer
+malformed ask search answer shapes
+quoted ask in a code block is left alone
+two-way door ask is named and left alone
+untrusted ask is left alone
+withdrawn ask is left alone

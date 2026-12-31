@@ -2,27 +2,35 @@
 """Carry a sandboxed session's connections to GitHub, and refuse every other.
 
     script/sandbox_egress.py --selftest
-    script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...
+    script/sandbox_egress.py forward [--socket PATH] [--model-socket PATH] -- COMMAND [ARG]...
 
 This is a module: `EgressProxy` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. `script/sandbox run --egress github` uses it. `--selftest` checks it, and `forward` runs
 inside the sandbox.
 
 THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
-pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
-cannot read, so it limits a session to a front end and not to a site. A host is admitted only when
-its front end was measured not to serve a site of another owner under another TLS name or `Host`.
-The front end of `github.com` also serves `gist.github.com`, which is GitHub's own. Measured on
-2026-12-24: a request to `github.com` and one to `api.github.com` that named another site in `Host`
-got no content of that site, and requests to `raw.githubusercontent.com`, `ai-gateway.vercel.sh`
-and `openrouter.ai` did, so those three are refused. 18 other names were tried on each admitted
-host.
+pattern or a suffix, and requires the TLS ClientHello after the 200 to name the same host as the
+CONNECT target, compared without case. A CONNECT proxy sees the host a client names and then carries
+TLS that it cannot read, so it limits a session to a front end and not to a site. A host is admitted
+only when its front end was measured not to serve a site of another owner under another TLS name or
+`Host`. The front end of `github.com` also serves `gist.github.com`, which is GitHub's own. It
+serves that site by `Host` under the TLS name `github.com` too (measured 2026-12-30), so the
+comparison of the TLS name does not close it. Measured on 2026-12-24: a request to `github.com` and
+one to `api.github.com` that named another site in `Host` got no content of that site, and requests
+to `raw.githubusercontent.com`, `ai-gateway.vercel.sh` and `openrouter.ai` did, so those three are
+refused. 18 other names were tried on each admitted host.
 
 THE REQUEST. Only the request line is read, and no header is. The proxy answers 400 to a request it
-cannot read, 403 to another method, port or host, 502 when the upstream or the log fails and 503
-above 256 live connections. A refused host is never resolved. An admitted host is resolved once, a
-connection is made only to a public address among the answers, and the log line is written before
-the client is told that the tunnel is open.
+cannot read, 403 to another method, port or host, and 503 above 256 live connections. A refused
+host is never resolved. For an admitted CONNECT the proxy answers 200 and reads the first TLS
+ClientHello, within HEAD_TIMEOUT and HELLO_LIMIT bytes, requiring its server_name extension to name
+the same host as the CONNECT target, compared without case. A ClientHello that names another host,
+has no server name, is not a TLS ClientHello, is malformed or does not arrive in time is refused as
+`refused tls name`: the client is closed, the upstream is never resolved or connected, and the log
+line holds only the CONNECT target, never the name the client sent. An admitted host is resolved
+once, a connection is made only to a public address among the answers, and `admitted` is logged
+after the name matches and the upstream is connected, and before any byte reaches the upstream.
+There is no 502 because the 200 has been sent.
 
 THE DIRECTORIES. The socket is in a directory of its own, mode 0700, that no sandboxed process can
 write. `script/sandbox` binds that directory read-only at `/run/egress` in the sandbox, and a
@@ -32,14 +40,15 @@ caller's or has any group or other permission. It cannot check what a sandbox mo
 has to.
 
 THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
-socket. `forward` is the command that the sandbox's first process starts. It listens
-on `127.0.0.1` port 3128, carries
-each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
-that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
-`http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
-replaces or goes around it reaches the same socket and gets the same answers, or reaches nothing.
-The boundary is the sandbox's lack of a network and the proxy outside. So it decides nothing,
-parses nothing and logs nothing.
+socket. `forward` is the command that the sandbox's first process starts. It takes `--socket` for
+the egress socket on `127.0.0.1:3128` and `--model-socket` for the model socket on `127.0.0.1:3129`,
+at least one, and runs COMMAND. It carries each port's connections to its socket. With `--socket`
+it sets `HTTPS_PROXY` and `https_proxy` to that address and `NO_PROXY` and `no_proxy` to the
+loopback's names, and it removes `HTTP_PROXY`, `http_proxy`, `ALL_PROXY` and `all_proxy`; without
+`--socket` it sets no proxy variable and removes them all. It is no part of the boundary: a command
+that kills, replaces or goes around it reaches the same socket and gets the same answers, or reaches
+nothing. The boundary is the sandbox's lack of a network and the proxy outside. So it decides
+nothing, parses nothing and logs nothing.
 
 THE LOG. One line for each request, `<YYYY-MM-DDTHH:MM:SSZ> <method> <target> <outcome>`. It never
 holds a header, a path, a query or a byte that the request pattern did not accept. After 10000
@@ -48,24 +57,33 @@ are.
 
 EXITS. `--selftest`: 0 when every case passes, 1 otherwise. `forward`: the command's own exit
 code, 128 plus the number of the signal that ended it, 127 when it is not found, 126 when it cannot
-run, 2 on a usage error and 3 when the socket does not answer or the port is taken. Any other use
+run, 2 on a usage error and 3 when a socket does not answer or its port is taken. Any other use
 prints the synopsis and exits 2.
 
 BUGS. The tunnel is TLS from end to end, so the proxy sees the host and not the path, and a session
 can send what it can read to any repository its token may write, to a gist, or to an account of its
-own on an admitted host. The name in the TLS handshake is not compared with the target, so the
-boundary is what an admitted front end serves, and GitHub can change that. Model hosts,
+own on an admitted host. The server name is compared with the target, and the request inside TLS is
+not read. The `Host` inside TLS is not compared with the target, so the boundary is what an admitted
+front end serves, and GitHub can change that. With an encrypted ClientHello the name compared is the
+outer one, and the name inside it is not read. The proxy reads the first ClientHello alone. The
+front end of `github.com` answers a ClientHello with no key share with a HelloRetryRequest, and then
+answers a second ClientHello that names another host with a ServerHello (measured 2026-12-30). The
+proxy does not compare that name. A client with no server name, a ClientHello fragmented past
+`HELLO_LIMIT` or slower than `HEAD_TIMEOUT`, is refused. Model hosts,
 `raw.githubusercontent.com`, run logs, artifacts, the cargo registry and `rustup` are refused.
 There is no idle limit and no byte count. `forward` is for a network namespace of its own, because
-its port is open to every process on the same loopback, and a second one there exits 3. A program
-that reads none of the variables reaches nothing. A command that itself exits 2, 3, 126 or 127
-reads as one of the exits above. Bytes that the command wrote to a tunnel and did not wait for may
-be lost when it exits. In `script/sandbox`, `catatonit` is process 1 and `forward` is its child,
-and the processes that the command leaves behind end with the sandbox when `forward` exits. A signal
-that arrives before the handler is installed ends `forward`, so the command does not start.
+both ports are open to every process on the same loopback, and a second forwarder that asks for a
+taken one exits 3. A program that reads none of the variables reaches nothing. A command that
+itself exits 2, 3, 126 or 127 reads as one of the exits above. Bytes that the command wrote to a
+tunnel and did not wait for may be lost when it exits. In `script/sandbox`, `catatonit` is process
+1 and `forward` is its child, and the processes that the command leaves behind end with the sandbox
+when `forward` exits. A signal that arrives before the handler is installed ends `forward`, so the
+command does not start.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242), and `forward`, minted
-2026-12-24 (UTC) by lane/242-egress-forwarder (#242).
+2026-12-24 (UTC) by lane/242-egress-forwarder (#242), and `--model-socket`, minted 2026-12-30 (UTC)
+by lane/1065-sandbox-model (#1085). `HELLO_LIMIT`, `hello_name` and `_read_hello` are provisional,
+minted 2026-12-30 (UTC) by lane/1063-egress-proxy (#1063).
 """
 
 import contextlib
@@ -87,12 +105,15 @@ import time
 GITHUB_HOSTS = frozenset({"github.com", "api.github.com"})
 UPSTREAM_PORT = 443
 HEAD_LIMIT = 8192
+HELLO_LIMIT = 16384
 HEAD_TIMEOUT = 10
 CONNECT_TIMEOUT = 15
 DRAIN_TIMEOUT = 1
 CONNECTION_LIMIT = 256
 REFUSED_LOG_LIMIT = 10000
 FORWARD_PORT = 3128
+# Name: provisional, minted 2026-12-30 (UTC) by lane/1065-sandbox-model (#1085).
+MODEL_FORWARD_PORT = 3129
 PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy")
 NO_PROXY_VARIABLES = ("NO_PROXY", "no_proxy")
 REMOVED_VARIABLES = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
@@ -101,7 +122,7 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 REQUEST_LINE = re.compile(r"([A-Z]{1,16}) ([^ ]+) HTTP/1\.[01]", re.ASCII)
 TARGET = re.compile(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", re.ASCII)
 UNSAFE_NETWORKS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
-REASONS = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway", 503: "Service Unavailable"}
+REASONS = {400: "Bad Request", 403: "Forbidden", 503: "Service Unavailable"}
 
 
 def decide(head, hosts):
@@ -122,6 +143,93 @@ def decide(head, hosts):
     if name.lower() not in hosts:
         return 403, "refused host", method, target.lower()
     return 200, "admitted", method, target.lower()
+
+
+def hello_name(data):
+    """`(more, name)` for bytes from the client: `more` while `data` is a prefix of a TLS
+    ClientHello, `name` the server_name host of a complete one, or `None` when it has none or is
+    malformed."""
+    def parse_body(body):
+        if len(body) <= 34:
+            return None
+        pos = 34
+        def take(size):
+            nonlocal pos
+            if pos + size > len(body):
+                raise ValueError
+            chunk = body[pos:pos + size]
+            pos += size
+            return chunk
+        try:
+            take(1 + body[pos])
+            take(int.from_bytes(take(2), "big"))
+            take(1 + body[pos])
+            extensions = take(int.from_bytes(take(2), "big"))
+        except (IndexError, ValueError):
+            return None
+        if pos != len(body):
+            return None
+        found, seen = None, False
+        while extensions:
+            if len(extensions) < 4:
+                return None
+            ext_type = int.from_bytes(extensions[:2], "big")
+            ext_length = int.from_bytes(extensions[2:4], "big")
+            if len(extensions) < 4 + ext_length:
+                return None
+            extension, extensions = extensions[4:4 + ext_length], extensions[4 + ext_length:]
+            if ext_type != 0:
+                continue
+            if seen:
+                return None
+            seen = True
+            if len(extension) < 2 or int.from_bytes(extension[:2], "big") != len(extension) - 2:
+                return None
+            cursor, name = 2, None
+            while cursor < len(extension):
+                if cursor + 3 > len(extension):
+                    return None
+                kind = extension[cursor]
+                length = int.from_bytes(extension[cursor + 1:cursor + 3], "big")
+                cursor += 3
+                if cursor + length > len(extension) or kind != 0 or name is not None:
+                    return None
+                name, cursor = extension[cursor:cursor + length], cursor + length
+            if not name:
+                return None
+            try:
+                found = name.decode("ascii")
+            except UnicodeDecodeError:
+                return None
+        return found if seen else None
+    handshake = bytearray()
+    offset = 0
+    while True:
+        rest = data[offset:]
+        if not rest:
+            return True, None
+        if (rest[0] != 0x16 or (len(rest) > 1 and rest[1] != 0x03)
+                or (len(rest) > 2 and rest[2] > 0x04)
+                or (len(rest) > 3 and rest[3] > (HELLO_LIMIT >> 8))):
+            return False, None
+        if len(rest) < 5:
+            return True, None
+        length = int.from_bytes(rest[3:5], "big")
+        if length < 1 or length > HELLO_LIMIT:
+            return False, None
+        if len(rest) < 5 + length:
+            return True, None
+        handshake += rest[5:5 + length]
+        offset += 5 + length
+        if handshake:
+            if handshake[0] != 0x01:
+                return False, None
+            if len(handshake) >= 4:
+                message_length = int.from_bytes(handshake[1:4], "big")
+                if message_length > HELLO_LIMIT:
+                    return False, None
+                if len(handshake) >= 4 + message_length:
+                    return False, parse_body(bytes(handshake[4:4 + message_length]))
 
 
 def public_addresses(answers):
@@ -207,6 +315,28 @@ def _read_head(client):
             piece = b""
         if not piece:
             return (None, b"") if data else None
+        data += piece
+
+
+def _read_hello(client, rest):
+    """`(more, name, data)` for the first TLS ClientHello after the CONNECT head, with `data` every
+    byte read starting with `rest`."""
+    deadline = time.monotonic() + HEAD_TIMEOUT
+    data = rest
+    while True:
+        more, name = hello_name(data)
+        if not more:
+            return False, name, data
+        left = deadline - time.monotonic()
+        if len(data) >= HELLO_LIMIT or left <= 0:
+            return True, None, data
+        client.settimeout(left)
+        try:
+            piece = client.recv(HELLO_LIMIT)
+        except OSError:
+            return True, None, data
+        if not piece:
+            return True, None, data
         data += piece
 
 
@@ -338,10 +468,23 @@ class EgressProxy:
         if status != 200:
             self._refuse(client, status, outcome, method, target)
             return
+        host = target.rsplit(":", 1)[0]
         try:
-            upstream = self.connect(target.rsplit(":", 1)[0])
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         except OSError:
-            self._refuse(client, 502, "refused upstream failed", method, target)
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused tls name", refused=True)
+            return
+        more, name, data = _read_hello(client, rest)
+        if more or name is None or name.lower() != host:
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused tls name", refused=True)
+            return
+        try:
+            upstream = self.connect(host)
+        except OSError:
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused upstream failed", refused=True)
             return
         with self._lock:
             if self._stopped:
@@ -352,13 +495,10 @@ class EgressProxy:
             try:
                 self._log(method, target, outcome)
             except OSError:
-                self._forget(upstream)
-                self._refuse(client, 502, "refused log failed", method, target)
                 return
             client.settimeout(None)
-            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            if rest:
-                upstream.sendall(rest)
+            if data:
+                upstream.sendall(data)
             relay(client, upstream)
         finally:
             self._forget(upstream)
@@ -398,8 +538,13 @@ class EgressProxy:
 
 
 def forward_environment(environ, port):
-    """A copy of `environ` that names the forwarder at `port` as the one proxy."""
+    """A copy of `environ` that names the forwarder at `port` as the one proxy, or names no proxy
+    when `port` is `None`."""
     environment = dict(environ)
+    if port is None:
+        for name in (*PROXY_VARIABLES, *NO_PROXY_VARIABLES, *REMOVED_VARIABLES):
+            environment.pop(name, None)
+        return environment
     for name in PROXY_VARIABLES:
         environment[name] = f"http://127.0.0.1:{port}"
     for name in NO_PROXY_VARIABLES:
@@ -456,8 +601,9 @@ def _wait_for(process):
             return process.returncode
 
 
-def forward(path, command):
-    """Run `command` with a loopback proxy that leads to the socket at `path`: its exit code."""
+def forward(egress_path, model_path, command):
+    """Run `command` with a loopback proxy that leads to the egress socket at `egress_path` and the
+    model socket at `model_path`, either of which may be `None`: its exit code."""
     holder = {"process": None, "signal": None}
 
     # This does not call `poll()`, which would reap the command behind `_wait_for`. No signal is
@@ -475,14 +621,25 @@ def forward(path, command):
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, handle)
+    listeners = []
+    port = None
     try:
-        _connect_unix(path).close()
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listener.bind(("127.0.0.1", FORWARD_PORT))
-        listener.listen(64)
-        port = listener.getsockname()[1]
-        threading.Thread(target=_accept_forward, args=(listener, path), daemon=True).start()
+        for path, wanted, egress in ((egress_path, FORWARD_PORT, True),
+                                     (model_path, MODEL_FORWARD_PORT, False)):
+            if path is None:
+                continue
+            _connect_unix(path).close()
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listeners.append(listener)
+            listener.bind(("127.0.0.1", wanted))
+            listener.listen(64)
+            if egress:
+                port = listener.getsockname()[1]
+            threading.Thread(target=_accept_forward, args=(listener, path), daemon=True).start()
     except (OSError, RuntimeError) as error:
+        for listener in listeners:
+            with contextlib.suppress(OSError):
+                listener.close()
         reason = getattr(error, "strerror", None) or error
         print(f"sandbox egress: did not start ({reason})", file=sys.stderr)
         return 3
@@ -521,6 +678,16 @@ def _patched(**values):
 def _expect(condition, detail):
     if not condition:
         raise AssertionError(detail)
+
+
+def _free_port():
+    """A port on the loopback that is free now."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+    finally:
+        listener.close()
 
 
 def _listener():
@@ -570,15 +737,19 @@ class _Rig:
         client.close()
         return answer
 
-    def tunnel(self, early=b""):
-        client = self.client(_connect_head("github.com:443") + early)
+    def tunnel(self, host="github.com", early=b"", hello=None):
+        if hello is None:
+            hello = _client_hello(host)
+        client = self.client(_connect_head(host + ":443") + hello + early)
         head = b""
         while not head.endswith(b"\r\n\r\n"):
             piece = client.recv(1)
             _expect(piece, f"the tunnel did not open: {head!r}")
             head += piece
         _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
-        return client, self.accept()
+        upstream = self.accept()
+        _expect(_read_exact(upstream, len(hello)) == hello, "the hello did not reach the upstream")
+        return client, upstream
 
     def lines(self):
         with open(self.log, encoding="ascii") as handle:
@@ -590,10 +761,36 @@ def _connect_head(target, *headers):
     return "\r\n".join(lines).encode()
 
 
+def _tls_record(payload):
+    return b"\x16\x03\x01" + len(payload).to_bytes(2, "big") + payload
+
+
+def _client_hello(name, *, split=False, names=None, extensions=None, extra=b"",
+                  handshake_type=1, message_length=None):
+    if extensions is None:
+        if names is None:
+            names = [(0, name.encode())] if name is not None else []
+        entries = b"".join(bytes([kind]) + len(value).to_bytes(2, "big") + value
+                           for kind, value in names)
+        extensions = (b"\x00\x00" + (len(entries) + 2).to_bytes(2, "big")
+                      + len(entries).to_bytes(2, "big") + entries) if names else b""
+    body = (b"\x03\x03" + bytes(32) + b"\x00\x00\x02\x00\x2f\x01\x00"
+            + len(extensions).to_bytes(2, "big") + extensions)
+    length = len(body) if message_length is None else message_length
+    message = bytes([handshake_type]) + length.to_bytes(3, "big") + body
+    if split:
+        middle = len(message) // 2
+        return _tls_record(message[:middle]) + _tls_record(message[middle:]) + extra
+    return _tls_record(message) + extra
+
+
 def _read_all(connection):
     data = b""
     while True:
-        piece = connection.recv(65536)
+        try:
+            piece = connection.recv(65536)
+        except ConnectionResetError:
+            return data
         if not piece:
             return data
         data += piece
@@ -729,15 +926,18 @@ def _case_failures(directory):
     for name in ("upstream", "log"):
         os.mkdir(os.path.join(directory, name))
     rig = _Rig(os.path.join(directory, "upstream"), connect=fail)
-    _expect_answer(rig.ask(_connect_head("github.com:443")), 502, "refused upstream failed")
+    answer = rig.ask(_connect_head("github.com:443") + _client_hello("github.com"))
+    _expect(answer == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {answer!r}")
+    _expect(rig.lines()[-1].endswith("CONNECT github.com:443 refused upstream failed"),
+            f"{rig.lines()}")
 
     rig = _Rig(os.path.join(directory, "log"))
     # From here each write to the log fails: its descriptor is open for reading only.
     unwritable = os.open(os.devnull, os.O_RDONLY)
     os.dup2(unwritable, rig.proxy._log_descriptor)
     os.close(unwritable)
-    answer = rig.ask(_connect_head("github.com:443") + b"early")
-    _expect_answer(answer, 502, "refused log failed")
+    answer = rig.ask(_connect_head("github.com:443") + _client_hello("github.com"))
+    _expect(answer == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {answer!r}")
     _expect(rig.accept().recv(5) == b"", "the upstream is not closed, or a tunnel opened")
     _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
 
@@ -801,8 +1001,11 @@ def _case_log(directory):
                 _connect_head("github.com:80", *headers),
                 _connect_head("github.com:22", *headers)):
             rig.ask(request)
-        client = rig.client(_connect_head("API.github.com:443", *headers))
+        hello = _client_hello("API.GitHub.COM")
+        client = rig.client(_connect_head("API.github.com:443", *headers) + hello)
         _expect(client.recv(12) == b"HTTP/1.1 200", "the admitted request after the limit")
+        upstream = rig.accept()
+        _expect(_read_exact(upstream, len(hello)) == hello, "the hello did not reach the upstream")
         lines = rig.lines()
     form = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (.*)")
     matches = [form.fullmatch(line) for line in lines]
@@ -906,7 +1109,7 @@ def _starts_once(directory):
 
 
 def _case_stop(directory):
-    for name in ("live", "blocked"):
+    for name in ("live", "blocked", "silent"):
         os.mkdir(os.path.join(directory, name))
     rig = _Rig(os.path.join(directory, "live"))
     client, upstream = rig.tunnel()
@@ -924,7 +1127,7 @@ def _case_stop(directory):
 
     rig = _Rig(os.path.join(directory, "blocked"), connect=blocked)
     OPENED.append(release.set)
-    rig.client(_connect_head("github.com:443") + b"early")
+    rig.client(_connect_head("github.com:443") + _client_hello("github.com"))
     _expect(entered.wait(WAIT), "connect was not called")
     stopper = threading.Thread(target=rig.proxy.stop, daemon=True)
     stopper.start()
@@ -942,6 +1145,19 @@ def _case_stop(directory):
         _expect(os.path.getsize(victim) == 0, "written to the log's old descriptor number")
     finally:
         os.close(number)
+    rig.proxy._acceptor.join(2)
+    _expect(not rig.proxy._acceptor.is_alive(), "the accepting thread has not ended")
+
+    rig = _Rig(os.path.join(directory, "silent"))
+    client = rig.client(_connect_head("github.com:443"))
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        piece = client.recv(1)
+        _expect(piece, f"the tunnel did not open: {head!r}")
+        head += piece
+    _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
+    rig.proxy.stop()
+    _expect(client.recv(1) == b"", "the silent client is still open")
     rig.proxy._acceptor.join(2)
     _expect(not rig.proxy._acceptor.is_alive(), "the accepting thread has not ended")
 
@@ -1036,16 +1252,23 @@ _DRIVER = """import sys
 sys.path.insert(0, sys.argv[1])
 import sandbox_egress as egress
 egress.FORWARD_PORT = 0
+egress.MODEL_FORWARD_PORT = 0
 {before}
 sys.exit(egress.main(sys.argv[2:]))
 """
 
 
-def _forward(path, command, before="", **options):
+def _forward(path, command, before="", model=None, **options):
     """A child that runs `forward`, in a process group of its own."""
+    words = ["forward"]
+    if model is not None:
+        words += ["--model-socket", model]
+    if path is not None:
+        words += ["--socket", path]
+    words += ["--", *command]
     child = subprocess.Popen(
         [sys.executable, "-I", "-B", "-c", _DRIVER.format(before=before),
-         os.path.dirname(os.path.abspath(__file__)), "forward", "--socket", path, "--", *command],
+         os.path.dirname(os.path.abspath(__file__)), *words],
         start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, **options)
 
@@ -1083,13 +1306,18 @@ def _python(script):
 
 def _case_variables(directory):
     _expect(FORWARD_PORT == 3128, f"the port is {FORWARD_PORT}")
+    _expect(MODEL_FORWARD_PORT == 3129, f"the model port is {MODEL_FORWARD_PORT}")
     environment = {name: "http://old.example:1"
                    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")}
     environment.update(PATH=os.environ.get("PATH", os.defpath), NO_PROXY="old", no_proxy="old",
-                       https_proxy="old", KEEP="1")
+                       HTTPS_PROXY="old", https_proxy="old", KEEP="1")
+    cleared = forward_environment(environment, None)
+    _expect(not [name for name in cleared if name.lower().endswith("proxy")],
+            f"a proxy variable remains: {cleared}")
+    _expect(cleared.get("KEEP") == "1", "forward_environment dropped KEEP")
+    rig = _Rig(directory)
     script = "import json, os; print(json.dumps(dict(os.environ)))"
-    code, output, errors = _finish(_forward(_Rig(directory).path, _python(script),
-                                            env=environment))
+    code, output, errors = _finish(_forward(rig.path, _python(script), env=environment))
     _expect(code == 0, f"exit {code}: {errors!r}")
     found = json.loads(output)
     proxies = {name: value for name, value in found.items() if name.lower().endswith("proxy")}
@@ -1099,6 +1327,106 @@ def _case_variables(directory):
     _expect(proxies == {"HTTPS_PROXY": address, "https_proxy": address, "NO_PROXY": local,
                         "no_proxy": local}, f"{proxies}")
     _expect(found.get("KEEP") == "1", "another variable did not arrive")
+    model_port = _free_port()
+    refused = """
+import os, socket, sys
+port = int(os.environ["TEST_MODEL_PORT"])
+try:
+    socket.create_connection(("127.0.0.1", port), timeout=5)
+except ConnectionRefusedError:
+    pass
+else:
+    sys.exit("the model port answered")
+"""
+    code, output, errors = _finish(_forward(
+        rig.path, _python(refused), f"egress.MODEL_FORWARD_PORT = {model_port}",
+        env={"PATH": os.environ.get("PATH", os.defpath), "TEST_MODEL_PORT": str(model_port)}))
+    _expect((code, output, errors) == (0, b"", b""),
+            f"a model port without --model-socket: exit {code}: {output!r} {errors[-200:]!r}")
+
+
+def _case_model(directory):
+    server_path = os.path.join(directory, "model.sock")
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(server_path)
+    listener.listen(16)
+    pings = []
+    lock = threading.Lock()
+
+    def serve(connection):
+        with connection, contextlib.suppress(OSError):
+            connection.settimeout(WAIT)
+            if connection.recv(4) == b"ping":
+                with lock:
+                    pings.append(1)
+                connection.sendall(b"pong")
+
+    def accept():
+        with contextlib.suppress(OSError):
+            while True:
+                connection, _ = listener.accept()
+                threading.Thread(target=serve, args=(connection,), daemon=True).start()
+
+    def stop():
+        with contextlib.suppress(OSError):
+            listener.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            listener.close()
+
+    OPENED.append(stop)
+    threading.Thread(target=accept, daemon=True).start()
+
+    only = """
+import os, socket, sys
+assert not [name for name in os.environ if name.lower().endswith("proxy")], os.environ
+model_port = int(os.environ["TEST_MODEL_PORT"])
+egress_port = int(os.environ["TEST_EGRESS_PORT"])
+with socket.create_connection(("127.0.0.1", model_port), timeout=5) as made:
+    made.sendall(b"ping")
+    assert made.recv(4) == b"pong"
+try:
+    socket.create_connection(("127.0.0.1", egress_port), timeout=5)
+except ConnectionRefusedError:
+    pass
+else:
+    sys.exit("the egress port answered")
+"""
+    model_port, egress_port = _free_port(), _free_port()
+    before = (f"egress.MODEL_FORWARD_PORT = {model_port}\n"
+              f"egress.FORWARD_PORT = {egress_port}")
+    env = {"PATH": os.environ.get("PATH", os.defpath),
+           "TEST_MODEL_PORT": str(model_port), "TEST_EGRESS_PORT": str(egress_port)}
+    code, output, errors = _finish(
+        _forward(None, _python(only), before, model=server_path, env=env))
+    _expect((code, output, errors) == (0, b"", b""),
+            f"model only: exit {code}: {output!r} {errors[-200:]!r}")
+    _expect(len(pings) == 1, f"model only: {len(pings)} pings")
+
+    rig = _Rig(directory)
+    both = """
+import os, socket, sys
+model_port = int(os.environ["TEST_MODEL_PORT"])
+with socket.create_connection(("127.0.0.1", model_port), timeout=5) as made:
+    made.sendall(b"ping")
+    assert made.recv(4) == b"pong"
+egress_port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+with socket.create_connection(("127.0.0.1", egress_port), timeout=5) as made:
+    made.sendall(b"CONNECT example.net:443 HTTP/1.1\\r\\n\\r\\n")
+    answer = b""
+    while len(answer) < len(b"HTTP/1.1 403 "):
+        piece = made.recv(65536)
+        assert piece, answer
+        answer += piece
+    assert answer.startswith(b"HTTP/1.1 403 "), answer
+"""
+    model_port = _free_port()
+    env = {"PATH": os.environ.get("PATH", os.defpath), "TEST_MODEL_PORT": str(model_port)}
+    code, output, errors = _finish(_forward(
+        rig.path, _python(both), f"egress.MODEL_FORWARD_PORT = {model_port}",
+        model=server_path, env=env))
+    _expect((code, output, errors) == (0, b"", b""),
+            f"both: exit {code}: {output!r} {errors[-200:]!r}")
+    _expect(len(pings) == 2, f"both: {len(pings)} pings")
 
 
 _TWO_HOPS = """
@@ -1121,6 +1449,8 @@ def read(connection, size):
 first = connect("github.com:443")
 opened = b"HTTP/1.1 200 Connection established\\r\\n\\r\\n"
 assert read(first, len(opened)) == opened
+hello = HELLO
+first.sendall(hello)
 first.sendall(b"ping")
 assert read(first, 4) == b"pong"
 second = connect("example.net:443")
@@ -1140,8 +1470,10 @@ assert read(first, 5) == b"after"
 
 def _case_two_hops(directory):
     rig = _Rig(directory)
-    child = _forward(rig.path, _python(_TWO_HOPS))
+    hello = _client_hello("github.com")
+    child = _forward(rig.path, _python(_TWO_HOPS.replace("HELLO", repr(hello))))
     upstream = rig.accept()
+    _expect(_read_exact(upstream, len(hello)) == hello, "command to upstream")
     _expect(_read_exact(upstream, 4) == b"ping", "command to upstream")
     upstream.sendall(b"pong")
     _expect(upstream.recv(1) == b"", "the command's end of file did not arrive")
@@ -1178,10 +1510,20 @@ def _case_exits(directory):
         _expect(output == b"", f"{label}: the command printed {output!r}")
     start = ["forward", "--socket", rig.path]
     for args in ([], ["forward"], [*start, "true"], [*start, "--"],
-                 [*start, "--verbose", "--", "true"]):
+                 [*start, "--verbose", "--", "true"], ["forward", "--", "true"],
+                 ["forward", "--model-socket", rig.path],
+                 ["forward", "--model-socket", rig.path, "--model-socket", rig.path, "--", "true"],
+                 [*start, "--socket", rig.path, "--", "true"]):
         with open(os.devnull, "w", encoding="ascii") as quiet, contextlib.redirect_stderr(quiet):
             code = main(args)
         _expect(code == 2, f"{args}: {code}")
+    for label, model, before in (
+            ("model socket absent", os.path.join(directory, "absent-model.sock"), ""),
+            ("model port taken", rig.path, f"egress.MODEL_FORWARD_PORT = {taken}")):
+        code, output, errors = _finish(_forward(rig.path, ran, before, model=model))
+        _expect(code == 3, f"{label}: exit {code}: {errors[-200:]!r}")
+        _expect(len(errors.splitlines()) == 1, f"{label}: standard error {errors!r}")
+        _expect(output == b"", f"{label}: the command printed {output!r}")
 
 
 def _case_signals(directory):
@@ -1263,10 +1605,155 @@ def _case_gone(directory):
     _expect(code == 0, f"exit {code}: {errors[-200:]!r}")
 
 
+def _case_hello(directory):
+    def extension(ext_type, data):
+        return ext_type.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
+
+    def sni(value):
+        entry = b"\x00" + len(value).to_bytes(2, "big") + value
+        return extension(0, len(entry).to_bytes(2, "big") + entry)
+
+    def raw(body):
+        return _tls_record(b"\x01" + len(body).to_bytes(3, "big") + body)
+    prefix = b"\x03\x03" + bytes(32)
+    hello = _client_hello("github.com")
+    table = [
+        (_client_hello("github.com"), (False, "github.com")),
+        (_client_hello("API.GitHub.COM"), (False, "API.GitHub.COM")),
+        (_client_hello("github.com", split=True), (False, "github.com")),
+        (_client_hello("github.com", extra=b"after"), (False, "github.com")),
+        (_client_hello("github.com", extensions=extension(0x000a, b"") + sni(b"github.com")), (False, "github.com")),
+        (_client_hello(None), (False, None)),
+        (_client_hello("github.com", extensions=b"\x00\x00\x00\x02\x00\x00"), (False, None)),
+        (_client_hello("github.com", names=[(1, b"x")]), (False, None)),
+        (_client_hello("github.com", names=[(0, b"github.com"), (0, b"api.github.com")]), (False, None)),
+        (_client_hello("github.com", extensions=sni(b"github.com") + sni(b"github.com")), (False, None)),
+        (_client_hello("github.com", handshake_type=2), (False, None)),
+        (_client_hello("github.com", message_length=HELLO_LIMIT + 1), (False, None)),
+        (b"\x17\x03\x01\x00\x01\x00", (False, None)),
+        (b"\x16\x03\x01\x00\x00", (False, None)),
+        (b"\x16\x02\x01\x00\x01\x00", (False, None)),
+        (b"\x16\x03\x01" + (HELLO_LIMIT + 1).to_bytes(2, "big"), (False, None)),
+        (_client_hello("github.com", names=[(0, b"github.com\xff")]), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x10\x00\x00\x00")), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x04\x00\x00\x09a")), (False, None)),
+        (raw(bytes(34)), (False, None)),
+        (raw(prefix + b"\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x10\x00\x2f"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x10\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x02\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x05\x00\x0a\x00\x10\x00"), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x01\x00")), (False, None)),
+        (_client_hello("x", extensions=extension(0, b"\x00\x0e\x00\x00\x0agithub.com")),
+         (False, None)),
+        (raw(hello[9:] + b"\x00"), (False, None)),
+        (b"early", (False, None)),
+        (b"", (True, None)),
+    ]
+    for prefix in (1, 2, 4, 5, 10, len(hello) - 1):
+        table.append((hello[:prefix], (True, None)))
+    message = hello[5:]
+    table.append((_tls_record(message[:5]) + b"\x17" + _tls_record(message[5:])[1:], (False, None)))
+    for data, expected in table:
+        found = hello_name(data)
+        _expect(found == expected, f"{data[:20]!r}: {found} != {expected}")
+
+
+def _case_tls_name(directory):
+    def fresh():
+        return _Rig(tempfile.mkdtemp(dir=directory))
+
+    def opened(client):
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            piece = client.recv(1)
+            _expect(piece, f"the tunnel did not open: {head!r}")
+            head += piece
+        _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
+
+    def refuse(rig, request):
+        before = len(rig.lines())
+        client = rig.client(request)
+        opened(client)
+        _expect(_read_all(client) == b"", "a byte arrived after the 200")
+        lines = rig.lines()
+        _expect(len(lines) == before + 1, f"lines {lines[before:]}")
+        _expect(lines[-1].endswith("CONNECT github.com:443 refused tls name"), f"{lines[-1]}")
+
+    def ends(client):
+        began = time.monotonic()
+        _expect(_read_all(client) == b"" and time.monotonic() - began < 1.5,
+                "the client was not ended in 1.5 seconds")
+    rig = fresh()
+    for request in (_connect_head("github.com:443") + _client_hello("canary-secret.example"),
+                    _connect_head("github.com:443") + _client_hello(None),
+                    _connect_head("github.com:443") + b"early"):
+        refuse(rig, request)
+    _expect(rig.calls == [], f"connected to {rig.calls}")
+    _expect("canary" not in "".join(rig.lines()), "the client's name is in the log")
+    with _patched(HELLO_LIMIT=64):
+        refuse(rig, _connect_head("github.com:443") + _client_hello("a", message_length=65))
+    _expect(rig.calls == [], f"connected to {rig.calls}")
+    before = len(rig.lines())
+    rig.client(_connect_head("github.com:443")).close()
+    deadline = time.monotonic() + 2
+    while len(rig.lines()) == before and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)
+    lines = rig.lines()
+    _expect(len(lines) == before + 1 and lines[-1].endswith("CONNECT github.com:443 refused tls name"),
+            f"lines {lines[before:]}")
+    with _patched(HEAD_TIMEOUT=0.3):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        ends(client)
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+        _expect(rig.lines()[-1].endswith("CONNECT github.com:443 refused tls name"), f"{rig.lines()}")
+    with _patched(HEAD_TIMEOUT=0.5):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        hello = _client_hello("github.com")
+        began = time.monotonic()
+        for byte in hello:
+            if time.monotonic() - began > 1.5 or select.select([client], [], [], 0)[0]:
+                break
+            try:
+                client.sendall(bytes([byte]))
+            except OSError:
+                break
+            time.sleep(0.1)
+        left = 1.5 - (time.monotonic() - began)
+        if left > 0:
+            select.select([client], [], [], left)
+        _expect(time.monotonic() - began < 1.5 and _read_all(client) == b"",
+                "the slow client was not ended in 1.5 seconds")
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+    with _patched(HELLO_LIMIT=64):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        hello = _tls_record(b"\x01\0\0\x40" + bytes(28)) + _tls_record(bytes(28))
+        client.sendall(hello)
+        ends(client)
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+    rig = fresh()
+    client, upstream = rig.tunnel(host="api.github.com", hello=_client_hello("API.GitHub.COM"))
+    _carries(client, upstream)
+    _expect(rig.lines()[-1].endswith("CONNECT api.github.com:443 admitted"), f"{rig.lines()}")
+    client, upstream = rig.tunnel(hello=_client_hello("github.com", split=True))
+    _carries(client, upstream)
+    client, upstream = rig.tunnel(early=b"after")
+    _expect(_read_exact(upstream, 5) == b"after", "the bytes after the hello")
+
+
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
          _case_no_connect, _case_failures, _case_head, _case_limit, _case_log, _case_start,
-         _case_stop, _case_loopback, _case_variables, _case_two_hops, _case_exits, _case_signals,
-         _case_orphans, _case_gone)
+         _case_stop, _case_loopback, _case_variables, _case_model, _case_two_hops, _case_exits,
+         _case_signals, _case_orphans, _case_gone, _case_hello, _case_tls_name)
 
 
 def selftest():
@@ -1292,10 +1779,29 @@ def selftest():
 def main(args):
     if args == ["--selftest"]:
         return selftest()
-    if len(args) > 4 and args[:2] == ["forward", "--socket"] and args[3] == "--":
-        return forward(args[2], args[4:])
+    if args and args[0] == "forward":
+        socket_path = model_socket_path = None
+        index = 1
+        while index < len(args) and args[index] != "--":
+            option = args[index]
+            if option not in ("--socket", "--model-socket") or index + 1 >= len(args):
+                break
+            value = args[index + 1]
+            if option == "--socket":
+                if socket_path is not None:
+                    break
+                socket_path = value
+            else:
+                if model_socket_path is not None:
+                    break
+                model_socket_path = value
+            index += 2
+        if index < len(args) and args[index] == "--" and index + 1 < len(args) and \
+                (socket_path is not None or model_socket_path is not None):
+            return forward(socket_path, model_socket_path, args[index + 1:])
     print("usage: script/sandbox_egress.py --selftest\n"
-          "       script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...",
+          "       script/sandbox_egress.py forward [--socket PATH] [--model-socket PATH] -- "
+          "COMMAND [ARG]...",
           file=sys.stderr)
     return 2
 

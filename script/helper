@@ -1,15 +1,25 @@
 #!/usr/bin/env python3
-"""Run a review in the slot of a detached senior, through the server beside its session.
+"""Run a review, a junior or a watch in the slot of a detached senior, through the server beside
+its session.
 
     script/helper review plan|final <owner>/<repo>#<N> <worktree>
+    script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
+    script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
+    script/helper watch <owner>/<repo>#<N> <worktree>
     script/helper serve <session>        (the launcher runs this)
     script/helper --selftest
 
-The call asks the helper server of the senior's session for a plan or final review of the pull
-request. The server starts `script/review_wait run` outside the senior's session, in the senior's
-slot, and the call waits for its record, prints its output and exits with its status. When the
-review still runs after `CALL_SECONDS`, the call exits `AGAIN` (76) and asks for the same command
-again. A refusal is `helper: <why>` on standard error, exit 3. Bad usage is exit 1.
+The review call asks the helper server of the senior's session for a plan or final review of the
+pull request. The server starts `script/review_wait run` outside the senior's session, in the
+senior's slot, and the call waits for its record, prints its output and exits with its status.
+The `junior` call starts a junior in the slot with the brief; `fix` sends the same junior a
+message. Each waits for its record, prints the junior's report, commits and commands, and exits
+with the junior's status. The `watch` call waits for the checks and the merge queue: the server
+starts `script/pr_wait <pr> --timeout 3000` outside the senior's session, and the call waits for
+its record, prints its line and exits with its status. When the work still runs after
+`CALL_SECONDS`, the call exits `AGAIN` (76) and asks for the same command again. A refusal is
+`helper: <why>` on standard error, exit 3. Bad usage is exit 1, and a file that cannot be read
+prints `helper: cannot read <path>: <reason>` on standard error and exits 1.
 
 THE SERVER. `serve <session>` forks: the first process waits up to 20 seconds for the word `ok` on
 a pipe, then exits 0, or 1 without it; the second is the server. The server calls `setsid`, puts
@@ -18,19 +28,76 @@ listens on the socket, and writes `ok`. It waits until its parent is no longer t
 then refuses to serve, writes why to the log, removes the socket and exits, when
 `inside_lane_session()` is true or raises, and unless the session's state file names a role of
 `LANE_ROLES`, no `seat_session` and an `owner`. It loops with a wait of one second for a call,
-collects the children that have ended and writes their exit to their record, and removes the
-socket and exits when `launcher_running(session)` is false and no child runs.
+collects the children that have ended and writes their exit to their record, reaps the juniors
+of the slot whose launcher has gone, and removes the socket and exits when
+`launcher_running(session)` is false, no child runs and no record of kind `junior` or `fix` with
+a `junior` session lacks `exit`, so it stays while a junior of the slot runs after its senior has
+gone.
 
 A CALL, ON THE SERVER'S SIDE. It reads one line of JSON, at most `REQUEST_BYTES`, within 5
 seconds; takes the caller's process ID from `SO_PEERCRED`; and requires `launched_session`, else
 `launched_claude`, to give this session, a role of `LANE_ROLES`, and the `launcher_pid` of the
 session's state file, read at each call, else refuses with `only the senior that holds this slot
-may call`. `{"delivered": <id>}` marks that record and ends the call. For a review: the kind is
-`plan` or `final`, the pull request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull
-request is open and the owner line of its body (`OWNER_LINE`) names exactly the owner of the state
-file, else `<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not
+may call`. `{"delivered": <id>}` marks that record and ends the call; for a `junior` or `fix`
+record that has a `state_ended`, when its junior's launcher is gone and its state still has that
+`ended`, it writes `helper_delivered: <state_ended>` into the junior's state. The kind is one of
+`plan`, `final`, `junior`, `fix` or `watch`, else `the kind must be plan, final, junior, fix or
+watch`; the pull request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull request
+is open and the owner line of its body (`OWNER_LINE`) names exactly the owner of the state file,
+else `<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not
 answering is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is
-a refusal. The same read gives the head commit and the body.
+a refusal. The same read gives the head commit and the body. For a review the rest is below; a
+`watch` goes to the watch call below, before the open check.
+
+A JUNIOR OR FIX CALL. After those checks the server calls `handle_junior_call`, which first reaps
+the juniors of the slot. The worktree is its real path, and the brief or message must be a string
+with more than white space, else `the brief is empty` or `the message is empty`. The records of
+kind `junior` or `fix` are those with a `junior` session, in this worktree (and pull request when
+given); a record without `junior` is a failed start and is left out. For `junior`, an undelivered
+record of kind `junior` for the pull request answers the call: a running record with another
+brief refuses `a junior of this slot already runs for <pull request> in <worktree>; wait for its
+result first`, an ended one `the result of the junior <session> was not read; repeat its call
+with the same brief first`, and the same brief answers its id. Otherwise a running record of
+either kind in the worktree refuses `junior <session> already writes in <worktree>`, and a fresh
+junior starts. For `fix`, with no record the refusal is `no junior of this slot ran for <pull
+request> in <worktree>; call junior first`; the target is the newest record's junior session. An
+undelivered `fix` for the same target and text answers its id. A running target refuses `the
+junior <session> still runs; wait for its result first`; another running junior in the worktree
+refuses `junior <other> already writes in <worktree>`. A stopped target refuses `the junior
+<session> was stopped by <agent>`, and two records of the pull request and worktree with
+`state_exit` `stopped: token ceiling` refuse `the juniors of <pull request> reached the token
+ceiling twice; put how to split the work as an ask`. Otherwise a fresh junior starts when the
+newest record of the target with a `state_exit` has `stopped: token ceiling` or `stopped: no
+event`, or two or more records of the target ended `failed` or `refused`; else the same junior
+continues with the message.
+
+Starting a junior writes `<id>.md` (mode 0600) and the record `{"id", "kind", "pull_request",
+"worktree", "base", "text", "delivered": false, "started"}`, with `"replaced"` and its cause for
+a fresh junior that a fix started. A fresh junior's brief is the newest `junior` record's brief,
+an empty line, `The branch already holds the commits <base>..<head>. What is left:`, an empty
+line, and the message, where `<base>` is the target's state `base` and `<head>` is the worktree's
+HEAD. The server runs `JUNIOR_LAUNCHER` with `start ... --agent junior-engineer --parent
+<senior's agent> --slot <session> --detach --pull-request <pr>`, or `continue ... --detach --slot
+<session> --pull-request <pr>`, for at most `LAUNCH_SECONDS`, with standard input from
+`/dev/null` and no `OPENCODE_JUNIOR_LAUNCHED` or `OPENCODE_SESSION_ID`. On a nonzero exit,
+timeout or exception the record is marked `delivered` and `exit` 1, and the answer is `{"refused":
+"the junior did not start: <reason>"}`, where the reason is the first stderr line beginning
+`opencode_junior: ` without that prefix, else the last non-empty line of stderr, or of stdout when
+stderr is empty, else `exit <code>` or `timed out after <n> s`. On success the `session <S>` line
+names the junior; without one the refusal is `the junior started but named no session`.
+
+Reaping sets `exit` to the numeric status, `state_exit`, `state_ended`, `word`, `ended` and
+`stopped_by` when there is one, and writes the result to `<id>.out` with `errors='replace'`. Each
+record is reaped under its own guard: an exception while its result is built or written is logged
+on standard error, and the record ends with `exit` 1, `word` `failed` and the reason in its
+`<id>.out` when that can be written, so the server goes on. The first line is `junior
+<session> <word> <pull request>`, an optional `Fresh junior: the junior <replaced> <failed twice
+| reached the token ceiling | gave no event>, so a fresh junior ran.`, the pull request URL, the
+worktree, branch, the lane line (with `, stopped by <agent>` when it has one), the commits
+`<base>..<head>`, the commands file's lines and counts, the launcher summary header, and the
+junior's last message. A state that is absent or not ended gives `failed`, the record's worktree
+and pull request, `(none)` for the other sections, and `Launcher gone: <session> is no longer
+running.` under the report.
 
 A record with the same kind, pull request and worktree that is not `delivered` answers the call,
 running or ended, with one exception. The record holds the head commit and the SHA-256 of the
@@ -49,6 +116,18 @@ log `<session>.helper.log`, and the folder `<session>.helpers` mode 0700 with `<
 `<id>.out` and `<id>.err` mode 0600. Both sides change to the folder of the session states and use
 the socket's bare name.
 
+THE WATCH CALL. A `watch` requires the owner line but not an open pull request, since an armed
+pull request here often merges within seconds. Before the owner check, an undelivered record of
+kind `watch` for the same pull request and worktree answers the call with its id, so a repeated
+call gets the watch that already runs. Otherwise the owner line must name the owner of the state
+file. The server writes the record `{"id", "kind": "watch", "pull_request", "worktree",
+"delivered": false, "started"}` with no brief file and no `head` or `body`, opens `<id>.out` and
+`<id>.err` mode 0600, and starts `script/pr_wait <pr> --timeout 3000` with standard input
+`/dev/null`, those two files and a session of its own, as the review path starts
+`script/review_wait`. A failure to open a file or to start refuses `the watch could not start:
+<err>`. The child is reaped as a review's is. `script/pr_wait` exits 0 on `merged`, 2 on an event
+and 1 on a GitHub failure; the call prints its line and exits with its status.
+
 THE CALL ITSELF. It finds the session with `launched_session` or `launched_claude`; none, or a role
 outside `LANE_ROLES`, is refused, and so is an `OPENCODE_SESSION_ID` that names another session,
 which is a subagent. It makes the worktree absolute before it changes folder. It connects: no
@@ -60,18 +139,34 @@ have passed since the call began. Ended: it prints `out` on standard output and 
 error, flushes, sends `delivered`, and exits with the recorded status, `128 + n` for a signal `n`;
 a call that is killed before `delivered` gets the same result again. Not ended: on standard error
 `helper: NOT FINISHED (exit 76): the <kind> review of <pull request> still runs after <n> s. Run
-exactly the same command again now, with no other call and no text before it.`, exit 76. When the
-server has gone and the record has not ended, the message is `helper: the server of <session> has
-gone`, exit 3.
+exactly the same command again now, with no other call and no text before it.` for a review,
+`the junior of <pull request>` for `junior`, and `the fix of <pull request>` for `fix`, exit 76.
+When the server has gone and the record has not ended, the message is `helper: the server of
+<session> has gone`, exit 3. The `began` warning is only for a review record.
 
-BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone;
-`per_owner` does not bound helpers; a `continue`d senior and a seat's lane have no server; a
-subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can edit, since it runs inside the
-senior's own process; a review whose senior has ended wakes nobody when it lands, so a sweep finds
-it (`script/stale_lanes`, an answered wait); on Linux an orphan of the senior's own session that
-forges the arguments of its senior is accepted, as in `reviewer_parent_of_caller`.
+BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone,
+a review's, a junior's or a watch's; `per_owner` does not bound helpers; a watch of the helper
+server is not counted in `helpers_per_slot`; a watch record holds no head, so a repeated call
+before delivery answers the same watch whatever the head; a `continue`d senior and a
+seat's lane have no server; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
+edit, since it runs inside the senior's own process; a review whose senior has ended wakes nobody
+when it lands, so a sweep finds it (`script/stale_lanes`, an answered wait); the commit list is
+read from the worktree when the junior ends, so a commit that another process makes there during
+the run appears in it; the two-failure count is the runs that ended `failed` or `refused`, so a
+senior's own send-back does not count; a brief over `REQUEST_BYTES` with its JSON is refused `the
+request is too long`; a senior that releases the owner line and ends while its helper junior runs
+leaves a line that names nobody a pass knows, so no pass takes that junior's end and a sweep finds
+the lane; on Linux an orphan of the senior's own session that forges the arguments of its senior
+is accepted, as in `reviewer_parent_of_caller`.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+Names: `JUNIOR_LAUNCHER`, `LAUNCH_SECONDS`, `call_helper`, `handle_junior_call`, `junior_records`,
+`reap_juniors`, `junior_result`, `launcher_reason`, `juniors_pending`, the record fields
+`replaced`, `cause`, `state_exit`, `state_ended`, `word` and `stopped_by`, and the `junior` and
+`fix` calls are provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+Names: the `watch` call, the constants `PR_WAIT` and `PR_WAIT_TIMEOUT`, `handle_watch_call`, and
+the self-test names `HELPER_TEST_PR_WAIT`, `FAKE_WATCH`, `set_watches` and `watches` are
+provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 """
 
 import contextlib
@@ -93,17 +188,28 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REVIEW_WAIT = os.path.join(ROOT, 'script', 'review_wait')
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
+# Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+JUNIOR_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
+# Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+LAUNCH_SECONDS = 120
 # Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
 CALL_SECONDS = 110
 AGAIN = 76
 POLL_SECONDS = 0.5
 REVIEW_TIMEOUT = 3000
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT_TIMEOUT = 3000
 REQUEST_BYTES = 65536
 GH_SECONDS = 30
 READ_SECONDS = 5
 START_SECONDS = 20
 USAGE = (
     'usage: script/helper review plan|final <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>\n'
+    '       script/helper fix <owner>/<repo>#<N> <worktree> <message-file>\n'
+    '       script/helper watch <owner>/<repo>#<N> <worktree>\n'
     '       script/helper serve <session>\n'
     '       script/helper --selftest')
 
@@ -163,19 +269,27 @@ def load_record(path):
         return None
 
 
-def write_text(path, text, mode=0o600):
+def write_text(path, text, mode=0o600, errors='strict'):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         os.chmod(path, mode)
     except OSError:
         pass
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+    with os.fdopen(fd, 'w', encoding='utf-8', errors=errors) as f:
         f.write(text)
 
 
 def unfinished_message(kind, pull_request, elapsed):
     seconds = max(0, int(elapsed))
-    return (f'helper: NOT FINISHED (exit {AGAIN}): the {kind} review of {pull_request} still '
+    if kind in ('plan', 'final'):
+        work = f'the {kind} review of {pull_request}'
+    elif kind == 'watch':
+        work = f'the watch of {pull_request}'
+    elif kind == 'junior':
+        work = f'the junior of {pull_request}'
+    else:
+        work = f'the fix of {pull_request}'
+    return (f'helper: NOT FINISHED (exit {AGAIN}): {work} still '
             f'runs after {seconds} s. Run exactly the same command again now, with no other call '
             f'and no text before it.')
 
@@ -250,8 +364,9 @@ def send_delivered(socket_name, record_id):
         pass
 
 
-def call_review(kind, pull_request, worktree):
-    """The `review` call: `(exit code)`, printing as the contract says."""
+def call_helper(kind, pull_request, worktree, text=None, field=None):
+    """The `review`, `junior`, `fix` or `watch` call: `(exit code)`, printing as the contract says.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
     junior = load_launcher()
     try:
         table = junior.process_arguments()
@@ -270,8 +385,10 @@ def call_review(kind, pull_request, worktree):
         began = time.monotonic()
         deadline = began + CALL_SECONDS
         socket_name = f'{session}.helper'
-        request = json.dumps({'kind': kind, 'pull_request': pull_request,
-                              'worktree': worktree}) + '\n'
+        payload = {'kind': kind, 'pull_request': pull_request, 'worktree': worktree}
+        if field is not None:
+            payload[field] = text
+        request = json.dumps(payload) + '\n'
         answer, code, message = ask_server(socket_name, session, request, deadline, kind,
                                            pull_request, began)
         if code is not None:
@@ -282,7 +399,7 @@ def call_review(kind, pull_request, worktree):
         if 'id' not in answer:
             raise Refusal(f'the server of {session} has gone')
         record_id = answer['id']
-        if 'began' in answer:
+        if kind in ('plan', 'final') and 'began' in answer:
             print(f'helper: this review began at {answer["began"]}, before the last change',
                   file=sys.stderr)
         helpers = f'{session}.helpers'
@@ -438,6 +555,438 @@ def matching_records(helpers, kind, pull_request, worktree):
     return sorted(found)
 
 
+def junior_records(helpers, worktree, pull_request=None):
+    """The records of a junior or fix of this slot in `worktree`, by record number, as
+    `(number, path, record)`. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/891-junior-helper."""
+    found = []
+    try:
+        names = sorted(os.listdir(helpers))
+    except OSError:
+        return found
+    for name in names:
+        entry = re.fullmatch(r'([0-9]+)\.json', name)
+        if not entry:
+            continue
+        path = os.path.join(helpers, name)
+        record = load_record(path)
+        if not isinstance(record, dict) or record.get('kind') not in ('junior', 'fix'):
+            continue
+        if record.get('worktree') != worktree:
+            continue
+        junior_session = record.get('junior')
+        if not isinstance(junior_session, str) or not junior_session:
+            continue
+        if pull_request is not None and record.get('pull_request') != pull_request:
+            continue
+        found.append((int(entry.group(1)), path, record))
+    return sorted(found)
+
+
+def juniors_pending(junior, session):
+    """Whether a junior or fix record of `session` has a junior session and no `exit` yet.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    helpers = f'{session}.helpers'
+    try:
+        names = sorted(os.listdir(helpers))
+    except OSError:
+        return False
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        record = load_record(os.path.join(helpers, name))
+        if (isinstance(record, dict) and record.get('kind') in ('junior', 'fix')
+                and isinstance(record.get('junior'), str) and record.get('junior')
+                and 'exit' not in record):
+            return True
+    return False
+
+
+def junior_result(junior, state, record, head):
+    """The text that a junior or fix call prints for the ended run `state` of `record`.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    session = record.get('junior') or (state or {}).get('session')
+    pull_request = record.get('pull_request')
+    worktree = record.get('worktree')
+    gone = not (isinstance(state, dict) and state.get('status') == 'ended')
+    if gone:
+        word = 'failed'
+        shown = state if isinstance(state, dict) else {}
+    else:
+        shown = junior.with_stop_mark(state)
+        word = junior.outcome(state)
+    lines = [f'junior {session} {word} {pull_request}']
+    replaced = record.get('replaced')
+    if replaced:
+        cause = record.get('cause') or 'failed twice'
+        lines.append(f'Fresh junior: the junior {replaced} {cause}, so a fresh junior ran.')
+    lines.append('')
+    owner_name, repository, number = re.fullmatch(junior.PULL_REQUEST_FORM, pull_request).groups()
+    lines.append(f'Pull request: https://github.com/{owner_name}/{repository}/pull/{number}')
+    lines.append(f'Worktree: {worktree}')
+    branch = shown.get('branch') or 'unknown'
+    lines.append(f'Branch: {branch}')
+    owner = shown.get('owner') or 'unknown'
+    model = shown.get('model') or 'unknown'
+    runs = shown.get('runs')
+    runs_text = 'none' if runs is None else str(runs)
+    exit_value = shown.get('exit')
+    exit_text = 'none' if exit_value is None else str(exit_value)
+    lane = (f'Lane: session {session}, owner {owner}, model {model}, run {runs_text}, '
+            f'exit {exit_text}')
+    if not gone and shown.get('stopped_by'):
+        lane += f", stopped by {shown['stopped_by']}"
+    lines.append(lane)
+    base = record.get('base') or ''
+    commits = ''
+    if base and head:
+        commits = junior.git_out(worktree, 'log', '--format=%H %s', base + '..' + head)
+    lines += ['', f'Commits {base}..{head}:']
+    lines += commits.splitlines() if commits else ['(none)']
+    summary = shown.get('summary')
+    header_lines = (summary.split('\n\n', 1)[0].rstrip('\n').splitlines()
+                    if isinstance(summary, str) and summary else [])
+    commands_line = next((line for line in header_lines
+                          if re.fullmatch(r'commands .+ total=[0-9]+ failed=[0-9]+', line)), None)
+    if commands_line:
+        match = re.fullmatch(r'commands (.+) total=([0-9]+) failed=([0-9]+)', commands_line)
+        cmd_path, total, failed = match.groups()
+        command_text = ''
+        with contextlib.suppress(OSError):
+            with open(cmd_path, encoding='utf-8') as f:
+                command_text = f.read()
+        command_lines = command_text.splitlines()
+        lines += ['', f'Commands {cmd_path} (total={total} failed={failed}):']
+        lines += command_lines if command_lines else ['(none)']
+    else:
+        lines += ['', 'Commands (none):', '(none)']
+    lines += ['', 'Launcher summary:']
+    lines += header_lines if header_lines and header_lines != [''] else ['(none)']
+    lines += ['', "The junior's report:", '']
+    if gone:
+        lines.append(f'Launcher gone: {session} is no longer running.')
+    else:
+        lines.append(junior.last_message(shown).rstrip('\n') or '(none)')
+    return '\n'.join(lines) + '\n'
+
+
+def reap_juniors(junior, session):
+    """End the record of each junior of `session` whose launcher has gone, and write its result.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    helpers = f'{session}.helpers'
+    try:
+        names = sorted(os.listdir(helpers))
+    except OSError:
+        return
+    for name in names:
+        entry = re.fullmatch(r'([0-9]+)\.json', name)
+        if not entry:
+            continue
+        path = os.path.join(helpers, name)
+        record = load_record(path)
+        if not isinstance(record, dict) or record.get('kind') not in ('junior', 'fix'):
+            continue
+        junior_session = record.get('junior')
+        if not isinstance(junior_session, str) or not junior_session or 'exit' in record:
+            continue
+        if junior.launcher_running(junior_session):
+            continue
+        out_path = os.path.join(helpers, f"{record.get('id', entry.group(1))}.out")
+        state = None
+        try:
+            state = junior.read_state(junior.session_path(junior_session, '.json'))
+            ended = isinstance(state, dict) and state.get('status') == 'ended'
+            word = junior.outcome(state) if ended else 'failed'
+            worktree = record.get('worktree') or ''
+            head = junior.git_out(worktree, 'rev-parse', 'HEAD') if worktree else ''
+            result = junior_result(junior, state, record, head)
+            write_text(out_path, result, 0o600, errors='replace')
+            state_exit = state.get('exit') if isinstance(state, dict) else None
+            state_ended = state.get('ended') if isinstance(state, dict) else None
+            if ended:
+                stopped = junior.with_stop_mark(state)
+                if stopped.get('stopped_by'):
+                    record['stopped_by'] = stopped['stopped_by']
+                if (isinstance(state_exit, int) and not isinstance(state_exit, bool)
+                        and state_exit >= 0):
+                    numeric = state_exit
+                elif (isinstance(state_exit, int) and not isinstance(state_exit, bool)
+                      and state_exit < 0):
+                    numeric = 128 - state_exit
+                else:
+                    numeric = 1
+            else:
+                numeric = 1
+            record['exit'] = numeric
+            record['state_exit'] = state_exit
+            record['state_ended'] = state_ended
+            record['word'] = word
+            record['ended'] = junior.utc_now()
+            save_record(path, record)
+        except Exception as err:
+            reason = (f'the result of junior {junior_session} failed: '
+                      f'{type(err).__name__}: {err}')
+            with contextlib.suppress(Exception):
+                print(f'helper: {reason}', file=sys.stderr)
+            with contextlib.suppress(Exception):
+                write_text(out_path, f'helper: {reason}\n', 0o600, errors='replace')
+            state_exit = state.get('exit') if isinstance(state, dict) else None
+            state_ended = state.get('ended') if isinstance(state, dict) else None
+            record['exit'] = 1
+            record['state_exit'] = state_exit
+            record['state_ended'] = state_ended
+            record['word'] = 'failed'
+            record['ended'] = junior.utc_now()
+            with contextlib.suppress(Exception):
+                save_record(path, record)
+
+
+def launcher_reason(stdout, stderr, code=None, timed_out=False):
+    """The reason a launcher failed: its `opencode_junior: ` line, else the last non-empty line,
+    else the exit code or timeout. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/891-junior-helper."""
+    for line in stderr.splitlines():
+        if line.startswith('opencode_junior: '):
+            return line[len('opencode_junior: '):]
+    for line in reversed(stderr.splitlines()):
+        if line.strip():
+            return line.strip()
+    if not stderr.strip():
+        for line in reversed(stdout.splitlines()):
+            if line.strip():
+                return line.strip()
+    if timed_out:
+        return f'timed out after {LAUNCH_SECONDS} s'
+    if code is not None:
+        return f'exit {code}'
+    return 'the launcher failed'
+
+
+def handle_junior_call(conn, session, junior, state, request):
+    """Handle a `junior` or `fix` call after its checks. Name: provisional, minted 2026-12-30
+    (UTC) by lane/891-junior-helper."""
+    reap_juniors(junior, session)
+    kind = request.get('kind')
+    pull_request = request.get('pull_request')
+    worktree = os.path.realpath(request.get('worktree'))
+    field = 'brief' if kind == 'junior' else 'message'
+    text = request.get(field)
+    if not isinstance(text, str) or not text.strip():
+        answer_client(conn, {'refused': f'the {field} is empty'})
+        return
+    text_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    helpers = f'{session}.helpers'
+    records = junior_records(helpers, worktree, pull_request)
+    fresh = False
+    cause = None
+    target = None
+    if kind == 'junior':
+        for _number, _path, record in reversed(records):
+            if record.get('kind') != 'junior' or record.get('delivered') is not False:
+                continue
+            running = 'exit' not in record
+            if record.get('text') != text_hash:
+                if running:
+                    answer_client(conn, {
+                        'refused': f'a junior of this slot already runs for {pull_request} in '
+                                   f'{worktree}; wait for its result first'})
+                else:
+                    answer_client(conn, {
+                        'refused': f'the result of the junior {record.get("junior")} was not '
+                                   f'read; repeat its call with the same brief first'})
+                return
+            answer_client(conn, {'id': record.get('id')})
+            return
+        for _number, _path, record in junior_records(helpers, worktree):
+            if 'exit' not in record:
+                answer_client(conn, {
+                    'refused': f'junior {record.get("junior")} already writes in {worktree}'})
+                return
+    else:
+        if not records:
+            answer_client(conn, {
+                'refused': f'no junior of this slot ran for {pull_request} in {worktree}; call '
+                           f'junior first'})
+            return
+        newest = records[-1][2]
+        target = newest.get('junior')
+        for _number, _path, record in reversed(records):
+            if (record.get('kind') == 'fix' and record.get('junior') == target
+                    and record.get('text') == text_hash
+                    and record.get('delivered') is False):
+                answer_client(conn, {'id': record.get('id')})
+                return
+        if 'exit' not in newest:
+            answer_client(conn, {
+                'refused': f'the junior {target} still runs; wait for its result first'})
+            return
+        for _number, _path, record in junior_records(helpers, worktree):
+            if 'exit' not in record and record.get('junior') != target:
+                answer_client(conn, {
+                    'refused': f'junior {record.get("junior")} already writes in {worktree}'})
+                return
+        stopped_by = next((record.get('stopped_by') for _number, _path, record
+                           in reversed(records)
+                           if record.get('junior') == target and record.get('stopped_by')),
+                          None)
+        if stopped_by:
+            answer_client(conn, {
+                'refused': f'the junior {target} was stopped by {stopped_by}'})
+            return
+        if sum(1 for _number, _path, record in records
+               if record.get('state_exit') == 'stopped: token ceiling') >= 2:
+            answer_client(conn, {
+                'refused': f'the juniors of {pull_request} reached the token ceiling twice; put '
+                           f'how to split the work as an ask'})
+            return
+        with_exit = [(number, record) for number, _path, record in records
+                     if record.get('junior') == target and 'state_exit' in record]
+        latest_exit = (max(with_exit, key=lambda pair: pair[0])[1].get('state_exit')
+                       if with_exit else None)
+        failures = sum(1 for _number, _path, record in records
+                       if record.get('junior') == target
+                       and record.get('word') in ('failed', 'refused'))
+        if latest_exit == 'stopped: token ceiling':
+            fresh, cause = True, 'reached the token ceiling'
+        elif latest_exit == 'stopped: no event':
+            fresh, cause = True, 'gave no event'
+        elif failures >= 2:
+            fresh, cause = True, 'failed twice'
+    helpers = helpers_folder(session)
+    record_id = next_record_id(helpers)
+    brief_path = os.path.abspath(os.path.join(helpers, f'{record_id}.md'))
+    if fresh:
+        original = ''
+        junior_records_list = [(number, record) for number, _path, record in records
+                               if record.get('kind') == 'junior']
+        if junior_records_list:
+            _number, original_record = max(junior_records_list, key=lambda pair: pair[0])
+            original_path = os.path.join(
+                helpers, f"{original_record.get('id', _number)}.md")
+            with contextlib.suppress(OSError):
+                with open(original_path, encoding='utf-8') as f:
+                    original = f.read()
+        target_state = junior.read_state(junior.session_path(target, '.json')) or {}
+        target_base = target_state.get('base') or ''
+        head = junior.git_out(worktree, 'rev-parse', 'HEAD')
+        brief_text = (f"{original.rstrip(chr(10))}\n\n"
+                      f'The branch already holds the commits {target_base}..{head}. What is '
+                      f'left:\n\n{text}')
+    else:
+        brief_text = text
+    write_text(brief_path, brief_text, 0o600)
+    base = junior.git_out(worktree, 'rev-parse', 'HEAD')
+    record = {'id': record_id, 'kind': kind, 'pull_request': pull_request,
+              'worktree': worktree, 'base': base, 'text': text_hash, 'delivered': False,
+              'started': junior.utc_now()}
+    if fresh:
+        record['replaced'] = target
+        record['cause'] = cause
+    record_path = os.path.join(helpers, f'{record_id}.json')
+    save_record(record_path, record)
+    parent = session_agent(junior, session, state) or ''
+    if kind == 'junior' or fresh:
+        command = [sys.executable, JUNIOR_LAUNCHER, 'start', worktree, brief_path, '--agent',
+                   'junior-engineer', '--parent', parent, '--slot', session, '--detach',
+                   '--pull-request', pull_request]
+    else:
+        command = [sys.executable, JUNIOR_LAUNCHER, 'continue', worktree, target, brief_path,
+                   '--detach', '--slot', session, '--pull-request', pull_request]
+    env = {name: value for name, value in os.environ.items()
+           if name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+    timed_out = False
+    code = None
+    stdout = stderr = ''
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=LAUNCH_SECONDS, env=env)
+        code, stdout, stderr = result.returncode, result.stdout, result.stderr
+    except subprocess.TimeoutExpired as err:
+        timed_out = True
+        out = err.stdout or ''
+        err_text = err.stderr or ''
+        if isinstance(out, bytes):
+            out = out.decode('utf-8', 'replace')
+        if isinstance(err_text, bytes):
+            err_text = err_text.decode('utf-8', 'replace')
+        stdout, stderr = out, err_text
+    except Exception as err:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the junior did not start: {err}'})
+        return
+    if timed_out or code != 0:
+        reason = launcher_reason(stdout, stderr, code, timed_out)
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the junior did not start: {reason}'})
+        return
+    junior_session = junior.session_of_text(stdout)
+    if not junior_session:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': 'the junior started but named no session'})
+        return
+    record['junior'] = junior_session
+    save_record(record_path, record)
+    answer_client(conn, {'id': record_id})
+
+
+def handle_watch_call(conn, session, junior, state, request, body, children):
+    """Handle a `watch` call after its checks, before the open check. Name: provisional, minted
+    2026-12-31 (UTC) by lane/892-one-owner."""
+    pull_request = request.get('pull_request')
+    worktree = request.get('worktree')
+    helpers = f'{session}.helpers'
+    for _number, _path, record in matching_records(helpers, 'watch', pull_request, worktree):
+        answer_client(conn, {'id': record.get('id')})
+        return
+    owner = state.get('owner')
+    named = junior.OWNER_LINE.search(body or '')
+    name = named[1] if named is not None else 'none'
+    if name != owner:
+        answer_client(conn, {'refused': f'{pull_request} names the owner {name}, not {owner}; '
+                                       f'take the lane first'})
+        return
+    helpers = helpers_folder(session)
+    record_id = next_record_id(helpers)
+    record = {'id': record_id, 'kind': 'watch', 'pull_request': pull_request,
+              'worktree': worktree, 'delivered': False, 'started': junior.utc_now()}
+    record_path = os.path.join(helpers, f'{record_id}.json')
+    out_path = os.path.join(helpers, f'{record_id}.out')
+    err_path = os.path.join(helpers, f'{record_id}.err')
+    command = [sys.executable, PR_WAIT, pull_request, '--timeout', str(PR_WAIT_TIMEOUT)]
+    try:
+        out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        os.close(out_fd)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        save_record(record_path, record)
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
+                                 stderr=err_fd, start_new_session=True)
+    except OSError as err:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    finally:
+        os.close(out_fd)
+        os.close(err_fd)
+    children[child.pid] = (child, record_path)
+    answer_client(conn, {'id': record_id})
+
+
 def answer_client(conn, payload):
     try:
         conn.sendall((json.dumps(payload) + '\n').encode('utf-8'))
@@ -497,12 +1046,23 @@ def handle_call(conn, session, junior, children):
             if isinstance(record, dict):
                 record['delivered'] = True
                 save_record(path, record)
+                if (record.get('kind') in ('junior', 'fix')
+                        and 'state_ended' in record):
+                    junior_session = record.get('junior')
+                    if isinstance(junior_session, str) and junior_session \
+                            and not junior.launcher_running(junior_session):
+                        state_path = junior.session_path(junior_session, '.json')
+                        junior_state = junior.read_state(state_path)
+                        if (isinstance(junior_state, dict)
+                                and junior_state.get('ended') == record.get('state_ended')):
+                            junior_state['helper_delivered'] = record['state_ended']
+                            junior.write_state(state_path, junior_state)
         return
     kind = request.get('kind')
     pull_request = request.get('pull_request')
     worktree = request.get('worktree')
-    if kind not in ('plan', 'final'):
-        answer_client(conn, {'refused': 'the review kind must be plan or final'})
+    if kind not in ('plan', 'final', 'junior', 'fix', 'watch'):
+        answer_client(conn, {'refused': 'the kind must be plan, final, junior, fix or watch'})
         return
     if not isinstance(pull_request, str) \
             or not re.fullmatch(junior.PULL_REQUEST_FORM, pull_request):
@@ -516,6 +1076,9 @@ def handle_call(conn, session, junior, children):
     except Refusal as err:
         answer_client(conn, {'refused': str(err)})
         return
+    if kind == 'watch':
+        handle_watch_call(conn, session, junior, state, request, body, children)
+        return
     owner = state.get('owner')
     if state_word != 'OPEN':
         answer_client(conn, {'refused': f'{pull_request} is {str(state_word).lower()}'})
@@ -525,6 +1088,9 @@ def handle_call(conn, session, junior, children):
     if name != owner:
         answer_client(conn, {'refused': f'{pull_request} names the owner {name}, not {owner}; '
                                        f'take the lane first'})
+        return
+    if kind in ('junior', 'fix'):
+        handle_junior_call(conn, session, junior, state, request)
         return
     body_hash = hashlib.sha256((body or '').encode('utf-8')).hexdigest()
     helpers = f'{session}.helpers'
@@ -686,7 +1252,9 @@ def serve(session):
         children = {}
         while True:
             reap_children(junior, children)
-            if not junior.launcher_running(session) and not children:
+            reap_juniors(junior, session)
+            if (not junior.launcher_running(session) and not children
+                    and not juniors_pending(junior, session)):
                 with contextlib.suppress(OSError):
                     os.unlink(socket_name)
                 server.close()
@@ -757,11 +1325,23 @@ if os.environ.get('HELPER_TEST_GH_SECONDS'):
     module.GH_SECONDS = float(os.environ['HELPER_TEST_GH_SECONDS'])
 if os.environ.get('HELPER_TEST_REVIEW_WAIT'):
     module.REVIEW_WAIT = os.environ['HELPER_TEST_REVIEW_WAIT']
+if os.environ.get('HELPER_TEST_PR_WAIT'):
+    module.PR_WAIT = os.environ['HELPER_TEST_PR_WAIT']
+if os.environ.get('HELPER_TEST_LAUNCHER'):
+    module.JUNIOR_LAUNCHER = os.environ['HELPER_TEST_LAUNCHER']
 if action == 'serve':
     finish(module.serve(sys.argv[1]))
 if action == 'review':
     code = module.main(['helper', 'review', os.environ['HELPER_TEST_KIND'],
                         os.environ['HELPER_TEST_PR'], os.environ['HELPER_TEST_WORKTREE']])
+    finish(code)
+if action in ('junior', 'fix'):
+    code = module.main(['helper', action, os.environ['HELPER_TEST_PR'],
+                        os.environ['HELPER_TEST_WORKTREE'], os.environ['HELPER_TEST_TEXT']])
+    finish(code)
+if action == 'watch':
+    code = module.main(['helper', 'watch', os.environ['HELPER_TEST_PR'],
+                        os.environ['HELPER_TEST_WORKTREE']])
     finish(code)
 if action == 'raw':
     with open(os.environ['HELPER_TEST_RAW_FILE'], 'rb') as f:
@@ -842,6 +1422,143 @@ print(json.dumps({'state': data.get('state', 'OPEN'),
                   'body': data.get('body', '')}))
 '''
 
+FAKE_JUNIOR = r'''#!/usr/bin/env python3
+import fcntl, json, os, subprocess, sys, time
+sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+os.makedirs(sessions, exist_ok=True)
+args = sys.argv[1:]
+log_path = os.environ['HELPER_TEST_JUNIOR_LOG']
+try:
+    with open(log_path, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except FileNotFoundError:
+    count = 0
+entry = {'args': args}
+if args and args[0] == 'start':
+    worktree, text_path = args[1], args[2]
+    with open(text_path, encoding='utf-8') as f:
+        entry['brief'] = f.read()
+    session = 'ses_' + format(count + 1, '026x')
+elif args and args[0] == 'continue':
+    worktree, session, text_path = args[1], args[2], args[3]
+    with open(text_path, encoding='utf-8') as f:
+        entry['message'] = f.read()
+else:
+    worktree, session = (args[1] if len(args) > 1 else '.'), 'ses_' + '0' * 26
+with open(log_path, 'a', encoding='utf-8') as f:
+    f.write(json.dumps(entry) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_JUNIOR_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{}]
+plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('launcher_exit') or plan.get('launcher_stderr') or plan.get('launcher_stdout'):
+    if plan.get('launcher_stdout'):
+        sys.stdout.write(plan['launcher_stdout'])
+    if plan.get('launcher_stderr'):
+        sys.stderr.write(plan['launcher_stderr'])
+    sys.exit(int(plan.get('launcher_exit', 0)))
+state_path = os.path.join(sessions, session + '.json')
+lock_path = os.path.join(sessions, session + '.lock')
+try:
+    with open(state_path, encoding='utf-8') as f:
+        previous = json.load(f)
+except (OSError, ValueError):
+    previous = {}
+def git(*words):
+    try:
+        done = subprocess.run(['git', '-C', worktree, *words], capture_output=True, text=True,
+                              timeout=60)
+    except Exception:
+        return ''
+    return done.stdout.strip() if done.returncode == 0 else ''
+base = previous.get('base') if previous.get('base') else git('rev-parse', 'HEAD')
+branch = git('branch', '--show-current')
+pull_request = args[args.index('--pull-request') + 1] if '--pull-request' in args else None
+host = os.uname().nodename.split('.')[0].lower()
+owner = plan.get('owner') or previous.get('owner') or f'opencode@{host}/{session}'
+model = plan.get('model') or previous.get('model') or (
+    'vercel/deepseek/deepseek-v4.1-flash-1214')
+runs = int(previous.get('runs') or 0) + 1
+exit_value = plan.get('exit', 0)
+commands = plan.get('commands') or []
+commands_path = os.path.join(sessions, session + '.commands')
+with open(commands_path, 'w', encoding='utf-8') as f:
+    f.write('\n'.join(commands) + ('\n' if commands else ''))
+failed = plan.get('failed', sum(1 for line in commands if not line.startswith('0\t')))
+header = plan.get('header')
+if header is None:
+    header = [f'exit {exit_value}',
+              f'commands {commands_path} total={len(commands)} failed={failed}']
+report = plan.get('report', 'Outcome: done\n\nDone.')
+summary = '\n'.join(header) + '\n\n' + report
+now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+def write_state(status, ended):
+    state = {'session': session, 'owner': owner, 'agent': 'junior-engineer',
+             'status': status, 'exit': exit_value if status == 'ended' else None,
+             'summary': summary if status == 'ended' else None,
+             'ended': ended, 'started': now, 'worktree': worktree, 'branch': branch,
+             'base': base, 'runs': runs, 'model': model, 'launcher_pid': os.getpid(),
+             'pull_request': pull_request, 'issue': None, 'repository': None,
+             'seat_session': None}
+    temporary = state_path + '.tmp'
+    with open(temporary, 'w', encoding='utf-8') as f:
+        json.dump(state, f)
+    os.replace(temporary, state_path)
+def commit():
+    message = plan.get('commit')
+    if not message:
+        return
+    if message is True:
+        message = 'junior commit'
+    subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                    'commit', '-q', '--allow-empty', '-m', str(message)],
+                   capture_output=True, text=True)
+def stop_mark():
+    if not plan.get('stop'):
+        return
+    mark = {'pid': os.getpid(),
+            'by': plan['stop'] if isinstance(plan['stop'], str) else 'stop'}
+    with open(os.path.join(sessions, session + '.stop'), 'w', encoding='utf-8') as f:
+        json.dump(mark, f)
+sleep = float(plan.get('sleep') or 0)
+linger = float(plan.get('linger') or 0)
+if sleep or linger:
+    write_state('running', None)
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(reader)
+        null = os.open(os.devnull, os.O_RDWR)
+        os.dup2(null, 0)
+        os.dup2(null, 1)
+        os.dup2(null, 2)
+        if null > 2:
+            os.close(null)
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(writer, b'1')
+        os.close(writer)
+        time.sleep(sleep)
+        commit()
+        stop_mark()
+        write_state('ended', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        if linger:
+            time.sleep(linger)
+        os._exit(0)
+    os.close(writer)
+    os.read(reader, 1)
+    os.close(reader)
+else:
+    commit()
+    stop_mark()
+    write_state('ended', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+print(f'session {session}')
+print(f'state {state_path}')
+sys.exit(0)
+'''
+
 FAKE_REVIEW = r'''#!/usr/bin/env python3
 import json, os, sys, time
 log = os.environ['HELPER_TEST_REVIEW_LOG']
@@ -877,21 +1594,53 @@ sys.exit(int(plan.get('code', 0)))
 '''
 
 
+FAKE_WATCH = r'''#!/usr/bin/env python3
+import json, os, sys, time
+log = os.environ['HELPER_TEST_WATCH_LOG']
+try:
+    with open(log, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except FileNotFoundError:
+    count = 0
+args = sys.argv[1:]
+with open(log, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'args': args}) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_WATCH_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{}]
+plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('sleep'):
+    time.sleep(float(plan['sleep']))
+if plan.get('out'):
+    sys.stdout.write(plan['out'])
+if plan.get('err'):
+    sys.stderr.write(plan['err'])
+sys.exit(int(plan.get('code', 0)))
+'''
+
+
 def write_scripts(box):
     """Write the stand-in scripts of the cases into `box`."""
     paths = {}
     launcher_dir = os.path.join(box, 'launcher')
     os.makedirs(launcher_dir)
     paths['launcher'] = os.path.join(launcher_dir, 'opencode_junior')
+    paths['junior_launcher'] = os.path.join(launcher_dir, 'junior_launcher')
     paths['session_program'] = os.path.join(box, 'session_program.py')
     paths['harness'] = os.path.join(box, 'harness.py')
     paths['fake_review'] = os.path.join(box, 'fake_review.py')
+    paths['fake_junior'] = os.path.join(box, 'fake_junior.py')
+    paths['fake_watch'] = os.path.join(box, 'fake_watch.py')
     gh_bin = os.path.join(box, 'gh-bin')
     os.makedirs(gh_bin)
     paths['gh_bin'] = gh_bin
     paths['gh'] = os.path.join(gh_bin, 'gh')
-    for name, text in (('launcher', LAUNCHER), ('session_program', SESSION_PROGRAM),
-                       ('harness', HARNESS), ('fake_review', FAKE_REVIEW), ('gh', GH)):
+    for name, text in (('launcher', LAUNCHER), ('junior_launcher', FAKE_JUNIOR),
+                       ('session_program', SESSION_PROGRAM), ('harness', HARNESS),
+                       ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR),
+                       ('fake_watch', FAKE_WATCH), ('gh', GH)):
         with open(paths[name], 'w', encoding='utf-8') as f:
             f.write(text)
         os.chmod(paths[name], 0o755)
@@ -917,15 +1666,27 @@ class World:
         os.makedirs(self.sessions)
         self.worktree = os.path.join(self.home, 'worktree')
         os.makedirs(self.worktree)
+        git_env = {name: value for name, value in os.environ.items()
+                   if not name.startswith('GIT_')}
+        for words in (['init', '-q', '-b', 'main', self.worktree],
+                      ['-C', self.worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                       'commit', '-q', '--allow-empty', '-m', 'base']):
+            subprocess.run(['git', *words], env=git_env, check=True, capture_output=True)
         self.state_path = os.path.join(self.sessions, self.session + '.json')
         self.socket = os.path.join(self.sessions, self.session + '.helper')
         self.helpers = os.path.join(self.sessions, self.session + '.helpers')
         self.gh_path = os.path.join(self.home, 'gh.json')
         self.review_log = os.path.join(self.home, 'reviews.log')
         self.review_plan = os.path.join(self.home, 'review-plan.json')
+        self.junior_log = os.path.join(self.home, 'juniors.log')
+        self.junior_plan = os.path.join(self.home, 'junior-plan.json')
+        self.watch_log = os.path.join(self.home, 'watches.log')
+        self.watch_plan = os.path.join(self.home, 'watch-plan.json')
         self.gh = {'state': 'OPEN', 'headRefOid': 'a' * 40, 'body': lane_body(self.owner)}
         self.set_gh()
         self.set_reviews([{}])
+        self.set_juniors([{}])
+        self.set_watches([{}])
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('FAKE_', 'GIT_', 'HELPER_TEST_'))
                     and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -942,6 +1703,12 @@ class World:
             'HELPER_TEST_REVIEW_WAIT': scripts['fake_review'],
             'HELPER_TEST_REVIEW_LOG': self.review_log,
             'HELPER_TEST_REVIEW_PLAN': self.review_plan,
+            'HELPER_TEST_LAUNCHER': scripts['junior_launcher'],
+            'HELPER_TEST_JUNIOR_LOG': self.junior_log,
+            'HELPER_TEST_JUNIOR_PLAN': self.junior_plan,
+            'HELPER_TEST_WATCH_LOG': self.watch_log,
+            'HELPER_TEST_WATCH_PLAN': self.watch_plan,
+            'HELPER_TEST_PR_WAIT': scripts['fake_watch'],
             'HELPER_TEST_GH': self.gh_path,
             'HELPER_TEST_HARNESS': scripts['harness'],
             'PATH': scripts['gh_bin'] + os.pathsep + os.environ.get('PATH', os.defpath),
@@ -966,6 +1733,28 @@ class World:
     def reviews(self):
         try:
             with open(self.review_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
+
+    def set_juniors(self, plans):
+        with open(self.junior_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def juniors(self):
+        try:
+            with open(self.junior_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
+
+    def set_watches(self, plans):
+        with open(self.watch_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def watches(self):
+        try:
+            with open(self.watch_log, encoding='utf-8') as f:
                 return [json.loads(line) for line in f.read().splitlines() if line]
         except FileNotFoundError:
             return []
@@ -1013,7 +1802,7 @@ class World:
 
     def _launch(self, role=None, session=None, action='review', session_mode='wait',
                 env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
-                code_timeout=20, kind='plan', pull_request='o/r#1'):
+                code_timeout=20, kind='plan', pull_request='o/r#1', text=None):
         number = next(self.counter)
         prefix = os.path.join(self.home, f'call-{number}')
         out_path, err_path = prefix + '.out', prefix + '.err'
@@ -1030,6 +1819,11 @@ class World:
             'HELPER_TEST_CALLER': json.dumps(caller), 'HELPER_TEST_START': start_path,
             'HELPER_TEST_CODE': code_path,
         })
+        if action in ('junior', 'fix'):
+            text_path = prefix + '.md'
+            with open(text_path, 'w', encoding='utf-8') as f:
+                f.write('' if text is None else text)
+            env['HELPER_TEST_TEXT'] = text_path
         if call_seconds is not None:
             env['HELPER_TEST_CALL_SECONDS'] = str(call_seconds)
         if gh_seconds is not None:
@@ -1118,6 +1912,30 @@ class World:
             time.sleep(0.05)
         return False
 
+    def wait_delivered(self, timeout=20):
+        """Wait until every record is delivered and a junior's state carries `helper_delivered`
+        equal to its `ended`."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            records = self.records()
+            ready = bool(records)
+            for record in records:
+                if record.get('delivered') is not True:
+                    ready = False
+                    break
+                junior_session = record.get('junior')
+                if isinstance(junior_session, str):
+                    state = load_record(
+                        os.path.join(self.sessions, junior_session + '.json'))
+                    if (not isinstance(state, dict) or state.get('ended') is None
+                            or state.get('helper_delivered') != state.get('ended')):
+                        ready = False
+                        break
+            if ready:
+                return True
+            time.sleep(0.02)
+        return False
+
     def records(self):
         found = []
         try:
@@ -1194,6 +2012,16 @@ def selftest():
     linux = sys.platform.startswith('linux')
     with tempfile.TemporaryDirectory() as box:
         scripts = write_scripts(box)
+
+        def wait_junior(world, timeout=5):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                for record in world.records():
+                    if record.get('junior'):
+                        return record
+                time.sleep(0.02)
+            return {}
+
         try:
             # 1: a call by the senior starts one review with the arguments above, and prints its
             # output and status.
@@ -1204,6 +2032,7 @@ def selftest():
                 world.set_reviews([{'out': 'review out\n', 'err': 'review err\n', 'code': 7}])
                 world.start_server()
                 code, out, err = world.call(kind='plan', pull_request='o/r#1')
+                world.wait_delivered()
                 reviews = world.reviews()
                 got = reviews[0] if reviews else {}
                 args = got.get('args') or []
@@ -1281,6 +2110,7 @@ def selftest():
                 world.wait_record_exit(1, 5)
                 second = world.call(call_seconds='1.0')
                 third = world.call(call_seconds='2.0')
+                world.wait_delivered()
                 check(failures, 'helper 3 a result is given again until delivered, then a new run',
                       (first[0], second, third, len(world.reviews()),
                        [r.get('delivered') for r in world.records()]),
@@ -1299,6 +2129,7 @@ def selftest():
                 world.wait_record_exit(1, 5)
                 world.set_gh(headRefOid='b' * 40)
                 second = world.call(call_seconds='2.0')
+                world.wait_delivered()
                 check(failures, 'helper 3 an ended record does not answer a changed head',
                       (first[0], second, len(world.reviews()),
                        sorted(r.get('head') for r in world.records()),
@@ -1492,13 +2323,676 @@ def selftest():
                 with contextlib.suppress(OSError):
                     os.unlink(world.socket)
                 world.close()
+
+            # 9: a junior call starts a junior and returns its report, commits and commands.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([{'exit': 0, 'report': 'Outcome: done\n\nAll done.',
+                                    'commands': ['0\tls', '1\tfalse'],
+                                    'commit': 'junior commit'}])
+                world.start_server()
+                code, out, err = world.call(action='junior', kind='junior',
+                                            pull_request='o/r#1', text='do the job')
+                world.wait_delivered()
+                juniors = world.juniors()
+                call = juniors[0] if juniors else {}
+                args = call.get('args') or []
+                brief_path = args[2] if len(args) > 2 else ''
+                brief_text = ''
+                with contextlib.suppress(OSError):
+                    with open(brief_path, encoding='utf-8') as f:
+                        brief_text = f.read()
+                records = world.records()
+                record = records[0] if records else {}
+                junior_session = record.get('junior')
+                jstate = load_record(os.path.join(world.sessions, f'{junior_session}.json')) \
+                    if junior_session else {}
+                commit = subprocess.run(['git', '-C', world.worktree, 'rev-parse', 'HEAD'],
+                                        capture_output=True, text=True).stdout.strip()
+                check(failures,
+                      'helper 9 a junior call starts a junior and returns its report, its '
+                      'commits and its list of commands',
+                      (code, err, len(juniors), len(args) > 2 and args[:2] ==
+                       ['start', world.worktree] and os.path.dirname(brief_path) == world.helpers
+                       and args[3:] == ['--agent', 'junior-engineer', '--parent',
+                                        world.owner.rsplit('/', 1)[1], '--slot', world.session,
+                                        '--detach', '--pull-request', 'o/r#1'],
+                       brief_text, record.get('junior'), record.get('word'), record.get('exit'),
+                       record.get('delivered'),
+                       (jstate or {}).get('helper_delivered') == (jstate or {}).get('ended'),
+                       out.startswith(f'junior {junior_session} done o/r#1\n'),
+                       commit in out and 'junior commit' in out,
+                       '0\tls' in out and '1\tfalse' in out,
+                       'Launcher summary:' in out and 'All done.' in out,
+                       JUNIOR_LAUNCHER == os.path.join(ROOT, 'script', 'opencode_junior')
+                       and os.path.isfile(JUNIOR_LAUNCHER)),
+                      (0, '', 1, True, 'do the job', junior_session, 'done', 0, True, True,
+                       True, True, True, True, True))
+            finally:
+                world.close()
+
+            # 10: a fix continues the same junior.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: done\n\nfirst', 'commit': 'first commit'},
+                    {'exit': 0, 'report': 'Outcome: done\n\nsecond', 'commit': 'second commit'},
+                ])
+                world.start_server()
+                first = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='first brief')
+                record1 = (world.records() or [{}])[0]
+                junior_session = record1.get('junior')
+                second = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                    text='fix it')
+                juniors = world.juniors()
+                cont = juniors[1] if len(juniors) > 1 else {}
+                cont_args = cont.get('args') or []
+                jstate = load_record(os.path.join(world.sessions, f'{junior_session}.json')) \
+                    if junior_session else {}
+                check(failures, 'helper 10 a fix continues the same junior',
+                      (first[0], second[0], junior_session in second[1],
+                       second[1].startswith(f'junior {junior_session} done o/r#1\n'),
+                       'second commit' in second[1],
+                       len(juniors), len(cont_args) > 3 and cont_args[:3] ==
+                       ['continue', world.worktree, junior_session],
+                       cont.get('message'), '--slot' in cont_args
+                       and cont_args[cont_args.index('--slot') + 1] == world.session
+                       and cont_args[cont_args.index('--pull-request') + 1] == 'o/r#1',
+                       (jstate or {}).get('runs')),
+                      (0, 0, True, True, True, 2, True, 'fix it', True, 2))
+            finally:
+                world.close()
+
+            # 11: a call exits 76 while the junior runs, and the next call joins the same junior;
+            # a lingering launcher keeps the first call at 76 even after the state says ended.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([{'sleep': 1.2, 'exit': 0,
+                                    'report': 'Outcome: done\n\nlate'}])
+                world.start_server()
+                first = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='slow brief', call_seconds='0.5')
+                one = len(world.juniors())
+                world.wait_record_exit(1, 5)
+                second = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                    text='slow brief', call_seconds='3.0')
+                check(failures,
+                      'helper 11 a call exits 76 while the junior runs, and the next call joins '
+                      'the same junior',
+                      (first[0], first[1], first[2].strip(), one, second[0],
+                       second[1].startswith('junior '), len(world.juniors())),
+                      (76, '',
+                       'helper: NOT FINISHED (exit 76): the junior of o/r#1 still runs after 0 s. '
+                       'Run exactly the same command again now, with no other call and no text '
+                       'before it.',
+                       1, 0, True, 1))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([{'linger': 1.2, 'exit': 0,
+                                    'report': 'Outcome: done\n\nlinger'}])
+                world.start_server()
+                first = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='linger brief', call_seconds='0.4')
+                world.wait_record_exit(1, 5)
+                check(failures,
+                      'helper 11 a lingering launcher keeps the first call at 76',
+                      (first[0], 'the junior of o/r#1 still runs' in first[2]),
+                      (76, True))
+            finally:
+                world.close()
+
+            # 12: a second junior in one worktree is refused with its reason.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([{'sleep': 15.0, 'exit': 0,
+                                    'report': 'Outcome: done\n\nrunning'}])
+                world.start_server()
+                first = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='first', call_seconds='0.3')
+                junior_session = wait_junior(world, 20).get('junior')
+                worktree = os.path.realpath(world.worktree)
+                same_pr = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                     text='other', call_seconds='10.0')
+                other_pr = world.call(action='junior', kind='junior', pull_request='o/r#2',
+                                      text='second', call_seconds='10.0')
+                fix = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                 text='fix', call_seconds='10.0')
+                world.wait_record_exit(1, 20)
+                check(failures, 'helper 12 a second junior in one worktree is refused with its '
+                      'reason',
+                      (first[0], same_pr[0], same_pr[2].split('\n')[0],
+                       other_pr[0], other_pr[2].split('\n')[0],
+                       fix[0], fix[2].split('\n')[0], len(world.juniors())),
+                      (76, 3,
+                       f'helper: a junior of this slot already runs for o/r#1 in {worktree}; '
+                       'wait for its result first',
+                       3, f'helper: junior {junior_session} already writes in {worktree}',
+                       3, f'helper: the junior {junior_session} still runs; wait for its result '
+                       'first', 1))
+            finally:
+                world.close()
+
+            # 13: a fix with no junior is refused, and two failures start a fresh junior.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                worktree = os.path.realpath(world.worktree)
+                refused = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                     text='fix')
+                check(failures, 'helper 13 a fix with no junior is refused',
+                      (refused[0], refused[2].split('\n')[0], len(world.juniors())),
+                      (3, f'helper: no junior of this slot ran for o/r#1 in {worktree}; call '
+                          'junior first', 0))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 1, 'report': 'first failed'},
+                    {'exit': 1, 'report': 'second failed'},
+                    {'exit': 0, 'report': 'Outcome: done\n\nfresh'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='original brief')
+                replaced = (world.records() or [{}])[0].get('junior')
+                two = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                 text='fix one')
+                three = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                   text='fix two')
+                juniors = world.juniors()
+                records = world.records()
+                fresh_session = records[2].get('junior') if len(records) > 2 else None
+                check(failures, 'helper 13 two failures start a fresh junior',
+                      ([call.get('args', [''])[0] for call in juniors],
+                       one[0], two[0], three[0],
+                       f'Fresh junior: the junior {replaced} failed twice, so a fresh junior '
+                       'ran.' in three[1],
+                       three[1].startswith(f'junior {fresh_session} done o/r#1\n'),
+                       fresh_session != replaced),
+                      (['start', 'continue', 'start'], 1, 1, 0, True, True, True))
+            finally:
+                world.close()
+
+            # 14: a junior that calls is refused.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                call = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                  text='brief', role='junior-engineer')
+                raw = world.raw((json.dumps({'kind': 'junior', 'pull_request': 'o/r#1',
+                                             'worktree': world.worktree,
+                                             'brief': 'x'}) + '\n').encode())
+                check(failures, 'helper 14 a junior that calls is refused',
+                      (call[0], call[2].split('\n')[0],
+                       b'only the senior that holds this slot may call' in raw,
+                       len(world.juniors())),
+                      (3, 'helper: this is not a launched senior session', True, 0))
+            finally:
+                world.close()
+
+            # 15: a junior call checks the request, the pull request and an undelivered result.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                owner_refusal = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                           text='brief')
+                world.set_gh(body=lane_body(world.owner))
+                world.set_gh(state='CLOSED')
+                closed_refusal = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                            text='brief')
+                world.set_gh(state='OPEN')
+                not_json = world.raw(b'not json\n')
+                too_long = world.raw(b'x' * (REQUEST_BYTES + 100) + b'\n')
+                empty_brief = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                         text='   ')
+                empty_message = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                           text='')
+                nothing = len(world.juniors())
+                world.set_juniors([{'sleep': 0.5, 'exit': 0,
+                                    'report': 'Outcome: done\n\nfirst'}])
+                first = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='brief A', call_seconds='0.15')
+                wait_junior(world)
+                world.wait_record_exit(1, 5)
+                junior_session = (world.records() or [{}])[0].get('junior')
+                differs = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                     text='brief B', call_seconds='2.0')
+                check(failures, 'helper 15 a junior call checks the request, the pull request '
+                      'and an undelivered result',
+                      (owner_refusal[0], owner_refusal[2].split('\n')[0],
+                       closed_refusal[0], closed_refusal[2].split('\n')[0],
+                       b'the request is not JSON' in not_json,
+                       b'the request is too long' in too_long,
+                       empty_brief[0], empty_brief[2].split('\n')[0],
+                       empty_message[0], empty_message[2].split('\n')[0],
+                       nothing, first[0], differs[0], differs[2].split('\n')[0],
+                       len(world.juniors())),
+                      (3, f'helper: o/r#1 names the owner opencode@h/someone, not {world.owner}; '
+                          'take the lane first',
+                       3, 'helper: o/r#1 is closed', True, True,
+                       3, 'helper: the brief is empty', 3, 'helper: the message is empty',
+                       0, 76, 3,
+                       f'helper: the result of the junior {junior_session} was not read; repeat '
+                       'its call with the same brief first', 1))
+            finally:
+                world.close()
+
+            # 16: a launcher refusal reaches the senior, and a failed start or fix is not a junior.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'launcher_exit': 1,
+                     'launcher_stderr': 'opencode_junior: brief refused reason\nusage: line1\n'
+                                        'usage: line2\n'},
+                    {'exit': 1, 'report': 'failed junior'},
+                    {'launcher_exit': 1,
+                     'launcher_stderr': 'opencode_junior: continue refused reason\nusage: line1\n'
+                                        'usage: line2\n'},
+                    {'exit': 0, 'report': 'Outcome: done\n\nfixed'},
+                ])
+                world.start_server()
+                worktree = os.path.realpath(world.worktree)
+                failed_start = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                          text='brief')
+                records = world.records()
+                first_record = records[0] if records else {}
+                after_start = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                         text='fix')
+                new_start = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                       text='brief')
+                junior_session = (world.records()[1] or {}).get('junior')
+                failed_fix = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                        text='fix failed')
+                records = world.records()
+                failed_fix_record = records[2] if len(records) > 2 else {}
+                next_fix = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                      text='fix again')
+                juniors = world.juniors()
+                last_args = juniors[-1].get('args', []) if juniors else []
+                check(failures, 'helper 16 a launcher refusal reaches the senior, and a failed '
+                      'start or fix is not a junior',
+                      (failed_start[0], failed_start[2].split('\n')[0],
+                       'junior' in first_record, first_record.get('delivered'),
+                       first_record.get('exit'),
+                       after_start[0], after_start[2].split('\n')[0],
+                       new_start[0],
+                       failed_fix[0], failed_fix[2].split('\n')[0],
+                       'junior' in failed_fix_record,
+                       next_fix[0],
+                       last_args[:3] == ['continue', world.worktree, junior_session],
+                       'Fresh junior:' in next_fix[1]),
+                      (3, 'helper: the junior did not start: brief refused reason',
+                       False, True, 1,
+                       3, f'helper: no junior of this slot ran for o/r#1 in {worktree}; call '
+                          'junior first', 1,
+                       3, 'helper: the junior did not start: continue refused reason',
+                       False, 0, True, False))
+            finally:
+                world.close()
+
+            # 17: token ceiling, no event, stopped and token ceiling twice.
+            for exit_value, cause, message, report in (
+                    ('stopped: token ceiling', 'reached the token ceiling',
+                     'keep going', 'Outcome: done\n\nfresh'),
+                    ('stopped: no event', 'gave no event', 'try again',
+                     'Outcome: done\n\nfresh')):
+                world = World(box, scripts)
+                try:
+                    world.hold_lock()
+                    world.write_state()
+                    world.set_juniors([
+                        {'exit': exit_value, 'report': 'stopped', 'commit': 'junior work'},
+                        {'exit': 0, 'report': report},
+                    ])
+                    world.start_server()
+                    one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                     text='original brief')
+                    records = world.records()
+                    replaced = records[0].get('junior') if records else None
+                    state1 = load_record(os.path.join(world.sessions, f'{replaced}.json')) \
+                        if replaced else {}
+                    base = (state1 or {}).get('base') or ''
+                    head = subprocess.run(['git', '-C', world.worktree, 'rev-parse', 'HEAD'],
+                                          capture_output=True, text=True).stdout.strip()
+                    two = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                     text=message)
+                    juniors = world.juniors()
+                    fresh_brief = juniors[1].get('brief') if len(juniors) > 1 else ''
+                    fresh_session = (world.records() or [{}, {}])[1].get('junior')
+                    expected_brief = (
+                        f'original brief\n\nThe branch already holds the commits {base}..{head}. '
+                        f'What is left:\n\n{message}')
+                    check(failures,
+                          f'helper 17 a junior that ended {exit_value} is replaced by a fresh '
+                          'junior',
+                          ([call.get('args', [''])[0] for call in juniors],
+                           fresh_brief == expected_brief,
+                           f'Fresh junior: the junior {replaced} {cause}, so a fresh junior ran.'
+                           in two[1],
+                           two[1].startswith(f'junior {fresh_session} done o/r#1\n'),
+                           fresh_session != replaced, one[0], two[0]),
+                          (['start', 'start'], True, True, True, True, 1, 0))
+                finally:
+                    world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([{'exit': 1, 'report': 'Outcome: stopped\n\nstopped',
+                                    'stop': 'senior-engineer'}])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief')
+                lane_lines = [line for line in one[1].splitlines()
+                              if line.startswith('Lane:')]
+                junior_session = (world.records() or [{}])[0].get('junior')
+                refused = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                     text='fix')
+                check(failures, 'helper 17 a junior stopped on purpose is not replaced',
+                      (one[0], bool(lane_lines)
+                       and lane_lines[0].endswith(', stopped by senior-engineer'),
+                       refused[0], refused[2].split('\n')[0], len(world.juniors())),
+                      (1, True, 3,
+                       f'helper: the junior {junior_session} was stopped by senior-engineer', 1))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 'stopped: token ceiling', 'report': 'stopped'},
+                    {'exit': 'stopped: token ceiling', 'report': 'stopped'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief')
+                two = world.call(action='fix', kind='fix', pull_request='o/r#1', text='fix one')
+                refused = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                     text='fix two')
+                check(failures, 'helper 17 a second token ceiling is not replaced',
+                      (one[0], two[0], refused[0], refused[2].split('\n')[0],
+                       len(world.juniors())),
+                      (1, 1, 3,
+                       'helper: the juniors of o/r#1 reached the token ceiling twice; put how '
+                       'to split the work as an ask', 2))
+            finally:
+                world.close()
+
+            # 18: a result that cannot be written ends its record and not the server.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: done\n\na\ud800b'},
+                    {'sleep': 2.0, 'linger': 3.0, 'exit': 0,
+                     'report': 'Outcome: done\n\nsecond'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief one')
+                two = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief two', call_seconds='3.0')
+                records = world.records()
+                second_record = records[1] if len(records) > 1 else {}
+                second_id = second_record.get('id')
+                second_session = second_record.get('junior')
+                state_path = os.path.join(world.sessions, f'{second_session}.json') \
+                    if second_session else ''
+                deadline = time.monotonic() + 10
+                state_ended = False
+                while time.monotonic() < deadline:
+                    state = load_record(state_path) if state_path else None
+                    if isinstance(state, dict) and state.get('status') == 'ended':
+                        state_ended = True
+                        break
+                    time.sleep(0.05)
+                if state_ended:
+                    malformed = load_record(state_path)
+                    malformed.pop('exit', None)
+                    save_record(state_path, malformed)
+                world.wait_record_exit(2, 10)
+                after = next((record for record in world.records()
+                              if record.get('id') == second_id), {})
+                out_path = os.path.join(world.helpers, f'{second_id}.out') if second_id else ''
+                reason = (f'helper: the result of junior {second_session} failed: '
+                          f"KeyError: 'exit'")
+                out_text = ''
+                if out_path:
+                    with contextlib.suppress(OSError):
+                        with open(out_path, encoding='utf-8', errors='replace') as f:
+                            out_text = f.read()
+                again = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='brief two')
+                check(failures,
+                      'helper 18 a result that cannot be written ends its record and not the '
+                      'server',
+                      (one[0], 'a?b' in one[1], two[0], state_ended,
+                       after.get('exit'), after.get('word'),
+                       out_text.startswith(reason), again[0], reason in again[1]),
+                      (0, True, 76, True, 1, 'failed', True, 1, True))
+            finally:
+                world.close()
+
+            # A full disk makes both the result write and standard error raise.
+            disk_world = World(box, scripts)
+            try:
+                junior_session = 'ses_' + 'c' * 26
+                save_record(os.path.join(disk_world.sessions, junior_session + '.json'), {
+                    'session': junior_session, 'owner': disk_world.owner,
+                    'agent': 'junior-engineer', 'status': 'ended', 'exit': 0,
+                    'summary': 'exit 0\n\nOutcome: done\n\nok',
+                    'ended': '2026-12-30T00:00:00Z', 'started': '2026-12-30T00:00:00Z',
+                    'worktree': disk_world.worktree, 'branch': 'main', 'base': '',
+                    'runs': 1, 'model': 'vercel/x', 'launcher_pid': 1,
+                    'pull_request': 'o/r#1',
+                })
+                os.makedirs(disk_world.helpers, exist_ok=True)
+                save_record(os.path.join(disk_world.helpers, '1.json'), {
+                    'id': '1', 'kind': 'junior', 'pull_request': 'o/r#1',
+                    'worktree': disk_world.worktree, 'base': '', 'text': 'x',
+                    'delivered': False, 'started': '2026-12-30T00:00:00Z',
+                    'junior': junior_session,
+                })
+                saved_env = {name: os.environ.get(name)
+                             for name in ('XDG_CACHE_HOME', 'XDG_STATE_HOME',
+                                          'AGENT_WORKFLOW_LEDGER')}
+                os.environ.update({
+                    'XDG_CACHE_HOME': disk_world.env['XDG_CACHE_HOME'],
+                    'XDG_STATE_HOME': disk_world.env['XDG_STATE_HOME'],
+                    'AGENT_WORKFLOW_LEDGER': disk_world.env['AGENT_WORKFLOW_LEDGER'],
+                })
+                saved_cwd = os.getcwd()
+                os.chdir(disk_world.sessions)
+                real_write_text = globals()['write_text']
+                full = open('/dev/full', 'w', buffering=1)
+                old_stderr = sys.stderr
+                raised = None
+                try:
+                    def broken_write_text(*_args, **_kwargs):
+                        raise OSError(28, 'No space left on device')
+                    globals()['write_text'] = broken_write_text
+                    sys.stderr = full
+                    try:
+                        reap_juniors(load_launcher(), disk_world.session)
+                    except Exception as err:
+                        raised = f'{type(err).__name__}: {err}'
+                finally:
+                    sys.stderr = old_stderr
+                    with contextlib.suppress(Exception):
+                        full.close()
+                    globals()['write_text'] = real_write_text
+                    os.chdir(saved_cwd)
+                    for name, value in saved_env.items():
+                        if value is None:
+                            os.environ.pop(name, None)
+                        else:
+                            os.environ[name] = value
+                record = load_record(os.path.join(disk_world.helpers, '1.json')) or {}
+                check(failures, 'helper 18 a failing standard error does not leave '
+                      'reap_juniors',
+                      (raised, record.get('exit'), record.get('word')),
+                      (None, 1, 'failed'))
+            finally:
+                disk_world.close()
+
+            # 19: the watch call's output, status, arguments and record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'out': 'event o/r#1 unarmed now\n', 'err': 'watch err\n',
+                                    'code': 2}])
+                world.start_server()
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.wait_delivered()
+                watches = world.watches()
+                record = (world.records() or [{}])[0]
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                refused = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.set_gh(body=lane_body(world.owner))
+                check(failures, "helper 19 the watch call's output, status, arguments and record",
+                      (code, out, err, len(watches),
+                       watches[0].get('args') if watches else None,
+                       record.get('kind'), record.get('delivered'), record.get('exit'),
+                       refused[0], refused[2].split('\n')[0], len(world.watches())),
+                      (2, 'event o/r#1 unarmed now\n', 'watch err\n', 1,
+                       ['o/r#1', '--timeout', '3000'], 'watch', True, 2, 3,
+                       f'helper: o/r#1 names the owner opencode@h/someone, not {world.owner}; '
+                       'take the lane first', 1))
+            finally:
+                world.close()
+
+            # 20: exit 76, joining, and a new watch after delivery.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.5, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'event o/r#1 unarmed now\n', 'code': 2}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='1.0')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                after_second = len(world.watches())
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                world.wait_delivered()
+                check(failures, 'helper 20 exit 76, joining, and a new watch after delivery',
+                      (first[0], first[1],
+                       'helper: NOT FINISHED (exit 76): the watch of o/r#1 still runs after 1 s. '
+                       'Run exactly the same command again now, with no other call and no text '
+                       'before it.' in first[2],
+                       second, after_second, third, len(world.watches()),
+                       [r.get('delivered') for r in world.records()]),
+                      (76, '', True, (0, 'merged o/r#1 abc\n', ''), 1,
+                       (2, 'event o/r#1 unarmed now\n', ''), 2, [True, True]))
+            finally:
+                world.close()
+
+            # 21: a merged pull request still gives its watch.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.2, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'merged o/r#1 abc\n', 'code': 0}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='0.5')
+                world.wait_record_exit(1, 5)
+                world.set_gh(state='MERGED')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                world.wait_delivered()
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                check(failures, 'helper 21 a merged pull request still gives its watch',
+                      (first[0], second, third, len(world.watches())),
+                      (76, (0, 'merged o/r#1 abc\n', ''), (0, 'merged o/r#1 abc\n', ''), 2))
+            finally:
+                world.close()
+
+            # 22: a watch with a bad pull request form is refused with the usage.
+            world = World(box, scripts)
+            try:
+                code, out, err = world.call(action='watch', kind='watch', pull_request='bad')
+                check(failures, 'helper 22 a watch with a bad pull request form prints the usage',
+                      (code, out, err.strip() == USAGE), (1, '', True))
+            finally:
+                world.close()
+
+            # 23: a watch that cannot open its out file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.out'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.out'))
+                check(failures, 'helper 23 a watch that cannot open its out file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
+
+            # 24: a watch that cannot open its err file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.err'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.err'))
+                check(failures, 'helper 24 a watch that cannot open its err file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 8 cases pass')
+    print('helper selftest: 24 cases pass')
     return 0
 
 
@@ -1512,7 +3006,28 @@ def main(argv):
         if not re.fullmatch(junior.PULL_REQUEST_FORM, argv[3]):
             print(USAGE, file=sys.stderr)
             return 1
-        return call_review(argv[2], argv[3], argv[4])
+        return call_helper(argv[2], argv[3], argv[4])
+    if len(argv) == 4 and argv[1] == 'watch':
+        junior = load_launcher()
+        if not re.fullmatch(junior.PULL_REQUEST_FORM, argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        return call_helper('watch', argv[2], argv[3])
+    if len(argv) == 5 and argv[1] in ('junior', 'fix'):
+        junior = load_launcher()
+        pull_request, worktree, path = argv[2], argv[3], argv[4]
+        if not re.fullmatch(junior.PULL_REQUEST_FORM, pull_request):
+            print(USAGE, file=sys.stderr)
+            return 1
+        try:
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+        except (OSError, UnicodeError) as err:
+            reason = getattr(err, 'strerror', None) or str(err)
+            print(f'helper: cannot read {path}: {reason}', file=sys.stderr)
+            return 1
+        field = 'brief' if argv[1] == 'junior' else 'message'
+        return call_helper(argv[1], pull_request, worktree, text=text, field=field)
     print(USAGE, file=sys.stderr)
     return 1
 

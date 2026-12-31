@@ -1,5 +1,13 @@
 ## Answer a stop
 
+An owner with a helper server (`skills/queue/senior.md`, "The owner's session") gets a junior's stop
+from its `script/helper junior` or `fix` call, whose exit status and printed report carry the
+outcome line, and answers it in its own session: it edits the specification in place, then calls
+`script/helper fix <owner>/<repo>#<N> <worktree> <message-file>` (or `script/helper junior` with a
+fresh brief after a token ceiling or two failures, as below), and posts `Junior stop: <cause>` on
+the pull request as below. The brief, `continue` and `--detach` below are the safety net for a
+session without a helper server.
+
 A brief whose first line, after any `Agent:` line, is `junior <session> stopped ...`, `junior
 <session> failed ...` or `junior <session> refused ...` wakes you for one answer. Your context is
 the brief, the specification and the worktree. Never read the junior's log or its session. Post a

@@ -1,0 +1,3 @@
+launcher issue start: a second start is refused
+launcher issue start: a state that appears during the proof refuses
+launcher issue start: drain asks the proof again

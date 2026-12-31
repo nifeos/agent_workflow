@@ -34,8 +34,8 @@ covers at most `PAGES` pages of 50 open pull requests and fails when there are m
 Activity is the head commit's `committedDate`, the body's `lastEditedAt` or `createdAt`, trusted
 comments and reviews, and an owner `since`; an edit time on a comment or review is not read. A
 comment or review by any trusted author, and an owner `since`, count as activity of the fleet that
-the pull request names, whoever makes them, so #919's release route must run `handover` before its
-own writes. Private repositories are not read (`is:public`): activity there does not keep a fleet
+the pull request names, whoever makes them, so #919's release route runs `handover` before its own
+writes. Private repositories are not read (`is:public`): activity there does not keep a fleet
 active, and a lane there is neither selected nor taken. Move it with
 `script/pull_request_body fleet <ref> --from <fleet> --to <local>`.
 

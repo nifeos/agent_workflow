@@ -37,6 +37,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
   and `: lane-owner` answers there too. Under Claude Code, run `: lane-owner`, which the rule hook
   answers (`skills/queue/senior.md`, "The owner line"). With neither, stop.
+- A junior that a helper server starts works under its senior's owner, as its launcher note says.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
@@ -54,11 +55,20 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Run the gates the specification names, in order, and read each exit code. Run each gate, and
   each falsification's self-test, as its own shell command, alone on the line, with nothing
   chained before or after it: a line in the commands file carries the exit of the whole call only,
-  and a gate that is not alone cannot be read from it.
+  and a gate that is not alone cannot be read from it. When a falsification's case is in one part
+  of `script/orchestrator --selftest` or `script/opencode_junior --selftest`, prove the
+  falsification with that part (`--selftest <part>`). When all the work is done, run each of those
+  self-tests whole once (`--selftest` with no part), as a gate.
 - Carry out the whole specification in one run: every commit, gate and push it names, and the
   fixes your own gates call for within it. Nobody reviews you between items. Under opencode the
-  senior who wrote the specification may have ended (a bracketed lane), and the next senior reads
-  only your last message, the diff and the commands you ran.
+  senior that called you stays in its session when it has a helper server; without one it may have
+  ended (a bracketed lane), and the next senior reads only your last message, the diff and the
+  commands you ran.
+- When your senior has a helper server, it stays in its session while you run and receives your
+  report as a `script/helper` call's return; your last message is still the report with the outcome
+  line, and the senior judges it there. The bracketed lane, where the senior has ended and the next
+  senior reads only your last message, the diff and the commands you ran, is the safety net for a
+  session without a helper server.
 - Push as the repository's `AGENTS.md` says (in nife, `script/push`) and confirm the remote head.
   Only the junior the brief names pushes when several share a worktree. Mark ready or arm only when
   told to.

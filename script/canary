@@ -447,6 +447,8 @@ class Canary:
         slots = self.limits['sessions'] + 1
         return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
                 f'disk_floor_gb = {self.disk_floor}\n'
+                # the canary starts and stops each session itself
+                'helpers_per_slot = 0\n'
                 f'unfinished_exempt = [{json.dumps(self.repository)}]\n'
                 # no launcher starts the next step itself: this run counts and stops its own starts
                 '\n[pass]\nstarts_per_day = 0\n')
@@ -1232,7 +1234,8 @@ class Rig:
             'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
             'GIT_CEILING_DIRECTORIES': os.path.realpath(tmp),
             'OPENCODE_BIN': junior.STAND_IN, 'CLAUDE_BIN': os.path.join(tmp, 'bin', 'claude'),
-            'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'), **folders}
+            'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'),
+            'AGENT_WORKFLOW_ISSUE_STATUS': 'off', **folders}
         os.environ.clear()
         os.environ.update(self.env)
         self.store = os.path.join(folders['XDG_DATA_HOME'], 'opencode', 'opencode.db')

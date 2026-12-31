@@ -1,0 +1,4 @@
+hand-off 16 a caller on an issue names only a pull request of its repository
+hand-off 17 a senior that still runs holds its junior back
+hand-off 18 the outside withdraws a record, a launched session only its own
+hand-off 22 a launched session withdraws its own record

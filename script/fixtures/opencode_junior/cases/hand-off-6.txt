@@ -1,0 +1,7 @@
+hand-off 29 a request for a number that is no pull request is refused
+hand-off 30 a request that GitHub does not answer is recorded, and says so
+hand-off 31 a read that fails for another reason sets nothing aside
+hand-off 32 a hand-off whose pull request does not exist is set aside
+hand-off 35 a junior reads as ended only once its hand-off is set aside
+hand-off 33 status names it with the reason, and counts it as not waiting
+hand-off 34 a new hand-off of the worktree replaces the one set aside, and withdraw removes one

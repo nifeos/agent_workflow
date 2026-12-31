@@ -23,6 +23,7 @@
                                  [--timeout SECONDS]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
+                                 [--slot SESSION --pull-request OWNER/REPO#N]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
     script/opencode_junior agent
     script/opencode_junior check
@@ -30,6 +31,7 @@
     script/opencode_junior session-config
     script/opencode_junior drain
     script/opencode_junior probe
+    script/opencode_junior claude-probe
     script/opencode_junior hand-off <worktree> <brief-file> --session ID
                                  --pull-request OWNER/REPO#N [--timeout SECONDS]
     script/opencode_junior junior-start <session>
@@ -73,7 +75,8 @@ all of the files before gets them in the order that opencode's store holds for i
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for each role of `ROLES` and for the orchestrator's own session
 (`orchestrator`, `SESSION_AGENT`), in the closed form that `check_route_file` holds. `start`,
-`continue`, `drain`, `junior-start`, `probe`, `status` and `session-config` refuse any other file,
+`continue`, `drain`, `junior-start`, `probe`, `claude-probe`, `status` and `session-config` refuse
+any other file,
 and a run reads a copy of what was checked, without the `orchestrator` entry, since no launched run
 uses it. A host moves a role to its own route with that file and the one `REPO_OWNER_CONFIG` names
 (README, "A gateway of the host"); the note of a role so moved says that its trailer replaces the
@@ -168,7 +171,10 @@ of a Claude Code run is the whole stream of the run (`--output-format stream-jso
 JSON object a line, as an opencode log already is, tool output included. Both files are readable by
 their owner alone (mode 0600). Both kill the whole process tree (every descendant of opencode, then
 its process group: opencode 2.2.0 gives each shell command its own process group) and record `exit
-timeout` after `--timeout` seconds (default 7200). On Linux the launcher is a subreaper
+timeout` after `--timeout` seconds (default 7200). A detached opencode senior or lane with a helper
+server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
+seconds ahead, so a run that goes on working is not ended. A Claude Code run keeps the wall-clock
+limit, since it has no token ceiling (#1124). On Linux the launcher is a subreaper
 (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job that a command backgrounds and leaves, reparented away
 from opencode's tree, is killed too, and so is any process left after opencode exits normally. While
 the run lasts, it also waits, twice a second, for every child that has exited other than opencode,
@@ -262,7 +268,8 @@ top-level session the harness started has no row. Both are the caller's environm
 caller can edit, so the rule is the third, process ancestry: the launcher reads the process table
 (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the parent chain from its own process, and an
 ancestor whose arguments are `opencode_junior` (as the first word, or after a `python` interpreter
-and its options) then `start`, `continue`, `drain`, `junior-start` or `probe` is a launcher. The
+and its options) then `start`, `continue`, `drain`, `junior-start`, `probe` or `claude-probe` is a
+launcher. The
 launcher reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`, and before it
 reads its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`, the other
 `PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that unsets
@@ -429,8 +436,9 @@ first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requeste
 failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count, the
 reasoning lines and the budget, reading the state under the lock without reclaiming or writing it.
 An admitted row records that directory in `dir`; a row without one reads its session's state
-file, else opencode's export, else `unknown`. `continue` takes no slot, and `status` lists it
-under `continues` while it runs. The disk floor runs the policy's `prune_command`
+file, else opencode's export, else `unknown`. `continue` takes no slot, except a helper junior's
+`--slot` continue, which is listed as a helper while it runs, and `status` lists a continue
+without a row under `continues` while it runs. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -439,7 +447,8 @@ A start refuses a worktree where another run works (nifeos/agent_workflow#388). 
 its role is `senior-engineer`, `lane`, `junior-engineer` or `technical-writer` and it names no
 `--issue`, so a seat lane for a pull request writes and one for an issue does not. A `start`, a
 `drain` and a `junior-start` of a first start are checked
-when the run writes and names a `--pull-request`; `continue` is never checked. A checked start is
+when the run writes and names a `--pull-request`; a `continue` is checked only with `--slot`. A
+checked start is
 refused when another writing run is alive whose start directory has the same real path: a row of the
 state with `writes` true, that `dir` and a live pid, or a session whose launcher holds its lock and
 that no live row with a `writes` key names (its role, issue and directory come from its state file,
@@ -629,32 +638,66 @@ through `script/sandbox` and mints no role token for any role; a reviewer gets w
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
-A reviewer's start may name `--slot <session>` (nifeos/agent_workflow#890): only for `start`, role
-`pull-request-reviewer`, in the foreground, with no `--session`, the value matching `SESSION_FORM`,
-and with the caller outside every session, else `--slot needs a foreground start of a
-pull-request-reviewer` or `--slot is for the helper server of a slot, outside every session`. With
-one, `agent_of_session(slot)` must be `--parent`, else `--slot needs --parent <agent>, the agent of
-that slot`; admission is `admit_helper` into the slot's helpers, never queued, and a refusal prints
-`helper not admitted (<reason>); a helper is never queued`. `status` prints each helper after the
-rows as `helper <session> slot=<slot> owner=<owner> started=<time> pid=<pid> agent=<role>
-alive=<yes|no> dir=<path>`, with `dir=` last, and a helper is not listed under `continues`.
-`claim_directory` and `run_stop` read `live_rows`, as do `script/stable_worktree`,
-`script/orchestrator_silent.py`, `script/orchestrator_pass.py`,
+A start or a continue may name `--slot <session>` (nifeos/agent_workflow#890): for a reviewer's
+`start`, role `pull-request-reviewer`, in the foreground, with no `--session`; for a helper
+junior's `start`, role `junior-engineer`, detached, with `--parent` and `--pull-request` and no
+`--session` or `--model`; and for a helper junior's `continue`, detached, with `--pull-request`
+and no `--model`. The value must match `SESSION_FORM`, and the caller must be outside every
+session, else `--slot is for the helper server of a slot, outside every session`; any other
+command or role is refused `--slot needs a foreground start of a pull-request-reviewer`, a
+junior start `--slot for a junior needs --detach, --parent and --pull-request, and no --session
+or --model`, and a continue `--slot for a junior fix needs --detach and --pull-request, and no
+--model`. A `continue` with `--pull-request` and no `--slot` is refused `--pull-request on a
+continue needs --slot`. With one, `agent_of_session(slot)` must be `--parent`, else `--slot needs
+--parent <agent>, the agent of that slot`; admission is `admit_helper` into the slot's helpers,
+never queued, and a refusal prints `helper not admitted (<reason>); a helper is never queued`. A
+helper junior's state has the provisional fields `helper_of`, the senior's session, and its
+`owner` is the senior's owner string; its launcher note is `HELPER_OWNER_NOTE`, and its
+`claim_directory` skips the slot's own row so it writes in its senior's worktree. A continue with
+`--slot` checks the session is a `junior-engineer` of the slot and worked on the same pull
+request, checks the credit reserve, is admitted as a helper, claims the worktree with the slot's
+exemption, and sets `owner` to the senior's string. A detached continue without `--slot` of a
+state with `helper_of` removes `helper_of` and sets `owner` to the junior's own string
+`<harness>@<host>/<agent>`; `return_brief` prints that own string on the `Junior:` line while
+`helper_of` is present. `status` prints each helper after the rows as `helper <session> slot=<slot>
+owner=<owner> started=<time> pid=<pid> agent=<role> alive=<yes|no> dir=<path>`, with `dir=` last,
+and a helper is not listed under `continues`. `claim_directory` and `run_stop` read `live_rows`,
+as do `script/stable_worktree`, `script/orchestrator_silent.py`, `script/orchestrator_pass.py`,
 `script/orchestrator_resume.py` and `script/orchestrator_stop.py`.
 
-HELPERS IN A SLOT. With `helpers_per_slot` over 0 in the host's policy (`script/orchestrator.py`),
-`serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
+JUNIOR HELPERS. The helper server of a slot may also run a junior of the slot: `script/helper
+junior <owner>/<repo>#<N> <worktree> <brief-file>` starts one with `--slot`, and `script/helper
+fix` continues the same junior with a message, or starts a fresh junior after two failures or
+after an end `stopped: token ceiling` or `stopped: no event`. The junior's model, the credit
+reserve, the token ceiling and the fresh junior after two failures stay as they are, and two
+juniors never write in one worktree at once. A helper junior's state has the provisional field
+`helper_of`, and `helper_delivered` is the `ended` time of the run whose result the senior
+received, written by the helper server. A helper junior's end with no event writes no hand-off
+(`detach` gets `again=None`), since a pass takes its end once the senior has ended. The names
+`helper_of`, `helper_delivered`, `HELPER_OWNER_NOTE` and the helper junior's slot paths are
+provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+
+HELPERS IN A SLOT. `helpers_per_slot` is 2 when absent in the host's policy (`script/orchestrator.py`),
+so the fleet runs with helper servers on; a host turns them off with `helpers_per_slot = 0`. Over
+0, `serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
 lane, or the Claude Sonnet senior of a `STOP sonnet-fallback` lane; no senior runs on Claude Opus.
 `launch` starts the helper server beside it (`start_helper_server`: `[sys.executable, '-I',
 <script/helper>, 'serve', <session>]` with standard input and output from `/dev/null`, for at most
 30 seconds), after it has written `ok` to its caller and before `work()`, when `register_pid` found
 a row; a `continue` has no row and gets no server. It swallows every failure and prints it on
 stderr, which is `<session>.launcher`, and a senior never fails to start because of it.
-`launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`
-call, its exits and the path of `script/helper`) right before `SCRATCH_NOTE`. `helper_limit` reads
+`launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`,
+junior, fix and watch calls, their exits and the path of `script/helper`) right before
+`SCRATCH_NOTE`. That senior keeps its session and its slot from the claim to the merge (README,
+"Bracketed lanes"): it calls `review`, `junior`, `fix` and `watch` in its session and routes each
+watch event itself. An opencode owner's `--timeout` is one of quiet: each growth of its log moves
+the deadline to `--timeout` seconds ahead; a Claude Sonnet owner keeps the wall-clock limit, since
+Claude Code runs have no token ceiling (#1124).
+`helper_limit` reads
 `helpers_per_slot` as `token_ceiling` reads `session_tokens`. The names `--slot`, `helper_limit`,
 `serves_helpers`, `start_helper_server`, `HELPER_NOTE`, `HELPER_PATH`, the `helper` line and
-`script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+`script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue. The names
+`resets_timeout` and `activity` are provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 
 THE CLAUDE LIMIT. No start reads how much of the Claude subscription is left: the start of a
 standard Opus senior that did goes with nifeos/agent_workflow#867; for every other one, a start is
@@ -676,6 +719,22 @@ the work: a review waits, and so does a Claude senior. A run that ends before it
 nothing on the pull request, so the same command is right later. A run that Claude Code ends in the
 middle with no standing result object gives the same line (BUGS), so read the pull request first;
 `skills/queue/SKILL.md` ("Routing") says who runs it again, and when.
+
+THE CLAUDE LOGIN. A refused Claude Code login, whose text names `failed to authenticate`,
+`claude code login is held` or `please run /login`, puts a hold in `claude-login.json` beside the
+orchestrator's state file (`script/claude_login.py`). While it stands, `start`, `drain` and
+`junior-start` of a Claude Code model refuse with exit 2 and one line, `Claude Code
+login is held since <time>; script/opencode_junior claude-probe asks it again`, before a session,
+row, queue entry or admission; `drain` drops a held queued Claude start and goes on with the queue.
+A login refusal records the hold for a foreground reviewer and a detached senior alike.
+`claude-probe` asks the login now with one tiny Haiku `claude -p` turn with no tools; a refused
+probe costs no tokens, and an answered one is one tiny Haiku turn. It prints `claude-login answers`
+and exits 0, or `claude-login held since <time>` or `claude-login unknown` and exits 1; an answer
+ends a standing hold. A retired probe model reads as unknown. The names `CLAUDE_LOGIN_PATH`,
+`load_claude_login`, `ClaudeLoginHeld`, `refuse_claude_login`, `note_claude_login`,
+`CLAUDE_PROBE_MODEL`, `CLAUDE_PROBE_PROMPT`, `CLAUDE_PROBE_SECONDS`, `run_claude_probe`,
+`claude-probe`, `claude-login.json`, `claude-login` and `selftest_claude_login` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -825,12 +884,12 @@ row there is refused, never given another role's model.
 (`vercel/deepseek/deepseek-v4.1-flash-1214`, nifeos/agent_workflow#621): `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward` for implementation,
 gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gathering, routing, prose
-and the partsfoundry organization steward, and `senior-engineer`, `lane`, `pull-request-reviewer`
-and `repo-owner` for design, specification, judging finished work, a review that is neither a plan
-nor a final review, and the ownership of a repository. A senior lane is bracketed: a senior writes
-the specification, a junior carries it out and a fresh senior judges the result. The exception is a
-small change that a DeepSeek senior makes itself in the trial of nifeos/agent_workflow#768
-(`agents/senior-engineer.md`, "Making the change itself").
+and the organization steward for partsfoundry and nifeos, and `senior-engineer`, `lane`,
+`pull-request-reviewer` and `repo-owner` for design, specification, judging finished work, a review
+that is neither a plan nor a final review, and the ownership of a repository. A senior lane is
+bracketed: a senior writes the specification, a junior carries it out and a fresh senior judges the
+result. The exception is a small change that a DeepSeek senior makes itself in the trial of
+nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
 the model with `--model`. The class of a lane (`script/senior_model`) picks its reviewers: every
@@ -1135,7 +1194,14 @@ and what a start, a queued start and a `continue` record.
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
+A start of a lane on an issue (`--issue` without `--pull-request`) records the issue's first
+work through `script/issue_status.first_work` after the directory claim and before the junior is
+minted, so an issue that has no pull request yet is `In progress`; any failure is swallowed.
+`AGENT_WORKFLOW_ISSUE_STATUS=off` turns this caller off and loads nothing.
+
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
+`load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
 pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
@@ -1238,7 +1304,10 @@ start, as it already can a `--pull-request` one; the proof is asked again when `
 Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue` with `--model` records that model in the state file of
-the session, when it has one, and later `continue`s of the session run on it. The junior's row is minted before opencode
+the session, when it has one, and later `continue`s of the session run on it. An opencode helper owner's
+time limit is one of quiet, so a command that writes nothing to its log for `--timeout` seconds
+ends the run; a Claude Code run keeps the wall-clock limit, since it has no token ceiling (#1124).
+A watch of the helper server is not counted in `helpers_per_slot`. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
@@ -1416,17 +1485,20 @@ FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 STAND_IN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'script',
                         'fixtures', 'opencode_junior', 'fake_opencode')
 PS_PATHS = ('/bin/ps', '/usr/bin/ps')
-LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start', 'probe')
+LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start', 'probe', 'claude-probe')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 # Names: `SELFTEST_PATH` and `run_selftest` are provisional, minted 2026-12-28 (UTC) by
 # lane/690-split-launcher-selftest.
 SELFTEST_PATH = os.path.join(ROOT, 'script', 'opencode_junior_selftest.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
+# Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
+CLAUDE_LOGIN_PATH = os.path.join(ROOT, 'script', 'claude_login.py')
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 SESSION_TOKENS_PATH = os.path.join(ROOT, 'script', 'session_tokens.py')
 ORCHESTRATOR_SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
@@ -1447,7 +1519,7 @@ STANDARD_SENIOR_PATH = os.path.join(ROOT, 'script', 'standard_senior.py')
 FLEET_CLAIM_PATH = os.path.join(ROOT, 'script', 'fleet_claim.py')
 FLEET_OWNER_PATH = os.path.join(ROOT, 'script', 'fleet_owner.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
-FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
+FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe', 'claude-probe')
 # The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
 # start (`routes` reports one instead), and the form it must have, closed at every level. Names:
 # provisional, minted 2026-12-24 (UTC).
@@ -1525,16 +1597,33 @@ SCRATCH_NOTE = ("Launcher note (script/opencode_junior): TMPDIR is this run's ow
                 'Put a clone or a worktree that must outlive the run, such as the one a lane works '
                 'in, outside it: no run starts and no junior is handed off in a scratch folder.')
 # Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
-HELPER_NOTE = ("Launcher note (script/opencode_junior): this session can get a review without "
-               'ending. This replaces what a note above or your definition says about starting a '
-               'reviewer and about posting WAITING plan-review or WAITING final-review. Take the '
-               'lane first, so that the pull request names your owner string. Then run `{helper} '
-               'review plan <owner>/<repo>#<N> <worktree>`, or `final` in place of `plan`, as the '
-               'last command of its shell call, with no pipe after it. Exit 76 means that the '
-               'review still runs: run exactly the same command again at once, with no other call '
-               'and no text before it. Exit 0 names the review: answer it in this session. Exit 2 '
-               'means that the reviewer ended and left no review: report it. At any other exit, do '
-               'what your definition says.')
+HELPER_NOTE = ("Launcher note (script/opencode_junior): this session has a helper server and "
+               'keeps the lane from the claim to the merge. This replaces what a note above or '
+               'your definition says about ending on a WAITING line, starting a reviewer, or '
+               'handing a junior off. Take the lane first, so that the pull request names your '
+               'owner string. Run each call as the last command of its shell call, with no pipe '
+               'after it; exit 76 means it still runs: run exactly the same command again at once, '
+               'with no other call and no text before it. `{helper} review plan '
+               '<owner>/<repo>#<N> <worktree>` and `final` in place of `plan`: exit 0 names the '
+               'review, answer it in this session; exit 2 means the reviewer ended and left no '
+               'review, report it; at any other exit do what your definition says. `{helper} '
+               'junior <owner>/<repo>#<N> <worktree> <brief-file>` runs a junior, and `{helper} '
+               'fix <owner>/<repo>#<N> <worktree> <message-file>` sends it a message; each '
+               'returns the junior\'s report, its commits and its commands, and leaves the lane\'s '
+               'owner yours. `{helper} watch <owner>/<repo>#<N> <worktree>` runs `script/pr_wait` '
+               'and returns its line and exit status: 0 merged, 2 an event, 1 a failure. Stay in '
+               'this session: answer each result, route each watch event as your definition says, '
+               'call `watch` again while the pull request is not merged, and release the owner '
+               'line and end only when the lane is merged, on a stop, an ask or a wait your '
+               'definition gives for what you cannot do, or on a hold that "Ready and arm" names, '
+               'after which you do not call `watch`. A new senior takes the lane only when the '
+               'session is lost, is over the token ceiling or has to change its model.')
+# Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner string is "
+                     'opencode@{host}/{agent}. The lane\'s owner is {owner}, the senior that '
+                     'called this helper; the lane line names it. Commit under it: the rule hook '
+                     'lets a junior commit under an owner that is among its ancestors in the agent '
+                     'ledger. Do not rewrite the lane line and do not take the lane.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
 # runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
 # A reviewer runs on it too, only for a plan review of a lane that is not security work
@@ -1566,6 +1655,11 @@ CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'cla
 # The settings a Claude Code run gets: a request the model flags ends the run as an error, never on
 # a model nobody named. Without this Claude Code switches to another model and reports success.
 CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
+# The model, prompt and time limit of the login probe.
+# Names: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
+CLAUDE_PROBE_MODEL = 'claude-haiku-5-5'
+CLAUDE_PROBE_PROMPT = 'Reply with OK.'
+CLAUDE_PROBE_SECONDS = 60
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
@@ -1812,6 +1906,11 @@ class SeniorRefused(Refusal):
 class ProviderHeld(Refusal):
     """A start or a continue on a host that a hold stands for. Name: provisional, minted 2026-12-24
     (UTC) in nifeos/agent_workflow#579."""
+
+
+class ClaudeLoginHeld(Refusal):
+    """A Claude Code start while its login hold stands. Name: provisional, minted 2026-12-30 (UTC)
+    in nifeos/agent_workflow#1082."""
 
 
 class NoPullRequest(Failure):
@@ -2630,6 +2729,12 @@ def load_provider_hold():
     return load_beside('provider_hold', PROVIDER_HOLD_PATH)
 
 
+def load_claude_login():
+    """script/claude_login.py as a module.
+    Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+    return load_beside('claude_login', CLAUDE_LOGIN_PATH)
+
+
 def load_session_tokens():
     """script/session_tokens.py as a module.
     Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
@@ -2703,6 +2808,27 @@ def refuse_held(orchestrator, host):
     if record is not None:
         raise ProviderHeld(f"no start on {host}: {load_provider_hold().text(record)} (since "
                            f"{record['since']}); script/opencode_junior probe asks it again")
+
+
+def refuse_claude_login(orchestrator):
+    """Raise ClaudeLoginHeld while a Claude Code login hold stands.
+    Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+    login = load_claude_login()
+    record = login.standing(login.path(orchestrator.default_state_path()))
+    if record is not None:
+        raise ClaudeLoginHeld(login.hold_refusal(record))
+
+
+def note_claude_login(message, session):
+    """Record the Claude Code login hold when `message` is a login refusal; a hold that cannot be
+    written prints one line and never masks the refusal.
+    Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+    try:
+        login = load_claude_login()
+        if login.is_login_refusal(message):
+            login.note(login.path(load_orchestrator().default_state_path()), session, utc_clock())
+    except Exception as hold_error:
+        print(f'opencode_junior: Claude login hold not kept: {hold_error}', file=sys.stderr)
 
 
 def refuse_over_ceiling(session, ceiling):
@@ -3481,19 +3607,32 @@ class Watched(Exception):
     """The watch of a wait answered true."""
 
 
-def wait_in_slices(proc, timeout, watch=None):
+def wait_in_slices(proc, timeout, watch=None, activity=None):
     """`proc.wait(timeout)`, in waits of at most WAIT_SLICE seconds. Python 3.15 waits for the whole
     of a timeout in one system call, and runs the handler of a signal that lands just before that
     call only when the call returns. `watch` is called every WATCH_SECONDS, and Watched is raised
-    when it answers true."""
+    when it answers true. With `activity`, a callable returning a value such as the log's size, a
+    change of the value since the last look moves the deadline to `timeout` seconds ahead."""
     deadline = time.monotonic() + timeout
     watched = time.monotonic()
+    last = activity() if activity is not None else None
     while True:
+        if activity is not None:
+            current = activity()
+            if current != last:
+                last = current
+                deadline = time.monotonic() + timeout
         left = deadline - time.monotonic()
         try:
             return proc.wait(timeout=max(0, min(left, WAIT_SLICE)))
         except subprocess.TimeoutExpired:
             if left <= WAIT_SLICE:
+                if activity is not None:
+                    current = activity()
+                    if current != last:
+                        last = current
+                        deadline = time.monotonic() + timeout
+                        continue
                 raise
         if watch is not None and time.monotonic() - watched >= WATCH_SECONDS:
             watched = time.monotonic()
@@ -3502,7 +3641,7 @@ def wait_in_slices(proc, timeout, watch=None):
 
 
 def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-              collected=None, watch=None, silent=None):
+              collected=None, watch=None, silent=None, resets_timeout=False):
     """Run `command` in `worktree` with `env`, and return `(code, interrupted, log, err)`.
 
     Everything here is the launcher's process hygiene, whatever program runs: it becomes the
@@ -3515,7 +3654,8 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
     moment at which it collected the child's exit, in milliseconds, before it ends the tree. When
     `watch`, which the wait calls, answers true, the tree is ended as at a timeout and the code is
     1. So is a run whose log holds no event `FIRST_EVENT_SECONDS` after its start, which `watch`
-    has not ended: to the list `silent` it then appends True."""
+    has not ended: to the list `silent` it then appends True. With `resets_timeout`, the time limit
+    is one of quiet: each growth of the log moves the deadline to `timeout` seconds ahead."""
     reaping = become_subreaper()
     log, err = log_paths() if paths is None else paths
     proc = None
@@ -3581,8 +3721,15 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
             ending = False
             if interrupted is not None:
                 end_tree()
+            activity = None
+            if resets_timeout:
+                def activity():
+                    try:
+                        return os.stat(log).st_size
+                    except OSError:
+                        return 0
             try:
-                code = wait_in_slices(proc, timeout, watched)
+                code = wait_in_slices(proc, timeout, watched, activity)
             except Watched:
                 ending = True
                 end_tree()
@@ -3613,13 +3760,14 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
 
 
 def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host=None,
-               ceiling=None, memory=None, seconds=0):
+               ceiling=None, memory=None, seconds=0, resets_timeout=False):
     """Run one opencode session and return `(text, exit code, code)`. With `host`, the value of
     `flash_host` for a `vercel/` run, a run that waits at the five-hour limit is ended, and how the
     run ended notes or ends the hold on that host. With `ceiling`, the run is also ended when the
     session's tokens pass it. With `memory`, the run has that memory limit (`run_scope`). With
     `seconds` above 0 on a Flash run, the run gets the short-call variables, and the records left
-    in `<log base>.calls` are read and removed after it ends."""
+    in `<log base>.calls` are read and removed after it ends. With `resets_timeout`, the time limit
+    is one of quiet: each growth of the log moves the deadline to `timeout` seconds ahead."""
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
@@ -3681,7 +3829,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
             env['TMPDIR'] = scratch.path
         code, interrupted, log, err = run_child(
             [*scope, *command], worktree, env, timeout, stdin=None, seat=seat, paths=paths,
-            collected=collected, watch=watch, silent=silent)
+            collected=collected, watch=watch, silent=silent, resets_timeout=resets_timeout)
         if scratch is not None:
             scratch.keep = agent == AGENT and interrupted is None and not over
     left_labels = ()
@@ -3992,14 +4140,17 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     else:
         signum = None
     if obj is None and code != 0 and not timed_out and signum is None and not over:
-        failure = Failure(f'{NOT_STARTED}{who}: '
-                          + collapse(last_line(err) or f'exit {code}'))
+        message = f'{NOT_STARTED}{who}: ' + collapse(last_line(err) or f'exit {code}')
+        note_claude_login(message, session)
+        failure = Failure(message)
         if any(event.get('type') in ('assistant', 'user') for event in read_events(log)):
             failure.worked = True
         raise failure
     if not declined and not claude_started(obj):
-        raise Failure(f'{NOT_STARTED}{who}: '
-                      + collapse(obj.get('result') or last_line(err) or f'exit {code}'))
+        message = f'{NOT_STARTED}{who}: ' + collapse(
+            obj.get('result') or last_line(err) or f'exit {code}')
+        note_claude_login(message, session)
+        raise Failure(message)
     if signum is not None:
         exit_code = 128 + signum
     elif obj is None or timed_out or obj.get('is_error'):
@@ -4342,13 +4493,14 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
-def launcher_notes(role, host, agent, line, model=None, helper=False):
+def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
     on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
     and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`; with `helper`, the
-    opencode senior and lane and the Claude Sonnet senior get HELPER_NOTE right before it."""
+    opencode senior and lane and the Claude Sonnet senior get HELPER_NOTE right before it. With
+    `owner`, a helper junior's first note is HELPER_OWNER_NOTE instead of owner_note."""
     extra = [HELPER_NOTE.format(helper=HELPER_PATH)] if helper else []
     if read_only(role):
         return [read_only_note(role)]
@@ -4359,7 +4511,9 @@ def launcher_notes(role, host, agent, line, model=None, helper=False):
         return [trailer_note(line), SONNET_REVIEW_NOTE, *extra, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
         return [trailer_note(line), *extra, SCRATCH_NOTE]
-    return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model)),
+    first = (HELPER_OWNER_NOTE.format(host=host, agent=agent, owner=owner)
+             if owner is not None else owner_note(host, agent))
+    return [first, trailer_note(line, replaces=host_route(role, model)),
             *extra, SCRATCH_NOTE]
 
 
@@ -4520,6 +4674,22 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
     finally:
         sys.dont_write_bytecode = saved
     return module
+
+
+def load_issue_status():
+    """`script/issue_status` as a module, without a `__pycache__` in the checkout."""
+    return load_beside('issue_status', ISSUE_STATUS_PATH)
+
+
+def note_issue_status(issue):
+    """Note an issue's first work through `script/issue_status.first_work`; any exception is
+    swallowed, and `AGENT_WORKFLOW_ISSUE_STATUS=off` turns it off and loads nothing."""
+    if os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS') == 'off':
+        return
+    try:
+        load_issue_status().first_work(issue)
+    except Exception:
+        pass
 
 
 def load_repo_script(name, root=ROOT):
@@ -4852,14 +5022,17 @@ def refuse_taken_issue(issue):
     try:
         repository, _, digits = issue.rpartition('#')
         triage, deps = load_repo_script('triage'), load_repo_script('deps')
+        settings = triage.config.load()
         found = next((one for one in triage.issues(repository) if one['number'] == int(digits)),
                      None)
         if found is None:
             reason = f'{issue} is not an open issue'
-        elif not triage.ready([found], triage.config.load()['labels']):
+        elif not triage.ready([found], settings['labels']):
             reason = f'{issue} is not ready: it is not triaged, is held, or is claimed'
         else:
-            lines = deps.refusals(repository, int(digits), gh_read)
+            trust = load_repo_script('trust')
+            trusted = trust.load_trust(settings, run=gh_read)
+            lines = deps.refusals(repository, int(digits), gh_read, trusted)
             reason = f"test 4 refuses {issue}: {', '.join(lines)[:200]}" if lines else None
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
@@ -5336,6 +5509,8 @@ def start_run(args, admitted, held):
     if admitted is not None and model in CLAUDE_OPUS_MODELS and role in LANE_ROLES:
         raise SeniorRefused('opus senior refused: no senior runs on Claude Opus')
     refuse_model(model, role)
+    if model in CLAUDE_CODE_MODELS:
+        refuse_claude_login(orchestrator)
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
         refuse_sonnet_review(brief)
     if role == REVIEW_ROLE and model not in CLAUDE_CODE_MODELS:
@@ -5470,21 +5645,26 @@ def start_run(args, admitted, held):
     writes = role in WRITING_ROLES and issue is None
     try:
         claim_directory(state_path, session, args.worktree, writes,
-                        writes and args.pull_request is not None, handed_off=handed_off)
+                        writes and args.pull_request is not None, handed_off=handed_off,
+                        slot=slot)
     except BaseException:
         try:
             orchestrator.release(session, state_path)
         except orchestrator.Error as err:
             raise Failure(str(err))
         raise
+    if issue is not None and args.pull_request is None:
+        note_issue_status(issue)
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     write_run(ids, agent, fields)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     helper = serves_helpers(orchestrator, role, args.detach, seat_session)
+    helper_junior = slot is not None and role == AGENT
     message = '\n'.join([ids.brief_line(agent, parent),
-                         *launcher_notes(role, host, agent, line, model, helper=helper)])
+                         *launcher_notes(role, host, agent, line, model, helper=helper,
+                                         owner=owner if helper_junior else None)])
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
@@ -5501,7 +5681,8 @@ def start_run(args, admitted, held):
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
                                                            host=flash, ceiling=ceiling,
-                                                           memory=memory, seconds=seconds)
+                                                           memory=memory, seconds=seconds,
+                                                           resets_timeout=helper)
                 except Failure as err:
                     state = {'session': session, 'status': 'ended', 'exit': 'launcher error',
                              'summary': f'launcher error: {err}', 'agent': role,
@@ -5528,7 +5709,8 @@ def start_run(args, admitted, held):
             except orchestrator.Error as err:
                 raise Failure(str(err))
     harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
-    state = {'session': session, 'owner': f'{harness}@{host}/{agent}',
+    state_owner = owner if helper_junior else f'{harness}@{host}/{agent}'
+    state = {'session': session, 'owner': state_owner,
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
@@ -5539,6 +5721,8 @@ def start_run(args, admitted, held):
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
+    if helper_junior:
+        state['helper_of'] = slot
     if lane_class == 'standard':
         state['lane_class'] = lane_class
     if silent is not None:
@@ -5548,11 +5732,13 @@ def start_run(args, admitted, held):
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
                               memory=memory)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
-                          host=flash, ceiling=ceiling, memory=memory, seconds=seconds)
+                          host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
+                          resets_timeout=helper)
 
     try:
         return detach(session_path(session, '.json'), state, work,
-                      again={'kind': 'start', 'timeout': args.timeout, 'text': brief},
+                      again=(None if slot is not None else
+                             {'kind': 'start', 'timeout': args.timeout, 'text': brief}),
                       helper=helper)
     except BaseException:
         try:
@@ -5628,7 +5814,7 @@ def run_drain(args):
                 raise Failure(str(failed))
             # A capped or busy entry, or one of a refused senior, is dropped, so that it does not
             # hold the ones behind it.
-            if not isinstance(err, (Capped, SeniorRefused, Busy)):
+            if not isinstance(err, (Capped, SeniorRefused, Busy, ClaudeLoginHeld)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -5660,6 +5846,78 @@ def run_probe(args):
     return 1
 
 
+def run_claude_probe(args):
+    """Ask the Claude Code login with one tiny Haiku turn, and say whether a hold stands.
+    Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+    refuse_gate()
+    orchestrator = load_orchestrator()
+    binary = find_claude()
+    login = load_claude_login()
+    path = login.path(orchestrator.default_state_path())
+    error = None
+    stdout = stderr = ''
+    with tempfile.TemporaryDirectory() as scratch:
+        command = [binary, '-p', '--output-format', 'json', '--model', CLAUDE_PROBE_MODEL,
+                   '--max-turns', '1', '--tools', '', '--no-session-persistence',
+                   '--permission-mode', 'dontAsk', '--setting-sources', 'user',
+                   '--strict-mcp-config', '--settings',
+                   json.dumps(dict(CLAUDE_SETTINGS, disableAllHooks=True))]
+        try:
+            result = subprocess.run(command, input=CLAUDE_PROBE_PROMPT, capture_output=True,
+                                    text=True, timeout=CLAUDE_PROBE_SECONDS, cwd=scratch,
+                                    env=claude_env(scratch))
+            stdout, stderr = result.stdout or '', result.stderr or ''
+        except (OSError, subprocess.TimeoutExpired) as caught:
+            error = caught
+    now = utc_clock()
+    login.mark(path, 'probed', now)
+    text = (stdout or '') + '\n' + (stderr or '')
+    if login.is_login_refusal(text):
+        record = login.standing(path)
+        if record is not None:
+            print(f"claude-login held since {record['since']}")
+        else:
+            print('claude-login failed')
+        return 1
+    result_object = None
+    for line in (stdout or '').splitlines():
+        try:
+            parsed = json.loads(line)
+        except (TypeError, ValueError, RecursionError):
+            continue
+        if isinstance(parsed, dict) and parsed.get('type') == 'result':
+            result_object = parsed
+    answer = False
+    if result_object is not None:
+        if result_object.get('is_error') is False:
+            answer = True
+        elif result_object.get('is_error') is True:
+            result_text = result_object.get('result')
+            if isinstance(result_text, str) and re.search(r'\blimit\b', result_text):
+                answer = True
+    if answer:
+        if login.standing(path) is not None:
+            login.end(path, now)
+        print('claude-login answers')
+        return 0
+    print('claude-login unknown')
+    cause = ''
+    if result_object is not None:
+        result_text = result_object.get('result')
+        if isinstance(result_text, str):
+            lines = result_text.splitlines()
+            if lines:
+                cause = lines[0]
+    if not cause:
+        lines = [line for line in (stderr or '').splitlines() if line]
+        if lines:
+            cause = lines[-1]
+    if not cause and error is not None:
+        cause = str(error)
+    print(cause, file=sys.stderr)
+    return 1
+
+
 def gh_read(*args):
     """Standard output of `gh <args>`, bounded by `GH_TIMEOUT` seconds; a Failure otherwise."""
     try:
@@ -5685,11 +5943,13 @@ def ledger_repositories(label, run=None):
     return sorted({line.strip() for line in out.splitlines() if line.strip()})
 
 
-def github_clear(repository, number, run=None, deps=None):
+def github_clear(repository, number, run=None, trusted=None, deps=None):
     """True when test 4 of the launchable test holds: `deps.refusals` names nothing that refuses
     the issue. `deps` is that module when the caller has loaded it."""
     deps = deps or load_repo_script('deps')
-    return not deps.refusals(repository, number, run or gh_read)
+    if trusted is None:
+        trusted = deps.trust.load_trust(deps.config.load(), run=run or gh_read)
+    return not deps.refusals(repository, number, run or gh_read, trusted)
 
 
 def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=1):
@@ -5759,8 +6019,8 @@ def launchable_count(root=ROOT, skip=()):
         return deps.edges_and_withheld(repo, settings, *shared())
 
     def clear(repo, numbers):
-        return {number for number, found in deps.read_refusals_of(repo, numbers).items()
-                if not found}
+        return {number for number, found in deps.read_refusals_of(
+            repo, numbers, trusted=shared()[0]).items() if not found}
 
     skipped = {name.lower() for name in skip}
     repositories = [name for name in ledger_repositories(settings['labels']['ledger'])
@@ -6119,13 +6379,14 @@ def launcher_session_row(session):
     return False, None
 
 
-def claim_directory(state_path, session, directory, writes, checked, handed_off=False,
+def claim_directory(state_path, session, directory, writes, checked, handed_off=False, slot=None,
                     sleep=time.sleep):
     """Record on the session's row the directory it starts in and whether it writes. A `checked`
     start raises Busy while another writing run is alive in that directory, and tries again for
     `BUSY_SECONDS` first, since a run that is ending is not another run. The test of the rows and
     the write are in one hold of the state's lock, so of two starts on one directory at one moment
-    one is refused. Name: provisional, minted 2026-12-23 (UTC)."""
+    one is refused. A `slot` session is not another run, so a helper junior may write in its
+    senior's worktree. Name: provisional, minted 2026-12-23 (UTC)."""
     orchestrator = load_orchestrator()
     ids = load_agent_id()
     real = os.path.realpath(directory)
@@ -6158,7 +6419,7 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
                  if 'writes' in row and orchestrator.is_alive(row.get('pid'))}
         found = []
         for other in running_sessions():
-            if other == session or other in named:
+            if other == session or other == slot or other in named:
                 continue
             state = read_state(session_path(other, '.json'))
             if (role_of(other, state) in WRITING_ROLES and not (state or {}).get('issue')
@@ -6177,6 +6438,7 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
                 if checked:
                     live = [row for row in orchestrator.live_rows(state)
                             if row.get('session') != session
+                            and row.get('session') != slot
                             and orchestrator.is_alive(row.get('pid'))]
                     known = {row.get('session') for row in live if 'writes' in row}
                     busy = next((row.get('session') for row in live
@@ -6233,6 +6495,7 @@ def run_continue(args):
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     ids = load_agent_id()
+    slot = getattr(args, 'slot', None)
     role = session_role(ids, args.session)
     row_model = session_model(ids, args.session)
     state = read_state(session_path(args.session, '.json'))
@@ -6241,6 +6504,22 @@ def run_continue(args):
             raise Failure(f'no detached session {args.session}')
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
+    slot_record = None
+    if slot is not None:
+        try:
+            slot_record = ledger_record(ids, args.session)
+        except OSError as err:
+            raise Failure(f'cannot read the agent ledger {ids.default_ledger()}: '
+                          f'{err.strerror}')
+        slot_agent = agent_of_session(slot)
+        if (slot_record is None or slot_record.get('agent_type') != AGENT
+                or slot_record.get('parent') != slot_agent):
+            raise Failure(f"--slot needs a junior of {slot_agent or 'unknown'}, the agent of "
+                          f'that slot')
+        worked_on = state.get('pull_request') if isinstance(state, dict) else None
+        if worked_on != args.pull_request:
+            raise Failure(f"--slot's junior worked on {worked_on or 'none'}, not "
+                          f'{args.pull_request}')
     recorded = row_model if state is None else state.get('model')
     kept = recorded if recorded in TRAILERS else None
     model = args.model or kept or role_model(role)
@@ -6253,10 +6532,26 @@ def run_continue(args):
     if args.model is not None:
         trailer(args.model)
     orchestrator = load_orchestrator()
+    policy = None
+    if slot is not None:
+        try:
+            policy = orchestrator.load_policy()
+        except orchestrator.GateClosed as err:
+            raise Refusal(str(err))
+        except orchestrator.Error as err:
+            raise Failure(str(err))
     host, override = flash_override(orchestrator, model)
     ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
     seconds = call_seconds(orchestrator)
+    if slot is not None:
+        try:
+            remaining, _measured = orchestrator.credit_state()
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        if remaining is not None and remaining < policy['reserve_usd']:
+            raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
+                          f'{policy["reserve_usd"]:.2f} USD')
     if host is not None:
         refuse_held(orchestrator, host)
     refuse_over_ceiling(args.session, ceiling)
@@ -6291,6 +6586,39 @@ def run_continue(args):
     step, reason = ids.launch_step(role, given, continued=True)
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')
+    state_path = orchestrator.default_state_path()
+    if slot is not None:
+        senior_owner = owner_of(ids, slot_record['parent'])
+        try:
+            decision = orchestrator.admit_helper(
+                policy, state_path, args.session, slot, senior_owner, args.pull_request,
+                pid=os.getpid())
+        except orchestrator.GateClosed as err:
+            raise Refusal(str(err))
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        if not decision['admitted']:
+            raise Failure(f"helper not admitted ({decision['reason']}); a helper is never queued")
+        try:
+            claim_directory(state_path, args.session, args.worktree, True, True, slot=slot)
+            agent = agent_of_session(args.session)
+            if agent is not None:
+                write_run(ids, agent, (step, subject, reason))
+            state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
+                         host=host, started=utc_now(), ended=None, exit=None, summary=None,
+                         launcher_pid=None, step=step, subject=subject, reason=reason,
+                         helper_of=slot, owner=senior_owner)
+            return detach(session_path(args.session, '.json'), state,
+                          lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
+                                             override=override, host=host, ceiling=ceiling,
+                                             memory=memory, seconds=seconds),
+                          again=None)
+        except BaseException:
+            try:
+                orchestrator.release(args.session, state_path)
+            except orchestrator.Error as err:
+                raise Failure(str(err))
+            raise
     agent = agent_of_session(args.session)
     if agent is not None:
         write_run(ids, agent, (step, subject, reason))
@@ -6316,9 +6644,14 @@ def run_continue(args):
         else:
             sys.stdout.write(text)
         return exit_code
+    owner_changes = {}
+    if state.get('helper_of') is not None:
+        harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
+        owner_changes['owner'] = f'{harness}@{local_host()}/{agent}'
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
-                 step=step, subject=subject, reason=reason)
+                 step=step, subject=subject, reason=reason, **owner_changes)
+    state.pop('helper_of', None)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                      override=override, host=host, ceiling=ceiling,
@@ -7119,12 +7452,16 @@ def return_brief(state, head):
                 started=show(state.get('started')))
         else:
             instruction = ROLE_INSTRUCTION.format(role=role, started=show(state.get('started')))
+    owner = state['owner']
+    if state.get('helper_of') is not None:
+        harness = 'claude-code' if state.get('model') in CLAUDE_CODE_MODELS else 'opencode'
+        owner = f'{harness}@{local_host()}/{agent_of_session(state["session"])}'
     lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
              f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
-             f"{state['owner']}, model {state['model']}, "
+             f"{owner}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}"
              + (f", stopped by {state['stopped_by']}" if state.get('stopped_by') else ''),
              f"Commits: {show(state['base'])}..{show(head)}"]
@@ -7501,7 +7838,7 @@ def parse(argv):
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
-                  'probe': (), 'routes': (), 'session-config': (),
+                  'probe': (), 'claude-probe': (), 'routes': (), 'session-config': (),
                   'status': (), 'hand-off': ('worktree', 'text'),
                   'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
@@ -7509,10 +7846,11 @@ def parse(argv):
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
                        '--issue', '--slot', '--line', '--request', '--step', '--reason'),
-             'continue': ('--model', '--timeout', '--detach', '--line'),
+             'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
+                          '--pull-request'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
-             'routes': (), 'session-config': (),
+             'claude-probe': (), 'routes': (), 'session-config': (),
              'status': ('--line',),
              'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
              'withdraw': (), 'stop': ('--parent',)}[command]
@@ -7606,12 +7944,27 @@ def parse(argv):
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
         if ns.detach and ns.model != CLAUDE_OPUS and inside_lane_session():
             ns.seat_session = seat_of_caller(ns.issue, ns.parent)
-    if ns.slot is not None and (
-            command != 'start' or ns.agent != REVIEW_ROLE or ns.detach or ns.session is not None
-            or not re.fullmatch(SESSION_FORM, ns.slot)):
-        raise Failure('--slot needs a foreground start of a pull-request-reviewer')
-    if ns.slot is not None and inside_lane_session():
-        raise Failure('--slot is for the helper server of a slot, outside every session')
+    if command == 'continue' and ns.pull_request is not None and ns.slot is None:
+        raise Failure('--pull-request on a continue needs --slot')
+    if ns.slot is not None:
+        if not re.fullmatch(SESSION_FORM, ns.slot):
+            raise Failure('--slot needs a foreground start of a pull-request-reviewer')
+        if inside_lane_session():
+            raise Failure('--slot is for the helper server of a slot, outside every session')
+        if command == 'start' and ns.agent == REVIEW_ROLE:
+            if ns.detach or ns.session is not None:
+                raise Failure('--slot needs a foreground start of a pull-request-reviewer')
+        elif command == 'start' and ns.agent == AGENT:
+            if (not ns.detach or ns.parent is None or ns.pull_request is None
+                    or ns.session is not None or ns.model is not None):
+                raise Failure('--slot for a junior needs --detach, --parent and --pull-request, '
+                              'and no --session or --model')
+        elif command == 'continue':
+            if not ns.detach or ns.pull_request is None or ns.model is not None:
+                raise Failure('--slot for a junior fix needs --detach and --pull-request, and no '
+                              '--model')
+        else:
+            raise Failure('--slot needs a foreground start of a pull-request-reviewer')
     if (command == 'start' and ns.detach and ns.pull_request is not None
             and ns.agent in LANE_ROLES and ns.session is None
             and ns.model not in CLAUDE_CODE_MODELS and inside_lane_session() and inside_seat()):
@@ -7644,6 +7997,9 @@ def parse(argv):
     if command == 'probe' and inside_lane_session():
         raise Failure('probe is refused inside a lane session: a session the launcher started '
                       'cannot start another')
+    if command == 'claude-probe' and inside_lane_session():
+        raise Failure('claude-probe is refused inside a lane session: a session the launcher '
+                      'started cannot start another')
     if (command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None
             and ns.issue is None and ns.agent != SWEEP_ROLE):
         raise Failure('--detach needs --pull-request, --repository or --issue, except with '
@@ -7712,6 +8068,8 @@ def main(argv):
             return run_drain(ns)
         if command == 'probe':
             return run_probe(ns)
+        if command == 'claude-probe':
+            return run_claude_probe(ns)
         if command == 'status':
             return run_status(ns)
         if command == 'routes':

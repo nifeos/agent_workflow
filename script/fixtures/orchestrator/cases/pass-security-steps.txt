@@ -1,0 +1,54 @@
+ask texts of lanes unchanged
+idle loose worktree dry run
+idle loose worktree left
+idle loose worktree put back
+idle loose worktree put back, lane owner
+idle loose worktree put back, no run
+idle owner cap
+issue ask names and causes
+issue ask text
+issue claim
+issue claim: a claim read failure settles the issue and goes on
+issue claim: another fleet's claim counts issue-claimed and starts nothing
+issue claim: own live claim posts nothing and starts
+issue order: a Backlog issue behind started work goes with it
+issue order: a blocker chain raises to urgent
+issue order: a low blocker of a started low issue and a not-started high issue goes with started high
+issue order: no level goes with medium
+issue order: started before not started
+issue order: urgent before older high
+issue search: incomplete waiting graph starts nothing
+issue skip: Backlog is left
+issue skip: a Backlog issue starts with start_backlog true
+issue skip: an open blocker is left
+issue skip: an open pull request is left and rests
+issue skip: an untrusted author is left
+issue skip: needs-architect, needs-bench and an assignee are left
+issue skip: open sub-issues are left
+issue skip: private security work rests
+issue start: a launcher claim refusal is not a refused start
+issue start: a newer ready label clears the holds
+issue start: a repository in seat_skip is started
+issue start: a security issue starts the ordinary engineer
+issue start: a senior already on the issue is left
+issue start: a slot taken during the proof gives no start
+issue start: an exempt issue behind a capped one starts
+issue start: as many as slots allow
+issue start: at a full cap a native blocker chain starts
+issue start: dry run
+issue start: dry run holds back new work
+issue start: per_owner bounds each start
+issue start: run and refused-start limits
+issue start: the proof limit
+issue start: the seats' share of the day's starts is kept
+issue start: the unfinished cap counts this pass's own starts
+issue start: three refused starts hold the issue
+issue start: two passes do not start one issue twice
+loose worktree changed before the switch
+loose worktree left
+loose worktree left holds no other work
+loose worktree put back
+loose worktree, a branch that git would read as an option
+loose worktree, dry run
+pass line: issue-started and issue-free
+the last run's directory on another branch
