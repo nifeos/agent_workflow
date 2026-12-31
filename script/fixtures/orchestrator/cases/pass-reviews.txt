@@ -20,7 +20,6 @@ chain refused
 chain review
 chain review already queued
 chain review starts only its pull request
-chain sets the waiting review ranks
 chain then pass
 failed first board read
 idle graph timeout

@@ -5,8 +5,8 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model, except in the small run that asks a held provider, and it waits for no other
 run. It starts, in this order, the plan and final reviews that
-wait (highest rank first, then oldest queued), the junior hand-offs that wait (highest level first,
-then oldest), the starts that the
+wait (by the one order of work), the junior hand-offs that wait (by the one order of work), the
+starts that the
 launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
 due, the seniors for each idle lane that is due, writes the six-hour
@@ -86,11 +86,9 @@ and leaves it otherwise.
 
 THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and the idle lanes (with
 the review asks) order the open pull requests they start or ask for by level, highest first, then
-by the order of that step. The reviews that wait are ordered by the stored rank of their pull
-requests, highest rank first and then oldest queued, with a missing or damaged rank read as medium
-(`REVIEW_RANK_DEFAULT`); when two or more wait and do not rest, a pass sets their ranks from their
-pull requests' levels before `script/review_wait next`, and with fewer than two it reads nothing
-for them. A pull request's level is that of the most urgent open issue it closes,
+by the order of that step. The reviews that wait are ordered by the one order of work, from the
+stored fields that a pass writes before `script/review_wait next`, and with fewer than two it
+reads nothing for them. A pull request's level is that of the most urgent open issue it closes,
 is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
 medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
 once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
@@ -140,11 +138,10 @@ limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
-Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the
-level of their pull requests (`Round.review_ranks` and `set_review_ranks`), highest rank first and
-then oldest queued; with fewer than two waiting reviews it reads and writes nothing for them. The
-waiting reviews read the shared open board and waiting graph once for their ranks when no other
-step has, and the other steps reuse those reads.
+The waiting reviews are ordered by the one order of work, from the stored fields that
+`Round.store_order` writes; with fewer than two waiting reviews it reads and writes nothing for
+them. The waiting reviews read the shared open board and waiting graph once for those fields when
+no other step has, and the other steps reuse those reads.
 With no such checkout the pass starts no review, counts no start, and goes on. It takes no count of
 its own, so when fewer starts are left in the day than it could make, the pass ends (`daily-limit`)
 without it. Each start is counted before the command runs, and those that did not happen are taken
@@ -759,8 +756,8 @@ for a pass. It starts one step, the one that the senior's last message waits for
 `WAITING plan-review` or `WAITING final-review`, only when the same line stands on the pull request
 by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
 the senior started. It queues that review with `review_wait add` and then runs `review_wait next`,
-which also starts the other waiting reviews that fit. `Round.chain` also calls `Round.reviews`, so
-a chain sets the ranks and makes the same waiting-graph and open-board reads as a pass when two or
+which also starts the other waiting reviews that fit. `Round.chain` starts the one waiting review
+of its pull request, so it makes the same waiting-graph and open-board reads as a pass when two or
 more reviews wait.
 
 One lock decides between a chain and a pass, and it is `pass.lock`: a chain waits for it up to
@@ -1060,9 +1057,6 @@ names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, 
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
 `Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
 in nifeos/agent_workflow#855.
-`REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
-`script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
-lane/952-review-queue-rank in nifeos/agent_workflow#952.
 `ASK_PAGES`, `ASK_QUERY`, `Round.architect_asks`, `Round.github_word`'s stored answer and the
 words `ask-labelled`, `ask-two-way`, `ask-incomplete`, `ask-ungated`, `ask-edited` and
 `ask-label-failed` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#995.
