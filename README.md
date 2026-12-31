@@ -254,9 +254,48 @@ entry that can answer: it may see the work, its runs are not used up, its provid
 while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
 uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
 posts the model choice on the pull request; when no entry can answer the review waits, and
-`script/orchestrator status` prints `review wait <pull request> <waiting>` with its reason. The
+`script/orchestrator status` prints `review wait <pull request> <waiting or week reason>` with its
+reason. The
 defaults keep every role's model and the review models named below; the launcher, effort and panels
 are #876.
+
+### The Claude week limit
+
+From `claude_week_limit` (0.90 when absent, in `[host]` of the host's policy file) of the Claude
+week on, `script/orchestrator pass` and `script/review_wait` start a Claude review or a Claude
+Sonnet senior only for:
+
+- urgent work: the pull request's level is `urgent`, through the effective order of the waiting
+  graph, so an issue that blocks an urgent issue raises it to urgent too;
+- a repair of a red `main`: the pull request closes, is part of, or is named `Blocked-by:` by an
+  open issue with the `main-red` label;
+- security work whose issue is `urgent` or `high`: the security test of `script/senior_model`,
+  with an unstated or malformed `Security: no` line read as security.
+
+Everything else waits. Medium and low security work waits, and nothing merges without its review.
+A held review stays on the review queue with `week_reason` naming the limit and the reset, spends
+no try (no `failures` or `failed_at`), and `script/orchestrator status` prints `review wait <pull
+request> <week_reason>`; after the reset `script/review_wait next` clears the `week_reason` of the
+queued reviews and starts them in the order of work. The gate lives in `script/claude_week.py`.
+
+The three `[host]` settings and their defaults are `claude_week_limit = 0.90`,
+`claude_week_reset = None` (a UTC time such as `"2027-01-02T00:00:00Z"`: a usage record read
+before a reset that has passed counts as old) and `claude_seniors_at_limit = 1`. While the week
+limit applies, `claude_seniors_at_limit` bounds the live Claude seniors (Sonnet and Opus
+together; 0 starts none); otherwise `claude_seniors` bounds them when over 0 and 0 leaves Sonnet
+starts unbounded. A pass counts a held Sonnet senior on its line as `sonnet-bound <n> (<pull
+request> <live> of <cap> Claude seniors run)` and a held review as `claude-week-wait <n>
+(<reason>)`, and says `claude-usage-unread (<missing|unreadable|invalid>)` or `claude-usage-old
+(<detail>)` when `claude-usage.json` beside the state file is unreadable or old, which counts as
+below the limit. A checkout older than any of these keys refuses a policy file that holds it
+(`unknown key`), as with the other host keys.
+
+For the host rule "Claude from 90% on" until 2027-01-02 00:00Z, a person adds to the host's
+policy file `claude_week_reset = "2027-01-02T00:00:00Z"` and `claude_seniors_at_limit = 1`;
+`claude_seniors` can then return to its normal value. The paragraph "Claude from 90% on" in the
+host-local directions and briefs (`~/.config/agent_workflow/directions.md` and the briefs of the
+host) is out of tree: this repository carries the rule in code, and a person removes that
+paragraph there.
 
 ## What serves the Flash routes
 

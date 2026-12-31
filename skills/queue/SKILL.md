@@ -483,15 +483,14 @@ The brief that `script/orchestrator pass` writes is the one exception: its last 
 rule, or names the hold label that forbids both ("The junior waiter").
 A senior's brief on an open pull request begins with its event (`script/agent_id`, "THE STEP").
 
-When the Claude subscription's limit is reached, no reviewer runs on Claude and no Sonnet senior.
-A low-risk final review runs: `script/review_wait` runs the first entry of `low-risk-review`
-that can answer, from the capability settings ("THE CLASS" there). Any other review wait stays on
-the line, names its reason in `script/orchestrator status`, and the sweep leaves it until the limit
-resets; a Sonnet senior is retried as a review is. `script/opencode_junior` ("THE CLAUDE LIMIT")
-states the test.
-A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
-`claude_seniors` over 0, a pass that has seen a refusal starts no Claude Sonnet senior for 60
-minutes; it bounds nothing else until nifeos/agent_workflow#867.
+At or over `claude_week_limit` (0.90 when absent) of the Claude week, only urgent work, a red
+`main` repair, and security work whose issue is urgent or high starts on Claude; the rest waits
+in the review queue, names its reason in `script/orchestrator status`, spends no try and starts
+in the order of work after the reset. A pass prints `claude-week-wait <n>` and says when
+`claude-usage.json` is unreadable or old, which counts as below the limit. While it holds, the
+Sonnet senior cap is `claude_seniors_at_limit` (1 when absent), else `claude_seniors` (0: no
+cap). At 100% no Claude reviewer or Sonnet senior runs save the low-risk final review; other
+waits stay on the line until the reset. README.md, "The Claude week limit", has it.
 Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
