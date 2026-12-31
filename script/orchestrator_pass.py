@@ -11168,8 +11168,7 @@ def selftest(junior, module, chosen_part):
 
             # -- the second round: untriaged issues --
 
-            if chosen_part == 'second-round':
-                complete = ('Customer: a\nDriver: b\nScope: c\nAcceptance: d\n'
+            complete = ('Customer: a\nDriver: b\nScope: c\nAcceptance: d\n'
                         'Dependencies: none\nPriority: low')
 
             def inbox(issues, name='o/a', **fields):
