@@ -13,7 +13,8 @@ them. It never sets `In review` or `Backlog`. It sets only what GitHub cannot se
 for a pull request that names the issue without a closing keyword (`Part of`), for one that closes
 an issue from a private repository other than the issue's, and for a lane that has claimed the
 issue and has no pull request; and `Todo` for work given up with nothing merged. An issue of which
-a part has merged stays as it is.
+a part has merged stays as it is. `backlog_to_todo` sets `Todo` for a `Backlog` issue with
+`main-red`; no daily check yet.
 
 It sets only `In progress` (`IN_PROGRESS`) and `Todo` (`TODO`), through `setIssueStatus`. It never
 closes an issue and never sets `Done` or `Not planned`. Every issue rule skips an issue whose title
@@ -37,7 +38,8 @@ graphql -f issue=<id> -f status=<status id> -f query=<SET_MUTATION>`.
 
 The names here are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#853 by
 lane/853-order-and-status: `issue_status` (with `Failure`, `gh_run`, `state_path`, `availability`,
-`note`, `one_line`, `read_issue`, `write_issue`, `first_work`, `given_up`, `load_deps`,
+`note`, `one_line`, `read_issue`, `write_issue`, `first_work`, `given_up`, `backlog_to_todo`,
+`load_deps`,
 `strip_code`, `PART_OF`, `pull_request_issues`, `pull_request_opened`, `pull_request_closed`,
 `is_started` and the constants `IN_PROGRESS`, `IN_REVIEW`, `TODO`, `STARTED`, `CLEANUP_TITLE`,
 `LEDGER_LABEL`, `STATE_NAME`, `ISSUE_QUERY`, `PR_QUERY`, `SET_MUTATION`, `GH_TIMEOUT`).
@@ -491,6 +493,24 @@ def given_up(issue_ref, run=None):
                 or line.endswith(' OPEN (branch)'))
             for line, merged_at in pairs)
         if merged or open_pull:
+            return False
+        return write_issue(info, repo, number, TODO, runner)
+    except Exception as err:
+        note(False, one_line(err))
+        return False
+
+
+def backlog_to_todo(issue_ref, run=None):
+    """Set `Todo` for a `Backlog` issue with `main-red`; no daily check yet."""
+    try:
+        runner = run or gh_run
+        repo, number = _split_ref(issue_ref)
+        info = read_issue(repo, number, runner)
+        if info['state'] != 'OPEN' or info['title'] == CLEANUP_TITLE:
+            return False
+        if LEDGER_LABEL in info['labels']:
+            return False
+        if info['status'] != 'Backlog':
             return False
         return write_issue(info, repo, number, TODO, runner)
     except Exception as err:
@@ -1040,11 +1060,53 @@ def selftest():
         assert stand_in.calls[0][0] == ['gh', 'api', 'graphql'], stand_in.calls
         assert stand_in.calls[0][1].get('timeout') == GH_TIMEOUT, stand_in.calls
 
+    def backlog_to_todo_moves_backlog():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I_BACKLOG', status='Backlog')
+        assert backlog_to_todo('o/r#1', fake) is True
+        assert fake.mutations == [('I_BACKLOG', 'S_TODO')], fake.mutations
+
+    def backlog_to_todo_leaves_other_statuses():
+        for status in (TODO, IN_PROGRESS, IN_REVIEW):
+            fake = _FakeRun()
+            fake.add_issue('o/r#1', status=status)
+            assert backlog_to_todo('o/r#1', fake) is False, status
+            assert fake.mutations == [], (status, fake.mutations)
+
+    def backlog_to_todo_skips_closed_cleanup_and_ledger():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', state='CLOSED', status='Backlog')
+        fake.add_issue('o/r#2', status='Backlog', title=CLEANUP_TITLE)
+        fake.add_issue('o/r#3', status='Backlog', labels=(LEDGER_LABEL,))
+        assert backlog_to_todo('o/r#1', fake) is False
+        assert backlog_to_todo('o/r#2', fake) is False
+        assert backlog_to_todo('o/r#3', fake) is False
+        assert fake.mutations == [], fake.mutations
+
+    def backlog_to_todo_swallows_read_and_write_failures():
+        fake = _FakeRun()
+        fake.add_issue_failure('o/r#1', 'network down\n')
+        assert backlog_to_todo('o/r#1', fake) is False
+        state_is(False, 'network down')
+        fake = _FakeRun()
+        fake.add_issue('o/r#2', issue_id='I2', status='Backlog')
+        fake.mutation_failure = Failure('write refused\nsecond line')
+        assert backlog_to_todo('o/r#2', fake) is False
+        assert fake.mutations == [('I2', 'S_TODO')], fake.mutations
+        state_is(False, 'write refused second line')
+
     cases = [
         ('first_work from Backlog sets In progress', first_work_from_backlog),
         ('first_work leaves In progress', first_work_leaves_in_progress),
         ('first_work leaves In review', first_work_leaves_in_review),
         ('first_work skips Cleanup and repo-ledger', first_work_skips_cleanup_and_ledger),
+        ('backlog_to_todo moves a Backlog issue', backlog_to_todo_moves_backlog),
+        ('backlog_to_todo leaves Todo, In progress and In review',
+         backlog_to_todo_leaves_other_statuses),
+        ('backlog_to_todo skips closed, Cleanup and repo-ledger',
+         backlog_to_todo_skips_closed_cleanup_and_ledger),
+        ('backlog_to_todo swallows read and write failures',
+         backlog_to_todo_swallows_read_and_write_failures),
         ('closed issue gets no mutation', closed_issue_gets_no_mutation),
         ('a missing target records unavailable', missing_target_records_unavailable),
         ('a failed mutation records unavailable', failed_mutation_records_unavailable),

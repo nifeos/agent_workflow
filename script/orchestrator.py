@@ -10,9 +10,12 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
-`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`,
-`seats_max`, `new_work_status`, `start_backlog` and `session_tokens`; `load_policy` adds `source`,
-the path it read or `built-in-defaults`.
+`prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
+`start_backlog` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
+ignored whatever their value, and named in one line on stderr when `announce` is true:
+`orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
+(skills/queue/order-of-work.md)`. They are not in the flat policy.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -130,7 +133,9 @@ Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchest
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
 2026-12-29 (UTC) by lane/849-shutdown; `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and
 `set_review_ranks`, minted 2026-12-29 (UTC) by lane/952-review-queue-rank in
-nifeos/agent_workflow#952.
+nifeos/agent_workflow#952, are removed by nifeos/agent_workflow#979, which adds `RETIRED_QUEUE_KEYS`,
+`queue_item`, `review_item`, `set_order_fields` and `behind_queue`, and gives the order to
+`script/order_of_work.py` and `skills/queue/order-of-work.md`.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -175,32 +180,30 @@ removes the reason and keeps `since` and `stopped`, and a `start` drops all of i
 is not a string damages the gate as another bad value does.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
-slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
-no queued request whose owner is under `per_owner` has a deadline at or before the new
-request's. Otherwise it appends the request to the queue and names its position, with the
-reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <time>`); the
-launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
-the same reason with no position; the launcher uses it for a seat lane, which is never queued.
-`enqueue` records a request without trying to admit it; the launcher uses it for a senior that a
-launched shepherd starts and for one that a seat requests, whose owner's live rows and queued
-requests it bounds with `most`. `drain` starts the request `next_index` names when a slot frees, or
-reports the same refusal with
-the queue unchanged. Under `order = "oldest-waiting-first"` (the
-default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
-the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
-`minutes_per_rank`, and `drain` starts the earliest deadline, then the oldest request on a tie,
-skipping one whose owner is at `per_owner`; a launcher started with `--repository` gives the
-rank (`script/opencode_junior`). A `requested` time that does not parse counts as the epoch. A
-deadline never moves, so no request starves, and ranks keep their order however deep the queue
-grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
-takes no slot.
+slot and the requester's `per_owner` cap allow and, with `behind_queue` true, no queued request
+whose owner is under `per_owner` has a place at or before the new request's in the one order of
+work (`skills/queue/order-of-work.md`, `script/order_of_work.py`). Otherwise it appends the
+request to the queue and names its position, with the reason (`slots full`, `per_owner cap`,
+`slots kept` or `queued behind <ref or lane>`); the launcher prints that line and exits 0. With
+`queue` false, a refusal records nothing and returns the same reason with no position; the
+launcher uses it for a seat lane, which is never queued. `enqueue` records a request without
+trying to admit it; the launcher uses it for a senior that a launched shepherd starts and for one
+that a seat requests, whose owner's live rows and queued requests it bounds with `most`. `drain`
+starts the request `next_index` names when a slot frees, or reports the same refusal with
+the queue unchanged. `next_index` is the index of the queued entry with the smallest
+`order_of_work.place(queue_item(entry))` whose owner has fewer than `per_owner` live rows, and
+when every owner is at its cap the index of the smallest entry. `queue_item` builds the plain item
+for `place` from a queue entry, with its stored `level`, `status`, `created`, `red` and `started`
+fields; an entry with none of them is medium with its queued time. A `requested` time that does
+not parse is still kept as it is; `place` puts an empty age last. `register_pid` and `release`
+set and remove a row; `continue` resumes a session and takes no slot.
 
 Name: provisional, `enqueue`, minted 2026-12-26 (UTC) in nifeos/agent_workflow#727.
 
 A pass that leaves work waiting for want of a slot writes `kept` with `keep_slots`, and `admit`
 then refuses new work those slots: after the tests of `slots` and `per_owner` and before that of
-the deadline, a new start is refused as `slots kept <kept> for waiting work, <free> free` when the
-free slots are no more than `kept_slots` gives. New work is a request with `queue` true or one
+the queue order, a new start is refused as `slots kept <kept> for waiting work, <free> free` when
+the free slots are no more than `kept_slots` gives. New work is a request with `queue` true or one
 that names an `issue`, so a reviewer and a handed-off junior still take a kept slot. A start so
 refused goes where one for full slots goes. The note lasts `KEPT_MINUTES`, so it goes away by
 itself where no pass runs. It is an order of work and not a safety limit, so a damaged or old note
@@ -216,11 +219,8 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 (absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
 (the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
-entered the list), `rank` (the index of the level of its pull request in `triage.LEVELS`: `low` 0,
-`medium` 1, `high` 2, `urgent` 3, written by a pass before `script/review_wait next`; a missing or
-damaged `rank` is read as `REVIEW_RANK_DEFAULT` (medium); a review's `rank` is higher for a more
-urgent review, unlike a queue entry's `args.rank`, where a lower number gives an earlier deadline),
-`accepted` (true once a start that found no slot (the
+entered the list), `level`, `status`, `created`, `red` and `started` (the order fields a pass
+writes for the one order of work), `accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
 runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
@@ -230,16 +230,19 @@ the capability, a non-empty string while the review waits for a model; `model` i
 a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
 less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
 hold it for ever. One that is not held and is accepted waits. `waiting_reviews` orders the waiting
-entries by `rank`, highest first, and then by the oldest `queued` first; `review_rank` gives an
-entry's `rank`, or `REVIEW_RANK_DEFAULT` when it is missing or damaged.
+entries ascending by `order_of_work.place(review_item(entry))`; `review_item` builds the plain
+item from a review entry, with the ref `''` when `pull_request` is missing or damaged.
 `hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds. `set_review_ranks` writes the valid ranks it is given to the matching entries, under the
-lock, once; `return_review` keeps a stored `rank` when its new entry has none. `start_reviews`
+holds. `set_order_fields` writes the stored order fields of the matching queue and review entries
+under the lock, once, and returns how many changed; `return_review` keeps a stored `level`,
+`status`, `created`, `red` or `started` when its new entry has none. `start_reviews`
 removes the damaged and the never accepted, counts a failure for a holder
 that is gone, and starts the waiting entries without a `waiting` text first and those with one
 after, each group in the order `waiting_reviews` gives, while `slots` and `per_owner` allow,
-counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES` failures.
+counting the live rows and what it has started. With `only`, it starts only the entry whose
+`pull_request` equals it without case when that entry is startable, and starts nothing when it
+names no startable review. An entry is removed at `REVIEW_TRIES` failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
@@ -313,6 +316,9 @@ import urllib.request
 
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import order_of_work  # noqa: E402
+
 POLICY_ENV = 'AGENT_WORKFLOW_ORCHESTRATOR'
 CREDITS_URL = 'https://openrouter.ai/api/v1/credits'
 KEY_URL = 'https://openrouter.ai/api/v1/key'
@@ -322,8 +328,6 @@ DEFAULTS = {
     'disk_floor_gb': 10,
     'reserve_usd': 1.0,
     'prune_command': '',
-    'order': 'oldest-waiting-first',
-    'minutes_per_rank': 60,
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
@@ -343,22 +347,18 @@ SECTIONS = {
              'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
              'run_memory', 'helpers_per_slot'),
     'remediate': ('prune_command',),
-    'queue': ('order', 'minutes_per_rank'),
+    'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
              'start_backlog'),
     'budget': ('session_tokens', 'call_seconds'),
 }
-ORDER = 'oldest-waiting-first'
-DEADLINE_ORDER = 'earliest-deadline-first'
-ORDERS = (ORDER, DEADLINE_ORDER)
+RETIRED_QUEUE_KEYS = ('order', 'minutes_per_rank')
 # Each value of `flash_host`, and the hosts on the Vercel gateway it allows, in the order they are
 # tried. `token-pass` is paid by the Token Pass, any other host by prepaid credit. The first entry is
 # the default. A host is added only after a check that it serves both pinned snapshots.
 FLASH_HOSTS = {'token-pass': ('token-pass',),
                'token-pass-then-deepinfra': ('token-pass', 'deepinfra'),
                'deepinfra': ('deepinfra',)}
-EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
-LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 STARTED = 'started'
 PAUSED = 'paused'
 GATES = (STARTED, PAUSED)
@@ -369,9 +369,6 @@ REVIEW_BRIEF_BYTES = 20000
 REVIEW_GRACE_SECONDS = 600
 # The failed runs after which a waiting review is removed.
 REVIEW_TRIES = 3
-# A waiting review's rank when it is missing or damaged (medium), and the highest valid rank.
-REVIEW_RANK_DEFAULT = 1
-REVIEW_RANK_MAX = 3
 # How long a failed review rests: three tries then take five hours, the length of the
 # subscription's shorter limit.
 REVIEW_REST_MINUTES = 150
@@ -426,12 +423,11 @@ def _is_address(value):
 
 def _defaults_line(values):
     return ('orchestrator: using built-in defaults (slots={slots} per_owner={per_owner} '
-            'disk_floor_gb={disk_floor_gb} reserve_usd={reserve_usd} prune_command={prune} '
-            'order={order} minutes_per_rank={minutes_per_rank})').format(
+            'disk_floor_gb={disk_floor_gb} reserve_usd={reserve_usd} '
+            'prune_command={prune})').format(
                 slots=values['slots'], per_owner=values['per_owner'],
                 disk_floor_gb=values['disk_floor_gb'], reserve_usd=values['reserve_usd'],
-                prune=json.dumps(values['prune_command']), order=values['order'],
-                minutes_per_rank=values['minutes_per_rank'])
+                prune=json.dumps(values['prune_command']))
 
 
 def _check_value(path, key, value):
@@ -444,13 +440,6 @@ def _check_value(path, key, value):
     elif key == 'prune_command':
         if not isinstance(value, str):
             raise Error(f'{path}: prune_command must be a string')
-    elif key == 'order':
-        if value not in ORDERS:
-            raise Error(f'{path}: order must be one of '
-                        + ', '.join(repr(order) for order in ORDERS))
-    elif key == 'minutes_per_rank':
-        if not _is_int(value) or value < 1:
-            raise Error(f'{path}: minutes_per_rank must be an integer at least 1')
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
@@ -509,13 +498,17 @@ def _check_value(path, key, value):
                         f"'<owner>/<repo>#<N>' strings")
 
 
-def _overlay(path, document, values):
+def _overlay(path, document, values, retired=None):
     for section, body in document.items():
         if section not in SECTIONS:
             raise Error(f'{path}: unknown section [{section}]')
         if not isinstance(body, dict):
             raise Error(f'{path}: [{section}] must be a table')
         for key, value in body.items():
+            if section == 'queue' and key in RETIRED_QUEUE_KEYS:
+                if retired is not None:
+                    retired.append(key)
+                continue
             if key not in SECTIONS[section]:
                 raise Error(f'{path}: unknown key {key!r} in [{section}]')
             _check_value(path, key, value)
@@ -545,7 +538,11 @@ def load_policy(env=None, announce=True):
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
     values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS, **BUDGET_DEFAULTS}
-    _overlay(path, document, values)
+    retired = []
+    _overlay(path, document, values, retired)
+    if retired and announce:
+        print('orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is '
+              'fixed (skills/queue/order-of-work.md)', file=sys.stderr)
     values['source'] = path
     return values
 
@@ -907,48 +904,41 @@ def _count_owner(rows, owner):
     return sum(1 for row in rows if row.get('owner') == owner)
 
 
-def _rank(entry):
-    """A queued request's rank: its `args` rank when that is an integer at least 0, else 0."""
-    rank = (entry.get('args') or {}).get('rank')
-    return rank if _is_int(rank) and rank >= 0 else 0
+def queue_item(entry):
+    """A plain item for `order_of_work.place` from a queue entry."""
+    args = entry.get('args') or {}
+    ref = (args.get('issue') or args.get('pull_request') or entry.get('lane') or '')
+    status = entry.get('status')
+    level = entry.get('level') if entry.get('level') in order_of_work.LEVELS else None
+    created = (entry.get('created') if isinstance(entry.get('created'), str)
+               and entry.get('created') else entry.get('requested') or '')
+    red = entry.get('red') is True
+    started = (entry.get('started') is True or status in order_of_work.STARTED
+               or args.get('pull_request') is not None)
+    open_pull_request = args.get('pull_request') is not None
+    return {'ref': str(ref).lower(), 'status': status, 'level': level, 'created': created,
+            'red': red, 'started': started, 'open_pull_request': open_pull_request}
 
 
-def _requested_at(entry):
-    """When a queued request was queued. A time that does not parse reads as the epoch, so that
-    request starts first and leaves the queue."""
-    try:
-        return datetime.datetime.strptime(entry.get('requested'), '%Y-%m-%dT%H:%M:%SZ').replace(
-            tzinfo=datetime.timezone.utc)
-    except (TypeError, ValueError):
-        return EPOCH
-
-
-def _deadline(entry, minutes_per_rank):
-    """A queued request's deadline: when it was queued, plus its rank times minutes_per_rank.
-    A deadline past the last time `datetime` holds is that last time, so a huge rank queues
-    last instead of failing every later admit and drain."""
-    try:
-        return _requested_at(entry) + datetime.timedelta(minutes=_rank(entry) * minutes_per_rank)
-    except OverflowError:
-        return LATEST
+def review_item(entry):
+    """A plain item for `order_of_work.place` from a review entry."""
+    name = entry.get('pull_request')
+    name = name if isinstance(name, str) else ''
+    return order_of_work.pull_request_item(
+        name, level=entry.get('level'),
+        created=entry.get('created') or entry.get('queued') or '')
 
 
 def next_index(policy, state):
-    """The queue position `drain` starts next.
-
-    Under oldest-waiting-first it is the head. Under earliest-deadline-first it is the entry with
-    the earliest (deadline, requested time, position) whose owner is under `per_owner`; when every
-    owner is at its cap, the first entry in that order.
-    """
+    """The queue position `drain` starts next: the entry with the smallest place whose owner is
+    under `per_owner`, else the smallest entry; 0 when the queue is empty."""
     queue = state['queue']
-    if policy['order'] != DEADLINE_ORDER:
+    if not queue:
         return 0
-    minutes = policy['minutes_per_rank']
     ordered = sorted(range(len(queue)),
-                     key=lambda i: (_deadline(queue[i], minutes),
-                                    _requested_at(queue[i]), i))
+                     key=lambda i: (order_of_work.place(queue_item(queue[i])), i))
     for i in ordered:
-        if _count_owner(state['rows'], queue[i]['owner']) < policy['per_owner']:
+        if _count_owner(state['rows'], queue[i].get('owner')) < policy['per_owner']:
             return i
     return ordered[0]
 
@@ -999,20 +989,21 @@ def kept_slots(state, now=None):
 
 
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
-          run_shell=run_shell, out=sys.stderr, queue=True):
+          run_shell=run_shell, out=sys.stderr, queue=True, behind_queue=True):
     """Admit a start, or queue it and name its position.
 
     Admit a start when a slot and the owner cap allow, the slot is not one kept from new work and,
-    under earliest-deadline-first, no queued request with a deadline at or before the new
-    request's could take the slot; else queue it and name its position.
+    with `behind_queue`, no queued request whose owner is under `per_owner` has a place at or
+    before the new request's in the one order of work; else queue it and name its position.
     """
     return _with_disk(policy, path,
                       lambda check_disk: _admit(policy, path, request, session, owner, lane, pid,
-                                                out, queue, check_disk),
+                                                out, queue, behind_queue, check_disk),
                       measure, run_shell, out)
 
 
-def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_disk):
+def _admit(policy, path, request, session, owner, lane, pid, out, queue, behind_queue,
+           check_disk):
     """One attempt of `admit` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
@@ -1033,15 +1024,19 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_d
         if new_work and slots - len(rows) <= kept:
             reason = f'slots kept {kept} for waiting work, {slots - len(rows)} free'
             return _refuse(state, path, queue, owner, lane, request, reason)
-        if policy['order'] == DEADLINE_ORDER:
-            entry = _requested(owner, lane, request)
-            minutes = policy['minutes_per_rank']
-            waiting = [_deadline(queued, minutes) for queued in state['queue']
-                       if _count_owner(rows, queued['owner']) < per_owner]
-            if waiting and min(waiting) <= _deadline(entry, minutes):
-                earliest = min(waiting).strftime('%Y-%m-%dT%H:%M:%SZ')
-                reason = f'queued behind deadline {earliest}'
-                return _refuse(state, path, queue, owner, lane, request, reason)
+        if behind_queue:
+            new = queue_item(_requested(owner, lane, request))
+            new_place = order_of_work.place(new)
+            eligible = [queued for queued in state['queue']
+                        if _count_owner(rows, queued.get('owner')) < per_owner]
+            if eligible:
+                best = min(eligible, key=lambda queued: order_of_work.place(queue_item(queued)))
+                if order_of_work.place(queue_item(best)) <= new_place:
+                    args = best.get('args') or {}
+                    ref = (args.get('issue') or args.get('pull_request') or best.get('lane')
+                           or '')
+                    reason = f'queued behind {ref}'
+                    return _refuse(state, path, queue, owner, lane, request, reason)
         try:
             check_disk(state)
         except _DiskLow:
@@ -1229,20 +1224,11 @@ def review_held(entry, alive=is_alive):
     return age.total_seconds() < timeout + REVIEW_GRACE_SECONDS
 
 
-def review_rank(entry):
-    """The entry's rank when it is an integer from 0 to `REVIEW_RANK_MAX`, else
-    `REVIEW_RANK_DEFAULT`."""
-    value = entry.get('rank') if isinstance(entry, dict) else None
-    if _is_int(value) and 0 <= value <= REVIEW_RANK_MAX:
-        return value
-    return REVIEW_RANK_DEFAULT
-
-
 def waiting_reviews(state):
-    """The accepted entries that no process holds, highest rank first, then the oldest queued."""
+    """The accepted entries that no process holds, ascending by the one order of work."""
     waiting = [entry for entry in reviews(state)
                if not review_held(entry) and entry.get('accepted') is True]
-    return sorted(waiting, key=lambda entry: (-review_rank(entry), str(entry.get('queued'))))
+    return sorted(waiting, key=lambda entry: order_of_work.place(review_item(entry)))
 
 
 def review_rests(entry, now=None):
@@ -1321,8 +1307,9 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             return None
         if entry is not None:
             new = dict(entry, accepted=True)
-            if new.get('rank') is None and 'rank' in held:
-                new['rank'] = held['rank']
+            for field in ('level', 'status', 'created', 'red', 'started'):
+                if field not in new and field in held:
+                    new[field] = held[field]
             if isinstance(held.get('queued'), str):
                 new['queued'] = held['queued']
             if _is_int(held.get('failures')) and held['failures'] >= 0:
@@ -1352,27 +1339,40 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
         return None
 
 
-def set_review_ranks(ranks, path=None):
-    """Set each matching entry's `rank` from `ranks`, whose keys are pull requests in lower case,
-    ignoring a value that is not a valid rank; return how many entries changed. Saves once when
-    any entry changed, and writes nothing when none did."""
+def set_order_fields(queue_fields, review_fields, path=None):
+    """Update the matching queue and review entries with the stored order fields, under the
+    state's lock; keys are lower-cased refs. Save once when any entry changed and return how
+    many changed."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
-        entries = reviews(state)
         changed = 0
+        for entry in state['queue']:
+            args = entry.get('args') or {}
+            name = args.get('issue') or args.get('pull_request')
+            if not isinstance(name, str):
+                continue
+            fields = queue_fields.get(name.lower())
+            if fields is None:
+                continue
+            before = dict(entry)
+            entry.update(fields)
+            if entry != before:
+                changed += 1
+        entries = reviews(state)
         for entry in entries:
-            pull_request = entry.get('pull_request')
-            if not isinstance(pull_request, str):
+            name = entry.get('pull_request')
+            if not isinstance(name, str):
                 continue
-            value = ranks.get(pull_request.lower())
-            if not _is_int(value) or not 0 <= value <= REVIEW_RANK_MAX:
+            fields = review_fields.get(name.lower())
+            if fields is None:
                 continue
-            if entry.get('rank') == value:
-                continue
-            entry['rank'] = value
-            changed += 1
+            before = dict(entry)
+            entry.update(fields)
+            if entry != before:
+                changed += 1
         if changed:
+            state['queue'] = state['queue']
             state['reviews'] = entries
             save_state(path, state)
         return changed
@@ -1408,8 +1408,10 @@ def drop_review(pull_request, pid, path=None):
             save_state(path, state)
 
 
-def start_reviews(policy, spawn, path=None):
-    """Start the waiting reviews that fit, with `spawn(pull_request)`, which gives a pid.
+def start_reviews(policy, spawn, path=None, only=None):
+    """Start the waiting reviews that fit, with `spawn(pull_request)`, which gives a pid. With
+    `only`, start only the entry whose `pull_request` equals it without case when that entry is
+    startable; start nothing when it names no startable review.
 
     Returns `(started, dropped, waiting, reason)`: the pull requests started, `(pull request,
     cause)` for each entry removed, how many still wait, and why one of them did not start.
@@ -1444,6 +1446,10 @@ def start_reviews(policy, spawn, path=None):
         per_owner = policy['per_owner']
         waiting = waiting_reviews(state)
         startable = startable_reviews(state)
+        if only is not None:
+            startable = [entry for entry in startable
+                         if isinstance(entry.get('pull_request'), str)
+                         and entry['pull_request'].lower() == str(only).lower()]
         started = []
         owners = []
         reason = None

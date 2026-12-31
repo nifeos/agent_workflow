@@ -2602,8 +2602,7 @@ def selftest():
                 # reading GitHub
                 f.write('[host]\nslots = 6\nper_owner = 6\ndisk_floor_gb = 0\n'
                         'unfinished_exempt = ["o/r"]\n'
-                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
-                        '[queue]\norder = "oldest-waiting-first"\n')
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             for check in checks:
                 rig = None
                 try:

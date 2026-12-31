@@ -714,6 +714,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             _note_unread(round_, err)
             return free, allowed, False
         round_.board = nodes
+        round_.board_read = True
         graph = round_.waiting_graph(scripts)
         issues = graph.get('issues') if isinstance(graph, dict) else None
         if not isinstance(issues, dict) or (

@@ -9,7 +9,7 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
-                                 [--rank N] [--step STEP --reason WORD]
+                                 [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -395,18 +395,18 @@ is the TOML file `$AGENT_WORKFLOW_ORCHESTRATOR` names, else
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
 under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
-reclaimed, and a full slot table, an owner overrun or, under `order = "earliest-deadline-first"`, a
-queued request whose deadline is at or before the new one's records the request and prints
-`orchestrator: queued <position> (<reason>)` with exit 0. A reviewer is the exception: it is never
+reclaimed, and a full slot table, an owner overrun or a queued request whose place is at or before
+the new one's in the one order of work (`skills/queue/order-of-work.md`) records the request and
+prints `orchestrator: queued <position> (<reason>)` with exit 0. A start the pass chose passes
+`--chosen`, and a reviewer is never held behind the queue. A reviewer is the exception: it is never
 queued, as below. An admitted row is released when the run
 ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
-foreground run prints the same summary as before. `drain` starts the queued request the policy's
-order names (`next_index` in `script/orchestrator.py`) in the same way (a queued request holds the
+foreground run prints the same summary as before. `drain` starts the queued request that
+`next_index` in `script/orchestrator.py` names in the same way (a queued request holds the
 directory its caller named, and a `repo-owner` or `shepherd` one moves to the worktree of the
 launcher that drains it) and prints
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
-start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
-times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, then the line
+start. `status` prints the slots used, then the line
 of `script/stable_worktree` for the commit new sessions run (`commit <sha> from=<checkout|stable>
 behind=<n>`, and `canary=` and more from `stable`), or `commit unknown
 problem=<the reason as a JSON string>` when it cannot tell, with the exit code unchanged, then every
@@ -503,12 +503,11 @@ line (`skills/queue/SKILL.md`, "The report line").
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
 lane is the repository, so `per_owner` counts seats per repository and a dispatcher can tell a
-queued or running seat from its row. `--rank N` (an integer at least 0, only with
-`--repository`) is the queue rank `drain` reads under `order = "earliest-deadline-first"`. A
+queued or running seat from its row. A
 seat may detach without `--pull-request`; its `wait` brief opens
 `repo-owner <session> <succeeded|failed> <owner>/<repo>` and wakes no senior. `--repository` is
-refused with any other `--agent`, with `--pull-request`, and in a malformed form; `--rank` is
-refused without `--repository`. The session state names the repository under `repository`. A
+refused with any other `--agent`, with `--pull-request`, and in a malformed form. The session state
+names the repository under `repository`. A
 state file written before the rename carries `"seat"` (null, or the repository) and no
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
@@ -5296,7 +5295,6 @@ def start_run(args, admitted, held):
     swept_by = getattr(args, 'swept_by', None)
     requested_by = getattr(args, 'requested_by', None)
     handed_off = getattr(args, 'handed_off', False)
-    rank = getattr(args, 'rank', None)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
     slot = getattr(args, 'slot', None)
@@ -5401,7 +5399,7 @@ def start_run(args, admitted, held):
                        'model': args.model, 'title': args.title, 'timeout': args.timeout,
                        'session': session, 'detach': args.detach,
                        'pull_request': args.pull_request, 'parent': args.parent,
-                       'agent': args.agent, 'repository': repository, 'rank': rank,
+                       'agent': args.agent, 'repository': repository,
                        'line': bool(getattr(args, 'line', False)),
                        'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by,
                        'step': getattr(args, 'step', None),
@@ -5440,14 +5438,14 @@ def start_run(args, admitted, held):
                     decision = orchestrator.admit_helper(
                         policy, state_path, session, slot, owner, lane, pid=os.getpid())
                 else:
-                    admitting = (dict(policy, order=orchestrator.ORDER)
-                                 if role == REVIEW_ROLE else policy)
                     decision = orchestrator.admit(
-                        admitting, state_path, request, session,
+                        policy, state_path, request, session,
                         SEAT_OWNER.format(repository=repository) if repository else owner,
                         lane, pid=os.getpid(),
                         queue=(seat_session is None and reviewer_of is None and not handed_off
-                               and role != REVIEW_ROLE))
+                               and role != REVIEW_ROLE),
+                        behind_queue=not (getattr(args, 'chosen', False)
+                                          or role == REVIEW_ROLE))
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -5582,7 +5580,7 @@ def queued_start(entry):
     args.reviewer_of = None
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
-    args.rank = stored.get('rank')
+    args.chosen = stored.get('chosen', False)
     args.step = stored.get('step')
     args.reason = stored.get('reason')
     args.line = bool(stored.get('line'))
@@ -6042,7 +6040,7 @@ def run_status(args, count=None, now=None, refresh=True):
         line = (f"queued {position} owner={entry['owner']} lane={entry['lane']} "
                 f"worktree={stored.get('worktree')} requested={entry['requested']}")
         if stored.get('repository') is not None:
-            line += f" repository={stored.get('repository')} rank={stored.get('rank')}"
+            line += f" repository={stored.get('repository')}"
         print(line)
     print(f'reviews waiting {len(waiting)}')
     others = [entry for entry in reviews if not any(entry is other for other in waiting)]
@@ -6062,8 +6060,7 @@ def run_status(args, count=None, now=None, refresh=True):
                   f"worktree={record.get('worktree')}{reason}")
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
-          f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
-          f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']} "
+          f"prune_command={json.dumps(policy['prune_command'])} flash_host={policy['flash_host']} "
           f"run_memory={policy['run_memory']} call_seconds={policy['call_seconds']} "
           f"session_tokens={policy['session_tokens']}")
     print(provider_line(orchestrator, policy['flash_host'])
@@ -6670,7 +6667,7 @@ def run_junior_start(args):
             raise Failure(aside_story(args.session, err))
         values = {'worktree': record['worktree'], 'brief': record['text'],
                   'session': args.session, 'detach': True, 'timeout': record['timeout'],
-                  'pull_request': record['pull_request']}
+                  'pull_request': record['pull_request'], 'chosen': args.chosen}
         if record['kind'] == 'start':
             start = queued_start({'args': values})
             start.handed_off = True
@@ -7484,7 +7481,7 @@ def parse(argv):
         parent = None
         agent = None
         repository = None
-        rank = None
+        chosen = False
         issue = None
         slot = None
         seat_session = None
@@ -7507,14 +7504,15 @@ def parse(argv):
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
-                       '--pull-request', '--parent', '--agent', '--repository', '--rank',
+                       '--pull-request', '--parent', '--agent', '--repository', '--chosen',
                        '--issue', '--slot', '--line', '--request', '--step', '--reason'),
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
              'routes': (), 'session-config': (),
              'status': ('--line',),
-             'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
+             'hand-off': ('--session', '--pull-request', '--timeout'),
+             'junior-start': ('--chosen',),
              'withdraw': (), 'stop': ('--parent',)}[command]
     ns = Namespace()
     values = []
@@ -7529,6 +7527,9 @@ def parse(argv):
             i += 1
         elif arg == '--request' and arg in flags:
             ns.request = True
+            i += 1
+        elif arg == '--chosen' and arg in flags:
+            ns.chosen = True
             i += 1
         elif arg == '--slot' and arg not in flags:
             raise Failure('--slot needs a foreground start of a pull-request-reviewer')
@@ -7546,13 +7547,6 @@ def parse(argv):
                     raise Failure(f'bad --timeout {value!r}')
             elif arg == '--pull-request':
                 ns.pull_request = value
-            elif arg == '--rank':
-                try:
-                    ns.rank = int(value)
-                except ValueError:
-                    raise Failure(f'bad --rank {value!r}')
-                if ns.rank < 0:
-                    raise Failure(f'bad --rank {value!r}')
             else:
                 setattr(ns, arg[2:], value)
         else:
@@ -7579,8 +7573,6 @@ def parse(argv):
             raise Failure(f'bad --reason {ns.reason!r}: one lower-case word, with hyphens')
     if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
         raise Failure(f'bad --repository {ns.repository!r}')
-    if ns.rank is not None and ns.repository is None:
-        raise Failure('--rank needs --repository')
     if ns.repository is not None and ns.agent != SEAT_ROLE:
         raise Failure(f'--repository needs --agent {SEAT_ROLE}')
     if ns.repository is not None and ns.pull_request is not None:

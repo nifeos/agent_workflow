@@ -125,7 +125,7 @@ DEPS = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'deps.py')
 PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 
 POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
-          '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
+          '[remediate]\nprune_command = ""\n')
 SEAT_BRIEF = (
     'Take the seat for {repo} and run one turn as agents/repo-owner.md says: the start of\n'
     'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'

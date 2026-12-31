@@ -128,7 +128,10 @@ the host's files on every call (`script/orchestrator_silent.py`). Then it prints
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more. It also prints `security: <n> open, oldest <days>d` for the security findings of
+or more. After those it prints the order lines of `order_lines` of `script/orchestrator_pass.py`:
+`order at <time>`, then `order <n> <ref> status=<status> level=<level> reason=<reason>` for each
+stored item, or `order: no pass has read the order` or `order: unread`. It also prints
+`security: <n> open, oldest <days>d` for the security findings of
 `agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
 not be read, and `security: unread` when its state cannot be read. When the state is more than 3
 hours old, the line ends with `; last checked <checked_at>`. Beside the findings lines it prints the
@@ -730,6 +733,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_wake().status_lines(passes.folder(module)):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in passes.order_lines(passes.folder(module)):
         print(line)
     for line in load_security_findings().status_lines(passes.folder(module), now):
         print(line)

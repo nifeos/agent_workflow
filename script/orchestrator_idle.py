@@ -769,25 +769,22 @@ def ask_now(round_, passing, sonnets, state, kind, pull_request):
     return None
 
 
-def idle(round_, passing, sonnets, report, free, limit, allowed):
-    """Ask for each review that is due, and start a senior for each idle lane that is due:
-    `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
-    `script/orchestrator_sonnets.py` and `report` is `unstarted` of
-    `script/orchestrator_unstarted.py` with this module bound to its `idle`; it writes the standing
-    lanes to `standing.json`."""
+def candidates(round_, passing, sonnets, report, free, limit, allowed):
+    """The candidates for the idle lanes: `(candidates, stop, finish)`."""
+    noop = lambda free, allowed: None
     prune(round_, passing)
     if any(note.startswith('github-failed') for note in round_.notes):
-        return free, allowed, False
+        return [], False, noop
     if not round_.room(free, limit, allowed):
         round_.count('idle-skipped', 'no-room')
-        return free, allowed, False
+        return [], False, noop
     junior = round_.junior
     age_of = passing.end_ages(junior, round_.module, round_.clock())
     try:
         states = passing.session_states(junior)
     except junior.Failure:
         # no ledger: a later step that needs the states says so
-        return free, allowed, False
+        return [], False, noop
     hours = datetime.timedelta(hours=passing.RETURN_HOURS)
 
     def senior_ended():
@@ -799,11 +796,11 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         ids, records = passing.ledger_agents(junior)
     except junior.Failure:
         round_.count('return-ledger-unread')
-        return free, allowed, senior_ended()
+        return [], senior_ended(), noop
     states = states + ended_subagents(junior, passing, records, states)
     step = make_step(round_, passing, sonnets, states, ids, records)
     fallback, stale = step.fallback, step.stale
-    fresh = fresh_subagent(junior, passing, records, states, round_.clock())
+    fresh = [fresh_subagent(junior, passing, records, states, round_.clock())]
 
     def judge(nodes):
         state = round_.module.snapshot()
@@ -814,7 +811,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             review = review_due(node, passing, sonnets, step, state)
             if review is not None:
                 reviews.append((node, *review))
-            lane = None if fresh else idle_lane(node, passing, sonnets, step, age_of, state)
+            lane = None if fresh[0] else idle_lane(node, passing, sonnets, step, age_of, state)
             if isinstance(lane, tuple):
                 found.append((node, *lane))
         ready = ready_watch_targets(nodes, passing, sonnets, step, round_.clock())
@@ -831,15 +828,16 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     try:
         nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
         round_.board = nodes
+        round_.board_read = True
         open_here = {sonnets.pull_request_of(node).lower() for node in nodes}
         drafts = [node for node in nodes if node['isDraft'] is True]
         due, reviews, ready = round_.read(judge, nodes)
         round_.ready_watches = ready
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
-        return free, allowed, False
-    due = round_.ordered_by_level(due, lambda one: round_.pull_rank(one[0]))
-    reviews = round_.ordered_by_level(reviews, lambda one: round_.pull_rank(one[0]))
+        return [], False, noop
+    due = round_.ordered_by_work(due, lambda one: round_.pull_item(node=one[0]))
+    reviews = round_.ordered_by_work(reviews, lambda one: round_.pull_item(node=one[0]))
     asked = round_.memory.get('review_asks', {})
     gone = set(asked) - {sonnets.pull_request_of(node).lower() for node in drafts}
     if gone:
@@ -855,98 +853,133 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     # the list too: another caller may have queued one, and a dry run puts none on it
     queued.update(str(entry.get('pull_request')).lower()
                   for entry in round_.module.reviews(round_.module.snapshot()))
-    report(round_, passing, sonnets, step=step, nodes=nodes, age_of=age_of, listed=queued)
     day_ago = round_.clock() - datetime.timedelta(hours=24)
-    # whether the pass's line already shows what came of the idle lanes: a start or a note
-    said = False
+    counters = {'said': False, 'number': 0, 'closed': False}
     unowned = sum(1 for row in round_.module.snapshot()['rows']
                   if row.get('owner') == 'none' and round_.module.is_alive(row.get('pid')))
-    number = 0
-    for node, last, worktree, loose, items, review in due:
-        pull_request = sonnets.pull_request_of(node)
-        key = pull_request.lower()
-        repository = node['repository']['nameWithOwner'].lower()
-        if key in queued:
-            continue
-        # before the limit, so that a lane that still waits is never noted `idle-held`
-        if items:
-            if any(item in open_here for item in items):
-                continue
-            if not round_.room(free, limit, allowed):
-                continue
-            try:
-                over = fallback.wait_end(items, round_.item_end, stale.wait_author_trusted)
-            except passing.ReadFailed:
-                round_.count('idle-wait-unread', pull_request)
-                continue
-            if over is None:
-                continue
-        if last is not None and passing.silent_twice(junior, last, pull_request,
-                                                     round_.clock()):
-            round_.notes.append(f'idle-held {pull_request} (no event twice)')
-            said = True
-            continue
-        seniors = [at for at in passing.senior_starts(junior, pull_request, states)
-                   if at > day_ago]
-        if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS
-                or len(seniors) >= passing.RETURN_LIMIT):
-            round_.notes.append(f'idle-held {pull_request} (over the limit)')
-            said = True
-            continue
-        if not round_.room(free, limit, allowed):
-            continue
-        moving = {'session': '' if last is None else last['session'],
-                  'pull_request': pull_request, 'worktree': worktree}
-        try:
-            states_now = passing.session_states(junior)
-            records_now = passing.ledger_agents(junior)[1]
-        except junior.Failure:
-            round_.count('return-ledger-unread')
-            return free, allowed, True
-        states_now += ended_subagents(junior, passing, records_now, states_now)
-        if fresh_subagent(junior, passing, records_now, states_now, round_.clock()):
-            fresh = True
-            break
-        if passing.lane_runs(junior, round_.module, round_.module.snapshot(), moving,
-                             states_now, ids, records):
-            continue
-        if last is None:
-            parent = owner_agent(step, worktree) or 'none'
-        elif who_of(last, junior) == 'junior':
-            parent = junior.ledger_record(ids, last['session'], records).get('parent') or 'none'
-        else:
-            parent = junior.ledger_record(ids, last['session'], records)['agent']
-        if parent == 'none' and round_.policy['per_owner'] - unowned - number < 2:
-            round_.count('idle-owner-cap', pull_request)
-            continue
-        if loose and not step.settle(worktree, repository, node):
-            round_.count('idle-loose', pull_request)
-            continue
-        if round_.dry:
-            round_.count_start()
-            print(f'would return idle {pull_request}')
-            round_.started.append(f'would return idle {pull_request}')
-        else:
-            text = brief(pull_request, last, stale.parse_owner(node['body']), items, review,
-                         who_of(last, junior) if last is not None else None, last_touch(node))
-            name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
-            labels = [label['name'] for label in node['labels']['nodes']]
-            last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')
-                         if 'needs-architect' in labels else passing.RETURN_MAY_ARM)
-            path = round_.write_brief(name, text + last_line + '\n')
-            round_.memory.setdefault('idle', {}).setdefault(key, []).append(
-                passing.stamp(round_.clock()))
-            # `count_start` saves the attempt too, before anything starts
-            if round_.begin(['start', worktree, path, '--agent', 'senior-engineer', '--parent',
-                             parent, '--detach', '--pull-request', pull_request],
-                            round_.count_start(), 'idle', pull_request) != 'started':
-                return free, allowed, True
-        if parent == 'none':
-            number += 1
-        said = True
-        free -= 1
-        if allowed is not None:
-            allowed -= 1
-    if not said:
-        round_.count('idle-skipped', 'subagent' if fresh else 'none-due')
-    return free, allowed, False
+    candidates = []
+
+    for item in due:
+        def make_start(item=item):
+            node, last, worktree, loose, items, review = item
+
+            def start(free):
+                pull_request = sonnets.pull_request_of(node)
+                key = pull_request.lower()
+                repository = node['repository']['nameWithOwner'].lower()
+                if key in queued:
+                    return 'settled'
+                # before the limit, so that a lane that still waits is never noted `idle-held`
+                if items:
+                    if any(item in open_here for item in items):
+                        return 'settled'
+                    if not round_.room(free, limit, allowed):
+                        return 'settled'
+                    try:
+                        over = fallback.wait_end(items, round_.item_end,
+                                                 stale.wait_author_trusted)
+                    except passing.ReadFailed:
+                        round_.count('idle-wait-unread', pull_request)
+                        return 'settled'
+                    if over is None:
+                        return 'settled'
+                if last is not None and passing.silent_twice(
+                        junior, last, pull_request, round_.clock()):
+                    round_.notes.append(f'idle-held {pull_request} (no event twice)')
+                    counters['said'] = True
+                    return 'settled'
+                seniors = [at for at in passing.senior_starts(junior, pull_request, states)
+                           if at > day_ago]
+                if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS
+                        or len(seniors) >= passing.RETURN_LIMIT):
+                    round_.notes.append(f'idle-held {pull_request} (over the limit)')
+                    counters['said'] = True
+                    return 'settled'
+                if not round_.room(free, limit, allowed):
+                    return 'settled'
+                moving = {'session': '' if last is None else last['session'],
+                          'pull_request': pull_request, 'worktree': worktree}
+                try:
+                    states_now = passing.session_states(junior)
+                    records_now = passing.ledger_agents(junior)[1]
+                except junior.Failure:
+                    round_.count('return-ledger-unread')
+                    counters['said'] = True
+                    counters['closed'] = True
+                    return 'stop'
+                states_now += ended_subagents(junior, passing, records_now, states_now)
+                if fresh_subagent(junior, passing, records_now, states_now, round_.clock()):
+                    fresh[0] = True
+                    counters['closed'] = True
+                    return 'settled'
+                if passing.lane_runs(junior, round_.module, round_.module.snapshot(), moving,
+                                     states_now, ids, records):
+                    return 'settled'
+                if last is None:
+                    parent = owner_agent(step, worktree) or 'none'
+                elif who_of(last, junior) == 'junior':
+                    parent = (junior.ledger_record(ids, last['session'], records).get('parent')
+                              or 'none')
+                else:
+                    parent = junior.ledger_record(ids, last['session'], records)['agent']
+                if parent == 'none' and (
+                        round_.policy['per_owner'] - unowned - counters['number'] < 2):
+                    round_.count('idle-owner-cap', pull_request)
+                    return 'settled'
+                if loose and not step.settle(worktree, repository, node):
+                    round_.count('idle-loose', pull_request)
+                    return 'settled'
+                if round_.dry:
+                    round_.count_start()
+                    print(f'would return idle {pull_request}')
+                    round_.started.append(f'would return idle {pull_request}')
+                else:
+                    text = brief(pull_request, last, stale.parse_owner(node['body']), items,
+                                 review, who_of(last, junior) if last is not None else None,
+                                 last_touch(node))
+                    name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
+                    labels = [label['name'] for label in node['labels']['nodes']]
+                    last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')
+                                 if 'needs-architect' in labels else passing.RETURN_MAY_ARM)
+                    path = round_.write_brief(name, text + last_line + '\n')
+                    round_.memory.setdefault('idle', {}).setdefault(key, []).append(
+                        passing.stamp(round_.clock()))
+                    # `count_start` saves the attempt too, before anything starts
+                    if round_.begin(['start', worktree, path, '--agent', 'senior-engineer',
+                                     '--parent', parent, '--detach', '--pull-request',
+                                     pull_request],
+                                    round_.count_start(), 'idle', pull_request) != 'started':
+                        counters['said'] = True
+                        counters['closed'] = True
+                        return 'stop'
+                if parent == 'none':
+                    counters['number'] += 1
+                counters['said'] = True
+                return 'started'
+            return start
+
+        def can_start(free):
+            return not counters['closed']
+
+        candidates.append(passing.candidate(round_.pull_item(node=item[0]), make_start(),
+                                            can_start, kind='idle'))
+
+    def finish(free, allowed):
+        report(round_, passing, sonnets, step=step, nodes=nodes, age_of=age_of, listed=queued)
+        if not counters['said']:
+            round_.count('idle-skipped', 'subagent' if fresh[0] else 'none-due')
+
+    return candidates, False, finish
+
+
+def idle(round_, passing, sonnets, report, free, limit, allowed):
+    """Ask for each review that is due, and start a senior for each idle lane that is due:
+    `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
+    `script/orchestrator_sonnets.py` and `report` is `unstarted` of
+    `script/orchestrator_unstarted.py` with this module bound to its `idle`; it writes the standing
+    lanes to `standing.json`."""
+    candidates_, stop, finish = candidates(round_, passing, sonnets, report, free, limit, allowed)
+    places = round_.order_places(candidates_)
+    free, allowed, stopped = round_.run_candidates(candidates_, free, limit, allowed, places)
+    finish(free, allowed)
+    return free, allowed, stop or stopped
