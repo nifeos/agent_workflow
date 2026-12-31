@@ -217,6 +217,8 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     why = 'start-failed'
                 elif counters['closed']:
                     why = None
+                elif why_free() is not None:
+                    why = why_free()
                 else:
                     why = 'no-launchable-issue'
                 if why is not None:

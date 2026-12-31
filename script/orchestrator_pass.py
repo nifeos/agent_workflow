@@ -21646,11 +21646,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                 os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                                (['would start issue nifeos/s#1',
                                  'skip issue nifeos/s#2 another issue blocks it',
-                                 'skip issue nifeos/s#3 it is in Backlog',
                                  'skip issue nifeos/s#4 2 runs left no pull request',
                                  'would ask nifeos/s#4 runs',
                                  'skip issue nifeos/s#5 it rests',
-                                 'skip issue nifeos/s#6 private security reason'],
+                                 'skip issue nifeos/s#6 private security reason',
+                                 'skip issue nifeos/s#3 it is in Backlog'],
                                 [], True, False))
                     with lanes(seniors=False):
                         world = issue_world([1])
