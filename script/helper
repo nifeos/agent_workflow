@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Run a review or a junior in the slot of a detached senior, through the server beside its session.
+"""Run a review, a junior or a watch in the slot of a detached senior, through the server beside
+its session.
 
     script/helper review plan|final <owner>/<repo>#<N> <worktree>
     script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
     script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
+    script/helper watch <owner>/<repo>#<N> <worktree>
     script/helper serve <session>        (the launcher runs this)
     script/helper --selftest
 
@@ -12,10 +14,12 @@ pull request. The server starts `script/review_wait run` outside the senior's se
 senior's slot, and the call waits for its record, prints its output and exits with its status.
 The `junior` call starts a junior in the slot with the brief; `fix` sends the same junior a
 message. Each waits for its record, prints the junior's report, commits and commands, and exits
-with the junior's status. When the work still runs after `CALL_SECONDS`, the call exits `AGAIN`
-(76) and asks for the same command again. A refusal is `helper: <why>` on standard error, exit 3.
-Bad usage is exit 1, and a file that cannot be read prints `helper: cannot read <path>: <reason>`
-on standard error and exits 1.
+with the junior's status. The `watch` call waits for the checks and the merge queue: the server
+starts `script/pr_wait <pr> --timeout 3000` outside the senior's session, and the call waits for
+its record, prints its line and exits with its status. When the work still runs after
+`CALL_SECONDS`, the call exits `AGAIN` (76) and asks for the same command again. A refusal is
+`helper: <why>` on standard error, exit 3. Bad usage is exit 1, and a file that cannot be read
+prints `helper: cannot read <path>: <reason>` on standard error and exits 1.
 
 THE SERVER. `serve <session>` forks: the first process waits up to 20 seconds for the word `ok` on
 a pipe, then exits 0, or 1 without it; the second is the server. The server calls `setsid`, puts
@@ -37,12 +41,13 @@ session's state file, read at each call, else refuses with `only the senior that
 may call`. `{"delivered": <id>}` marks that record and ends the call; for a `junior` or `fix`
 record that has a `state_ended`, when its junior's launcher is gone and its state still has that
 `ended`, it writes `helper_delivered: <state_ended>` into the junior's state. The kind is one of
-`plan`, `final`, `junior` or `fix`, else `the kind must be plan, final, junior or fix`; the pull
-request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull request is open and the
-owner line of its body (`OWNER_LINE`) names exactly the owner of the state file, else
-`<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not answering
-is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is a refusal.
-The same read gives the head commit and the body. For a review the rest is below.
+`plan`, `final`, `junior`, `fix` or `watch`, else `the kind must be plan, final, junior, fix or
+watch`; the pull request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull request
+is open and the owner line of its body (`OWNER_LINE`) names exactly the owner of the state file,
+else `<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not
+answering is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is
+a refusal. The same read gives the head commit and the body. For a review the rest is below; a
+`watch` goes to the watch call below, before the open check.
 
 A JUNIOR OR FIX CALL. After those checks the server calls `handle_junior_call`, which first reaps
 the juniors of the slot. The worktree is its real path, and the brief or message must be a string
@@ -111,6 +116,18 @@ log `<session>.helper.log`, and the folder `<session>.helpers` mode 0700 with `<
 `<id>.out` and `<id>.err` mode 0600. Both sides change to the folder of the session states and use
 the socket's bare name.
 
+THE WATCH CALL. A `watch` requires the owner line but not an open pull request, since an armed
+pull request here often merges within seconds. Before the owner check, an undelivered record of
+kind `watch` for the same pull request and worktree answers the call with its id, so a repeated
+call gets the watch that already runs. Otherwise the owner line must name the owner of the state
+file. The server writes the record `{"id", "kind": "watch", "pull_request", "worktree",
+"delivered": false, "started"}` with no brief file and no `head` or `body`, opens `<id>.out` and
+`<id>.err` mode 0600, and starts `script/pr_wait <pr> --timeout 3000` with standard input
+`/dev/null`, those two files and a session of its own, as the review path starts
+`script/review_wait`. A failure to open a file or to start refuses `the watch could not start:
+<err>`. The child is reaped as a review's is. `script/pr_wait` exits 0 on `merged`, 2 on an event
+and 1 on a GitHub failure; the call prints its line and exits with its status.
+
 THE CALL ITSELF. It finds the session with `launched_session` or `launched_claude`; none, or a role
 outside `LANE_ROLES`, is refused, and so is an `OPENCODE_SESSION_ID` that names another session,
 which is a subagent. It makes the worktree absolute before it changes folder. It connects: no
@@ -128,7 +145,9 @@ When the server has gone and the record has not ended, the message is `helper: t
 <session> has gone`, exit 3. The `began` warning is only for a review record.
 
 BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone,
-a junior's as well as a review's; `per_owner` does not bound helpers; a `continue`d senior and a
+a review's, a junior's or a watch's; `per_owner` does not bound helpers; a watch of the helper
+server is not counted in `helpers_per_slot`; a watch record holds no head, so a repeated call
+before delivery answers the same watch whatever the head; a `continue`d senior and a
 seat's lane have no server; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
 edit, since it runs inside the senior's own process; a review whose senior has ended wakes nobody
 when it lands, so a sweep finds it (`script/stale_lanes`, an answered wait); the commit list is
@@ -145,6 +164,9 @@ Names: `JUNIOR_LAUNCHER`, `LAUNCH_SECONDS`, `call_helper`, `handle_junior_call`,
 `reap_juniors`, `junior_result`, `launcher_reason`, `juniors_pending`, the record fields
 `replaced`, `cause`, `state_exit`, `state_ended`, `word` and `stopped_by`, and the `junior` and
 `fix` calls are provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+Names: the `watch` call, the constants `PR_WAIT` and `PR_WAIT_TIMEOUT`, `handle_watch_call`, and
+the self-test names `HELPER_TEST_PR_WAIT`, `FAKE_WATCH`, `set_watches` and `watches` are
+provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 """
 
 import contextlib
@@ -166,6 +188,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REVIEW_WAIT = os.path.join(ROOT, 'script', 'review_wait')
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 JUNIOR_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
@@ -175,6 +199,8 @@ CALL_SECONDS = 110
 AGAIN = 76
 POLL_SECONDS = 0.5
 REVIEW_TIMEOUT = 3000
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT_TIMEOUT = 3000
 REQUEST_BYTES = 65536
 GH_SECONDS = 30
 READ_SECONDS = 5
@@ -183,6 +209,7 @@ USAGE = (
     'usage: script/helper review plan|final <owner>/<repo>#<N> <worktree>\n'
     '       script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>\n'
     '       script/helper fix <owner>/<repo>#<N> <worktree> <message-file>\n'
+    '       script/helper watch <owner>/<repo>#<N> <worktree>\n'
     '       script/helper serve <session>\n'
     '       script/helper --selftest')
 
@@ -256,6 +283,8 @@ def unfinished_message(kind, pull_request, elapsed):
     seconds = max(0, int(elapsed))
     if kind in ('plan', 'final'):
         work = f'the {kind} review of {pull_request}'
+    elif kind == 'watch':
+        work = f'the watch of {pull_request}'
     elif kind == 'junior':
         work = f'the junior of {pull_request}'
     else:
@@ -336,7 +365,7 @@ def send_delivered(socket_name, record_id):
 
 
 def call_helper(kind, pull_request, worktree, text=None, field=None):
-    """The `review`, `junior` or `fix` call: `(exit code)`, printing as the contract says.
+    """The `review`, `junior`, `fix` or `watch` call: `(exit code)`, printing as the contract says.
     Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
     junior = load_launcher()
     try:
@@ -906,6 +935,58 @@ def handle_junior_call(conn, session, junior, state, request):
     answer_client(conn, {'id': record_id})
 
 
+def handle_watch_call(conn, session, junior, state, request, body, children):
+    """Handle a `watch` call after its checks, before the open check. Name: provisional, minted
+    2026-12-31 (UTC) by lane/892-one-owner."""
+    pull_request = request.get('pull_request')
+    worktree = request.get('worktree')
+    helpers = f'{session}.helpers'
+    for _number, _path, record in matching_records(helpers, 'watch', pull_request, worktree):
+        answer_client(conn, {'id': record.get('id')})
+        return
+    owner = state.get('owner')
+    named = junior.OWNER_LINE.search(body or '')
+    name = named[1] if named is not None else 'none'
+    if name != owner:
+        answer_client(conn, {'refused': f'{pull_request} names the owner {name}, not {owner}; '
+                                       f'take the lane first'})
+        return
+    helpers = helpers_folder(session)
+    record_id = next_record_id(helpers)
+    record = {'id': record_id, 'kind': 'watch', 'pull_request': pull_request,
+              'worktree': worktree, 'delivered': False, 'started': junior.utc_now()}
+    record_path = os.path.join(helpers, f'{record_id}.json')
+    out_path = os.path.join(helpers, f'{record_id}.out')
+    err_path = os.path.join(helpers, f'{record_id}.err')
+    command = [sys.executable, PR_WAIT, pull_request, '--timeout', str(PR_WAIT_TIMEOUT)]
+    try:
+        out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        os.close(out_fd)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        save_record(record_path, record)
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
+                                 stderr=err_fd, start_new_session=True)
+    except OSError as err:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    finally:
+        os.close(out_fd)
+        os.close(err_fd)
+    children[child.pid] = (child, record_path)
+    answer_client(conn, {'id': record_id})
+
+
 def answer_client(conn, payload):
     try:
         conn.sendall((json.dumps(payload) + '\n').encode('utf-8'))
@@ -980,8 +1061,8 @@ def handle_call(conn, session, junior, children):
     kind = request.get('kind')
     pull_request = request.get('pull_request')
     worktree = request.get('worktree')
-    if kind not in ('plan', 'final', 'junior', 'fix'):
-        answer_client(conn, {'refused': 'the kind must be plan, final, junior or fix'})
+    if kind not in ('plan', 'final', 'junior', 'fix', 'watch'):
+        answer_client(conn, {'refused': 'the kind must be plan, final, junior, fix or watch'})
         return
     if not isinstance(pull_request, str) \
             or not re.fullmatch(junior.PULL_REQUEST_FORM, pull_request):
@@ -994,6 +1075,9 @@ def handle_call(conn, session, junior, children):
         state_word, head, body = gh_read(junior, pull_request)
     except Refusal as err:
         answer_client(conn, {'refused': str(err)})
+        return
+    if kind == 'watch':
+        handle_watch_call(conn, session, junior, state, request, body, children)
         return
     owner = state.get('owner')
     if state_word != 'OPEN':
@@ -1241,6 +1325,8 @@ if os.environ.get('HELPER_TEST_GH_SECONDS'):
     module.GH_SECONDS = float(os.environ['HELPER_TEST_GH_SECONDS'])
 if os.environ.get('HELPER_TEST_REVIEW_WAIT'):
     module.REVIEW_WAIT = os.environ['HELPER_TEST_REVIEW_WAIT']
+if os.environ.get('HELPER_TEST_PR_WAIT'):
+    module.PR_WAIT = os.environ['HELPER_TEST_PR_WAIT']
 if os.environ.get('HELPER_TEST_LAUNCHER'):
     module.JUNIOR_LAUNCHER = os.environ['HELPER_TEST_LAUNCHER']
 if action == 'serve':
@@ -1252,6 +1338,10 @@ if action == 'review':
 if action in ('junior', 'fix'):
     code = module.main(['helper', action, os.environ['HELPER_TEST_PR'],
                         os.environ['HELPER_TEST_WORKTREE'], os.environ['HELPER_TEST_TEXT']])
+    finish(code)
+if action == 'watch':
+    code = module.main(['helper', 'watch', os.environ['HELPER_TEST_PR'],
+                        os.environ['HELPER_TEST_WORKTREE']])
     finish(code)
 if action == 'raw':
     with open(os.environ['HELPER_TEST_RAW_FILE'], 'rb') as f:
@@ -1504,6 +1594,33 @@ sys.exit(int(plan.get('code', 0)))
 '''
 
 
+FAKE_WATCH = r'''#!/usr/bin/env python3
+import json, os, sys, time
+log = os.environ['HELPER_TEST_WATCH_LOG']
+try:
+    with open(log, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except FileNotFoundError:
+    count = 0
+args = sys.argv[1:]
+with open(log, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'args': args}) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_WATCH_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{}]
+plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('sleep'):
+    time.sleep(float(plan['sleep']))
+if plan.get('out'):
+    sys.stdout.write(plan['out'])
+if plan.get('err'):
+    sys.stderr.write(plan['err'])
+sys.exit(int(plan.get('code', 0)))
+'''
+
+
 def write_scripts(box):
     """Write the stand-in scripts of the cases into `box`."""
     paths = {}
@@ -1515,13 +1632,15 @@ def write_scripts(box):
     paths['harness'] = os.path.join(box, 'harness.py')
     paths['fake_review'] = os.path.join(box, 'fake_review.py')
     paths['fake_junior'] = os.path.join(box, 'fake_junior.py')
+    paths['fake_watch'] = os.path.join(box, 'fake_watch.py')
     gh_bin = os.path.join(box, 'gh-bin')
     os.makedirs(gh_bin)
     paths['gh_bin'] = gh_bin
     paths['gh'] = os.path.join(gh_bin, 'gh')
     for name, text in (('launcher', LAUNCHER), ('junior_launcher', FAKE_JUNIOR),
                        ('session_program', SESSION_PROGRAM), ('harness', HARNESS),
-                       ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR), ('gh', GH)):
+                       ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR),
+                       ('fake_watch', FAKE_WATCH), ('gh', GH)):
         with open(paths[name], 'w', encoding='utf-8') as f:
             f.write(text)
         os.chmod(paths[name], 0o755)
@@ -1561,10 +1680,13 @@ class World:
         self.review_plan = os.path.join(self.home, 'review-plan.json')
         self.junior_log = os.path.join(self.home, 'juniors.log')
         self.junior_plan = os.path.join(self.home, 'junior-plan.json')
+        self.watch_log = os.path.join(self.home, 'watches.log')
+        self.watch_plan = os.path.join(self.home, 'watch-plan.json')
         self.gh = {'state': 'OPEN', 'headRefOid': 'a' * 40, 'body': lane_body(self.owner)}
         self.set_gh()
         self.set_reviews([{}])
         self.set_juniors([{}])
+        self.set_watches([{}])
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('FAKE_', 'GIT_', 'HELPER_TEST_'))
                     and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -1584,6 +1706,9 @@ class World:
             'HELPER_TEST_LAUNCHER': scripts['junior_launcher'],
             'HELPER_TEST_JUNIOR_LOG': self.junior_log,
             'HELPER_TEST_JUNIOR_PLAN': self.junior_plan,
+            'HELPER_TEST_WATCH_LOG': self.watch_log,
+            'HELPER_TEST_WATCH_PLAN': self.watch_plan,
+            'HELPER_TEST_PR_WAIT': scripts['fake_watch'],
             'HELPER_TEST_GH': self.gh_path,
             'HELPER_TEST_HARNESS': scripts['harness'],
             'PATH': scripts['gh_bin'] + os.pathsep + os.environ.get('PATH', os.defpath),
@@ -1619,6 +1744,17 @@ class World:
     def juniors(self):
         try:
             with open(self.junior_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
+
+    def set_watches(self, plans):
+        with open(self.watch_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def watches(self):
+        try:
+            with open(self.watch_log, encoding='utf-8') as f:
                 return [json.loads(line) for line in f.read().splitlines() if line]
         except FileNotFoundError:
             return []
@@ -2729,13 +2865,134 @@ def selftest():
                       (None, 1, 'failed'))
             finally:
                 disk_world.close()
+
+            # 19: the watch call's output, status, arguments and record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'out': 'event o/r#1 unarmed now\n', 'err': 'watch err\n',
+                                    'code': 2}])
+                world.start_server()
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.wait_delivered()
+                watches = world.watches()
+                record = (world.records() or [{}])[0]
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                refused = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.set_gh(body=lane_body(world.owner))
+                check(failures, "helper 19 the watch call's output, status, arguments and record",
+                      (code, out, err, len(watches),
+                       watches[0].get('args') if watches else None,
+                       record.get('kind'), record.get('delivered'), record.get('exit'),
+                       refused[0], refused[2].split('\n')[0], len(world.watches())),
+                      (2, 'event o/r#1 unarmed now\n', 'watch err\n', 1,
+                       ['o/r#1', '--timeout', '3000'], 'watch', True, 2, 3,
+                       f'helper: o/r#1 names the owner opencode@h/someone, not {world.owner}; '
+                       'take the lane first', 1))
+            finally:
+                world.close()
+
+            # 20: exit 76, joining, and a new watch after delivery.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.5, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'event o/r#1 unarmed now\n', 'code': 2}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='1.0')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                after_second = len(world.watches())
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                world.wait_delivered()
+                check(failures, 'helper 20 exit 76, joining, and a new watch after delivery',
+                      (first[0], first[1],
+                       'helper: NOT FINISHED (exit 76): the watch of o/r#1 still runs after 1 s. '
+                       'Run exactly the same command again now, with no other call and no text '
+                       'before it.' in first[2],
+                       second, after_second, third, len(world.watches()),
+                       [r.get('delivered') for r in world.records()]),
+                      (76, '', True, (0, 'merged o/r#1 abc\n', ''), 1,
+                       (2, 'event o/r#1 unarmed now\n', ''), 2, [True, True]))
+            finally:
+                world.close()
+
+            # 21: a merged pull request still gives its watch.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.2, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'merged o/r#1 abc\n', 'code': 0}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='0.5')
+                world.wait_record_exit(1, 5)
+                world.set_gh(state='MERGED')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                world.wait_delivered()
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                check(failures, 'helper 21 a merged pull request still gives its watch',
+                      (first[0], second, third, len(world.watches())),
+                      (76, (0, 'merged o/r#1 abc\n', ''), (0, 'merged o/r#1 abc\n', ''), 2))
+            finally:
+                world.close()
+
+            # 22: a watch with a bad pull request form is refused with the usage.
+            world = World(box, scripts)
+            try:
+                code, out, err = world.call(action='watch', kind='watch', pull_request='bad')
+                check(failures, 'helper 22 a watch with a bad pull request form prints the usage',
+                      (code, out, err.strip() == USAGE), (1, '', True))
+            finally:
+                world.close()
+
+            # 23: a watch that cannot open its out file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.out'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.out'))
+                check(failures, 'helper 23 a watch that cannot open its out file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
+
+            # 24: a watch that cannot open its err file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.err'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.err'))
+                check(failures, 'helper 24 a watch that cannot open its err file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 18 cases pass')
+    print('helper selftest: 24 cases pass')
     return 0
 
 
@@ -2750,6 +3007,12 @@ def main(argv):
             print(USAGE, file=sys.stderr)
             return 1
         return call_helper(argv[2], argv[3], argv[4])
+    if len(argv) == 4 and argv[1] == 'watch':
+        junior = load_launcher()
+        if not re.fullmatch(junior.PULL_REQUEST_FORM, argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        return call_helper('watch', argv[2], argv[3])
     if len(argv) == 5 and argv[1] in ('junior', 'fix'):
         junior = load_launcher()
         pull_request, worktree, path = argv[2], argv[3], argv[4]

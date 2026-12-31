@@ -205,7 +205,8 @@ in the brief, under the upstream rule below.
   <start file> <review file> [<comments file>]`, never `gh`. It posts as the reviewer's App: an
   approval for `merge as is`, a request for changes for a Blocking finding, otherwise a comment, and
   never an approval when the head or the base changed after `start`. The comments file is a JSON
-  list with `path`, `line` and `body` for each finding that has a line.
+  list with `path`, `line` and `body` for each finding that has a line; the `body` of finding `<N>`
+  begins `<Severity> (finding <N>):`.
 - Any other review: one with event `COMMENT` through `gh api repos/<o>/<r>/pulls/<N>/reviews`, with
   the head SHA as `commit_id` and each finding that has a line as an inline comment.
 - GitHub keeps at most one unsubmitted review for each login on a pull request, and refuses yours

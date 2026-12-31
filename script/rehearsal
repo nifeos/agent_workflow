@@ -124,7 +124,9 @@ LEDGER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'ledger.py')
 DEPS = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'deps.py')
 PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 
-POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+          '# the rehearsal tests the bracket path and starts and stops each session itself\n'
+          'helpers_per_slot = 0\n\n'
           '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
 SEAT_BRIEF = (
     'Take the seat for {repo} and run one turn as agents/repo-owner.md says: the start of\n'
@@ -304,6 +306,7 @@ def make_environment(tmp, policy_text, first_state):
         'GIT_CEILING_DIRECTORIES': os.path.dirname(os.path.realpath(tmp)),
         'OPENCODE_BIN': STAND_IN,
         'AGENT_WORKFLOW_ORCHESTRATOR': policy,
+        'AGENT_WORKFLOW_ISSUE_STATUS': 'off',
         'REHEARSAL_ROOT': ROOT,
         'REHEARSAL_DIR': tmp,
         'REHEARSAL_GITHUB': github,
