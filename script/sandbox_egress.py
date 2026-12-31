@@ -1166,36 +1166,26 @@ def _case_model(directory):
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(server_path)
     listener.listen(16)
-    listener.settimeout(0.2)
     pings = []
     lock = threading.Lock()
-    running = [True]
 
     def serve(connection):
-        try:
+        with connection, contextlib.suppress(OSError):
             connection.settimeout(WAIT)
             if connection.recv(4) == b"ping":
                 with lock:
                     pings.append(1)
                 connection.sendall(b"pong")
-        except OSError:
-            pass
-        finally:
-            with contextlib.suppress(OSError):
-                connection.close()
 
     def accept():
-        while running[0]:
-            try:
+        with contextlib.suppress(OSError):
+            while True:
                 connection, _ = listener.accept()
-            except (TimeoutError, socket.timeout):
-                continue
-            except OSError:
-                return
-            threading.Thread(target=serve, args=(connection,), daemon=True).start()
+                threading.Thread(target=serve, args=(connection,), daemon=True).start()
 
     def stop():
-        running[0] = False
+        with contextlib.suppress(OSError):
+            listener.shutdown(socket.SHUT_RDWR)
         with contextlib.suppress(OSError):
             listener.close()
 
@@ -1334,6 +1324,7 @@ def _case_exits(directory):
     for args in ([], ["forward"], [*start, "true"], [*start, "--"],
                  [*start, "--verbose", "--", "true"], ["forward", "--", "true"],
                  ["forward", "--model-socket", rig.path],
+                 ["forward", "--model-socket", rig.path, "--model-socket", rig.path, "--", "true"],
                  [*start, "--socket", rig.path, "--", "true"]):
         with open(os.devnull, "w", encoding="ascii") as quiet, contextlib.redirect_stderr(quiet):
             code = main(args)
