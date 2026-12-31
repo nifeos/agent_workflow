@@ -1874,8 +1874,15 @@ the policy file, to the brief of each owner that it seats. The text lifts no hol
 GitHub's [About issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
 defines what each issue status means. `script/issue_status` records what GitHub cannot see: a pull
 request opened with `gh pr create` in a session gives `In progress` to its `Part of` issues and, in
-a private repository, to the closing issues of another repository, and work given up with nothing
-merged goes back to `Todo`.
+a private repository, to the closing issues of another repository; a lane that claims an issue and
+has no pull request yet is `In progress` from when `script/opencode_junior` starts it, and the
+launcher records it through `script/issue_status.first_work`; and work given up with nothing merged
+goes back to `Backlog` when the hook had moved it from `Backlog`, else `Todo`.
+
+A pass runs `script/issue_status check` once a UTC day to compare each open issue's status with its
+pull requests, correct what is certain and name the rest, and `script/orchestrator status` prints
+its last result. `AGENT_WORKFLOW_ISSUE_STATUS=off` turns off the pass's check and the claimed-lane
+caller, and not the `check` command.
 
 ### The token ceiling
 
