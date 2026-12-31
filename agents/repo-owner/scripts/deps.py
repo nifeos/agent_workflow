@@ -1424,6 +1424,8 @@ def selftest_body():
     open_calls = []
 
     def open_blocker_gh(*args, input_text=None):
+        if args[:2] == ('api', '--paginate'):
+            return 'calef\n'
         if args[:2] == ('issue', 'list'):
             return json.dumps([issue(1, 'Blocked-by: #3'),
                                issue(2, blocked_by=[('o/r#3', 'OPEN')]), issue(3)])
@@ -1435,6 +1437,7 @@ def selftest_body():
     open_blocker_edges = safe(lambda: with_gh(
         open_blocker_gh, lambda: edges_and_withheld(
             'o/r', settings, trusted, trust.ReadBudget(trusted))))
+    open_blocker_main = run_main(['graph', 'o/r'], open_blocker_gh)
     closed_calls = []
 
     def closed_blocker_gh(*args, input_text=None):
@@ -1550,8 +1553,9 @@ def selftest_body():
          ([{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
             'blocked_by': ['o/r#3', 'o/r#4']}], ['o/r#3'])),
         ('deps open blockers need no REST read',
-         (open_blocker_edges, open_calls),
-         (([('o/r#3', 'o/r#1'), ('o/r#3', 'o/r#2')], []), [])),
+         (open_blocker_edges, open_calls, open_blocker_main),
+         (([('o/r#3', 'o/r#1'), ('o/r#3', 'o/r#2')], []), [],
+          (0, ['o/r#3 -> o/r#1', 'o/r#3 -> o/r#2'], []))),
         ('deps a closed blocker reads REST and clears the edge',
          (closed_blocker_edges, closed_edges_reads, closed_check_reads, closed_check),
          (([], []), ['repos/o/r/issues/3'], ['repos/o/r/issues/3'],

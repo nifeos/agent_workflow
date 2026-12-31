@@ -881,7 +881,9 @@ every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
 The `github-reads` token is scoped to one repository, so it reads that repository and public ones
 alone. A probe batch or a ready page that holds a private repository is refused to the App and runs
 again with the login, so the login then pays for both queries of the batch. No repository with a
-ledger is private on 2026-12-30.
+ledger is private on 2026-12-30. `gh_reads.run` throws away an App answer that contains
+`authorAssociation` or `author_association`, so a ready or main-red issue whose body quotes either
+word sends its whole batch to the login; the result stays right.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
