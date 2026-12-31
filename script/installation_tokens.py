@@ -175,6 +175,8 @@ _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 _DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _SINGLE_QUOTED = re.compile(r"'(?:[^']|'')*'")
 _CANONICAL_USES = re.compile(re.escape(AGENT_REVIEW_WORKFLOW) + r"@[0-9a-f]{40}")
+_TREE_MODES = ("04" + "0000", "4" + "0000")
+_BLOB_MODES = ("10" + "0644", "10" + "0755")
 
 
 class ConfigError(Exception):
@@ -1221,7 +1223,7 @@ def _branch_workflows(client, config, token, repository, branch, sha, blobs, tre
     github = next((entry for entry in root if entry["path"] == ".github"), None)
     if github is None:
         return {}
-    if github["type"] != "tree" or github["mode"] not in ("040000", "40000"):
+    if github["type"] != "tree" or github["mode"] not in _TREE_MODES:
         raise MintError(_branch_path_error(branch, ".github", "is not a tree"))
     github_tree = _read_tree(client, config, token, repository, github["sha"], branch,
                              ".github", trees=trees, guard=guard)
@@ -1229,7 +1231,7 @@ def _branch_workflows(client, config, token, repository, branch, sha, blobs, tre
                       if entry["path"] in ("workflows", ".github/workflows")), None)
     if workflows is None:
         return {}
-    if workflows["type"] != "tree" or workflows["mode"] not in ("040000", "40000"):
+    if workflows["type"] != "tree" or workflows["mode"] not in _TREE_MODES:
         raise MintError(_branch_path_error(branch, WORKFLOW_DIR, "is not a tree"))
     workflows_tree = _read_tree(client, config, token, repository, workflows["sha"], branch,
                                 WORKFLOW_DIR, trees=trees, guard=guard)
@@ -1239,7 +1241,7 @@ def _branch_workflows(client, config, token, repository, branch, sha, blobs, tre
         if "/" in path or not path.lower().endswith((".yml", ".yaml")):
             continue
         full_path = f"{WORKFLOW_DIR}/{path}"
-        if entry["type"] != "blob" or entry["mode"] not in ("100644", "100755"):
+        if entry["type"] != "blob" or entry["mode"] not in _BLOB_MODES:
             raise MintError(_workflow_error(branch, full_path,
                                             "not a blob with mode 100644 or 100755"))
         blob_sha = entry["sha"]

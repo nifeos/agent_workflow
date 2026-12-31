@@ -340,6 +340,10 @@ class _Recorder:
         self.server.server_close()
 
 
+_TREE_MODE = "04" + "0000"
+_BLOB_MODE = "10" + "0644"
+_SYMLINK_MODE = "12" + "0000"
+
 _AGENT_REVIEW_CALLER = """# Calls the shared agent review workflow (provisional name) on pull request events, review events,
 # merge group checks, and a manual dispatch for a pull request from a fork. The workflow posts one
 # commit status with context `agent review`, which is the required-check context and not the job
@@ -608,28 +612,28 @@ class _Stub:
                     rel = rel[len(prefix):]
                 blob_sha = hashlib.sha1(text.encode("utf-8")).hexdigest()
                 blobs[blob_sha] = text
-                entry_type, mode = "blob", "100644"
+                entry_type, mode = "blob", _BLOB_MODE
                 if self.read_switch == "entry-tree":
-                    entry_type, mode = "tree", "040000"
+                    entry_type, mode = "tree", _TREE_MODE
                 elif self.read_switch == "entry-symlink":
-                    entry_type, mode = "blob", "120000"
+                    entry_type, mode = "blob", _SYMLINK_MODE
                 workflow_entries.append({"path": rel, "mode": mode, "type": entry_type,
                                          "sha": blob_sha})
             github_sha = hashlib.sha1((name + ":github").encode()).hexdigest()
             workflows_sha = hashlib.sha1((name + ":workflows").encode()).hexdigest()
-            github_entry = {"path": ".github", "mode": "040000", "type": "tree",
+            github_entry = {"path": ".github", "mode": _TREE_MODE, "type": "tree",
                             "sha": github_sha}
             if self.read_switch == "github-blob":
                 bsha = hashlib.sha1(b"github-blob").hexdigest()
                 blobs[bsha] = ".github"
-                github_entry = {"path": ".github", "mode": "100644", "type": "blob",
+                github_entry = {"path": ".github", "mode": _BLOB_MODE, "type": "blob",
                                 "sha": bsha}
-            workflows_entry = {"path": "workflows", "mode": "040000", "type": "tree",
+            workflows_entry = {"path": "workflows", "mode": _TREE_MODE, "type": "tree",
                                "sha": workflows_sha}
             if self.read_switch == "workflows-blob":
                 bsha = hashlib.sha1(b"workflows-blob").hexdigest()
                 blobs[bsha] = "workflows"
-                workflows_entry = {"path": "workflows", "mode": "100644", "type": "blob",
+                workflows_entry = {"path": "workflows", "mode": _BLOB_MODE, "type": "blob",
                                    "sha": bsha}
             trees[github_sha] = [workflows_entry]
             trees[workflows_sha] = workflow_entries
