@@ -373,20 +373,25 @@ so that the rest of the day's starts finish work that is already open (reviews, 
 starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
 and with `github-failed
 <message>` when a read fails; what already started stays started. It reads the repositories that
-have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query for each
-`PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the open pull
-requests and gives the newest update, the repository's activity, and the `STARTABLE_ISSUES` oldest
-ready issues. The pass reads the other ready issues of a repository that has more in a query of its
-own, `READY_PAGE` at a time (`ready_query`), so that all of them are read. Such an issue is
-startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, and no
-open issue that blocks it; it has been
+have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
+repositories one App-token query (`probe_query`) for the ready and held issues, the open issues and
+the open pull requests, the newest update, the repository's activity, and the labels, assignees and
+timelines of the `STARTABLE_ISSUES` oldest ready issues, and one login query (`probe_login_query`)
+for their `blockedBy` and the Priority field. The pass reads the other ready issues of a repository
+that has more in a query of its own, `READY_PAGE` at a time (`ready_query` and
+`ready_login_query`), so that all of them are read. Each probe batch and each further ready page
+makes one App-token query for counts, labels, assignees and timelines and one login query for
+`blockedBy` and the Priority field; an issue held by only one answer is not startable. Such an
+issue is startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`,
+and no open issue that blocks it; it has been
 startable since the newest of its creation, its labellings with a `ready` label, the removals of a
 `holds` label, its unassignments and the closings of its blockers (`startable_since`). A
 `Not before:` line in its body outside fenced code holds it from being startable until that day
 begins in UTC, and a line with no valid date holds it too; on the day and after it, the startable
 time counts from the day's beginning in UTC. The probe
 also reads its body and its Priority field, and its level is the
-Priority in force (`triage.priority_for`). The pass drops a repository that has a
+Priority in force (`triage.priority_for`). The blockers of a repository are read once through
+`Round.edges`, and its open items need no REST read. The pass drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
 after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
@@ -848,6 +853,10 @@ both run can each file an issue for the same run. The step added about 75 s to a
 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in a row
 does not bound reads that are slow and succeed. The check reads one REST request for each repository
 every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+The `github-reads` token is scoped to one repository, so it reads that repository and public ones
+alone. A probe batch or a ready page that holds a private repository is refused to the App and runs
+again with the login, so the login then pays for both queries of the batch. No repository with a
+ledger is private on 2026-12-30.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
@@ -988,6 +997,10 @@ names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, 
 `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
 `script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
 lane/952-review-queue-rank in nifeos/agent_workflow#952.
+
+Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
+`READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
+`ready_login_query`, `Round.edges` and `edges_map`.
 """
 
 import contextlib
@@ -1732,16 +1745,19 @@ def seat_scripts(junior):
 
 
 # what a query reads of each ready issue, and `read_ready` reads of its answer
-READY_NODE = (
-    'pageInfo{hasNextPage endCursor} '
-    'nodes{number createdAt body assignees{totalCount} '
-    'labels(first:20){nodes{name}} blockedBy(first:10){nodes{state closedAt}} '
-    'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
-    '{name field{... on IssueFieldSingleSelect{name}}}}} '
+READY_FIELDS = (
+    'number createdAt body assignees{totalCount} '
+    'labels(first:20){nodes{name}} '
     'timelineItems(last:20,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,UNASSIGNED_EVENT])'
     '{nodes{__typename ... on LabeledEvent{createdAt label{name}} '
     '... on UnlabeledEvent{createdAt label{name}} '
-    '... on UnassignedEvent{createdAt}}}}')
+    '... on UnassignedEvent{createdAt}}}')
+READY_NODE = 'pageInfo{hasNextPage endCursor} nodes{' + READY_FIELDS + '}'
+READY_LOGIN_FIELDS = (
+    'number blockedBy(first:10){nodes{state closedAt}} '
+    'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
+    '{name field{... on IssueFieldSingleSelect{name}}}}}')
+READY_LOGIN_NODE = 'nodes{' + READY_LOGIN_FIELDS + '}'
 
 
 def ready_query(name, ready, cursor):
@@ -1752,6 +1768,16 @@ def ready_query(name, ready, cursor):
             f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},first:{READY_PAGE},'
             f'after:{json.dumps(cursor)},orderBy:{{field:CREATED_AT,direction:ASC}})'
             f'{{{READY_NODE}}}}}}}')
+
+
+def ready_login_query(name, ready, cursor):
+    """The GraphQL query for the login-only fields of the `READY_PAGE` ready issues of the
+    repository `name` after `cursor`, oldest first."""
+    owner, repository = name.split('/', 1)
+    return (f'query{{repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},first:{READY_PAGE},'
+            f'after:{json.dumps(cursor)},orderBy:{{field:CREATED_AT,direction:ASC}})'
+            f'{{{READY_LOGIN_NODE}}}}}}}')
 
 
 def probe_query(names, ready, held):
@@ -1774,6 +1800,19 @@ def probe_query(names, ready, held):
             'labels(first:100){nodes{name}}}} '
             f'latestIssue:issues({newest}){{nodes{{updatedAt}}}} '
             f'latestPull:pullRequests({newest}){{nodes{{updatedAt}}}}}}')
+    return 'query{' + ' '.join(parts) + '}'
+
+
+def probe_login_query(names, ready):
+    """One GraphQL query with an alias `r<n>` for each repository, for the login-only fields."""
+    parts = []
+    for index, name in enumerate(names):
+        owner, repository = name.split('/', 1)
+        parts.append(
+            f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},'
+            f'first:{STARTABLE_ISSUES},orderBy:{{field:CREATED_AT,direction:ASC}})'
+            f'{{{READY_LOGIN_NODE}}}}}')
     return 'query{' + ' '.join(parts) + '}'
 
 
@@ -1819,23 +1858,47 @@ def startable_since(node, labels, left_out, triage, current=None):
     return max(times)
 
 
-def read_ready(connection, label_settings, left_out, triage, current=None):
-    """`(startable, cursor)` of a `ready` of an answer: `(since, number, level)` of each issue that
-    `startable_since` gives a time at `triage` and `current` (or `utc_clock()` when None), and the
-    cursor after which there are more, or None. A malformed answer raises KeyError, TypeError or
-    ValueError."""
-    if not isinstance(connection['nodes'], list):
+def read_ready(connection, login_connection, label_settings, left_out, triage, current=None):
+    """`(startable, cursor)` of the App `connection` and the login `login_connection` of a `ready`
+    answer: `(since, number, level)` of each issue that `startable_since` gives a time at `triage`
+    and `current` (or `utc_clock()` when None), and the cursor after which there are more, or None.
+    The login answer gives `blockedBy` and `issueFieldValues`; an issue absent from either answer
+    is not startable. A malformed answer raises KeyError, TypeError or ValueError."""
+    if not isinstance(connection, dict) or not isinstance(connection.get('nodes'), list):
         raise TypeError('ready')
+    if not isinstance(login_connection, dict) or not isinstance(
+            login_connection.get('nodes'), list):
+        raise TypeError('ready')
+    login_by_number = {}
+    for login_node in login_connection['nodes']:
+        if not isinstance(login_node, dict):
+            raise TypeError('ready')
+        number = login_node.get('number')
+        blocked = login_node.get('blockedBy')
+        fields = login_node.get('issueFieldValues')
+        if not (type(number) is int
+                and isinstance(blocked, dict) and isinstance(blocked.get('nodes'), list)
+                and isinstance(fields, dict) and isinstance(fields.get('nodes'), list)):
+            raise TypeError('ready')
+        if number in login_by_number:
+            raise ValueError('ready')
+        login_by_number[number] = login_node
     startable = []
     for node in connection['nodes']:
-        if not (type(node['number']) is int
-                and (node['body'] is None or isinstance(node['body'], str))
-                and isinstance(node['issueFieldValues']['nodes'], list)):
+        if not isinstance(node, dict):
             raise TypeError('ready')
-        since = startable_since(node, label_settings, left_out, triage, current)
+        if not (type(node.get('number')) is int
+                and (node.get('body') is None or isinstance(node.get('body'), str))):
+            raise TypeError('ready')
+        login_node = login_by_number.get(node['number'])
+        if login_node is None:
+            continue
+        merged = {**node, 'blockedBy': login_node['blockedBy'],
+                  'issueFieldValues': login_node['issueFieldValues']}
+        since = startable_since(merged, label_settings, left_out, triage, current)
         if since is not None:
-            level = triage.priority_for(triage._issue_from_node(node))
-            startable.append((since, node['number'], level))
+            level = triage.priority_for(triage._issue_from_node(merged))
+            startable.append((since, merged['number'], level))
     page = connection['pageInfo']
     more, cursor = page['hasNextPage'], page['endCursor']
     if type(more) is not bool or more and not (isinstance(cursor, str) and cursor):
@@ -1843,7 +1906,7 @@ def read_ready(connection, label_settings, left_out, triage, current=None):
     return startable, cursor if more else None
 
 
-def parse_probe(out, names, label_settings, left_out, triage, current=None):
+def parse_probe(out, login_out, names, label_settings, left_out, triage, current=None):
     """`(found, more)`. `found` has per name `((ready, held, open, others), activity, red,
     startable)`, where `others` is the
     open issues less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest
@@ -1852,13 +1915,15 @@ def parse_probe(out, names, label_settings, left_out, triage, current=None):
     ready issue of the answer that `startable_since` gives a time, with `label_settings`,
     `left_out`, `triage` and `current`, oldest first, where `level` is its Priority in force, as
     `triage`, the repo-owner script, gives it, or None; `more` has, per name whose answer has not
-    all its ready issues, the cursor after which they are. ReadFailed when the answer is not
-    whole."""
+    all its ready issues, the cursor after which they are. `out` is the App answer and `login_out`
+    the login answer; ReadFailed when either answer is not whole."""
     try:
         data = json.loads(out)['data']
+        login_data = json.loads(login_out)['data']
         found, more = {}, {}
         for index, name in enumerate(names):
             entry = data[f'r{index}']
+            login_entry = login_data[f'r{index}']
             counts = tuple(entry[key]['totalCount']
                            for key in ('ready', 'held', 'open', 'issues'))
             times = []
@@ -1882,8 +1947,8 @@ def parse_probe(out, names, label_settings, left_out, triage, current=None):
                     raise TypeError('labels')
                 red.append({'number': number, 'created': created, 'body': node['body'],
                             'author': node['author'], 'assigned': assigned, 'labels': labels})
-            startable, cursor = read_ready(entry['ready'], label_settings, left_out, triage,
-                                           current)
+            startable, cursor = read_ready(entry['ready'], login_entry['ready'],
+                                           label_settings, left_out, triage, current)
             if cursor is not None:
                 more[name] = cursor
             found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red,
@@ -2740,6 +2805,8 @@ class Round:
         # per repository, the issues that `work`, `untriaged` or the issue-start step
         # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
+        # per repository, the edges and withheld items that `edges` read in this pass
+        self.edges_map = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
         self.places = {}
         # per repository, the digest of its untriaged issues and lapsed claims that `tried_enough`
@@ -4238,6 +4305,17 @@ class Round:
             self.lists = self.read(scripts.trust.load_trust, scripts.settings)
         return self.lists
 
+    def edges(self, scripts, repository):
+        """The active edges and withheld items of `repository`, read once in a pass. A read that
+        raises ReadFailed stores nothing, so a later caller may try again."""
+        if repository in self.edges_map:
+            return self.edges_map[repository]
+        lists = self.trust(scripts)
+        found = self.read(scripts.deps.edges_and_withheld, repository, scripts.settings, lists,
+                          scripts.trust.ReadBudget(lists))
+        self.edges_map[repository] = found
+        return found
+
     def review_trust(self):
         """The trusted reviewers, read once in a pass: `(triage, trusted)`. A read that raises
         keeps nothing, so a later caller tries again."""
@@ -4737,8 +4815,10 @@ class Round:
                 part = names[first:first + PROBE_SIZE]
                 out = self.read(self.gh_read, 'api', 'graphql', '-f',
                                 'query=' + probe_query(part, ready, held))
-                answered, more = parse_probe(out, part, scripts.settings['labels'], left_out,
-                                             scripts.triage, self.clock())
+                login_out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                                      'query=' + probe_login_query(part, ready))
+                answered, more = parse_probe(out, login_out, part, scripts.settings['labels'],
+                                             left_out, scripts.triage, self.clock())
                 for name, cursor in more.items():
                     startable = answered[name][3] + self.rest_of_ready(scripts, name, cursor,
                                                                        left_out)
@@ -4761,9 +4841,13 @@ class Round:
             seen.add(cursor)
             out = self.read(self.gh_read, 'api', 'graphql', '-f',
                             'query=' + ready_query(name, labels['ready'], cursor))
+            login_out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                                  'query=' + ready_login_query(name, labels['ready'], cursor))
             try:
-                startable, cursor = read_ready(json.loads(out)['data']['repository']['ready'],
-                                               labels, left_out, scripts.triage, self.clock())
+                startable, cursor = read_ready(
+                    json.loads(out)['data']['repository']['ready'],
+                    json.loads(login_out)['data']['repository']['ready'],
+                    labels, left_out, scripts.triage, self.clock())
                 if cursor in seen:
                     raise ValueError('endCursor')
             except (KeyError, TypeError, ValueError):
@@ -5479,17 +5563,29 @@ class Round:
                 key=lambda n: (listed.index(n) if n in listed else len(listed), n))
             blocked = set()
             if numbers:
-                blocked = {b for _a, b in self.read(scripts.deps.graph, repository)}
+                blocked = {b for _a, b in self.edges(scripts, repository)[0]}
             titles = {issue['number']: issue['title'] for issue in kept}
             entries = self.memory['remainders']
             remainders = []
+            found_for, batched = {}, False
+            if numbers:
+                try:
+                    found_for = self.read(scripts.deps.read_refusals_of, repository, numbers,
+                                          self.gh_read)
+                    batched = True
+                except ReadFailed:
+                    found_for = {}
             for number in numbers:
                 reference = f'{repository}#{number}'
                 if reference in blocked:
                     # the probe's time does not move when a `Blocked-by:` line in text goes
                     entries.pop(reference, None)
                     continue
-                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read)
+                if batched:
+                    found = found_for.get(number, [])
+                else:
+                    found = self.read(scripts.deps.read_refusals, repository, number,
+                                      self.gh_read)
                 parts = []
                 if found:
                     parts = scripts.deps.merged_parts(found, self.junior.LEDGER_OWNERS)
@@ -6223,6 +6319,16 @@ def selftest(junior, module, chosen_part):
         return {'pageInfo': {'hasNextPage': len(nodes) > end, 'endCursor': str(end)},
                 'nodes': nodes[first:end]}
 
+    def app_node(node):
+        return {key: node[key] for key in
+                ('number', 'createdAt', 'body', 'assignees', 'labels', 'timelineItems')}
+
+    def login_node(node):
+        return {key: node[key] for key in ('number', 'blockedBy', 'issueFieldValues')}
+
+    def login_fields(query):
+        return 'blockedBy' in query or 'issueFieldValues' in query
+
     class Allowance:
         """The stand-in for `gh_read`: it answers by its arguments, from the repositories of
         `world`."""
@@ -6525,16 +6631,29 @@ def selftest(junior, module, chosen_part):
             repo = self.world.repos[f'{owner}/{name}']
             if self.world.page_fails is True:
                 raise junior.Failure('page refused')
-            found = ready_page(ready_nodes(repo), int(cursor),
-                               int(re.search(r'first:([0-9]+),after', query)[1]))
+            first = int(re.search(r'first:([0-9]+),after', query)[1])
+            if login_fields(query):
+                nodes = [login_node(node) for node in ready_nodes(repo)]
+                return json.dumps({'data': {'repository': {'ready': {
+                    'nodes': nodes[int(cursor):int(cursor) + first]}}}})
+            found = ready_page([app_node(node) for node in ready_nodes(repo)],
+                               int(cursor), first)
             if self.world.page_fails == 'cursor':
                 found['pageInfo'] = {'hasNextPage': True, 'endCursor': cursor}
             return json.dumps({'data': {'repository': {'ready': found}}})
 
         def pages(self):
-            """The repository and the cursor of each query for further ready issues."""
+            """The repository and the cursor of each App query for further ready issues."""
             found = (re.search(r'repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:.*after:"'
-                               r'([^"]*)"', call[-1]) for call in self.calls)
+                               r'([^"]*)"', call[-1]) for call in self.calls
+                     if not login_fields(call[-1]))
+            return [(f'{each[1]}/{each[2]}', each[3]) for each in found if each]
+
+        def login_pages(self):
+            """The repository and the cursor of each login query for further ready issues."""
+            found = (re.search(r'repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:.*after:"'
+                               r'([^"]*)"', call[-1]) for call in self.calls
+                     if login_fields(call[-1]))
             return [(f'{each[1]}/{each[2]}', each[3]) for each in found if each]
 
         def probe(self, query):
@@ -6544,10 +6663,16 @@ def selftest(junior, module, chosen_part):
                 return self.page(query, *single.groups())
             if self.world.probe_fails:
                 raise junior.Failure('probe refused')
+            login = login_fields(query)
             data = {}
             form = r'(r[0-9]+):repository\(owner:"([^"]*)",name:"([^"]*)"\)'
             for alias, owner, name in re.findall(form, query):
                 repo = self.world.repos[f'{owner}/{name}']
+                if login:
+                    size = int(re.search(r'first:([0-9]+),orderBy', query)[1])
+                    data[alias] = {'ready': {'nodes': [
+                        login_node(node) for node in ready_nodes(repo)[:size]]}}
+                    continue
                 at = [] if repo['updated'] is None else [{'updatedAt': repo['updated']}]
                 red = re.search(r'red:issues\(([^)]*)\)', query)
                 asked = re.search(r'labels:(\[[^\]]*\])', red[1])
@@ -6562,21 +6687,29 @@ def selftest(junior, module, chosen_part):
                      for number, issue in repo['red'].items()
                      if wanted is None or wanted & set(issue.get('labels', ['main-red']))),
                     key=lambda node: node['createdAt'], reverse=True)
-                data[alias] = {'red': {'nodes': found},
-                               'ready': {'totalCount': len(repo['ready']),
-                                         **ready_page(ready_nodes(repo), 0, STARTABLE_ISSUES)},
-                               'held': {'totalCount': repo['held']},
-                               'open': {'totalCount': repo['open']},
-                               # the last one is the ledger
-                               'issues': {'totalCount': len(
-                                   {*repo['ready'], *repo['untriaged'],
-                                    *repo['assigned']}) + 1},
-                               'latestIssue': {'nodes': at}, 'latestPull': {'nodes': []}}
+                data[alias] = {
+                    'red': {'nodes': found},
+                    'ready': {'totalCount': len(repo['ready']),
+                              **ready_page([app_node(node) for node in ready_nodes(repo)],
+                                           0, STARTABLE_ISSUES)},
+                    'held': {'totalCount': repo['held']},
+                    'open': {'totalCount': repo['open']},
+                    # the last one is the ledger
+                    'issues': {'totalCount': len(
+                        {*repo['ready'], *repo['untriaged'],
+                         *repo['assigned']}) + 1},
+                    'latestIssue': {'nodes': at}, 'latestPull': {'nodes': []}}
             return json.dumps({'data': data})
 
         def probes(self):
             return [call for call in self.calls
-                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]]
+                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]
+                    and not login_fields(call[-1])]
+
+        def login_probes(self):
+            return [call for call in self.calls
+                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]
+                    and login_fields(call[-1])]
 
         def searches(self):
             return [call for call in self.calls if call[:2] == ('search', 'issues')]
@@ -6607,7 +6740,6 @@ def selftest(junior, module, chosen_part):
             # True, or 'cursor' for a page that gives its own cursor again
             self.page_fails = False
             self.hooks = {}
-            self.graphs = []
             self.items = []
             self.pulls = []
             self.lanes = []
@@ -6708,12 +6840,6 @@ def selftest(junior, module, chosen_part):
             return shipped.trust.Trust(members=frozenset(('m',)),
                                        bots=frozenset(('filer[bot]',)),
                                        settings=shipped.settings['trust'])
-
-        def graph(self, name):
-            self.graphs.append(name)
-            if name in self.hooks:
-                self.hooks[name]()
-            return [(edge[0], edge[1]) for edge in self.repos[name]['edges']]
 
         def waiting_issue(self, name, number, fields, labels):
             return {'ref': f'{name}#{number}', 'repository': name,
@@ -6825,15 +6951,30 @@ def selftest(junior, module, chosen_part):
 
         def read_refusals_of(self, name, numbers, _run):
             self.test_4.append(list(numbers))
-            if set(numbers) & set(self.repos[name].get('broken', ())):
+            repo = self.repos[name]
+            if set(numbers) & set(repo.get('broken', ())):
                 raise shipped.deps.Failure('boom')
-            return {number: [(line, None) for line in
-                             self.repos[name].get('refused', {}).get(number, [])]
-                    for number in numbers}
+            found = {}
+            for number in numbers:
+                issue_data = {
+                    'blockedBy': {'nodes': [{'state': state}
+                                            for state in repo['native'].get(number, ())]},
+                    'closedByPullRequestsReferences': {
+                        'nodes': [{'state': state}
+                                  for state in repo['closers'].get(number, ())]},
+                    'timelineItems': {'nodes': [
+                        {'source': pull} for pull in repo['parts'].get(number, ())]}}
+                pairs = list(shipped.deps.refusals_from(issue_data, name, number))
+                pairs += [(line, None) for line in
+                          repo.get('refused', {}).get(number, [])]
+                found[number] = pairs
+            return found
 
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
-            return self.repos[name]['edges'], []
+            if name in self.hooks:
+                self.hooks[name]()
+            return [(edge[0], edge[1]) for edge in self.repos[name]['edges']], []
 
         def acceptance(self, name, item, _trust, run=None):
             refused = item[1] in self.repos[name]['untrusted']
@@ -6864,7 +7005,7 @@ def selftest(junior, module, chosen_part):
                     not_before=shipped.triage.not_before,
                     _issue_from_node=shipped.triage._issue_from_node),
                 deps=types.SimpleNamespace(
-                    graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
+                    refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
@@ -7704,6 +7845,29 @@ def selftest(junior, module, chosen_part):
                        'standing 0 \u00b7 issue-free 4 (no-launchable-issue) \u00b7 '
                        'waited o/r#1 2160m \u00b7 idle-skipped 1 (none-due)')
 
+                with scratch():
+                    world = World('o/r')
+                    once(gh=Allowance(world=world))
+                    expect('pass edges read once', world.edge_reads, ['o/r'])
+
+                with scratch():
+                    opus = junior.load_beside(
+                        'orchestrator_opus_issues',
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'orchestrator_opus_issues.py'))
+                    world = World('o/r')
+                    scripts = world.scripts()
+                    lists = scripts.trust.load_trust(scripts.settings)
+                    stub = types.SimpleNamespace(
+                        edges_map={}, trust=lambda _scripts: lists,
+                        read=lambda function, *args: function(*args))
+                    stub.edges = functools.partial(Round.edges, stub)
+                    first = stub.edges(scripts, 'o/r')
+                    second = opus.Reads(stub, scripts, lists, {}).edges('o/r')
+                    expect('pass shared edges read once',
+                           (world.edge_reads, first, second),
+                           (['o/r'], ([], []), ([], [])))
+
             skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills',
                                  'queue', 'SKILL.md')
             if chosen_part == 'seats':
@@ -7855,6 +8019,26 @@ def selftest(junior, module, chosen_part):
                 refuses('pass test 4 open closer', closers={1: ['OPEN']})
                 refuses('pass test 4 untrusted author', untrusted=(1,))
                 with scratch():
+                    world = World().add('o/r', ready=[1, 2])
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    expect('pass test 4 reads ready issues in one call',
+                           (seats_of(r), world.test_4,
+                            [call for call in gh.calls
+                             if call[-1] == 'query=' + shipped.deps.REFUSALS_QUERY]),
+                           (['o/r'], [[1, 2]], []))
+                with scratch():
+                    world = World().add('o/r', ready=[1, 2], broken=(2,))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    refusals = [call for call in gh.calls
+                                if call[-1] == 'query=' + shipped.deps.REFUSALS_QUERY]
+                    expect('pass test 4 broken batch falls back to single reads',
+                           (seats_of(r), world.test_4, len(refusals),
+                            [arg for call in refusals for arg in call
+                             if arg.startswith('number=')]),
+                           (['o/r'], [[1, 2]], 1, ['number=1']))
+                with scratch():
                     world = World().add('o/r', ready=[2, 1], edges=[('o/x#9', 'o/r#1')])
                     dry = once(gh=Allowance(world=world), dry=True)
                     r = once(gh=Allowance(world=world))
@@ -7919,9 +8103,9 @@ def selftest(junior, module, chosen_part):
                     if changed:
                         world.repos['o/r']['updated'] = '2026-12-01T12:01:00Z'
                     early = once(gh=Allowance(world=world), at=later(limit - 1))
-                    before = len(world.graphs)
+                    before = len(world.edge_reads)
                     once(gh=Allowance(world=world), at=later(limit))
-                    expect(label, ('nothing-new 1' in early.parts, before, len(world.graphs)),
+                    expect(label, ('nothing-new 1' in early.parts, before, len(world.edge_reads)),
                            (True, 1, 2))
 
             if chosen_part == 'seats':
@@ -8038,6 +8222,37 @@ def selftest(junior, module, chosen_part):
                            [('needs-owner' in json.loads(re.search(
                                r'held:issues\(states:OPEN,labels:(\[[^\]]*\])\)', call[-1])[1]))
                             for call in gh.probes()], [True])
+
+                with scratch():
+                    gh_reads = junior.load_beside(
+                        'gh_reads', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                 'gh_reads.py'))
+                    ready_labels = shipped.settings['labels']['ready']
+                    held_labels = (shipped.ruling.LABEL, shipped.ruling.OWNER_HOLD,
+                                   shipped.ruling.HOLD)
+                    expect('pass split-query moves keeps login fields with the login',
+                           (gh_reads.moves(['api', 'graphql', '-f', 'query=' + probe_query(
+                                ['o/r'], ready_labels, held_labels)]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + probe_login_query(
+                                ['o/r'], ready_labels)]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + ready_query(
+                                'o/r', ready_labels, '10')]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + ready_login_query(
+                                'o/r', ready_labels, '10')])),
+                           (True, False, True, False))
+
+                with scratch():
+                    world = World()
+                    for number in range(PROBE_SIZE + 1):
+                        world.add(f'o/r{number:02}', ready=[])
+                    gh = Allowance(world=world)
+                    once(gh=gh)
+                    app_aliases = [re.findall(r'r[0-9]+:repository', call[-1])
+                                   for call in gh.probes()]
+                    login_aliases = [re.findall(r'r[0-9]+:repository', call[-1])
+                                     for call in gh.login_probes()]
+                    expect('pass probe login query matches the App query',
+                           (len(app_aliases), login_aliases), (2, app_aliases))
 
             def failing_graph():
                 raise ValueError('graph broke\nand more')
@@ -9702,14 +9917,19 @@ def selftest(junior, module, chosen_part):
                        [block.replace('<issues>', '{issues}') for block in fenced],
                        [REMAINDER_BRIEF])
 
+            def probe_answers(world):
+                app_query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
+                login_query = probe_login_query(['o/r'], ('triaged',))
+                return (json.loads(Allowance(world=world).probe(app_query)),
+                        json.loads(Allowance(world=world).probe(login_query)))
+
             def parsed(change):
                 world = World().add('o/r', red={5: {'author': None}})
-                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
-                answer = json.loads(Allowance(world=world).probe(query))
+                answer, login_answer = probe_answers(world)
                 change(answer['data']['r0']['red'])
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
-                                shipped.triage)
+                    parse_probe(json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                                shipped.settings['labels'], (), shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -9725,14 +9945,16 @@ def selftest(junior, module, chosen_part):
                            node(labels={'nodes': {}}))],
                        ['read'] + ['failed'] * 5)
 
-            def ready_parsed(change):
+            def ready_parsed(change=None, login_change=None):
                 world = World('o/r')
-                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
-                answer = json.loads(Allowance(world=world).probe(query))
-                change(answer['data']['r0']['ready'])
+                answer, login_answer = probe_answers(world)
+                if change is not None:
+                    change(answer['data']['r0']['ready'])
+                if login_change is not None:
+                    login_change(login_answer)
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
-                                shipped.triage)
+                    parse_probe(json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                                shipped.settings['labels'], (), shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -9740,25 +9962,62 @@ def selftest(junior, module, chosen_part):
             def of_node(**fields):
                 return lambda ready: ready['nodes'][0].update(fields)
 
+            def login_of_node(**fields):
+                return lambda answer: answer['data']['r0']['ready']['nodes'][0].update(fields)
+
             def blocker(state, closed):
-                return of_node(blockedBy={'nodes': [{'state': state, 'closedAt': closed}]})
+                return login_of_node(blockedBy={'nodes': [{'state': state, 'closedAt': closed}]})
 
             def event(kind, at):
                 return of_node(timelineItems={'nodes': [
                     {'__typename': kind, 'createdAt': at, 'label': {'name': 'triaged'}}]})
 
+            def startable_of(answer, login_answer):
+                found, _more = parse_probe(
+                    json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                    shipped.settings['labels'], (), shipped.triage)
+                return ([number for _since, number, _level in found['o/r'][3]],
+                        found['o/r'][0][0])
+
             if chosen_part == 'seats':
+                malformed = [
+                    (None, None),
+                    (None, blocker('MERGED', None)),
+                    (event('ClosedEvent', ago(days=1)), None),
+                    (event('LabeledEvent', None), None),
+                    (None, blocker('CLOSED', None)),
+                    (of_node(assignees={'totalCount': None}), None),
+                    (lambda ready: ready.update(nodes={}), None),
+                    (of_node(number='1'), None),
+                    (of_node(body=1), None),
+                    (None, login_of_node(issueFieldValues={'nodes': {}})),
+                    (lambda ready: ready.pop('pageInfo'), None),
+                    (lambda ready: ready.update(
+                        pageInfo={'hasNextPage': True, 'endCursor': None}), None),
+                    (None, lambda answer: answer['data'].pop('r0')),
+                    (None, lambda answer: answer['data']['r0'].pop('ready')),
+                    (None, lambda answer: answer['data']['r0']['ready'].update(nodes={})),
+                    (None, login_of_node(number='1')),
+                    (None, login_of_node(blockedBy=[])),
+                    (None, login_of_node(blockedBy={'nodes': {}})),
+                    (None, login_of_node(issueFieldValues=[])),
+                ]
                 expect('pass ready malformed',
-                       [ready_parsed(change) for change in (
-                           lambda ready: None, blocker('MERGED', None),
-                           event('ClosedEvent', ago(days=1)), event('LabeledEvent', None),
-                           blocker('CLOSED', None), of_node(assignees={'totalCount': None}),
-                           lambda ready: ready.update(nodes={}), of_node(number='1'),
-                           of_node(body=1), of_node(issueFieldValues={'nodes': {}}),
-                           lambda ready: ready.pop('pageInfo'),
-                           lambda ready: ready.update(
-                               pageInfo={'hasNextPage': True, 'endCursor': None}))],
-                       ['read'] + ['failed'] * 11)
+                       [ready_parsed(*changes) for changes in malformed],
+                       ['read'] + ['failed'] * (len(malformed) - 1))
+
+                world = World('o/r')
+                app_answer, login_answer = probe_answers(world)
+                missing_login = json.loads(json.dumps(login_answer))
+                missing_login['data']['r0']['ready']['nodes'] = []
+                missing_app = json.loads(json.dumps(app_answer))
+                missing_app['data']['r0']['ready']['nodes'] = []
+                expect('pass probe one answer is not startable',
+                       (startable_of(app_answer, missing_login),
+                        startable_of(missing_app, login_answer)),
+                       (([], 1), ([], 1)))
+                expect('pass probe same issue in both answers is startable',
+                       startable_of(app_answer, login_answer), ([1], 1))
 
                 with scratch():
                     remember(holds={'since': ago(days=1), 'repositories': {}},
@@ -9850,7 +10109,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     world = capped_world()
                     r = seat_pass(world, unfinished_limit=1)
-                    expect('seat at the cap', (seated_in(r), said(r, *seating), world.graphs),
+                    expect('seat at the cap', (seated_in(r), said(r, *seating), world.edge_reads),
                            (['o/c', 'o/b'], ['unfinished 1/1', 'cap 1 (o/a)'], []))
                 with scratch(swept=120):
                     state_with(reviews=[waiting_review(1)])
@@ -10570,6 +10829,14 @@ def selftest(junior, module, chosen_part):
                 expect('pass reads every page of ready issues',
                        read_all(STARTABLE_ISSUES + READY_PAGE + 1),
                        (['o/a', 'o/b'], [('o/a', '10'), ('o/a', '60')], 'waited o/a#61 120m'))
+                with scratch():
+                    set_policy(slots=16)
+                    gh = Allowance(world=many(STARTABLE_ISSUES + READY_PAGE + 1))
+                    once(gh=gh)
+                    expect('pass ready pages ask the login with the same cursor',
+                           (gh.pages(), gh.login_pages()),
+                           ([('o/a', '10'), ('o/a', '60')],
+                            [('o/a', '10'), ('o/a', '60')]))
                 for label, fails, word in (
                         ('pass a failed page of ready issues', True, 'page refused'),
                         ('pass a repeated cursor of ready issues', 'cursor',

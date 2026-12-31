@@ -158,13 +158,14 @@ def brief_text(issue, may_arm):
 
 class Reads:
     """What the proofs of one pass read of a repository, each read once: the `reads` of
-    `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. `together`
+    `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. The edges
+    are shared through `Round.edges`; `issues` and `refusals` keep their own caches. `together`
     has per repository the numbers whose test 4 is read in one call, once; when that call fails,
     and for another number, each is read alone, so that one issue cannot fail the others."""
 
     def __init__(self, round_, scripts, lists, together):
         self.round_, self.scripts, self.lists, self.together = round_, scripts, lists, together
-        self.found_edges, self.found_refusals = {}, {}
+        self.found_refusals = {}
 
     def issues(self, repository):
         kept = self.round_.issues
@@ -173,11 +174,7 @@ class Reads:
         return kept[repository]
 
     def edges(self, repository):
-        if repository not in self.found_edges:
-            self.found_edges[repository] = self.scripts.deps.edges_and_withheld(
-                repository, self.scripts.settings, self.lists,
-                self.scripts.trust.ReadBudget(self.lists))
-        return self.found_edges[repository]
+        return self.round_.edges(self.scripts, repository)
 
     def refusals(self, repository, number):
         deps, run = self.scripts.deps, self.round_.gh_read
