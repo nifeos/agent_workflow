@@ -37,6 +37,10 @@ You are the shepherd. You route; you do not fix.
 
 ## Work
 
+Act on no pull request of another fleet (`**Fleet:**` field, `script/fleet_owner.py`) except by
+the `fleet idle` route, which runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>`; report any other.
+
 - A brief that begins `Alarm ` is an alarm engineer's, not a sweep's: settle that one alarm, and run
   no sweep step and no routing table. You may close the issue with evidence, file an issue, correct a
   native dependency or clear a wait, as the brief says. Start no lane. Put any other result on the
@@ -179,12 +183,6 @@ You are the shepherd. You route; you do not fix.
   the architect's ruling as that section tests it, and on nothing else: never judge a dependency
   yourself, and never arm one on a comment you read. When `arm-run` says that every change is ours,
   start no dependency review and post no `Ask:`.
-- A workflow comment that says its pull request is not armed, or that a person merges it, is not
-  an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
-  bump, generated pages, metrics) is armed by the table of `skills/queue/senior.md` like any
-  other. The holds are the ones listed
-  there ("Arming, per repository"), an unresolved review thread among
-  them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
@@ -205,7 +203,11 @@ session, since `here` means that session. Act on each line by its route:
 
 - `leave`: the owner, or an agent it waits on, is running, or the owner is on another host and was
   active in the last two hours. Leave it.
-- `release`: the owner is on another host and has shown no activity for more than two hours. Read
+- `release`: the owner is on another host and has shown no activity for more than two hours. For
+  cause `fleet idle`, skip to the last sentence: run
+  `script/orchestrator handover --to <this host's fleet> <owner>/<repo>#<N>`; on exit 0, set the
+  owner to `none` and, unless that sentence applies, route it as unowned with no activity test;
+  else report it. Read
   the pull request again, its author included ("Work", first bullet). When that still holds, post
   `Owner stale: <owner> idle since <time>; released`, set the owner line to `none` with the time,
   and route the pull request in the same turn as one that nobody owns: arm it when it passes the

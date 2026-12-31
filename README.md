@@ -1548,9 +1548,8 @@ five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
-host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
-names another fleet is held when no run is known, and an ended junior whose ledger record names a
-parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
+host, or an answered review has no senior after it, save that an ended junior whose ledger record
+names a parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs,
@@ -1626,7 +1625,14 @@ request> <age>m <task|waits> <reason>` for each row and writes no file. Every pa
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
-runs it, or the timer below, once a person has turned that on.
+runs it, or the timer below, once a person has turned that on. The pass, its returns, hand-offs,
+Claude seniors, idle lanes, standing lanes, watch runs and seats act only on this host's fleet and
+count skipped pull requests as `other-fleet <n>`, making no GitHub read for them beyond the open
+board a fleet check without a body reads once. A returned junior of another fleet is not marked
+done, so a handover back starts its senior; `pass.json` keeps the skipped pull requests under
+`other_fleet`; `script/review_wait run` and `add` refuse another fleet's pull request (`event <pr>
+review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A `shared-files` alarm
+whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
 `status` name a program that ended, a second stop within an hour, a line not taken and a held
@@ -2375,6 +2381,13 @@ is listed, and only a trusted author's `WAITING` line counts. The shepherd's hou
 of these routes, only `new-lane` and `release` release an owner line. Private repositories are left
 out. `--repository <owner>/<repo>` reads that repository only.
 
+A pull request whose lane line names another fleet is skipped unless no open pull request of that
+fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
+(`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
+never when armed, in its merge queue or held. With `--repository` no `fleet idle` line is listed.
+On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
+
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
@@ -2384,7 +2397,8 @@ answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`), and `orchestrator` for everything else, including an owner running for
+one there reads `leave`) or for a pull request of another fleet whose fleet is idle (`fleet idle`),
+and `orchestrator` for everything else, including an owner running for
 longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
 wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
 `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the

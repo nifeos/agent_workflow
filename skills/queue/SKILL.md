@@ -59,11 +59,11 @@ person who maintains a project, in text for outside readers, and names no role.
 
 ## Armed by the sweep
 
-Marking a pull request ready asks for it to be armed. The sweep arms one that is ready, CLEAN, not
-held and not armed, whoever its owner line names, and changes no owner line: `script/stale_lanes`
-prints it with the route `arm`, and its header gives the exact test. It never prints one whose author
-is not trusted, one from a fork, or one that waits for a review nobody has answered. Seven kinds are
-not armed by this rule:
+Marking a pull request ready asks for it to be armed. The sweep arms one of this host's fleet
+(`**Fleet:**`) that is ready, CLEAN, not held and not armed, whoever its owner line names, and
+changes no owner line: `script/stale_lanes` prints it with the route `arm`, and its header gives the
+exact test. It never prints one whose author is not trusted, one from a fork, or one that waits for
+a review nobody has answered. Seven kinds are not armed by this rule:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
 - a ready one from a fork is reported to the orchestrator;
@@ -87,12 +87,11 @@ not armed by this rule:
   its pull request answers for it. It is stale when its `since` time and the newest push, body edit,
   and comment or review by a trusted author ("Trusted authors") are all more than two hours old.
   `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
-  pull request whose own author is not trusted. On `release` the shepherd reads the pull request
-  again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
-  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. A
-  line that ends in `waiting a comment was edited by another account` is the exception: the shepherd
-  releases the owner and goes no further (`agents/shepherd.md`, "Stalled lanes"). One that is armed
-  and can still move is left to the queue, and a fork's owner line is never read this way.
+  pull request whose own author is not trusted. On `release` the shepherd acts as `agents/shepherd.md`,
+  "Stalled lanes", says. One that is armed and can still move is left to the queue, and a fork's
+  owner line is never read this way. Another fleet's pull request is left unless its fleet is idle:
+  then the sweep lists `release (fleet idle)` and the shepherd runs `script/orchestrator handover
+  --to <this host's fleet> <owner>/<repo>#<N>` first (`agents/shepherd.md`, "Stalled lanes").
 - The ownership table's owner column copies the line, except on a pull request that is not accepted
   ("The ownership table").
 
@@ -920,8 +919,8 @@ Each sweep runs these steps:
    For an owner `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session>
    --timeout 0`: `running` keeps the owner live, and an ended run routes by its role's row in the
    table, which for a junior begins with `script/orchestrator take <session>`. An owner on another
-   host is live unless `script/stale_lanes` printed `release` for it ("The owner line in
-   a sweep").
+   host is live unless `script/stale_lanes` printed `release` for it, or the `fleet idle` line
+   hands it over first ("The owner line in a sweep").
 5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
    ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
    that "The finished draft" calls finished or nearly finished is never a stalled one.

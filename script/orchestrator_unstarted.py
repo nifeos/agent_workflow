@@ -7,7 +7,9 @@ asked for and before the idle lanes start, over the board that `idle` read; ther
 of the board. An item that a lane names may be read here, once in a pass.
 
 WHICH LANES. Each pull request of `nodes` whose name matches `NAME` gets a reason and one of three
-words: `task`, `waits`, or `held` when something explains why it stands. Its age is the time since
+words: `task`, `waits`, or `held` when something explains why it stands. A pull request whose lane
+line names another fleet is skipped and counted `other-fleet <n>`, and `open_now` still holds every
+pull request of `nodes`. Its age is the time since
 its last progress, `last_progress`. Under `QUIET_MINUTES`, it is not listed, and nothing below is
 asked. Under `STANDING_HOURS`, it is listed with its reason when its word is `task` or `waits`, and
 not when it is `held`. From `STANDING_HOURS` on, it is listed whatever its word is, with its reason,
@@ -570,7 +572,8 @@ def node_reason(node, pull_request, passing, sonnets, idle, step, age_of, state,
 
 def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
     """`(since, pull request, reason, task)` of each standing lane of `nodes`, the oldest first.
-    `listed` holds the pull requests with a review on the list, in lower case."""
+    `listed` holds the pull requests with a review on the list, in lower case. A pull request of
+    another fleet is skipped and counted `other-fleet`."""
     state = step.round.module.snapshot()
     now = step.round.clock()
     quiet = datetime.timedelta(minutes=QUIET_MINUTES)
@@ -580,6 +583,8 @@ def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
     for node in nodes:
         pull_request = sonnets.pull_request_of(node)
         if not NAME.fullmatch(pull_request):
+            continue
+        if step.round.fleet_skip(pull_request, node.get('body')):
             continue
         progress = last_progress(node, now)
         age = now - progress
