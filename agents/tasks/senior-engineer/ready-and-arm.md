@@ -1,16 +1,15 @@
-9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
-   `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
+9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against `git
+   rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
    arm" says, unless something named there withholds it. An owner with a helper server
    (`skills/queue/senior.md`, "The owner's session") keeps the owner line: it calls `script/helper
    watch <owner>/<repo>#<N> <worktree>` as the last command of its shell call, with no pipe after
-   it, and routes each event by "Routing for a senior". On
-   `merged` it does what a merge leaves (below), releases the lane (owner `none`, with the time) as
-   the last edit to the body, and reports the merge, with no `WAITING` line. Exit 76 means the
-   watch still runs: run the same command again at once. The release and `WAITING` line below are
-   for a session without a helper server or one that cannot go on. Release the lane (owner `none`, with the
-   time) as the last edit to the body. End with
-   `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
+   it, and routes each event by "Routing for a senior". On `merged` it does what a merge leaves
+   (below), releases the lane (owner `none`, with the time) as the last edit to the body, and
+   reports the merge, with no `WAITING` line. Exit 76 means the watch still runs: run the same
+   command again at once. The release and `WAITING` line below are for a session without a helper
+   server or one that cannot go on. Release the lane (owner `none`, with the time) as the last edit
+   to the body. End with `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
    Before the lane ends, when the pull request carries a part of its issue all the same, do what
    `skills/writing/one-piece.md`, "What a part leaves behind", says, and name the new issues in
@@ -72,20 +71,20 @@ For a finding with no inline thread, post one comment whose first line is `Findi
 plan review's `Plan send-back <n>: <review URL>` or `Plan answers: <review URL>` comment does the
 same, as `answer-a-review.md` says.
 
-A thread whose finding is not answered stays open: never resolve a thread before replying on it
-or whose finding is not answered, and the pull request is not armed while one is open. On a brief's event `threads-open`, take the lane, then answer each open thread
-and resolve each one whose finding is answered. The pull request is armed, so resolving its last
-open thread can merge it at once. When a finding needs a change to a file, first disarm it and make
-it a draft, as "A fix to a ready pull request" says, send the change to a
-junior, or, on a lane you make yourself, make it yourself, and cite its pushed commit in the reply;
-arm it again by step 9.
+A thread whose finding is not answered stays open: never resolve a thread before replying on it or
+whose finding is not answered, and the pull request is not armed while one is open. On a brief's
+event `threads-open`, take the lane, then answer each open thread and resolve each one whose
+finding is answered. The pull request is armed, so resolving its last open thread can merge it at
+once. When a finding needs a change to a file, first disarm it and make it a draft, as "A fix to a
+ready pull request" says, send the change to a junior, or, on a lane you make yourself, make it
+yourself, and cite its pushed commit in the reply; arm it again by step 9.
 
 ## Ready and arm
 
 You mark your pull request ready and arm it as soon as its final review is clean on the current
 head, or it needs none (below). The final review is the gate, and the brief need not give you
-permission. Just before you do it, read the head, the labels, the body, the review threads and the comments again. Do
-neither while one of these holds, and say in your report which one:
+permission. Just before you do it, read the head, the labels, the body, the review threads and the
+comments again. Do neither while one of these holds, and say in your report which one:
 
 - the brief withholds it, or a line of the body or a comment by a trusted author
   (`skills/queue/senior.md`, "Trusted authors") keeps the arming for someone;
@@ -126,11 +125,12 @@ every commit after it is one of these three:
 - a commit with one parent that changes no file (`git show --format= --name-only <commit>` prints
   nothing);
 - a commit with one parent that only applies, word for word, that review's own suggested text for
-  findings that are not Blocking. A fix for a Blocking finding is never this, even word for word. The suggestion is in the posted review, in its body or an inline
-  comment, so compare `git show <commit>` with it: each added line is the suggested text, at the
-  place the finding names, each removed line one the text replaces, and nothing else changes. Reworded, shortened, extended or corrected text is not this, nor is a change that the
-  review describes without giving its text, nor any other edit in the same commit, however trivial.
-  When you cannot tell, it is not this.
+  findings that are not Blocking. A fix for a Blocking finding is never this, even word for word.
+  The suggestion is in the posted review, in its body or an inline comment, so compare `git show
+  <commit>` with it: each added line is the suggested text, at the place the finding names, each
+  removed line one the text replaces, and nothing else changes. Reworded, shortened, extended or
+  corrected text is not this, nor is a change that the review describes without giving its text,
+  nor any other edit in the same commit, however trivial. When you cannot tell, it is not this.
 
 A final review with the line `This pull request is low-risk, and <model name> reviewed it.`, under
 its heading or in a comment you put there, whatever the model, is clean only while
@@ -145,20 +145,21 @@ the final review runs again, whatever step 5 says.
 **A fix to a ready pull request.** Make it a draft before you push a word-for-word commit, or any
 commit after which the final review runs again, whether or not it is armed. GitHub merges an armed
 one unread as soon as the required checks pass, and a watcher or a sweep arms a ready, green one
-unread, such as one a merge queue ejected or whose ready run failed. When it is armed, disarm it first: `gh pr merge <N> -R <owner>/<repo> --disable-auto` clears
-auto-merge. Take it out of a merge queue only as the repository's own rules allow, and push nothing
-while queued. Confirm `autoMergeRequest` and `mergeQueueEntry` are both null, then
-run `gh pr ready <N> -R <owner>/<repo> --undo`, and only then push. In nifeos/nife push with plain
-`script/push`, because `--requeue` arms it again before the review. Mark it ready and arm it again
-once the final review is clean on the current head.
+unread, such as one a merge queue ejected or whose ready run failed. When it is armed, disarm it
+first: `gh pr merge <N> -R <owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge
+queue only as the repository's own rules allow, and push nothing while queued. Confirm
+`autoMergeRequest` and `mergeQueueEntry` are both null, then run `gh pr ready <N> -R <owner>/<repo>
+--undo`, and only then push. In nifeos/nife push with plain `script/push`, because `--requeue` arms
+it again before the review. Mark it ready and arm it again once the final review is clean on the
+current head.
 
 **How.** Follow the repository's row in `skills/queue/senior.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm the pull request is armed ("Armed") or merged.
 Route a refusal or a failed check by "Routing for a senior" there. Where
 the row waits for the ready run (nifeos/nife):
 
-- under Claude Code with no helper server, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the background after
-  `gh pr ready <N>`, keep the owner line, and arm when it prints `unarmed`;
+- under Claude Code with no helper server, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000`
+  in the background after `gh pr ready <N>`, keep the owner line, and arm when it prints `unarmed`;
 - an owner with a helper server keeps the owner line and calls `script/helper watch
   <owner>/<repo>#<N> <worktree>` after `gh pr ready <N>`; on `unarmed` it arms the pull
   request as the row says and watches on. An opencode senior without a helper server cannot

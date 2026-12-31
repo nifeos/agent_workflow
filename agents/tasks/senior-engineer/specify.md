@@ -67,8 +67,8 @@
    release the owner line and end, as below. Everything below that starts a reviewer, posts a
    `WAITING plan-review` line or releases the owner line for a review wait is the safety net
    without a helper server. After a send-back of `n = 1`, it edits the specification and calls
-   `script/helper review plan` again instead of posting `WAITING plan-review`; `n = 2` and the rules for `n = 3` or more stay as they
-   are.
+   `script/helper review plan` again instead of posting `WAITING plan-review`; `n = 2` and the
+   rules for `n = 3` or more stay as they are.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and not a security
    lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
@@ -100,8 +100,9 @@
    it started and `--parent` is yours. A bare `claude -p` or `opencode run` is refused by
    the rule hook (`refuse-rule-breaks`, `bare-session`).
    - The plan review reads the specification before the first handoff. For a Flash lane (or a
-     Sonnet senior that took one over) it is always due unless the work is mechanical and not a security lane; otherwise it is due only when the work
-     touches the kernel, a wire format, a published crate's interface or a trust, permission or
+     Sonnet senior that took one over) it is always due unless the work is mechanical and not a
+     security lane; otherwise it is due only when the work touches the kernel, a wire format, a
+     published crate's interface or a trust, permission or
      acceptance boundary, such as `trust.py`, `role_permissions`, `installation_token`,
      `script/senior_model`'s security test or a hook refusing rule breaks. Launch the
      reviewer with `plan` and the pull request's URL, and answer by editing the specification in
@@ -112,9 +113,10 @@
      for it and `Part of` the parent. Each later lane branches from main, never from another
      lane's branch, once the parts it needs have merged. Otherwise record in the specification why
      it cannot be split. A kernel change stays in one pull request with its tests and proofs.
-   - The code review reads the head before the pull request is marked ready (later commits: "Ready
-     and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
-     interface or a trust, permission or acceptance boundary, or is not mechanical and spans over five files.
+   - The code review reads the head before the pull request is marked ready (later commits:
+     "Ready and arm") (step 8), when the work touches the kernel, a wire format, a published
+     crate's interface or a trust, permission or acceptance boundary, or is not mechanical and
+     spans over five files.
      Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
      junior's or your own on a lane you make yourself. Run it
      again only when it is not clean on the current head once its findings are answered ("Ready and
