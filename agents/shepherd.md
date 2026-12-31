@@ -174,12 +174,6 @@ the `fleet idle` route, which runs `script/orchestrator handover --to <this host
   the architect's ruling as that section tests it, and on nothing else: never judge a dependency
   yourself, and never arm one on a comment you read. When `arm-run` says that every change is ours,
   start no dependency review and post no `Ask:`.
-- A workflow comment that says its pull request is not armed, or that a person merges it, is not
-  an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
-  bump, generated pages, metrics) is armed by the table of `skills/queue/senior.md` like any
-  other. The holds are the ones listed
-  there ("Arming, per repository"), an unresolved review thread among
-  them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
