@@ -176,6 +176,7 @@ resume reason: returned by a pass
 resume reason: taken by an agent
 resume slot: a busy worktree
 resume slot: a helper in its worktree
+resume slot: a launcher that starts while the ledger is read keeps its row
 resume slot: a launcher that took it over keeps it
 resume slot: a stopped fleet
 resume slot: all taken
