@@ -34,6 +34,8 @@ THE RULE. A pull request is due when every line below holds.
    another fleet`. When the owner line is not `none`, an ended junior is also not due. A senior
    that a `subagent` call began has no session state: it counts as ended when the session that
    began it has ended, and at that time, unless `stop` ended that session (`ended_subagents`).
+   `newest_run` leaves out a state for which `passing.helper_judged(state, states)` is true: a
+   helper junior whose result its senior received before it ended with exit 0.
 4. There is a worktree, by `Step.lane_worktree`: the worktree of the branch; a clean worktree on no
    branch, which `Step.settle` puts back on the branch just before the start; or the last run's
    `worktree` when it is not None, its state holds the `pull_request` and it is a directory on a
@@ -271,18 +273,20 @@ def names(state, key, owner):
     return owner not in (None, 'none') and state.get('owner') == owner
 
 
-def newest_run(states, junior, key, owner):
+def newest_run(states, junior, key, owner, helper_judged=None):
     """The newest by `started` of the states of a lane role or a junior that name `key`, or
-    None."""
+    None. A state that `helper_judged(state, states)` is true for is left out. Name: provisional,
+    minted 2026-12-30 (UTC) by lane/891-junior-helper for `helper_judged`."""
     named = [state for state in states
              if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
-             and names(state, key, owner)]
+             and names(state, key, owner)
+             and not (helper_judged is not None and helper_judged(state, states))]
     return max(named, key=lambda state: str(state.get('started') or ''), default=None)
 
 
-def last_senior(states, junior, key, owner):
+def last_senior(states, junior, key, owner, helper_judged=None):
     """The state of the last senior of `key`, or None (line 3)."""
-    newest = newest_run(states, junior, key, owner)
+    newest = newest_run(states, junior, key, owner, helper_judged)
     if (newest is None or newest.get('agent') not in junior.LANE_ROLES
             or newest.get('status') != 'ended'
             or junior.load_provider_hold().parse_time(newest.get('ended')) is None):
@@ -390,9 +394,9 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     owner = stale.parse_owner(body)
     if owner is None:
         return 'its body has no owner line'
-    last = last_senior(step.states, junior, key, owner)
+    last = last_senior(step.states, junior, key, owner, passing.helper_judged)
     if last is None:
-        newest = newest_run(step.states, junior, key, owner)
+        newest = newest_run(step.states, junior, key, owner, passing.helper_judged)
         if newest is None:
             if owner != 'none':
                 return 'no run of it is known on this host'

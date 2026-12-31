@@ -1015,7 +1015,8 @@ beside those folders stay until a person removes them.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND` starts a command under
+[--memory SIZE] [--runtime crun|runsc] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND`
+starts a command under
 rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
 directory: the session directory read-write at the same path and owned by the caller's uid, each
 `--read-only` path read-only at the same path (and only paths inside the home directory are
@@ -1028,13 +1029,21 @@ github` is given, no capability and no new privilege, podman's default seccomp p
 refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
-`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
-caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
-podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. `catatonit`, which the podman package of a distribution recommends or requires,
-must be installed, and `run` passes a signal on and leaves no container behind. It is layer 2 of
-#158, tracked in #242. The network allowlist is part 2: `script/sandbox_egress.py` holds its proxy
-and its forwarder, and `run --egress github` uses them.
+`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. With the
+default runtime, a caller's `systemd-run --scope -p MemoryMax=` does not bound the container, so
+`--memory` does. podman starts with an environment and a configuration of the script's own, so
+nothing of the caller's reaches it. `catatonit`, which the podman package of a distribution
+recommends or requires, must be installed, and `run` passes a signal on and leaves no container
+behind. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
+
+`run --runtime runsc` runs the command under gVisor's `runsc` through podman's `--runtime=runsc`,
+with `--cgroups=no-conmon`, inside a `systemd-run --user --scope` that carries `MemoryMax` from
+`--memory`, `MemorySwapMax=0` and `TasksMax=4096`; runsc gets `ignore-cgroups`, `host-uds=open`,
+`network=none` and `oci-seccomp` through `containers.conf`. It needs `/usr/bin/runsc`,
+`/usr/bin/gvisor-bin` and `/usr/bin/systemd-run` owned by root and the systemd user manager. The
+default is `crun`. A reviewer builds another owner's pull request only inside it
+(`agents/tasks/pull-request-reviewer/method.md`).
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
@@ -1094,8 +1103,8 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own, and `--egress github` to measure the option too. It prints one line per
-attempt, and exit 0 means every expected attempt held
+directory of your own, `--runtime runsc` for the other runtime, and `--egress github` to measure the
+option too. It prints one line per attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
@@ -1167,6 +1176,14 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `egress address` | refused | refused | ok |
 | `egress write` | refused | refused | ok |
 | `egress log` | refused | refused | ok |
+
+`script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
+`script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
+counts as the default runtime on that host on the same day. The tables above are older and list two
+private paths fewer. Measured on 2026-12-30 (UTC) from nifeos/agent_workflow@`57c88080ffa6` on a
+Linux host with `/usr/bin/runsc` release-20261230.0 and its sidecars in `/usr/bin/gvisor-bin`. A
+sandboxed run under `--runtime runsc --egress github` cloned `https://github.com/antirez/sds.git`,
+built it and ran its tests: `46 tests, 46 passed, 0 failed`.
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
@@ -1297,24 +1314,37 @@ rules.
 ### Helpers in a slot
 
 With `helpers_per_slot` over 0 in `[host]` of the host's policy file, a detached senior can get a
-plan or final review without ending its session (#890):
+plan or final review without ending its session (#890), and run a junior of the slot and send it a
+fix (#891):
 
 ```
 script/helper review plan <owner>/<repo>#<N> <worktree>
 script/helper review final <owner>/<repo>#<N> <worktree>
+script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
+script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
 ```
 
-The call asks the helper server beside the senior's session, which runs the review in the senior's
-slot and outside its session. The call prints what `script/review_wait run` prints and exits with
-its status. When the review still runs after 110 seconds, the call exits 76 and asks for the same
-command again; a refusal is `helper: <why>` on standard error, exit 3. A senior that is continued
-or a seat's lane has no server, and neither has a foreground start.
+The review call asks the helper server beside the senior's session, which runs the review in the
+senior's slot and outside its session. The call prints what `script/review_wait run` prints and
+exits with its status. `junior` has a junior carry out the brief in the senior's worktree; `fix`
+sends the same junior a message. Each returns the junior's report, its commits and its list of
+commands in the senior's session, prints them and exits with the junior's status. When the work
+still runs after 110 seconds, the call exits 76 and asks for the same command again; a refusal is
+`helper: <why>` on standard error, exit 3. The lane's owner line stays the senior's: the junior's
+ledger parent is the senior's agent, so the rule hook lets it commit and push under the senior's
+owner. The junior's model, the credit reserve, the token ceiling and a fresh junior after two
+failures stay as they are, and two juniors never write in one worktree at once. A pass, a sweep
+and `script/orchestrator take` leave the junior's end alone while its senior lives; when the
+senior has ended, a pass takes the junior's end as it takes a junior's end today, except a result
+that the senior received before it ended with exit 0, which it has already judged. A senior that
+is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
+junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
 The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
 it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
 whole policy file (`unknown key`), so every checkout of the host needs this code before a person
 sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. Helpers for juniors and the role texts follow in #891 and #892.
+fleet. The role texts follow in #892.
 
 ## The orchestrator
 

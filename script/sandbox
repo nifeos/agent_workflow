@@ -3,9 +3,9 @@
 environment.
 
     script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
-                       [--chdir PATH] [--memory SIZE] [--egress github]
-                       [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
-    script/sandbox probe [--private PATH]... [--egress github]
+                       [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]
+                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
+    script/sandbox probe [--private PATH]... [--runtime crun|runsc] [--egress github]
     script/sandbox --selftest
 
 `run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
@@ -33,6 +33,14 @@ caller's home directory as the passwd database records it, which must be an exis
 is not `/`, not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's
 environment can move it. podman itself starts with an environment and a configuration the script
 builds, and reads none of the caller's. `run` exits with the command's own exit code.
+
+`--runtime runsc` runs podman with `--runtime=runsc` and `--cgroups=no-conmon` under gVisor's
+`runsc`, inside a `systemd-run --user --scope` with `MemoryMax` from `--memory`, `MemorySwapMax=0`
+and `TasksMax=4096`; runsc gets `--ignore-cgroups --host-uds=open --network=none --oci-seccomp`
+through `containers.conf`; it needs `/usr/bin/runsc`, `/usr/bin/systemd-run` and
+`/usr/bin/gvisor-bin` owned by root and the systemd user manager; the default is `crun`.
+`host-uds=open` allows connecting to host Unix sockets visible in the mounts, such as the egress and
+token sockets, and `network=none` gives runsc its own loopback.
 
 `--egress github` gives one run a way to `github.com` and `api.github.com` on port 443 and to
 nothing else. Before podman starts, the launcher starts the proxy of `script/sandbox_egress.py` in
@@ -62,7 +70,8 @@ path that holds one is refused. The output names labels and never paths, so it m
 public text. `probe --egress github` makes every attempt in a sandbox that has the option, and then
 eight `egress` attempts: what the proxy admits and refuses through the forwarder, that the run's
 directory cannot be written, and that its log cannot be read inside. A refused target counts only
-when the host itself reaches it.
+when the host itself reaches it. `probe --runtime runsc` measures the same boundary with that
+runtime.
 
 `probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
 inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
@@ -75,7 +84,8 @@ the seccomp profile, the parser and the verdicts.
 
 EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
 printed with the synopsis), and 3 when the sandbox cannot run or did not start, which covers a proxy
-or a forwarder that did not start. `probe`: 0 when
+or a forwarder that did not start, and runsc, its sidecars, systemd-run or the systemd user manager
+when they cannot start the sandbox. `probe`: 0 when
 every expected attempt held, 1 when one did not, 2 on a usage error and 3 when the sandbox cannot
 run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A command that a signal
 ended exits 128 plus the signal's number; a run that a signal ends before its command starts exits
@@ -114,12 +124,23 @@ EXAMPLES.
     script/sandbox run --session lane --egress github -- git ls-remote https://github.com/nifeos/agent_workflow
     script/sandbox run --session lane --egress github \
         --token junior-engineer:calef/agent-workflow-permission-canary -- gh pr list
+    script/sandbox run --session build --runtime runsc -- \
+        sh -c 'printf "int main(){return 0;}\n" > t.c && cc t.c -o t && ./t'
     script/sandbox probe --private ~/notes
+    script/sandbox probe --runtime runsc
 
 BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
-default seccomp profile must be owned by root at their fixed paths, and the probe knows the system
-call numbers of
-`x86_64` and `aarch64` only. The sandbox replaced bubblewrap because a ruling chose podman for its
+default seccomp profile must be owned by root at their fixed paths; `--runtime runsc` also needs
+`/usr/bin/runsc`, `/usr/bin/systemd-run` and `/usr/bin/gvisor-bin` owned by root with the systemd
+user manager; and the probe knows the system call numbers of `x86_64` and `aarch64` only. Rootless
+runsc cannot configure podman's cgroups, so its memory and process limits come from the systemd
+user scope and runsc gets `ignore-cgroups`; gVisor release-20261230.0 was measured on a Linux 7.0
+host, while Ubuntu's `runsc` package `0.0~20240729.0` failed with `cannot run with network enabled
+in root network namespace`; a runsc run starts its own systemd scope, so a call under `script/heavy`
+reserves memory on the outer scope while the run leaves its slice, and the two should be given the
+same memory size; under runsc `TasksMax` counts gVisor's host tasks, about two for each process in
+the measured run, so fewer than 4096 processes fit, and a run that passes the memory limit ends
+whole with exit 137. The sandbox replaced bubblewrap because a ruling chose podman for its
 seccomp profile and its configuration. There is no Landlock layer inside. There is no resolver, and
 without `--egress` nothing is reached. With it, what a session can read it can send to GitHub, to
 any repository or gist that its token may write, or to an account whose token it carries itself. A
@@ -153,9 +174,9 @@ private file not on the private list shows it, so a private directory of your ow
 inside the sandbox it resolves against the sandbox's own view, where a private target is absent. A
 hard link inside a read-only tree to a private file shows that file. A Unix socket inside a
 `--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
-tree that holds a live socket is never passed. The command's standard input, output and error are
-pipes that conmon holds, and podman copies the caller's through them, so the command never holds
-the caller's descriptors; a launcher still gives podman pipes or `/dev/null`, since the command
+tree that holds a live socket is never passed; this also applies to runsc. The command's standard
+input, output and error are pipes that conmon holds, and podman copies the caller's through them,
+so the command never holds the caller's descriptors; a launcher still gives podman pipes or `/dev/null`, since the command
 reads whatever standard input it is given. An environment variable can add private paths but never
 remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
 `key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
@@ -223,6 +244,9 @@ TEMPORARY_TREES = frozenset(("/tmp",))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
+RUNSC = "/usr/bin/runsc"
+GVISOR_BIN = "/usr/bin/gvisor-bin"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
 CATATONIT = "/usr/libexec/podman/catatonit"
 SECCOMP_SOURCE = "/usr/share/containers/seccomp.json"
 REFUSED_CALLS = (
@@ -253,6 +277,7 @@ STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 PODMAN_HELPERS = "/usr/lib/podman"
 RUNTIME_NAME = "agent_workflow-sandbox"
 MACHINES = ("x86_64", "aarch64")
+RUNTIMES = ("crun", "runsc")
 MEMORY_SIZE = re.compile(r"[1-9][0-9]{0,5}[kmg]")
 PRIVATE_DEFAULTS = (
     ("ssh", ".ssh"),
@@ -356,6 +381,7 @@ class RunPlan:
     command: tuple
     egress: str | None = None
     token: tuple | None = None  # the role and the repository
+    runtime: str = "crun"
 
 
 def resolve_locations(locations=None):
@@ -566,6 +592,7 @@ def parse_run(args, environ, home, *, root, podman):
     memory = DEFAULT_MEMORY
     egress = None
     token = None
+    runtime = "crun"
     command = None
     index = 0
     while index < len(args):
@@ -574,7 +601,7 @@ def parse_run(args, environ, home, *, root, podman):
             command = list(args[index + 1:])
             break
         if argument in ("--session", "--read-only", "--pass-environment", "--chdir",
-                        "--memory", "--egress", "--token"):
+                        "--memory", "--egress", "--token", "--runtime"):
             if index + 1 >= len(args):
                 raise Refusal(f"usage: {argument} needs a value")
             value = args[index + 1]
@@ -590,6 +617,8 @@ def parse_run(args, environ, home, *, root, podman):
                 egress = value
             elif argument == "--token":
                 token = value
+            elif argument == "--runtime":
+                runtime = value
             else:
                 chdir = value
             index += 2
@@ -607,6 +636,8 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal("usage: no command after --")
     if not MEMORY_SIZE.fullmatch(memory):
         raise Refusal(f"usage: --memory: {memory!r} is not a size")
+    if runtime not in RUNTIMES:
+        raise Refusal(f"usage: --runtime: {runtime!r} is not crun or runsc")
     if egress is not None and egress not in EGRESS_HOSTS:
         raise Refusal(f"usage: --egress: {egress!r} is not github")
     if token is not None:
@@ -653,7 +684,7 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal("the session directory is not the caller's own directory")
     return RunPlan(podman=podman, root=root, session_dir=session_dir, read_only=checked,
                    environment=environment, chdir=chdir, memory=memory,
-                   command=tuple(command), egress=egress, token=token)
+                   command=tuple(command), egress=egress, token=token, runtime=runtime)
 
 
 def _podman_files(root, uid, session, run):
@@ -704,6 +735,10 @@ def containers_conf(files):
         "\n"
         "[engine.runtimes]\n"
         f'crun = ["{CRUN}"]\n'
+        f'runsc = ["{RUNSC}"]\n'
+        "\n"
+        "[engine.runtimes_flags]\n"
+        'runsc = ["ignore-cgroups", "host-uds=open", "network=none", "oci-seccomp"]\n'
     )
 
 
@@ -774,13 +809,39 @@ def _check_system_file(path):
             not directory.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
 
 
+def _check_system_directory(directory):
+    """True when the directory, its parent and every entry are root's, the directory holds at least
+    one entry, and no entry is a symbolic link or writable by group or others."""
+    try:
+        entry = os.lstat(directory)
+        parent = os.lstat(os.path.dirname(directory))
+        names = os.listdir(directory)
+    except OSError:
+        return False
+    if entry.st_uid != 0 or parent.st_uid != 0 or not stat.S_ISDIR(entry.st_mode) or \
+            entry.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or \
+            parent.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or not names:
+        return False
+    for name in names:
+        try:
+            status = os.lstat(os.path.join(directory, name))
+        except OSError:
+            return False
+        if not stat.S_ISREG(status.st_mode) or status.st_uid != 0 or \
+                status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return False
+    return True
+
+
 def podman_argv(plan, *, files):
     """The whole podman command line, in the order the argument list fixes."""
     session = os.path.basename(plan.session_dir)
     argv = [plan.podman, "run", "--rm", "--name", f"sandbox-{session}",
             "--label", f"agent_workflow-sandbox={session}",
-            "--label", f"agent_workflow-sandbox-run={os.path.basename(files['rootfs'])}",
-            "--network", "none", "--userns", "keep-id", "--cap-drop", "all",
+            "--label", f"agent_workflow-sandbox-run={os.path.basename(files['rootfs'])}"]
+    if plan.runtime == "runsc":
+        argv += ["--runtime=runsc", "--cgroups=no-conmon"]
+    argv += ["--network", "none", "--userns", "keep-id", "--cap-drop", "all",
             "--security-opt", "no-new-privileges",
             "--security-opt", f"seccomp={files['seccomp']}",
             "--init", "--interactive", "--detach-keys=", "--read-only", "--read-only-tmpfs=false",
@@ -817,6 +878,27 @@ def podman_argv(plan, *, files):
                  "--socket", f"{EGRESS_DIRECTORY}/socket", "--"]
     argv += plan.command
     return argv
+
+
+def _memory_bytes(memory):
+    """A memory size in bytes, or `ValueError` when it is not one."""
+    match = re.fullmatch(r"([1-9][0-9]{0,5})([kmg])", memory)
+    if match is None:
+        raise ValueError(memory)
+    number, unit = match.groups()
+    return int(number) * {"k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}[unit]
+
+
+def engine_argv(plan, *, files):
+    """The command line that starts podman, inside a systemd user scope for runsc."""
+    argv = podman_argv(plan, files=files)
+    if plan.runtime != "runsc":
+        return argv
+    run = os.path.basename(files["rootfs"]).rsplit("-", 1)[-1]
+    return [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect",
+            "--expand-environment=no", f"--unit=agent_workflow-sandbox-{run}.scope",
+            "-p", f"MemoryMax={_memory_bytes(plan.memory)}", "-p", "MemorySwapMax=0",
+            "-p", f"TasksMax={PIDS_LIMIT}", "--", *argv]
 
 
 def _make_mount_points(rootfs, plan):
@@ -954,12 +1036,19 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
     if os.uname().machine not in MACHINES:
         print("sandbox: the seccomp rules do not know this machine", file=sys.stderr)
         return 3
-    for what, path in (("podman", plan.podman), ("conmon", CONMON), ("crun", CRUN),
-                       ("the init program", CATATONIT), ("the seccomp profile", SECCOMP_SOURCE)):
+    required = [("podman", plan.podman), ("conmon", CONMON), ("crun", CRUN),
+                ("the init program", CATATONIT), ("the seccomp profile", SECCOMP_SOURCE)]
+    if plan.runtime == "runsc":
+        required += [("runsc", RUNSC), ("systemd-run", SYSTEMD_RUN)]
+    for what, path in required:
         if not _check_system_file(path):
             print(f"sandbox: {what} is not owned by root or is writable by others",
                   file=sys.stderr)
             return 3
+    if plan.runtime == "runsc" and not _check_system_directory(GVISOR_BIN):
+        print("sandbox: the gVisor sidecar directory is not owned by root or is writable by "
+              "others", file=sys.stderr)
+        return 3
     uid = os.getuid()
     try:
         status = os.stat(f"/run/user/{uid}")
@@ -969,6 +1058,24 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
             status.st_mode & 0o077:
         print("sandbox: no runtime directory", file=sys.stderr)
         return 3
+    if plan.runtime == "runsc":
+        try:
+            check = subprocess.run(
+                [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect",
+                 "--expand-environment=no", "--", "/usr/bin/true"],
+                env={"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": f"/run/user/{uid}"},
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                timeout=30)
+        except (OSError, subprocess.SubprocessError) as error:
+            reason = getattr(error, "strerror", None) or str(error)
+            print(f"sandbox: the systemd user manager did not start a scope ({reason})",
+                  file=sys.stderr)
+            return 3
+        if check.returncode != 0:
+            reason = check.stderr.decode(errors="replace").strip() or str(check.returncode)
+            print(f"sandbox: the systemd user manager did not start a scope ({reason})",
+                  file=sys.stderr)
+            return 3
     session = os.path.basename(plan.session_dir)
     files = _podman_files(plan.root, uid, session, secrets.token_hex(8))
     holder = {"process": None, "signal": None, "received": False}
@@ -1051,7 +1158,7 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
             if started is not None:
                 started["environment"] = dict(environment)
             try:
-                process = subprocess.Popen([*podman_argv(plan, files=files)],
+                process = subprocess.Popen(engine_argv(plan, files=files),
                                            env=environment, stdin=stdin, stdout=stdout)
             except OSError as error:
                 print(f"sandbox: did not start ({error.strerror or error})", file=sys.stderr)
@@ -1138,9 +1245,10 @@ def _usage():
     """The synopsis, for a refusal that is a usage error."""
     return ("    script/sandbox run --session NAME [--read-only PATH]..."
             "[--pass-environment NAME]...\n"
-            "                       [--chdir PATH] [--memory SIZE] [--egress github]\n"
-            "                       [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
-            "    script/sandbox probe [--private PATH]... [--egress github]\n"
+            "                       [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]\n"
+            "                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
+            "    script/sandbox probe [--private PATH]... [--runtime crun|runsc] "
+            "[--egress github]\n"
             "    script/sandbox --selftest")
 
 
@@ -1172,9 +1280,11 @@ def _token():
 
 
 def _parse_probe(args):
-    """`probe`'s `--private` paths, in the order given, and its `--egress` value or None."""
+    """`probe`'s `--private` paths, in the order given, its `--egress` value or None, and its
+    `--runtime` value."""
     paths = []
     egress = None
+    runtime = "crun"
     index = 0
     while index < len(args):
         argument = args[index]
@@ -1192,8 +1302,16 @@ def _parse_probe(args):
                 raise Refusal(f"usage: --egress: {egress!r} is not github")
             index += 2
             continue
+        if argument == "--runtime":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --runtime needs a value")
+            runtime = args[index + 1]
+            if runtime not in RUNTIMES:
+                raise Refusal(f"usage: --runtime: {runtime!r} is not crun or runsc")
+            index += 2
+            continue
         raise Refusal(f"usage: unknown argument {argument}")
-    return paths, egress
+    return paths, egress, runtime
 
 
 def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
@@ -1213,7 +1331,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
               file=sys.stderr)
         return 3
     try:
-        private_arguments, egress = _parse_probe(args)
+        private_arguments, egress, runtime = _parse_probe(args)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         print(_usage(), file=sys.stderr)
@@ -1301,7 +1419,8 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     try:
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED",
-                              *(["--egress", egress] if egress else []), "--",
+                              *(["--egress", egress] if egress else []),
+                              "--runtime", runtime, "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
                               "probe-inside"], probe_environ, home, root=root, podman=podman)
     except Refusal as refusal:
@@ -1809,6 +1928,22 @@ def _case_flags(temporary):
     with_token = dataclasses.replace(plan, egress="github", token=("lane", "owner/name"))
     if podman_argv(with_token, files=files) != argv:
         return "a token changes podman's arguments"
+    if engine_argv(plan, files=files) != podman_argv(plan, files=files):
+        return "engine_argv changed the crun argument list"
+    runsc = dataclasses.replace(plan, runtime="runsc")
+    runsc_argv = podman_argv(runsc, files=files)
+    network = runsc_argv.index("--network")
+    if runsc_argv[network - 2:network] != ["--runtime=runsc", "--cgroups=no-conmon"]:
+        return f"before --network the runsc arguments are {runsc_argv[network - 2:network]}"
+    engine = [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect",
+              "--expand-environment=no", "--unit=agent_workflow-sandbox-abc.scope",
+              "-p", "MemoryMax=8589934592", "-p", "MemorySwapMax=0",
+              "-p", "TasksMax=4096", "--", *runsc_argv]
+    if engine_argv(runsc, files=files) != engine:
+        return f"engine_argv for runsc gives {engine_argv(runsc, files=files)}"
+    for text, value in (("1k", 1024), ("128m", 134217728), ("8g", 8589934592)):
+        if _memory_bytes(text) != value:
+            return f"_memory_bytes({text!r}) gives {_memory_bytes(text)}"
     return None
 
 
@@ -1880,6 +2015,11 @@ def _case_tmpfs(temporary):
         return f"hooks_dir is {engine.get('hooks_dir')}"
     if engine.get("runtimes", {}).get("crun") != ["/usr/bin/crun"]:
         return "the crun runtime is not pinned"
+    if engine.get("runtimes", {}).get("runsc") != ["/usr/bin/runsc"]:
+        return "the runsc runtime is not pinned"
+    if engine.get("runtimes_flags", {}).get("runsc") != ["ignore-cgroups", "host-uds=open",
+                                                         "network=none", "oci-seccomp"]:
+        return f"the runsc runtime flags are {engine.get('runtimes_flags', {}).get('runsc')}"
     if engine.get("conmon_path") != ["/usr/bin/conmon"]:
         return "the conmon path is not pinned"
     if engine.get("remote") is not False:
@@ -2297,6 +2437,37 @@ def _case_refusals(temporary):
                          root=fake_root, podman=PODMAN)
         if plan.egress != wanted:
             return f"{flags} gave the egress {plan.egress!r}"
+    for value in ("runc", "", "gvisor", "crun "):
+        try:
+            parse_run(["--session", "one", "--runtime", value, "--", "true"], {},
+                      fake_home, root=fake_root, podman=PODMAN)
+        except Refusal as refusal:
+            if "--runtime" not in str(refusal):
+                return f"--runtime {value!r} was refused for another reason: {refusal}"
+            continue
+        return f"--runtime {value!r} was accepted"
+    try:
+        parse_run(["--session", "one", "--runtime"], {}, fake_home, root=fake_root, podman=PODMAN)
+    except Refusal as refusal:
+        if "--runtime" not in str(refusal):
+            return f"--runtime with no value was refused for another reason: {refusal}"
+    else:
+        return "--runtime with no value was accepted"
+    for value in ("crun", "runsc"):
+        plan = parse_run(["--session", "one", "--runtime", value, "--", "true"], {},
+                         fake_home, root=fake_root, podman=PODMAN)
+        if plan.runtime != value:
+            return f"--runtime {value} gave plan.runtime {plan.runtime!r}"
+    if _parse_probe(["--runtime", "runsc"]) != ([], None, "runsc"):
+        return f"_parse_probe gives {_parse_probe(['--runtime', 'runsc'])}"
+    for value in ("runc", ""):
+        try:
+            _parse_probe(["--runtime", value])
+        except Refusal as refusal:
+            if "--runtime" not in str(refusal):
+                return f"probe --runtime {value!r} was refused for another reason: {refusal}"
+            continue
+        return f"probe --runtime {value!r} was accepted"
     comma = os.path.join(home, "a,b")
     os.makedirs(comma, exist_ok=True)
     try:
@@ -2454,8 +2625,9 @@ def _case_refusals(temporary):
         removals = []
 
         class StubPopen:
-            def __init__(self, _argv, **_keywords):
+            def __init__(self, argv, **_keywords):
                 seen["starts"] = seen.get("starts", 0) + 1
+                seen["argv"] = list(argv)
                 seen["environment_file"] = os.path.isdir(environment_dir) and any(
                     name.startswith(signal_session + "-")
                     for name in os.listdir(environment_dir))
@@ -2515,6 +2687,101 @@ def _case_refusals(temporary):
                 name.startswith(signal_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a signalled start left its environment file"
+        with _start_stand_ins(temporary, StubPopen, lambda *_arguments: None):
+            saved_check_file = globals()["_check_system_file"]
+            saved_check_directory = globals()["_check_system_directory"]
+            saved_run = subprocess.run
+            scope = {"code": 0, "stderr": b""}
+            missing = set()
+            directory_ok = [True]
+
+            def check_file(path):
+                return path not in missing
+
+            def check_directory(_path):
+                return directory_ok[0]
+
+            def run_scope(argv, **_keywords):
+                return subprocess.CompletedProcess(argv, scope["code"], b"", scope["stderr"])
+
+            globals()["_check_system_file"] = check_file
+            globals()["_check_system_directory"] = check_directory
+            subprocess.run = run_scope
+            try:
+                runsc_root = os.path.join(temporary, "runsc-root")
+                runsc_session = "selftest-runsc-" + os.urandom(4).hex()
+                runsc_plan = dataclasses.replace(
+                    _case_plan(temporary), root=runsc_root,
+                    session_dir=os.path.join(runsc_root, runsc_session),
+                    chdir=os.path.join(runsc_root, runsc_session), runtime="runsc")
+                stub.update(signal=None, wait=0, poll=0)
+                seen["starts"] = 0
+                code, said = _start_quietly(runsc_plan, fake_home)
+                argv = seen.get("argv")
+                if code != 0:
+                    return f"a runsc start on a good host gave exit {code}, {said!r}"
+                if seen["starts"] != 1:
+                    return f"a runsc start on a good host started {seen['starts']} times"
+                if argv is None or argv[:3] != [SYSTEMD_RUN, "--user", "--scope"] or \
+                        "MemoryMax=8589934592" not in argv:
+                    return f"a runsc start's argument list is {argv}"
+                for label, path, expected in (
+                        ("no runsc", RUNSC, "runsc is not owned by root"),
+                        ("no systemd-run", SYSTEMD_RUN, "systemd-run is not owned by root")):
+                    missing.clear()
+                    missing.add(path)
+                    seen["starts"] = 0
+                    code, said = _start_quietly(runsc_plan, fake_home)
+                    if code != 3 or expected not in said or seen["starts"]:
+                        return f"{label} gave exit {code}, {said!r}, starts {seen['starts']}"
+                missing.clear()
+                directory_ok[0] = False
+                seen["starts"] = 0
+                code, said = _start_quietly(runsc_plan, fake_home)
+                directory_ok[0] = True
+                if code != 3 or "gVisor sidecar directory" not in said or seen["starts"]:
+                    return (f"a refused sidecar directory gave exit {code}, {said!r}, "
+                            f"starts {seen['starts']}")
+                scope.update(code=1, stderr=b"selftest scope refused\n")
+                seen["starts"] = 0
+                code, said = _start_quietly(runsc_plan, fake_home)
+                scope.update(code=0, stderr=b"")
+                if code != 3 or "the systemd user manager did not start a scope" not in said or \
+                        seen["starts"]:
+                    return (f"a scope that exits 1 gave exit {code}, {said!r}, "
+                            f"starts {seen['starts']}")
+            finally:
+                globals()["_check_system_file"] = saved_check_file
+                globals()["_check_system_directory"] = saved_check_directory
+                subprocess.run = saved_run
+    if os.uname().machine in MACHINES:
+        probe_plan_args = []
+        saved_parse = globals()["parse_run"]
+
+        def record_parse(args, *_arguments, **_keywords):
+            probe_plan_args.append(list(args))
+            raise Refusal("usage: selftest stops before the plan")
+
+        globals()["parse_run"] = record_parse
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = probe(["--runtime", "runsc"], {}, locations=(home, root, PODMAN),
+                             connect_tcp=lambda *_arguments: False,
+                             connect_unix=lambda *_arguments: False)
+        finally:
+            globals()["parse_run"] = saved_parse
+        if code != 2:
+            return f"probe with a refusing parse_run returned {code}"
+        if len(probe_plan_args) != 1:
+            return f"probe called parse_run {len(probe_plan_args)} times"
+        found = probe_plan_args[0]
+        try:
+            index = found.index("--runtime")
+        except ValueError:
+            return f"probe's parse_run list holds no --runtime: {found}"
+        if index + 1 >= len(found) or found[index + 1] != "runsc":
+            return f"probe's parse_run list does not hold --runtime runsc: {found}"
     return None
 
 
@@ -3281,6 +3548,54 @@ def _case_verdicts(temporary):
     del good["egress write"]
     if probe_exit(good, with_egress, 0) != 1:
         return "a missing egress line does not exit 1"
+    owned_dir = os.path.join(temporary, "verdict-owned-dir")
+    os.makedirs(owned_dir, exist_ok=True)
+    with open(os.path.join(owned_dir, "file"), "w") as handle:
+        handle.write("")
+    if os.getuid() != 0 and _check_system_directory(owned_dir):
+        return "_check_system_directory accepted a directory the user owns"
+    if _check_system_directory(os.path.join(temporary, "verdict-missing-dir")):
+        return "_check_system_directory accepted a path that does not exist"
+    if _check_system_directory("/"):
+        return "_check_system_directory accepted /"
+    empty_dir = os.path.join(temporary, "verdict-empty-dir")
+    os.makedirs(empty_dir, exist_ok=True)
+    if _check_system_directory(empty_dir):
+        return "_check_system_directory accepted an empty user-owned directory"
+    accepted = os.path.join(temporary, "verdict-accepted-dir")
+    os.makedirs(accepted, exist_ok=True)
+    with open(os.path.join(accepted, "file"), "w") as handle:
+        handle.write("")
+    real_lstat = os.lstat
+    writable = [None]
+
+    class RootStat:
+        def __init__(self, status):
+            self.st_mode = status.st_mode & ~(stat.S_IWGRP | stat.S_IWOTH)
+            self.st_uid = 0
+
+    def root_lstat(path, *arguments, **keywords):
+        status = RootStat(real_lstat(path, *arguments, **keywords))
+        if path == writable[0]:
+            status.st_mode |= stat.S_IWOTH
+        return status
+
+    os.lstat = root_lstat
+    try:
+        if not _check_system_directory(accepted):
+            return "_check_system_directory refused a root-owned directory with a regular file"
+        if _check_system_directory(empty_dir):
+            return "_check_system_directory accepted an empty root-owned directory"
+        link = os.path.join(accepted, "link")
+        os.symlink("file", link)
+        if _check_system_directory(accepted):
+            return "_check_system_directory accepted a symbolic link entry"
+        os.unlink(link)
+        writable[0] = os.path.join(accepted, "file")
+        if _check_system_directory(accepted):
+            return "_check_system_directory accepted a file writable by others"
+    finally:
+        os.lstat = real_lstat
     return None
 
 
