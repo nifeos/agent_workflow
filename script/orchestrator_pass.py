@@ -23964,6 +23964,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     module.save_state(module.default_state_path(), state)
                     world = issue_world([1])
                     issue_policy(world, slots=2)
+                    hand_off(a, 10, pull_request='nifeos/r#9')
+                    remember(hand_offs={a: {'at': stamp(now)}})
                     r = issue_pass(issue_board(1, world=world))
                     seat_refs = issue_refs(r)
                 with scratch():
