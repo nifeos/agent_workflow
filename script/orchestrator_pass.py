@@ -17185,52 +17185,64 @@ def selftest(junior, module, chosen_part):
                     def no_scripts():
                         raise junior.Failure('no scripts')
 
-                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                    broken = Round(junior, module, None, False, now, gh, None, None, None,
                                    no_scripts)
-                    expect('pull rank without scripts',
-                           (round_.default_rank(), round_.pull_rank(level_node())), (1, 1))
+                    expect('pull level without scripts gives medium',
+                           (broken.pull_level(level_node()),
+                            broken.pull_ages.get('nifeos/r#500')),
+                           ('medium', ''))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
-                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    node = lane(3, comments=[], closes=[3])
+                    gh = Board(node, world=world)
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
                     round_.pull_levels['nifeos/r#3'] = 'high'
-                    cached = round_.pull_rank_for('nifeos/r#3')
+                    round_.pull_ages['nifeos/r#3'] = '2026-11-01T00:00:00Z'
                     no_reads = (len(gh.reads), world.waiting_reads)
+                    cached = round_.pull_item('nifeos/r#3')
+                    missing = round_.pull_item('nifeos/r#9')
+                    expect('pull item uses the cache and reads nothing',
+                           (cached.get('level'), cached.get('created'), missing.get('level'),
+                            no_reads, len(gh.reads), world.waiting_reads),
+                           ('high', '2026-11-01T00:00:00Z', None, (0, 0), 0, 0))
 
-                    def broken_board():
-                        raise junior.Failure('board broke')
-
-                    round_.board_nodes = broken_board
-                    broken = round_.pull_rank_for('nifeos/r#9')
-
-                    def broken_rank(_item):
-                        raise junior.Failure('rank broke')
-
-                    items = ['b', 'a', 'c']
-                    expect('pull rank cached, broken board and order',
-                           (cached, no_reads, broken, round_.ordered_by_level(items, broken_rank)),
-                           (2, (0, 0), 1, items))
+                with scratch():
+                    world = level_world({3: {'priority': 'High'}})
+                    node = lane(3, comments=[], closes=[3])
+                    gh = Board(node, world=world)
+                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                   gh.world.scripts)
+                    round_.board = [dict(node, pull_request='nifeos/r#3')]
+                    by_board = round_.pull_item('nifeos/r#3')
+                    bad = round_.pull_item(42)
+                    empty = round_.pull_item('')
+                    expect('pull item reads the board node and treats a bad ref as empty',
+                           (by_board.get('level'), bad, empty),
+                           ('high',
+                            {'ref': '', 'status': None, 'level': None, 'created': '',
+                             'red': False, 'started': True, 'open_pull_request': True},
+                            {'ref': '', 'status': None, 'level': None, 'created': '',
+                             'red': False, 'started': True, 'open_pull_request': True}))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
-
-                    class NotString:
-                        lowered = False
-
-                        def lower(self):
-                            NotString.lowered = True
-                            return 'nifeos/r#3'
-
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
-                    got = [round_.pull_rank_for(None), round_.pull_rank_for(42),
-                           round_.pull_rank_for(NotString())]
-                    expect('pull rank for a non-string reads nothing',
-                           (got, NotString.lowered, len(gh.reads), world.waiting_reads),
-                           ([1, 1, 1], False, 0, 0))
+
+                    def broken_item(_item):
+                        raise junior.Failure('item broke')
+
+                    items = ['b', 'a', 'c']
+                    ordered = round_.ordered_by_work(
+                        ['o/r#4', 'o/r#3'], lambda ref: round_.pull_item(ref))
+                    expect('ordered by work sorts and falls back',
+                           (ordered, round_.ordered_by_work(items, broken_item),
+                            round_.ordered_by_work(['o/r#3'], broken_item),
+                            len(gh.reads), world.waiting_reads),
+                           (['o/r#3', 'o/r#4'], items, ['o/r#3'], 0, 0))
 
                 with scratch():
                     class BoardFails(Board):
@@ -17259,8 +17271,8 @@ def selftest(junior, module, chosen_part):
                     state_with(rows=1)
                     older = ended('j', minutes=40, pull_request='nifeos/r#3')
                     newer = ended('k', minutes=30, pull_request='nifeos/r#4')
-                    first = lane(3, owner=older['owner'], comments=[], closes=[3])
-                    second = lane(4, owner=newer['owner'], comments=[], closes=[4])
+                    first = lane(3, owner=older['owner'], comments=[], closes=[13])
+                    second = lane(4, owner=newer['owner'], comments=[], closes=[14])
                     if bad_closing:
                         second['closingIssuesReferences'] = {}
                     gh = Board(first, second, world=world)
@@ -17270,16 +17282,16 @@ def selftest(junior, module, chosen_part):
                              if 'waiting' in part or 'level' in part])
 
             if chosen_part == 'reviews':
-                normal = level_world({3: {'priority': 'Medium'},
-                                      4: {'priority': 'High'}})
+                normal = level_world({13: {'priority': 'Medium'},
+                                      14: {'priority': 'High'}})
                 expect('pass high pull request before an older medium',
                        returns_order(normal), (0, ['nifeos/r#4'], []))
-            failed = level_world({3: {'priority': 'Medium'},
-                                  4: {'priority': 'High'}})
+            failed = level_world({13: {'priority': 'Medium'},
+                                  14: {'priority': 'High'}})
             if chosen_part == 'reviews':
                 failed.waiting_fails = 'boom'
-                bad = level_world({3: {'priority': 'Medium'},
-                                   4: {'priority': 'High'}})
+                bad = level_world({13: {'priority': 'Medium'},
+                                   14: {'priority': 'High'}})
                 expect('pass level unreadable leaves medium',
                        (returns_order(failed), returns_order(bad, bad_closing=True)),
                        ((0, ['nifeos/r#3'], ['waiting-unread boom']),
@@ -17309,7 +17321,7 @@ def selftest(junior, module, chosen_part):
                     gh = Board(lane(3, closes=[3]), lane(4, closes=[4]), world=world)
                     r = passing(gh)
                     expect('pass Sonnet seniors go by level',
-                           [call[-1] for call in sonnet_starts_in(r)],
+                           [option(call, '--pull-request') for call in sonnet_starts_in(r)],
                            ['nifeos/r#4', 'nifeos/r#3'])
 
                 with lanes(seniors=False, swept=120):
@@ -17321,7 +17333,7 @@ def selftest(junior, module, chosen_part):
                                idle_lane_of(number=4, closes=[4]), world=world)
                     r = passing(gh)
                     expect('pass idle lanes go by level',
-                           [call[-1] for call in idle_starts_in(r)],
+                           [option(call, '--pull-request') for call in idle_starts_in(r)],
                            ['nifeos/r#4', 'nifeos/r#3'])
 
                 with lanes(seniors=False):
@@ -17382,7 +17394,8 @@ def selftest(junior, module, chosen_part):
                         globals()['READ_SECONDS'] = seconds
                         signal.signal(signal.SIGALRM, before)
                     expect('idle graph timeout',
-                           (r.code, [call[-1] for call in idle_starts_in(r)]),
+                           (r.code, [option(call, '--pull-request')
+                                     for call in idle_starts_in(r)]),
                            (0, ['nifeos/r#3', 'nifeos/r#4']))
 
             class FailingBoard(Board):
@@ -17413,7 +17426,8 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=gh)
                     expect('failed first board read',
                            (r.code, gh.failed, gh.open_board_calls,
-                            [call[-1] for call in idle_starts_in(r)]),
+                            [option(call, '--pull-request')
+                             for call in idle_starts_in(r)]),
                            (0, 1, 2, ['nifeos/r#4', 'nifeos/r#3']))
 
             def alone(kind):
@@ -17444,7 +17458,10 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'reviews':
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                    world = level_world({3: {'priority': 'High',
+                                             'createdAt': '2026-11-30T00:00:00Z'},
+                                         4: {'priority': 'Low',
+                                             'createdAt': '2026-11-29T00:00:00Z'}})
                     gh = Board(lane(3, comments=[], closes=[3]),
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
@@ -17454,15 +17471,23 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass waiting reviews go by rank',
+                    expect('pass waiting reviews go by the one order',
                            (r.code, review_lines(r),
-                            by_pr['nifeos/r#3'].get('rank'),
-                            by_pr['nifeos/r#4'].get('rank')),
-                           (0, ['review nifeos/r#3', 'review nifeos/r#4'], 2, 1))
+                            by_pr['nifeos/r#3'].get('level'),
+                            by_pr['nifeos/r#3'].get('status'),
+                            by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#3'].get('red'),
+                            by_pr['nifeos/r#3'].get('started'),
+                            by_pr['nifeos/r#4'].get('level'),
+                            by_pr['nifeos/r#4'].get('created')),
+                           (0, ['review nifeos/r#3', 'review nifeos/r#4'], 'high', None,
+                            '2026-11-30T00:00:00Z', False, True, 'low',
+                            '2026-11-29T00:00:00Z'))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'Medium'}, 4: {'priority': 'Medium'}})
+                    world = level_world({3: {'priority': 'Medium', 'createdAt': ago(hours=1)},
+                                         4: {'priority': 'Medium', 'createdAt': ago(hours=5)}})
                     gh = Board(lane(3, comments=[], closes=[3]),
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
@@ -17470,12 +17495,18 @@ def selftest(junior, module, chosen_part):
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
-                    expect('pass waiting reviews of one rank start the older first',
-                           review_lines(r), ['review nifeos/r#4', 'review nifeos/r#3'])
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    expect('pass waiting reviews of one level start the older served issue first',
+                           (review_lines(r), by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#4'].get('created')),
+                           (['review nifeos/r#4', 'review nifeos/r#3'],
+                            ago(hours=1), ago(hours=5)))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'High'}})
+                    world = level_world({3: {'priority': 'High',
+                                             'createdAt': '2026-11-30T00:00:00Z'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
@@ -17483,10 +17514,11 @@ def selftest(junior, module, chosen_part):
                     waiting_entries = module.reviews(module.snapshot())
                     open_reads = sum(1 for args in gh.reads
                                      if 'q=' + open_board_text in args)
-                    expect('pass one waiting review sets no rank',
-                           (r.code, world.waiting_reads, 'rank' in waiting_entries[0],
-                            open_reads),
-                           (0, 1, False, 1))
+                    expect('pass one waiting review reads the graph and board once',
+                           (r.code, world.waiting_reads, open_reads,
+                            waiting_entries[0].get('level'),
+                            waiting_entries[0].get('created')),
+                           (0, 1, 1, 'high', '2026-11-30T00:00:00Z'))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
@@ -17499,9 +17531,11 @@ def selftest(junior, module, chosen_part):
                     ])
                     r = once(gh=gh, dry=True)
                     waiting_entries = module.reviews(module.snapshot())
-                    expect('pass dry run waiting reviews go by rank and write no rank',
+                    expect('pass dry run waiting reviews go by the one order and write no fields',
                            (review_lines(r, 'would start review '),
-                            ['rank' in entry for entry in waiting_entries]),
+                            [any(key in entry for key in
+                                 ('level', 'status', 'created', 'red', 'started'))
+                             for entry in waiting_entries]),
                            (['would start review nifeos/r#3',
                              'would start review nifeos/r#4'], [False, False]))
 
@@ -17533,16 +17567,22 @@ def selftest(junior, module, chosen_part):
                         world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
-                                       rank=2),
+                                       level='urgent', status='In review',
+                                       created='2026-11-01T00:00:00Z', red=True, started=True),
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass failed board read keeps a stored rank',
-                           (r.code, by_pr['nifeos/r#3'].get('rank'),
-                            'rank' in by_pr['nifeos/r#4']),
-                           (0, 2, False))
+                    expect('pass failed board read keeps stored fields',
+                           (r.code, by_pr['nifeos/r#3'].get('level'),
+                            by_pr['nifeos/r#3'].get('status'),
+                            by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#3'].get('red'),
+                            by_pr['nifeos/r#3'].get('started'),
+                            'level' in by_pr['nifeos/r#4']),
+                           (0, 'urgent', 'In review', '2026-11-01T00:00:00Z', True, True,
+                            False))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
@@ -17552,26 +17592,116 @@ def selftest(junior, module, chosen_part):
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
-                                       rank=2),
+                                       level='urgent'),
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass failed graph read keeps a stored rank',
-                           (r.code, by_pr['nifeos/r#3'].get('rank'),
-                            'rank' in by_pr['nifeos/r#4']),
-                           (0, 2, False))
+                    expect('pass failed graph read keeps a stored urgent level',
+                           (r.code, by_pr['nifeos/r#3'].get('level'),
+                            'level' in by_pr['nifeos/r#4']),
+                           (0, 'urgent', False))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(world=world)
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
-                    ranks = round_.review_ranks([
-                        waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
-                    expect('review_ranks reads nothing for one entry',
-                           (ranks, len(gh.reads), world.waiting_reads), ({}, 0, 0))
+                    expect('store_order reads nothing without entries',
+                           (round_.store_order({'queue': [], 'reviews': []}),
+                            len(gh.reads), world.waiting_reads),
+                           (({}, {}), 0, 0))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=8, start_backlog=True)
+                    world = level_world({
+                        1: {'priority': 'High', 'status': 'Todo',
+                            'createdAt': '2026-11-29T00:00:00Z'},
+                        3: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    issue_entry = {'requested': ago(minutes=2), 'owner': 'o', 'lane': 'o/r#1',
+                                   'args': {'issue': 'nifeos/r#1', 'detach': True}}
+                    pr_entry = {'requested': ago(minutes=3), 'owner': 'o', 'lane': 'o/r#3',
+                                'args': {'pull_request': 'nifeos/r#3', 'detach': True}}
+                    state_with(queue=[issue_entry, pr_entry])
+                    commands = Commands({
+                        ('drain',): lambda _argv: (0, 'orchestrator: queued 1 (x)\n')})
+                    r = once(gh=gh, commands=commands)
+                    queue = {entry['args'].get('issue') or entry['args'].get('pull_request'):
+                             entry for entry in module.snapshot()['queue']}
+                    expect('pass stores the order fields in a queued issue and pull request',
+                           (r.code,
+                            queue['nifeos/r#1'].get('level'),
+                            queue['nifeos/r#1'].get('status'),
+                            queue['nifeos/r#1'].get('created'),
+                            queue['nifeos/r#1'].get('red'),
+                            queue['nifeos/r#1'].get('started'),
+                            queue['nifeos/r#3'].get('level'),
+                            queue['nifeos/r#3'].get('status'),
+                            queue['nifeos/r#3'].get('created'),
+                            queue['nifeos/r#3'].get('red'),
+                            queue['nifeos/r#3'].get('started')),
+                           (0, 'high', 'Todo', '2026-11-29T00:00:00Z', False, False,
+                            'medium', None, '2026-11-30T00:00:00Z', False, True))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=1)
+                    world = level_world({
+                        3: {'priority': 'Medium', 'createdAt': '2026-11-29T00:00:00Z'},
+                        4: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[3]),
+                               lane(4, comments=[], closes=[4]), world=world)
+                    state_with(rows=1, reviews=[
+                        waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                       owner='o'),
+                        waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10),
+                                       owner='o'),
+                    ])
+                    once(gh=gh)
+                    started_prs = []
+                    result = module.start_reviews(
+                        {'slots': 8, 'per_owner': 4},
+                        lambda pull_request: started_prs.append(pull_request) or os.getpid(),
+                        module.default_state_path())
+                    expect('pass fields then review_wait next starts in the one order',
+                           (started_prs, result[0]),
+                           (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#3', 'nifeos/r#4']))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=1)
+                    world = level_world({
+                        1: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-30T00:00:00Z'},
+                        2: {'priority': 'Medium', 'status': 'In progress',
+                            'createdAt': '2026-11-29T00:00:00Z'},
+                        3: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-28T00:00:00Z'}})
+                    world.repos['nifeos/r']['edges'] = [('nifeos/r#1', 'nifeos/r#2')]
+                    gh = Board(world=world)
+                    blocker_entry = {'requested': ago(minutes=2), 'owner': 'o',
+                                     'lane': 'o/r#1',
+                                     'args': {'issue': 'nifeos/r#1', 'detach': True}}
+                    older_entry = {'requested': ago(minutes=5), 'owner': 'o',
+                                   'lane': 'o/r#3',
+                                   'args': {'issue': 'nifeos/r#3', 'detach': True}}
+                    state_with(rows=1, queue=[blocker_entry, older_entry])
+                    commands = Commands({
+                        ('drain',): lambda _argv: (0, 'orchestrator: queued 1 (x)\n')})
+                    once(gh=gh, commands=commands)
+                    state = module.snapshot()
+                    state['rows'] = []
+                    module.save_state(module.default_state_path(), state)
+                    result = module.drain(module.load_policy(announce=False),
+                                          module.default_state_path(), lambda: 'new')
+                    stored = {**blocker_entry, 'level': 'medium', 'status': 'Todo',
+                              'created': '2026-11-30T00:00:00Z', 'red': False,
+                              'started': True}
+                    expect('pass fields then drain starts the blocker before an older todo',
+                           (result.get('started'), result.get('request'),
+                            result.get('request', {}).get('args', {}).get('issue')),
+                           (True, stored, 'nifeos/r#1'))
 
             # -- the chain --
 
@@ -17621,7 +17751,7 @@ def selftest(junior, module, chosen_part):
                     hand_off(session, by=by, pull_request=sonnet_pr, **fields)
 
                 start_a = [sys.executable, os.path.join(detached, 'script', 'opencode_junior'),
-                           'junior-start', a]
+                           'junior-start', a, '--chosen']
                 with lanes(seniors=False):
                     ended_senior(chain_junior)
                     chain_record()
@@ -17655,7 +17785,8 @@ def selftest(junior, module, chosen_part):
                                         len(memory()['starts']), memory()['review_asks']))
                         want.append(((0, [ask_argv(agent, kind),
                                           [sys.executable, os.path.join(detached, 'script',
-                                                                        'review_wait'), 'next']],
+                                                                        'review_wait'), 'next',
+                                           sonnet_pr]],
                                       [f'review {sonnet_pr}',
                                        f'review-asked ({sonnet_pr} {kind})']),
                                      1, {sonnet_pr: stamp(now)}))
@@ -17678,12 +17809,13 @@ def selftest(junior, module, chosen_part):
                         got.append(chaining(
                             Chained(waiting_lane(waited(just_now, 12, 0))),
                             Commands({('add', sonnet_pr): with_other,
-                                      ('next',): lambda _argv, begun=begun: (0, ''.join(
-                                          f'event {name} review-started\n' for name in begun),
+                                      ('next', sonnet_pr): lambda _argv, begun=begun: (
+                                          0, ''.join(
+                                              f'event {name} review-started\n' for name in begun),
                                           '', False)}))[2])
                 asked = f'review-asked ({sonnet_pr} final)'
                 expect('chain other review', got, [
-                    [f'review {other}', asked, 'left to a pass: not-started'],
+                    [f'review {other}', asked],
                     [f'review {other}', f'review {sonnet_pr}', asked]])
 
                 with lanes(seniors=False):
@@ -17694,20 +17826,25 @@ def selftest(junior, module, chosen_part):
                         queue_review(_argv)
                         state = module.snapshot()
                         state['reviews'].insert(
-                            0, dict(state['reviews'][0], pull_request=other, rank=2))
+                            0, dict(state['reviews'][0], pull_request=other))
                         module.save_state(module.default_state_path(), state)
                         return 4, '', '', False
 
                     gh = Chained(waiting_lane(waited(just_now, 12, 0)),
                                  lane(77, comments=[], closes=[4]), world=world)
-                    code, _calls, _said = chaining(
+                    code, calls, said = chaining(
                         gh, Commands({('add', sonnet_pr): queue_with_other}))
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('chain sets the waiting review ranks',
-                           (code, by_pr[other].get('rank'),
-                            by_pr[sonnet_pr].get('rank'), world.waiting_reads),
-                           (0, 2, 1, 1))
+                    expect('chain review starts only its pull request',
+                           (code, [call[2] for call in calls],
+                            sorted(by_pr),
+                            [any(key in entry for key in ('level', 'created', 'rank'))
+                             for entry in by_pr.values()],
+                            said),
+                           (0, ['add', 'next'], sorted([sonnet_pr, other]),
+                            [False, False],
+                            [f'review {sonnet_pr}', asked]))
 
                 def left(line=just_now, node=None, arrange=lambda: None, **options):
                     """`(calls that start, why)` of a chain that leaves its step."""
@@ -17829,7 +17966,7 @@ def selftest(junior, module, chosen_part):
                            after_wait(remove_it)]
                     start_there = [sys.executable, os.path.join(moving_checkout, 'script',
                                                                 'opencode_junior'),
-                                   'junior-start', a]
+                                   'junior-start', a, '--chosen']
                     expect('chain after a move', got,
                            [(0, [], [why + 'checkout-moved']),
                             (0, [start_there], [f'junior {a} {sonnet_pr}']),

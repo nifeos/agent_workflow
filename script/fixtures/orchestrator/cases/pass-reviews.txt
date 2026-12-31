@@ -18,29 +18,33 @@ chain leaves the step
 chain other review
 chain refused
 chain review
-chain sets the waiting review ranks
+chain review starts only its pull request
 chain then pass
 failed first board read
 idle graph timeout
 one open pull request reads one shared board and the waiting graph once
 pass Sonnet seniors go by level
 pass dry run starts a review without a waiting text first
-pass dry run waiting reviews go by rank and write no rank
-pass failed board read keeps a stored rank
-pass failed graph read keeps a stored rank
+pass dry run waiting reviews go by the one order and write no fields
+pass failed board read keeps stored fields
+pass failed graph read keeps a stored urgent level
 pass hand-offs go by level
 pass high pull request before an older medium
 pass idle lanes go by level
 pass idle review asks go by level
 pass level unreadable leaves medium
-pass one waiting review sets no rank
+pass one waiting review reads the graph and board once
 pass then chain
-pass waiting reviews go by rank
-pass waiting reviews of one rank start the older first
+pass waiting reviews go by the one order
+pass waiting reviews of one level start the older served issue first
 pull level
 pull level guards
 pull level missing number and cache
-pull rank cached, broken board and order
-pull rank for a non-string reads nothing
-pull rank without scripts
-review_ranks reads nothing for one entry
+pull item uses the cache and reads nothing
+pull item reads the board node and treats a bad ref as empty
+pull level without scripts gives medium
+store_order reads nothing without entries
+ordered by work sorts and falls back
+pass stores the order fields in a queued issue and pull request
+pass fields then review_wait next starts in the one order
+pass fields then drain starts the blocker before an older todo
