@@ -3286,10 +3286,13 @@ class Round:
         False. `self.memory` None writes and removes no key."""
         key = pull_request.lower()
         if body is None:
-            try:
-                nodes = self.board_nodes()
-            except Exception:
-                return False
+            if self.board is not None:
+                nodes = self.board
+            else:
+                try:
+                    nodes = self.board_nodes()
+                except Exception:
+                    return False
             node = next((node for node in nodes
                          if isinstance(node, dict)
                          and str(node.get('pull_request')).lower() == key), None)
@@ -13519,6 +13522,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     world.lanes = [alarm_lane(2, local_fleet), alarm_lane(3, local_fleet)]
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect("pass alarm on this fleet's pull request starts an engineer",
                            (r.code, len(alarm_starts(r)), 'other-fleet' not in r.line),
