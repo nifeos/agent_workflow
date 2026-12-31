@@ -51,6 +51,7 @@ pass fields then drain starts the blocker before an older todo
 run candidates allowed zero starts only a review
 run candidates sonnet leaves allowed
 run candidates allowed hand-off before sonnet
+allowed zero follows a released return
 pass reviews per_owner gives the second slot to the next item
 pass review waiting text waits for the one without
 no settings file uses the one order

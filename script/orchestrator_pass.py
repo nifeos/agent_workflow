@@ -3239,6 +3239,9 @@ class Round:
         stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, sonnet_stop,
                             idle_stop, issue_stop))
         if allowed_before == 0:
+            for finish in finishes:
+                if finish is not hand_finish:
+                    finish(free, allowed)
             return self.end(records, f'credit-{self.word}', free)
         for finish in finishes:
             finish(free, allowed)
@@ -23380,6 +23383,18 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        allowance_case([('hand-off', 'o/r#1', 'urgent'),
                                        ('sonnet', 'o/r#2', 'medium')], 1),
                        (['hand-off'], 2, 0, False))
+
+                with scratch():
+                    refused_answer()
+                    state = ended()
+                    remember(returns={sid('j'): record(state, 'releasing')})
+                    gh = Pulls(state)
+                    gh.pulls[pr]['state'] = 'CLOSED'
+                    state_with(reviews=[waiting_review(1)])
+                    r = passed(returning(), gh)
+                    expect('allowed zero follows a released return',
+                           (r.code, r.commands.made(), recorded()),
+                           (0, [('next', 'o/r#1')], ('done', 0)))
 
                 # -- the per_owner cap of reviews and the waiting-text partition --
                 with scratch():
