@@ -1815,8 +1815,9 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
-issue that open pull requests wait for, which comes after it, and the second
-never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+issue that open pull requests wait for, which comes after it, and none of the second, save for a due
+`main-red` issue, which gets a seat that starts that lane alone (the issue-start step does not read
+`seat_skip`), and start no owner while `seats_max` of
 them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable

@@ -523,10 +523,12 @@ refuses it (`github_clear`). A `main-red` issue that a `Not before:` line holds 
 neither is one whose line has no valid date; the pass prints no warning for it. A repository with
 a due issue is seated before any other, `seat_first`
 included, whatever rest or `nothing-new` stands, and its brief has `MAIN_RED_BRIEF` after the usual
-lines; the line of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots,
+lines; the line of the pass has `main-red <reference>`. A hold, `seats_max`, the slots,
 the daily limit, the seats' share of it and the cap still apply, and a repository with no due issue
-is treated as any other. When the reads of an issue fail, the pass counts `main-red-unread` and
-seats the repository by the ordinary tests.
+is treated as any other, save one in `seat_skip`. A due `main-red` issue in a `seat_skip`
+repository is seated with `SKIPPED_SEAT_BRIEF`, which starts only that lane and does not top up.
+When the reads of an issue fail, the pass counts `main-red-unread` and seats the repository by the
+ordinary tests.
 
 A blocker of open work: an open issue that an open pull request waits for, itself or through a
 native chain of at most three links ending in a native edge, puts its repository in the queue
@@ -569,9 +571,12 @@ only while the pass finds the count at the limit. This holds once for a reposito
 such seat still recorded, it rests as for any other.
 
 The host's policy bounds what this step starts in four ways (`script/orchestrator.py`). `seat_skip`:
-a listed repository is left out before the lease issue, the probe and the holds, so the pass seats
-it for no issue and no ask and writes no hold issue there; only THE RED MAIN reads it and writes
-there; when no repository is left, the step ends. A seat that is already queued is still started.
+a listed repository is left out of seating, save for a due `main-red` issue. For seating, the pass
+reads only its open `main-red` issues; when one is due, it also reads the lease issue and its
+holds, and seats it with `SKIPPED_SEAT_BRIEF`; otherwise it reads nothing more of it for seating
+and writes no hold issue there. THE RED MAIN reads it and writes there all the same. When no
+repository is left, the step ends. A seat that is already queued is still started. The issue
+starts do not read `seat_skip`.
 `seat_first`: the listed
 repositories that pass the tests above come first, in the list's order, save a repository with a due
 `main-red` issue, which comes before them, and one with a blocker of open work, which comes after a
@@ -873,6 +878,10 @@ both run can each file an issue for the same run. The step added about 75 s to a
 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in a row
 does not bound reads that are slow and succeed. The check reads one REST request for each repository
 every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928:
+`SKIPPED_SEAT_BRIEF`, `red_probe_query`, `parse_red_probe`, `Round.red_probe` and the arguments
+`skipped` of `Round.candidates` and `Round.seat`.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
@@ -1176,6 +1185,12 @@ MAIN_RED_ISSUES = 5
 MAIN_RED_BRIEF = (
     'The one exception is {reference}, which says that main is red: triage it and start its\n'
     'lane before any other.\n')
+# the brief of a seat in a repository of `seat_skip` that has a due `main-red` issue
+SKIPPED_SEAT_BRIEF = (
+    "Take the seat for {repository}, which this host's policy skips (`seat_skip`). Triage "
+    '{reference}, which says that main is red, and start its lane when none has it. Start no '
+    'other lane: the top-up does not run. Update the ledger and release the seat as the last '
+    'action.\n')
 # the conclusions of a completed run that say the run failed
 MAIN_RED_FAILED = ('failure', 'timed_out', 'startup_failure')
 # the word that the title and the body give each of those conclusions
@@ -1870,6 +1885,49 @@ def read_ready(connection, label_settings, left_out, triage, current=None):
     if type(more) is not bool or more and not (isinstance(cursor, str) and cursor):
         raise TypeError('pageInfo')
     return startable, cursor if more else None
+
+
+def red_probe_query(names):
+    """One GraphQL query with an alias `r<n>` for each repository, for its open `main-red`
+    issues, newest first."""
+    parts = []
+    for index, name in enumerate(names):
+        owner, repository = name.split('/', 1)
+        parts.append(
+            f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'mainred:issues(states:OPEN,labels:{json.dumps([MAIN_RED_LABEL])},'
+            f'first:{MAIN_RED_ISSUES},orderBy:{{field:CREATED_AT,direction:DESC}})'
+            '{nodes{number createdAt body author{__typename login} assignees{totalCount} '
+            'labels(first:100){nodes{name}}}}')
+    return 'query{' + ' '.join(parts) + '}'
+
+
+def parse_red_probe(out, names):
+    """`{name: [issue, ...]}`: the open `main-red` issues of each repository in `names`, newest
+    first, each as `number`, `created` (a time), `body`, `author` (may be None), `assigned` (a
+    count) and `labels` (`[{'name': ...}]`). ReadFailed when the answer is not whole."""
+    try:
+        data = json.loads(out)['data']
+        found = {}
+        for index, name in enumerate(names):
+            nodes = data[f'r{index}']['mainred']['nodes']
+            if not isinstance(nodes, list):
+                raise TypeError('mainred')
+            red = []
+            for node in nodes:
+                number, created = node['number'], parse_time(node['createdAt'])
+                assigned = node['assignees']['totalCount']
+                labels = node['labels']['nodes']
+                if type(number) is not int or created is None or type(assigned) is not int:
+                    raise TypeError('mainred')
+                if not isinstance(labels, list):
+                    raise TypeError('labels')
+                red.append({'number': number, 'created': created, 'body': node['body'],
+                            'author': node['author'], 'assigned': assigned, 'labels': labels})
+            found[name] = red
+    except (KeyError, TypeError, ValueError):
+        raise ReadFailed('the probe answer is malformed')
+    return found
 
 
 def parse_probe(out, names, label_settings, left_out, triage, current=None):
@@ -4674,24 +4732,39 @@ class Round:
             if not self.memory['blockers']:
                 del self.memory['blockers']
         # before anything of a repository is read or written
-        skipped = {name.lower() for name in self.policy['seat_skip']}
-        for name in names:
-            if name.lower() in skipped:
+        skip_set = {name.lower() for name in self.policy['seat_skip']}
+        normal = [name for name in names if name.lower() not in skip_set]
+        skipped_names = [name for name in names if name.lower() in skip_set]
+        reds = {}
+        if skipped_names:
+            try:
+                reds = self.red_probe(scripts, skipped_names)
+            except ReadFailed as err:
+                self.memory['repositories'] = {}
+                self.count('main-red-unread', f'skipped {err}')
+                reds = {}
+        raised = [name for name in skipped_names if reds.get(name)]
+        for name in skipped_names:
+            if name not in raised:
                 self.leave_out(name, 'seat-skip')
-        names = [name for name in names if name.lower() not in skipped]
+        names = normal + raised
         if not names:
             return None
         leased = self.leased(scripts, names)
-        probed = self.probe(scripts, names)
+        probed = self.probe(scripts, normal)
         states = session_states(self.junior)
         probed = self.settle(probed, states)
+        for name in raised:
+            probed[name] = ((0, 0, 0, 0), '-', reds[name], [])
         self.hold_repositories(names, states)
+        skipped = {name.lower() for name in skipped_names}
         most = self.policy['seats_max']
         owners = self.owner_seats(self.module.snapshot())
         # first the launchable work of each candidate; then, over those with none, the untriaged
         # issues and lapsed claims. Each entry says whether the cap has cut short the check of its
         # repository.
-        entries = [(name, False) for name in self.candidates(scripts, names, probed, leased)]
+        entries = [(name, False) for name in self.candidates(scripts, names, probed, leased,
+                                                             skipped=skipped)]
         # a dry run checks them all, to say which starts it holds back
         if self.new_work_waits and not self.dry:
             entries = [entry for entry in entries if entry[0] in self.red]
@@ -4754,7 +4827,7 @@ class Round:
                         self.notes.append(f'unblocks {issue} for {pull_request}')
                 if repository in self.red:
                     self.name_red(reference)
-                if not self.seat(repository, reference):
+                if not self.seat(repository, reference, skipped=repository.lower() in skipped):
                     return None
                 if startable:
                     since, number, _level = startable[0]
@@ -4809,6 +4882,17 @@ class Round:
         at = self.clock().strftime('%Y-%m-%dT%H:%MZ')
         return {name for name in names
                 if name in rows and scripts.lease.live(rows[name], at, lease['ttl_minutes'])}
+
+    def red_probe(self, scripts, names):
+        """The open `main-red` issues of each name in `names`, newest first, from one query per
+        PROBE_SIZE names; ReadFailed when a read or answer fails."""
+        found = {}
+        for first in range(0, len(names), PROBE_SIZE):
+            part = names[first:first + PROBE_SIZE]
+            out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                            'query=' + red_probe_query(part))
+            found.update(parse_red_probe(out, part))
+        return found
 
     def probe(self, scripts, names):
         ready = scripts.settings['labels']['ready']
@@ -4990,13 +5074,14 @@ class Round:
                 del entries[reference]
         return settled
 
-    def candidates(self, scripts, names, probed, leased):
+    def candidates(self, scripts, names, probed, leased, skipped=frozenset()):
         """The names that may have work: those with a due `main-red` issue, which it puts in
         `red`, then those with a blocker of open work, which it puts in `wanted`, before the
         others; among each, those of `seat_first` in its order, then those of
         `first_issues` in the order of their first issue, then the rest. Among each, those with a
         startable issue by `best_startable`, then the others, one never tried first, then by the
-        newest of the attempt and the seat."""
+        newest of the attempt and the seat. A name in `skipped` with no due `main-red` issue is
+        left out as `seat-skip`."""
         first = [name.lower() for name in self.policy['seat_first']]
         ordered = [name for name, _number in self.first_issues]
         state = self.module.snapshot()
@@ -5040,6 +5125,9 @@ class Round:
                                       seats.get(repository, ()))
             if reference is not None:
                 self.red[repository] = reference
+            elif repository.lower() in skipped:
+                self.leave_out(repository, 'seat-skip')
+                continue
             else:
                 due = (self.unblocking(scripts, repository, wanted[repository.lower()],
                                        tried, seats.get(repository, ()))
@@ -5735,8 +5823,10 @@ class Round:
             raise
         return path
 
-    def seat(self, repository, reference):
-        """Start one repository owner; True when it started."""
+    def seat(self, repository, reference, skipped=False):
+        """Start one repository owner; True when it started. When `skipped` is true, the brief is
+        `SKIPPED_SEAT_BRIEF` alone: it reads no seat text, findings or remainder and marks none
+        handed."""
         root = None
         if not self.dry:
             root = self.run_root()
@@ -5744,16 +5834,21 @@ class Round:
                 return False
         self.memory['seats'][repository] = {'at': stamp(self.clock())}
         at = self.count_start()
-        step = self.load_step('orchestrator_directions')
-        texts, problems = step.seat_texts(os.path.dirname(self.module.policy_path()), repository)
-        for name, why in problems:
-            part = f'seat-text-ignored {name} '
-            if not any(note.startswith(part) for note in self.notes):
-                self.notes.append(f'{part}({why})')
+        if skipped:
+            texts, problems = [], []
+        else:
+            step = self.load_step('orchestrator_directions')
+            texts, problems = step.seat_texts(os.path.dirname(self.module.policy_path()),
+                                              repository)
+            for name, why in problems:
+                part = f'seat-text-ignored {name} '
+                if not any(note.startswith(part) for note in self.notes):
+                    self.notes.append(f'{part}({why})')
         used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
-        remainders = [] if repository in self.red else self.remainders.get(repository, [])
-        pending = self.findings_for(repository)
-        security_pending = self.security_for(repository)
+        remainders = [] if skipped or repository in self.red else self.remainders.get(
+            repository, [])
+        pending = [] if skipped else self.findings_for(repository)
+        security_pending = [] if skipped else self.security_for(repository)
         if self.dry:
             if repository in self.wanted:
                 for issue, pull_request in self.wanted[repository]:
@@ -5766,28 +5861,32 @@ class Round:
             if texts:
                 self.notes.append(used)
             return True
-        text = SEAT_BRIEF.format(repository=repository)
-        if repository in self.red:
-            text += MAIN_RED_BRIEF.format(reference=self.red[repository])
-        if repository in self.wanted:
-            text += BLOCKER_BRIEF.format(issues='\n'.join(
-                f'{issue} (for {pull_request})' for issue, pull_request in self.wanted[repository]))
-        listed = self.listed(repository)
-        if listed:
-            text += FIRST_ISSUES_BRIEF.format(
-                references=' '.join(f'{repository}#{number}' for number in listed))
-        if remainders:
-            text += REMAINDER_BRIEF.format(issues='\n'.join(
-                f"{found} ({' '.join(parts)})" for found, parts in remainders))
-        if pending:
-            text += FINDINGS_BRIEF.format(
-                findings='\n'.join(f'- {finding}' for _key, finding in pending))
-        if security_pending:
-            text += SECURITY_FINDINGS_BRIEF.format(
-                findings='\n'.join(f'- {finding}' for _key, finding in security_pending))
-        if texts:
-            # joined and never formatted, since it may hold braces
-            text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
+        if skipped:
+            text = SKIPPED_SEAT_BRIEF.format(repository=repository, reference=reference)
+        else:
+            text = SEAT_BRIEF.format(repository=repository)
+            if repository in self.red:
+                text += MAIN_RED_BRIEF.format(reference=self.red[repository])
+            if repository in self.wanted:
+                text += BLOCKER_BRIEF.format(issues='\n'.join(
+                    f'{issue} (for {pull_request})'
+                    for issue, pull_request in self.wanted[repository]))
+            listed = self.listed(repository)
+            if listed:
+                text += FIRST_ISSUES_BRIEF.format(
+                    references=' '.join(f'{repository}#{number}' for number in listed))
+            if remainders:
+                text += REMAINDER_BRIEF.format(issues='\n'.join(
+                    f"{found} ({' '.join(parts)})" for found, parts in remainders))
+            if pending:
+                text += FINDINGS_BRIEF.format(
+                    findings='\n'.join(f'- {finding}' for _key, finding in pending))
+            if security_pending:
+                text += SECURITY_FINDINGS_BRIEF.format(
+                    findings='\n'.join(f'- {finding}' for _key, finding in security_pending))
+            if texts:
+                # joined and never formatted, since it may hold braces
+                text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
         brief = self.write_brief(repository.replace('/', '--') + '.md', text)
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
@@ -6637,17 +6736,13 @@ def selftest(junior, module, chosen_part):
                               r'issues\([^)]*after:"([^"]*)"', query)
             if single:
                 return self.page(query, *single.groups())
-            if self.world.probe_fails:
-                raise junior.Failure('probe refused')
-            data = {}
             form = r'(r[0-9]+):repository\(owner:"([^"]*)",name:"([^"]*)"\)'
-            for alias, owner, name in re.findall(form, query):
-                repo = self.world.repos[f'{owner}/{name}']
-                at = [] if repo['updated'] is None else [{'updatedAt': repo['updated']}]
-                red = re.search(r'red:issues\(([^)]*)\)', query)
+
+            def red_nodes(repo, field):
+                red = re.search(rf'{field}:issues\(([^)]*)\)', query)
                 asked = re.search(r'labels:(\[[^\]]*\])', red[1])
                 wanted = None if asked is None else set(json.loads(asked[1]))
-                found = sorted(
+                return sorted(
                     ({'number': number, 'createdAt': issue.get('at', ago(minutes=40)),
                       'body': issue.get('body', ''),
                       'author': issue.get('author', {'__typename': 'User', 'login': 'm'}),
@@ -6657,6 +6752,22 @@ def selftest(junior, module, chosen_part):
                      for number, issue in repo['red'].items()
                      if wanted is None or wanted & set(issue.get('labels', ['main-red']))),
                     key=lambda node: node['createdAt'], reverse=True)
+
+            if 'mainred:issues' in query:
+                if self.world.red_fails:
+                    raise junior.Failure('red read refused')
+                data = {}
+                for alias, owner, name in re.findall(form, query):
+                    repo = self.world.repos[f'{owner}/{name}']
+                    data[alias] = {'mainred': {'nodes': red_nodes(repo, 'mainred')}}
+                return json.dumps({'data': data})
+            if self.world.probe_fails:
+                raise junior.Failure('probe refused')
+            data = {}
+            for alias, owner, name in re.findall(form, query):
+                repo = self.world.repos[f'{owner}/{name}']
+                at = [] if repo['updated'] is None else [{'updatedAt': repo['updated']}]
+                found = red_nodes(repo, 'red')
                 data[alias] = {'red': {'nodes': found},
                                'ready': {'totalCount': len(repo['ready']),
                                          **ready_page(ready_nodes(repo), 0, STARTABLE_ISSUES)},
@@ -6694,6 +6805,7 @@ def selftest(junior, module, chosen_part):
             self.repos = {}
             self.leases = {}
             self.probe_fails = False
+            self.red_fails = False
             self.claims_fail = False
             # per `(repository, number)`, the REST comments; the next claim id and its user
             self.claims = {}
@@ -6801,7 +6913,7 @@ def selftest(junior, module, chosen_part):
                     self.trust_fails -= 1
                 raise ValueError('trust refused')
             return shipped.trust.Trust(members=frozenset(('m',)),
-                                       bots=frozenset(('filer[bot]',)),
+                                       bots=frozenset(('filer[bot]', 'nife-smelter[bot]')),
                                        settings=shipped.settings['trust'])
 
         def graph(self, name):
@@ -9874,7 +9986,8 @@ def selftest(junior, module, chosen_part):
                             sorted(memory()['seats'])),
                            (['o/b'], ['seat-skip 1 (o/a)'], ['o/b'],
                             [('api', 'repos/o/a/actions/runs?branch=main&status=completed&event=push'
-                              '&per_page=30&page=1', '--jq', '.workflow_runs')],
+                              '&per_page=30&page=1', '--jq', '.workflow_runs'),
+                             ('api', 'graphql', '-f', 'query=' + red_probe_query(['o/a']))],
                             ['o/a', 'o/b']))
                 with scratch():
                     world = World('o/a')
@@ -9884,7 +9997,44 @@ def selftest(junior, module, chosen_part):
                            (['seat-skip 1 (o/a)'],
                             [('api', 'rate_limit'), ('api', '--paginate'), ('api', '--paginate'),
                              ('api', 'repos/o/a/actions/runs?branch=main&status=completed&event=push'
-                              '&per_page=30&page=1'), ('search', 'issues')], 0))
+                              '&per_page=30&page=1'), ('search', 'issues'), ('api', 'graphql')],
+                            0))
+                r = red_pass(issue={'author': {'__typename': 'Bot', 'login': 'nife-smelter'}},
+                             policy={'seat_skip': ['o/r']})
+                expect('seat skip main red',
+                       (seated_in(r), r.brief,
+                        'main-red o/r#5' in r.parts, said(r, *seating)),
+                       (['o/r'],
+                        SKIPPED_SEAT_BRIEF.format(repository='o/r', reference='o/r#5'),
+                        True, []))
+                r = red_pass(issue={'author': {'__typename': 'User', 'login': 'outsider'}},
+                             policy={'seat_skip': ['o/r']})
+                expect('seat skip main red untrusted',
+                       (seated_in(r), said(r, *seating)),
+                       ([], ['seat-skip 1 (o/r)']))
+                with scratch():
+                    world = World('o/a')
+                    r = seat_pass(world, seat_skip=['o/a'])
+                    expect('seat skip no main red',
+                           (said(r, *seating), world.lease_reads,
+                            memory()['holds']['repositories']),
+                           (['seat-skip 1 (o/a)'], 0, {}))
+                with scratch():
+                    world = World('o/a', 'o/b')
+                    world.red_fails = True
+                    r = seat_pass(world, seat_skip=['o/b'])
+                    expect('seat skip red read fails',
+                           (seated_in(r), said(r, *seating),
+                            [part for part in r.parts if part.startswith('main-red-unread')],
+                            memory()['repositories']),
+                           (['o/a'], ['seat-skip 1 (o/b)'],
+                            ['main-red-unread 1 (skipped red read refused)'], {}))
+                r = red_pass(issue={'author': {'__typename': 'Bot', 'login': 'nife-smelter'}},
+                             policy={'seat_skip': ['o/r']},
+                             queue=[queued_entry(lane='o/r#5')])
+                expect('seat skip main red queued',
+                       (seated_in(r), said(r, *seating)),
+                       ([], ['seat-skip 1 (o/r)']))
 
             def live_seats(rows=(), arrange=lambda world: None, names=three, **policy):
                 """A pass beside the live `rows`: the seats, the parts and the full checks."""
