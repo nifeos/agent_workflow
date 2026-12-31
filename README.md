@@ -1723,7 +1723,9 @@ acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
-both rests and puts its repository first, for up to two seats that end.
+both rests and puts its repository first, for up to two seats that end. Whoever sets `main-red` also
+sets Priority `urgent`; triage raises it where missing or lower for a label that a `[trust]` member or
+bot set, and nothing lowers it while the label stands.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
 hold its lane when the wait is direct or through a chain of at most three native links.
