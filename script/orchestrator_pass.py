@@ -3579,10 +3579,7 @@ class Round:
             scripts = self.scripts()
         except ReadFailed:
             return {}, {}
-        if needs_issue or needs_pr:
-            graph = self.waiting_graph(scripts)
-        else:
-            graph = {'order': {}, 'issues': {}}
+        graph = self.waiting_graph(scripts)
         nodes = []
         if needs_pr:
             if self.board is None and not self.board_failed:
@@ -18644,6 +18641,24 @@ def selftest(junior, module, chosen_part):
                         refused_chain(status='running'), refused_chain(line='Done.')],
                        [no_senior] * 3 + ['its last message waits for no step of a launcher'])
 
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    got = chaining(Chained(waiting_lane(waited(just_now, 12, 0))),
+                                   Commands({('add', sonnet_pr): lambda _argv: (
+                                       4, '', '', False)}))
+                    expect('chain review with no startable entry leaves it to a pass',
+                           (got[0], got[2][-1]), (0, 'left to a pass: not-started'))
+
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    got = chaining(
+                        Chained(waiting_lane(waited(just_now, 12, 0))),
+                        Commands({('add', sonnet_pr): queue_review,
+                                  ('next', sonnet_pr): lambda _argv: (
+                                      0, 'reviews waiting 1\n', '', False)}))
+                    expect('chain review that did not start leaves it to a pass',
+                           (got[0], got[2][-1]), (0, 'left to a pass: not-started'))
+
             if chosen_part == 'reviews':
                 chain_cases()
 
@@ -25588,6 +25603,569 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (([review_ask], [f'review-asked 1 ({sonnet_pr} plan)']),
                         (junior.CLAUDE_OPUS, 'it carries the security label'),
                         (junior.CLAUDE_OPUS, 'it carries the security label')))
+
+            # -- the new paths of the one order's writers and wrappers --
+            if chosen_part == 'reviews':
+                def unit_round(gh=None, scripts=None, dry=False, checkout=None):
+                    if gh is None:
+                        gh = Board(world=level_world())
+                    round_ = Round(junior, module, checkout or detached, dry, lambda: now, gh,
+                                   None, None, None, scripts or gh.world.scripts)
+                    round_.policy = module.load_policy(announce=False)
+                    round_.read_memory()
+                    return round_
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    round_.waiting_whole = True
+                    round_.board_read = True
+                    round_.waiting_map = {'order': {}, 'issues': {}, 'cycles': []}
+                    round_.board = []
+                    round_.write_order()
+                    expect('order write with unread scripts writes nothing',
+                           os.path.exists(os.path.join(folder(module), ORDER_NAME)), False)
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = unit_round()
+                    round_.waiting_whole = True
+                    round_.board_read = True
+                    round_.waiting_map = {'order': {}, 'issues': {}, 'cycles': []}
+                    round_.board = []
+                    real_replace = os.replace
+
+                    def fail_replace(*args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_order()
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    leftovers = [name for name in os.listdir(folder(module))
+                                 if name.startswith('.order-')]
+                    expect('order write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    expect('order places with unread scripts gives none',
+                           round_.order_places([{'ref': 'a'}, {'ref': 'b'}]), None)
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    state = {'reviews': [waiting_review(1)], 'queue': []}
+                    expect('store order with unread scripts writes nothing',
+                           round_.store_order(state), ({}, {}))
+
+                with scratch():
+                    round_ = unit_round()
+                    round_.board_read = True
+                    round_.waiting_whole = True
+                    round_.waiting_map = {'issues': {}, 'order': {}, 'cycles': []}
+                    round_.board = []
+                    state = {'reviews': [waiting_review(1, pull_request=42)],
+                             'queue': [{'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                                        'args': {'issue': 'o/r#99'}}]}
+                    expect('store order skips a bad review ref and an unknown issue',
+                           round_.store_order(state), ({}, {}))
+
+                with scratch():
+                    gh = Board(world=level_world())
+                    round_ = unit_round(gh=gh)
+                    state = {'reviews': [waiting_review(1, pull_request='nifeos/r#3')],
+                             'queue': []}
+                    got = round_.store_order(state)
+                    expect('store order reads the board when the pass did not',
+                           (got, round_.board_read, len(gh.reads) > 0),
+                           (({}, {}), True, True))
+
+                with scratch():
+                    round_ = unit_round()
+                    got = round_.pull_item(node={'pull_request': 'nifeos/r#3'})
+                    expect('pull item with an unreadable node falls back to its ref',
+                           (got.get('ref'), got.get('level')), ('nifeos/r#3', 'medium'))
+
+                with scratch():
+                    round_ = unit_round()
+
+                    class BadNode(dict):
+                        def get(self, key, default=None):
+                            if key == 'createdAt':
+                                raise RuntimeError('bad node')
+                            return super().get(key, default)
+
+                    node = BadNode(pull_request='nifeos/r#9')
+                    expect('pull level survives a node whose age raises',
+                           (round_.pull_level(node), round_.pull_ages.get('nifeos/r#9')),
+                           ('medium', ''))
+
+                with scratch():
+                    world = waiting_world({'nifeos/r#1': graph_issue(1)},
+                                          {'nifeos/r#1': {'level': None}})
+                    expect('level of an order entry with no level is medium',
+                           level_of(level_node([1]), world), 'medium')
+
+                with scratch():
+                    round_ = unit_round()
+                    round_.memory['starts'] = [stamp(now)]
+                    got = round_.start_review(waiting_review(1), 1)
+                    expect('start review at the daily limit counts it and stops',
+                           (got, round_.tally.get(('daily-limit', ''))), ('stop', 1))
+
+                with scratch():
+                    round_ = unit_round(dry=True)
+                    entry = {'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                             'args': {'detach': True}}
+                    first = round_.start_queued(entry, 0)
+                    closed_first = round_.queue_closed
+                    round_.queue_closed = False
+                    round_.queue_copy = {'queue': [], 'rows': []}
+                    second = round_.start_queued(entry, 0)
+                    expect('start queued in a dry run without its copy or entry settles',
+                           (first, closed_first, second, round_.queue_closed),
+                           ('settled', True, 'settled', True))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = unit_round(checkout=detached)
+                    round_.spawn_command = lambda argv, log, seconds: (
+                        0, 'orchestrator: queue empty\n')
+                    entry = {'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                             'args': {'detach': True}}
+                    before = len(round_.memory['starts'])
+                    got = round_.start_queued(entry, 1)
+                    expect('start queued on an empty queue uncounts and settles',
+                           (got, round_.queue_closed, len(round_.memory['starts'])),
+                           ('settled', True, before))
+
+                with scratch():
+                    ended('j', minutes=30, pull_request='nifeos/r#3')
+                    round_ = unit_round()
+                    got = round_.return_candidates(0, 10, 1)
+                    expect('return candidates with no room skip an unfollowed end',
+                           (got[0], got[1]), ([], False))
+
+                with scratch():
+                    ended('j', minutes=30, pull_request='nifeos/r#3')
+                    round_ = unit_round()
+                    real = globals()['ledger_agents']
+
+                    def lost(_junior):
+                        raise junior.Failure('lost ledger')
+
+                    globals()['ledger_agents'] = lost
+                    try:
+                        got = round_.return_candidates(4, 10, 1)
+                    finally:
+                        globals()['ledger_agents'] = real
+                    expect('return candidates with an unreadable ledger stop the pass',
+                           (got[0], got[1], round_.tally.get(('return-ledger-unread', ''))),
+                           ([], True, 1))
+
+                with scratch():
+                    state_with()
+                    round_ = unit_round()
+                    seen = []
+
+                    class StepStub:
+                        unstarted = staticmethod(lambda **options: None)
+
+                        def sonnets(self, *args):
+                            seen.append(('sonnets', args))
+                            return (1, 2, 3)
+
+                        def idle(self, *args):
+                            seen.append(('idle', args))
+                            return (4, 5, 6)
+
+                        def opus_issues(self, *args):
+                            seen.append(('opus_issues', args))
+                            return (7, 8, 9)
+
+                    stub = StepStub()
+                    round_.load_step = lambda name: stub
+                    round_.passing_names = lambda: 'names'
+                    round_.scripts = lambda: 'scripts'
+                    wa = round_.sonnets(1, 2, 3)
+                    wb = round_.idle(1, 2, 3)
+                    wc = round_.opus_issues(1, 2, 3)
+                    expect('step wrappers pass the allowance through',
+                           (wa, wb, wc, [name for name, _ in seen]),
+                           ((1, 2, 3), (4, 5, 6), (7, 8, 9),
+                            ['sonnets', 'idle', 'opus_issues']))
+
+                with scratch():
+                    state_with()
+                    round_ = unit_round()
+                    seen = []
+
+                    def queue_candidates(state):
+                        seen.append(('queue', state))
+                        return [], False, lambda free, allowed: seen.append(
+                            ('finish', (free, allowed)))
+
+                    def order_places(candidates):
+                        seen.append(('places', candidates))
+                        return {'p': 1}
+
+                    def run_candidates(candidates, free, limit, allowed, places=None):
+                        seen.append(('run', (free, limit, allowed, places)))
+                        return free - 1, allowed - 1, False
+
+                    round_.queue_candidates = queue_candidates
+                    round_.order_places = order_places
+                    round_.run_candidates = run_candidates
+                    qa = round_.queued(3, 5, 2)
+                    round_.return_candidates = lambda free, limit, allowed: (
+                        [], False,
+                        lambda free, allowed: seen.append(('rfinish', (free, allowed))))
+                    qb = round_.returns(3, 5, 2)
+                    expect('queue and return wrappers run candidates and finish',
+                           (qa, qb, [name for name, _ in seen]),
+                           ((2, 1, False), (2, 1, False),
+                            ['queue', 'places', 'run', 'finish', 'places', 'run', 'rfinish']))
+
+                with scratch():
+                    round_ = unit_round(dry=True)
+                    expect('security findings in a dry run return without a read',
+                           round_.security_findings(unit_round().scripts()), None)
+
+                with scratch():
+                    round_ = unit_round()
+                    real_replace = os.replace
+
+                    def fail_replace(*args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_brief('brief.md', 'text')
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    directory = os.path.join(folder(module), 'pass-briefs')
+                    leftovers = ([name for name in os.listdir(directory)
+                                  if name.startswith('.brief-')]
+                                 if os.path.isdir(directory) else [])
+                    expect('brief write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with scratch():
+                    round_ = types.SimpleNamespace(
+                        junior=junior, memory={'idle': {}, 'starts': []},
+                        policy={'start_backlog': True}, notes=[], clock=lambda: now,
+                        count=lambda *a: None, room=lambda *a: True, module=module)
+
+                    class P:
+                        def end_ages(self, *args):
+                            return lambda *_: None
+
+                        def session_states(self, _junior):
+                            raise junior.Failure('lost')
+
+                        def parse_time(self, value):
+                            return parse_time(value)
+
+                    got = idle_step.candidates(round_, P(), None, None, 4, 10, 1)
+                    expect('idle candidates with an unreadable ledger return no candidates',
+                           (got[0], got[1], callable(got[2])), ([], False, True))
+
+                with scratch():
+                    round_ = types.SimpleNamespace(
+                        junior=junior, memory={'starts': [], 'opus_issues': {}},
+                        policy={'start_backlog': True}, notes=[], clock=lambda: now,
+                        count=lambda *a: None, room=lambda *a: True, module=module,
+                        review_trust=lambda: None)
+
+                    class P:
+                        def seat_limit(self, limit):
+                            return limit
+
+                        def session_states(self, _junior):
+                            raise junior.Failure('lost')
+
+                    opus_step = junior.load_beside(
+                        'orchestrator_opus_issues',
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'orchestrator_opus_issues.py'))
+                    got = opus_step.candidates(round_, P(), None, None, None, 4, 10, 1)
+                    expect('issue candidates with an unreadable ledger stop the pass',
+                           (got[0], got[1], callable(got[2])), ([], True, True))
+
+                with scratch():
+                    got = []
+                    for name, step, call in (
+                            ('sonnets', sonnets_step, 'sonnets'),
+                            ('idle', idle_step, 'idle'),
+                            ('opus_issues', opus_step, 'opus_issues')):
+                        seen = []
+                        real = step.candidates
+
+                        def fake(*args, **kwargs):
+                            seen.append(('candidates', args[2:]))
+                            return [], False, lambda free, allowed: seen.append(
+                                ('finish', (free, allowed)))
+
+                        step.candidates = fake
+
+                        class R:
+                            def order_places(self, cands):
+                                seen.append(('places', cands))
+                                return {'p': 1}
+
+                            def run_candidates(self, cands, free, limit, allowed, places=None):
+                                seen.append(('run', (free, limit, allowed, places)))
+                                return free - 1, allowed - 1, False
+
+                        r = R()
+                        try:
+                            if call == 'sonnets':
+                                value = step.sonnets(r, 'p', 3, 5, 2)
+                            elif call == 'idle':
+                                value = step.idle(r, 'p', 'sn', 'rp', 3, 5, 2)
+                            else:
+                                value = step.opus_issues(r, 'p', 'sn', 'asks', 'scripts',
+                                                         3, 5, 2)
+                        finally:
+                            step.candidates = real
+                        got.append((name, value, [one[0] for one in seen]))
+                    expect('step module wrappers run candidates and finish',
+                           got, [('sonnets', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish']),
+                                 ('idle', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish']),
+                                 ('opus_issues', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish'])])
+
+                with lanes(seniors=False):
+                    agent_id = ids.uuid7()
+                    agent_row(agent_id, None, sid('e'), 'junior-engineer')
+                    ran('e', minutes=70, started=ago(minutes=120), agent=junior.AGENT,
+                        pull_request=sonnet_pr, owner=f'opencode@h/{agent_id}',
+                        worktree=tree,
+                        summary=(f'session {sid("e")}\nexit 0\nlog /l\n\nOutcome: done\n'
+                                 'all of it\n'))
+                    r = passing(Board(idle_lane_of()))
+                    expect('idle junior with no parent starts with none',
+                           idle_starts_in(r), [idle_argv('none')])
+
+                with scratch():
+                    world = issue_world({1: {'status': 'Backlog',
+                                              'labels': ('main-red',),
+                                              'priority': 'high'}})
+                    issue_policy(world, start_backlog=False)
+                    real_status = Round.issue_status
+
+                    def raise_read(_ref, run=None):
+                        raise ReadFailed('move broke')
+
+                    Round.issue_status = lambda self: types.SimpleNamespace(
+                        backlog_to_todo=raise_read)
+                    try:
+                        r = issue_pass(issue_board(1, world=world))
+                    finally:
+                        Round.issue_status = real_status
+                    expect('issue start: a Backlog main-red move read failure is not started',
+                           (r.code, issue_refs(r),
+                            'status-failed 1 (nifeos/s#1)' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    world = issue_world([1, 2, 3, 4, 5])
+                    issue_policy(world, slots=4)
+                    real_load = junior.load_beside
+
+                    def broken_load(name, path):
+                        if name == 'security_senior':
+                            def broken(*args, **options):
+                                raise ValueError('proof broke')
+                            return types.SimpleNamespace(issue_start_refusal=broken)
+                        return real_load(name, path)
+
+                    junior.load_beside = broken_load
+                    try:
+                        r = issue_pass(issue_board(*range(1, 6), world=world))
+                    finally:
+                        junior.load_beside = real_load
+                    stored_entries = memory().get('opus_issues') or {}
+                    expect('issue start: a proof read failure settles and reaches the proof limit',
+                           (r.code, issue_refs(r), sorted(stored_entries),
+                            any(part.startswith('issue-free') and 'proof-limit' in part
+                                for part in r.parts)),
+                           (0, [], [f'nifeos/s#{n}' for n in range(1, 6)], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    commands = Commands({('make',): lambda argv: (1, '', 'x', False)})
+                    r = issue_pass(issue_board(1, world=world), commands=commands)
+                    expect('issue start: no worktree stops the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-free') and 'worktree-failed' in part
+                                for part in r.parts)),
+                           (0, [], True))
+
+                with scratch():
+                    world = issue_world([1, 2, 3, 4, 5],
+                                        refused={n: ['x'] for n in (1, 2, 3, 4)})
+                    issue_policy(world, slots=1)
+                    real_claim = Round.claim_issue
+
+                    def broken_claim(self, scripts, issue):
+                        raise ReadFailed('claim broke')
+
+                    Round.claim_issue = broken_claim
+                    try:
+                        r = issue_pass(issue_board(*range(1, 6), world=world))
+                    finally:
+                        Round.claim_issue = real_claim
+                    stored_entries = memory().get('opus_issues') or {}
+                    expect('issue start: a claim read failure counts a proof and closes at the limit',
+                           (r.code, issue_refs(r), sorted(stored_entries),
+                            any(part.startswith('issue-free') and 'proof-limit' in part
+                                for part in r.parts)),
+                           (0, [], [f'nifeos/s#{n}' for n in range(1, 6)], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    queued_answer = Commands({('start', detached): lambda argv: (
+                        0, 'orchestrator: queued 1 (slots)\n', '', False)})
+                    r = issue_pass(issue_board(1, world=world), commands=queued_answer)
+                    expect('issue start: a queued start ends the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-queued 1 (nifeos/s#1')
+                                for part in r.parts)),
+                           (0, ['nifeos/s#1'], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    timeout_answer = Commands({('start', detached): lambda argv: (
+                        None, '', '', True)})
+                    r = issue_pass(issue_board(1, world=world), commands=timeout_answer)
+                    expect('issue start: a timed-out start ends the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-timeout 1 (nifeos/s#1')
+                                for part in r.parts)),
+                           (0, ['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    real_names = Round.passing_names
+
+                    def names_lost(round_):
+                        names = real_names(round_)
+
+                        def lost(_junior):
+                            raise junior.Failure('lost')
+
+                        names.ledger_agents = lost
+                        return names
+
+                    gh = Board(lane(comments=[stop_comment]))
+                    Round.passing_names = names_lost
+                    try:
+                        r = passing(gh)
+                    finally:
+                        Round.passing_names = real_names
+                    expect('sonnet candidates with an unreadable ledger stop the pass',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, ['sonnet-ledger-unread 1']))
+
+                with lanes(claude_seniors=1):
+                    gh = Board(lane())
+                    commands = Commands({('make',): lambda argv: (1, '', 'x', False)})
+                    r = passing(gh, commands)
+                    expect('sonnet run_root failure drops a new entry and stops the step',
+                           (len(sonnet_starts_in(r)), entries(),
+                            any(part.startswith('worktree-failed') for part in r.parts)),
+                           (0, {}, True))
+
+                with lanes(claude_seniors=1):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 10, code='launcher error')
+                    r = passing(Board(lane(3), lane(4)))
+                    expect('sonnet closed step refuses the next candidate',
+                           (len(sonnet_starts_in(r)),
+                            any(part.startswith('claude-rests 1') for part in r.parts)),
+                           (0, True))
+
+                with lanes(claude_seniors=1):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 120, code='launcher error')
+                    commands = Commands({('start', tree): refuse('nope')})
+                    r = passing(Board(lane(3), lane(4)), commands)
+                    expect('sonnet probing failure closes the step',
+                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, 1, [f'sonnet-failed 1 ({sonnet_pr} nope)']))
+
+                with scratch():
+                    hand_off(a, 10, pull_request='nifeos/r#3')
+                    hand_off(b, 20, pull_request='nifeos/r#4')
+
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+
+                    calls = []
+                    original = Round.board_nodes
+
+                    def counted(self):
+                        calls.append(1)
+                        return original(self)
+
+                    commands = Commands({
+                        ('junior-start', a): lambda argv: (0, f'session {a}\n', '', False),
+                        ('junior-start', b): lambda argv: (0, f'session {b}\n', '', False),
+                    })
+                    Round.board_nodes = counted
+                    try:
+                        r = once(commands=commands, gh=Board(world=level_world()),
+                                 scripts=no_scripts)
+                    finally:
+                        Round.board_nodes = original
+                    expect('pass reads the board once for two hand-offs when the issue step read nothing',
+                           (r.code, len(calls)), (0, 1))
+
+                with scratch():
+                    hand_off(a)
+                    real_states = Round.issue_states
+                    Round.issue_states = lambda self, free, limit, allowed: (
+                        free, allowed, True)
+                    try:
+                        r = once()
+                    finally:
+                        Round.issue_states = real_states
+                    expect('pass stops when the issue-state step stops it',
+                           (r.code, r.commands.calls), (0, []))
+
+                with scratch():
+                    set_policy(slots=4, per_owner=4)
+                    state_with(queue=[queued_entry('p', 'm', minutes=5),
+                                      queued_entry('p', 'n', minutes=4)])
+
+                    def drain_all(_argv):
+                        state = module.snapshot()
+                        state['queue'] = []
+                        module.save_state(module.default_state_path(), state)
+                        return 0, f'session {sid("q")}\n'
+
+                    commands = Commands({('drain',): drain_all})
+                    r = once(commands=commands, gh=Board(world=level_world()))
+                    expect('pass queue candidate stops when the drain emptied the queue',
+                           (r.code, commands.made(), module.snapshot()['queue']),
+                           (0, [('drain',)], []))
 
         finally:
             junior.resolve_models = resolve

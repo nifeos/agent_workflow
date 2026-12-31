@@ -91,3 +91,40 @@ one slot: a blocker takes the place of what waits for it
 one slot: an item that can only wait gives its place
 pass hand-offs go by served issue age
 return pulls go by served issue age
+order write with unread scripts writes nothing
+order write failure removes its temporary file
+order places with unread scripts gives none
+store order with unread scripts writes nothing
+store order skips a bad review ref and an unknown issue
+store order reads the board when the pass did not
+pull item with an unreadable node falls back to its ref
+pull level survives a node whose age raises
+level of an order entry with no level is medium
+start review at the daily limit counts it and stops
+start queued in a dry run without its copy or entry settles
+start queued on an empty queue uncounts and settles
+return candidates with no room skip an unfollowed end
+return candidates with an unreadable ledger stop the pass
+step wrappers pass the allowance through
+queue and return wrappers run candidates and finish
+security findings in a dry run return without a read
+brief write failure removes its temporary file
+idle candidates with an unreadable ledger return no candidates
+issue candidates with an unreadable ledger stop the pass
+step module wrappers run candidates and finish
+chain review with no startable entry leaves it to a pass
+chain review that did not start leaves it to a pass
+idle junior with no parent starts with none
+issue start: a Backlog main-red move read failure is not started
+issue start: a proof read failure settles and reaches the proof limit
+issue start: no worktree stops the issue step
+issue start: a claim read failure counts a proof and closes at the limit
+issue start: a queued start ends the issue step
+issue start: a timed-out start ends the issue step
+sonnet candidates with an unreadable ledger stop the pass
+sonnet run_root failure drops a new entry and stops the step
+sonnet closed step refuses the next candidate
+sonnet probing failure closes the step
+pass reads the board once for two hand-offs when the issue step read nothing
+pass stops when the issue-state step stops it
+pass queue candidate stops when the drain emptied the queue

@@ -882,8 +882,6 @@ def candidates(round_, passing, sonnets, report, free, limit, allowed):
                 if items:
                     if any(item in open_here for item in items):
                         return 'settled'
-                    if not round_.room(free, limit, allowed):
-                        return 'settled'
                     try:
                         over = fallback.wait_end(items, round_.item_end,
                                                  stale.wait_author_trusted)
@@ -903,8 +901,6 @@ def candidates(round_, passing, sonnets, report, free, limit, allowed):
                         or len(seniors) >= passing.RETURN_LIMIT):
                     round_.notes.append(f'idle-held {pull_request} (over the limit)')
                     counters['said'] = True
-                    return 'settled'
-                if not round_.room(free, limit, allowed):
                     return 'settled'
                 moving = {'session': '' if last is None else last['session'],
                           'pull_request': pull_request, 'worktree': worktree}
