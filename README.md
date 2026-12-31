@@ -1047,10 +1047,12 @@ default is `crun`. A reviewer builds another owner's pull request only inside it
 (`agents/tasks/pull-request-reviewer/method.md`).
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
-sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
-a public address and logs one line for each request. The model hosts are not among the two: a
-proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
-site, and the front ends of the model hosts also serve other sites.
+sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, and requires the
+TLS ClientHello after the 200 to name the same host as the CONNECT target. It connects only to a
+public address and logs one line for each request. It does not read the request inside TLS, so it
+limits a session to a front end and not to a site: a request under the TLS name `github.com` whose
+`Host` is `gist.github.com` still reaches that site. The model hosts are not among the two, because
+their front ends also serve sites of other owners.
 `script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
 listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
 connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
@@ -1554,7 +1556,14 @@ that reads the board writes to `standing.json` on the host the list of standing 
 reason (`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that
 pass when it finishes, so `script/orchestrator status` stops listing them; a lane whose start
 failed stays listed. After an ended sweep its line has `orchestrator <n>
-(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. Every pass, including one that ends
+(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. After the idle step, whether or not
+starts are stopped, a pass writes the six-hour list to `deadline.json`
+(`script/orchestrator_deadline.py`): each open pull request open at least six hours with its age
+from opening, its missing step from the standing step's reason and who takes it. A run on this host
+holds a row as `task` false, a comment another account edited makes the row a task for a person,
+and a bot's pull request is listed the same way. The first pass after landing writes the list for
+every open pull request that has been open over six hours. A dry run prints `deadline <pull
+request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
@@ -1572,7 +1581,14 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
 no pass starts anything until these are put back`, and the second of them wrote the same to
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
+then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
+`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
+`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
+and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
+its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
+line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
+trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
+request. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
 output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
 `script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
@@ -1655,8 +1671,9 @@ exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL 
 and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
-reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
-open pull requests, about 3 GraphQL points for each 50. The member lists cost 2 REST requests at the
+six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
+share one read of the open pull requests, about 3 GraphQL points for each 50. The member lists cost
+2 REST requests at the
 measured two organizations: the reviews read them while a lane has a STOP or waits for a review of
 itself, and the issue-state step reads them through `Round.review_trust` for
 `stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
@@ -1677,10 +1694,14 @@ it starts a watch run for a ready target it reads that pull request's review thr
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
-pull request. It also makes one REST request for each item that
-a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
-senior whose wait names items. An item that is an open pull request of the board is not read and
-holds the lane. It also
+pull request. The fresh read before an idle lane's start makes one GraphQL request for each idle
+lane that reaches a start. A pass that did not already read the board before the six-hour list reads it there,
+about 3 GraphQL points for each 50 open pull requests. A pass that reaches the six-hour list with a pull
+request over six hours old also makes the 2 member-list requests, and one REST request for each
+item that such a pull request names and that is not on the board. It also makes one REST request
+for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
+for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
+board is not read and holds the lane. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at

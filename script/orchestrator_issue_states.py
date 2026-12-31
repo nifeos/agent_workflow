@@ -773,7 +773,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                     if found:
                         issue_number = int(found.group(1))
                         if scripts.deps.refused_by(dict(node, state='OPEN'), repository,
-                                                   issue_number) is not None:
+                                                   issue_number, trusted) is not None:
                             issue_ref = f'{repository}#{issue_number}'
                             pr_links.setdefault(issue_ref.lower(), set()).add(ref)
         except stale.ReviewTrustUnread as err:
@@ -1457,6 +1457,8 @@ def selftest():
 
             def reader(*args):
                 round_.calls.append(args)
+                if args[:2] == ('api', '--paginate'):
+                    return 'calef\n'
                 query = next((arg[len('query='):] for arg in args
                               if arg.startswith('query=')), '')
                 if 'comments(last:100)' in query:
@@ -1691,7 +1693,9 @@ def selftest():
             '__typename': 'CrossReferencedEvent',
             'source': {'number': 90, 'state': 'MERGED',
                        'body': '**Lane:** x\nPart of #14',
+                       'isCrossRepository': False,
                        'repository': {'nameWithOwner': 'o/r'},
+                       'author': {'__typename': 'User', 'login': 'm'},
                        'mergedAt': '2026-12-01T00:00:00Z'}}]},
     }
     with tempfile.TemporaryDirectory() as temp:

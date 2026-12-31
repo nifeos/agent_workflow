@@ -220,6 +220,8 @@ started again in the grace period
 started again while the runs end
 started again, then interrupted in the grace period
 status alone reads no count
+status deadline
+status deadline after standing
 status findings
 status issue states
 status last pass
