@@ -738,11 +738,13 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
         # no `pass.json`: a damaged one must not stop this line
-        word = passes.sweep_word(junior, module, state, {'sweep': {}}, now)
+        word = passes.sweep_word(junior, module, state, {'sweep': {}}, now,
+                                 passes.folder(module))
         if word is None:
             print('next sweep due now')
         elif word == 'sweep-later':
-            began = passes.parse_time(passes.previous_sweep(junior)[0]['start'])
+            began = passes.parse_time(
+                passes.previous_sweep(junior, passes.folder(module))[0]['start'])
             due = began + datetime.timedelta(minutes=passes.SWEEP_MINUTES)
             print(f'next sweep due {passes.stamp(due)}')
         else:
@@ -1780,6 +1782,40 @@ def selftest_cases(part):
                    ((0, 'next sweep due now'), (0, f'next sweep due {due}'),
                     (0, 'next sweep: sweep-runs'), (0, f'next sweep due {due}'),
                     (0, 'next sweep: unread')))
+
+        with scratch():
+            ids = _junior.load_agent_id()
+            path = module.default_state_path()
+            write(path, empty())
+            session = 'ses_' + 'e' * 26
+            began = minutes_ago(10)
+            ids.append_row(ids.default_ledger(), {
+                'row': 'launch', 'agent': ids.uuid7(), 'parent': None, 'harness': 'opencode',
+                'handle': session, 'model': None, 'agent_type': 'shepherd', 'host': 'h',
+                'start': began, 'tool_use_id': None})
+            _junior.write_state(_junior.session_path(session, '.json'),
+                                {'session': session, 'status': 'running',
+                                 'reason': 'alarm', 'started': began})
+            folder = load_pass().folder(module)
+            os.makedirs(folder, exist_ok=True)
+            state = {
+                'at': began,
+                'counts': {'working': 0, 'free': 0, 'waits-issue': 0,
+                           'waits-person': 0, 'waits-date': 0},
+                'alarms': [{
+                    'key': 'refused:o/r#2', 'kind': 'refused', 'issue': 'o/r#2', 'refs': [],
+                    'reason': 'test 4 refuses it: closedBy', 'first_seen': began,
+                    'engineer': {'session': session, 'at': began}}],
+                'kinds': {'refused': {'count': 1, 'last': began, 'key': 'refused:o/r#2'}},
+                'free_since': {},
+            }
+            with open(os.path.join(folder, 'issue-states.json'), 'w', encoding='utf-8') as f:
+                json.dump(state, f)
+            told = say('status', count=lambda: 0, **person)
+            line = next((one for one in told[1].split('\n')
+                         if one.startswith('next sweep')), None)
+            expect('status next sweep ignores an alarm engineer', (told[0], line),
+                   (0, 'next sweep due now'))
 
         with scratch():
             folder = sessions_folder()

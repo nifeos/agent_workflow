@@ -1521,7 +1521,8 @@ parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs,
-the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
+the alarm engineers that the issue states name, the starts of the ordinary engineers of the next
+launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
 minutes after a senior that ended within 24 hours or a junior that ended without a result, and
@@ -1544,7 +1545,8 @@ reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
 the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
-began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
+run is not a sweep. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
@@ -1626,7 +1628,8 @@ days after it was first seen, and `findings: unread` when its state cannot be re
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
-(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+(`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
@@ -1647,10 +1650,13 @@ to `executive-message.md` beside the policy file.
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
-each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
-has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
-`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
-lines.
+each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
+pull request on another in the same repository (a `shared-files` alarm), and for each free issue
+that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
+RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
+for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
+and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+states ...` and `alarm ...` lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
