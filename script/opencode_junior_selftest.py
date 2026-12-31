@@ -16487,7 +16487,8 @@ def selftest_helpers(expect):
                         'module.WATCH_SECONDS = 0.1\n'
                         'module.WAIT_SLICE = 0.1\n'
                         "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
-            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1')
+            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1',
+                           FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid-j18'))
             j18 = subprocess.run(
                 [sys.executable, fast_launcher, 'start', worktree, brief, '--agent',
                  'junior-engineer', '--parent', senior_agent, '--slot', senior, '--detach',
