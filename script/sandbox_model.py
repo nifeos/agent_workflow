@@ -43,12 +43,12 @@ login, and an expired login gives a 502 that says so in the log. The credential 
 passwd home's opencode store, the passwd home's Claude Code login, or the key file that the host's
 `opencode.json` names, as THE ROUTES says.
 
-SERVE. `serve` holds the matching credential outside the sandbox. It makes itself undumpable and
-sets its core limit to 0 before it starts the proxy, writes `ready` to standard output, reads its
-standard input to the end and stops the proxy. The launcher holds the other end of that pipe, which
-the kernel closes however the launcher ends, by `SIGKILL` too. There is nothing to revoke, so,
-unlike the broker of `script/sandbox_token.py`, a signal may end it: the session then loses its
-model and nothing else.
+SERVE. `serve` holds the matching credential outside the sandbox. It makes itself undumpable, sets
+its core limit to 0 and sets its address-space limit to `MEMORY_LIMIT` (3 GiB) before it starts the
+proxy, writes `ready` to standard output, reads its standard input to the end and stops the proxy.
+The launcher holds the other end of that pipe, which the kernel closes however the launcher ends,
+by `SIGKILL` too. There is nothing to revoke, so, unlike the broker of `script/sandbox_token.py`,
+a signal may end it: the session then loses its model and nothing else.
 
 THE LOG. One line for each request: `<YYYY-MM-DDTHH:MM:SSZ> <method> <path> <outcome>`. The path has
 no query, and is `-` unless it matches `/[A-Za-z0-9/_.-]{0,200}`. The method is `-` when the first
@@ -69,12 +69,12 @@ store is its own, and a new version can change it. Reading it can leave SQLite's
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
 sends something. A session can make the proxy hold `CONNECTION_LIMIT` bodies of `BODY_LIMIT` at
-once, about 1 GiB and more while they are sent, outside the sandbox's memory limit. A provider that
-answers and closes before it has read the whole body can reach the client as a 502, without its
-status or `retry-after`. A request still running when the proxy ends may have no log line. A log
-grows and nothing trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so
-a launcher that a session starts must give it one of its own. `serve` runs on Linux alone, because
-of `prctl`.
+once, up to `MEMORY_LIMIT`, and over the limit a request can end with no answer and no log line. A
+provider that answers and closes before it has read the whole body can reach the client as a 502,
+without its status or `retry-after`. A request still running when the proxy ends may have no log
+line. A log grows and nothing trims it. `serve` takes the trust store from its environment
+(`SSL_CERT_FILE`), so a launcher that a session starts must give it one of its own. `serve` runs on
+Linux alone, because of `prctl`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/773-model-proxy (#773).
 """
@@ -88,6 +88,7 @@ import math
 import os
 import pwd
 import re
+import resource
 import select
 import shutil
 import socket
@@ -114,6 +115,10 @@ BODY_TIMEOUT = 60
 CONNECT_TIMEOUT = 15
 ANSWER_TIMEOUT = 900
 PLACEHOLDER = "placeholder"
+# Name: provisional, minted 2026-12-30 (UTC) by lane/1065-sandbox-model (#1085).
+ROUTES = ("vercel", "claude", "gateway")
+# Name: provisional, minted 2026-12-30 (UTC) by lane/1065-sandbox-model (#1085).
+MEMORY_LIMIT = 3 * 1024 * 1024 * 1024
 REQUEST_HEADERS = frozenset({"accept", "content-encoding", "content-type", "user-agent", "x-app",
                              "x-session-affinity"})
 REQUEST_PREFIXES = ("anthropic-", "x-claude-code-", "x-stainless-")
@@ -604,6 +609,7 @@ def _serve(log_path, socket_path, route_name, config):
     proxy = None
     try:
         sandbox_token._keep_out_of_core_dumps()
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
         proxy = ModelProxy(socket_path, log_path, make_route(route_name, _passwd_home(), config))
         proxy.start()
         sys.stdout.buffer.raw.write(b"ready\n")
@@ -910,6 +916,7 @@ def _rig_for(directory, route_name="vercel", *, name="rig", vercel=None, claude=
 
 
 def _case_routes(directory):
+    _expect(ROUTES == ("vercel", "claude", "gateway"), f"the routes are {ROUTES}")
     route = make_route("vercel", directory)
     expected = ("vercel", "ai-gateway.vercel.sh", 443, {
         "/v1/messages": "/v1/messages", "/v1/chat/completions": "/v1/chat/completions"})
@@ -1319,6 +1326,8 @@ def _case_refresh(directory):
 
 
 def _case_limits(directory):
+    _expect(MEMORY_LIMIT > 2 * CONNECTION_LIMIT * BODY_LIMIT,
+            f"the memory limit is {MEMORY_LIMIT}")
     provider = _Provider()
     with _patched(CONNECTION_LIMIT=2):
         home, _config = _make_home(directory, "home", vercel=_VERCEL_KEY)
@@ -1518,6 +1527,11 @@ def _case_serve(directory):
     words, socket_path = _serve_words(home)
     process = _spawn_serve(fixture, words, home, provider.port)
     _expect_ready(process)
+    with open(f"/proc/{process.pid}/limits", encoding="ascii") as handle:
+        line = next(line for line in handle if line.startswith("Max address space"))
+    numbers = [int(value) for value in line.split()[3:5]]
+    _expect(numbers == [MEMORY_LIMIT, MEMORY_LIMIT],
+            f"the address-space limit: {line!r}")
     client = _unix_client(socket_path)
     client.sendall(_post("/v1/messages", body=b"{}"))
     with contextlib.suppress(OSError):

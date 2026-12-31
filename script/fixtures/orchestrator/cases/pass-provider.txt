@@ -1,3 +1,10 @@
+a helper junior's second end after a continue without --slot is returned
+a pass and take leave a helper junior alone while its senior lives
+a pass and take take a helper junior once its senior ended
+a pass returns only the newest ended helper junior
+a pass starts nothing while the newest helper junior is too young
+a result that the senior received is not taken again once the senior ended well
+a result that the senior received is not taken again once the senior ended well: undelivered ends are taken
 held checkout
 make fails after a return: boom
 make fails after a return: exit 2

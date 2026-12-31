@@ -4161,7 +4161,11 @@ sys.exit(1)
                 json.dump({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': []}, 'timelineItems': {'nodes': []},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state} for state in closers]}}}}}, f)
+                        'nodes': [{'state': state, 'number': 9,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': 'o/r'},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
+                                  for state in closers]}}}}}, f)
 
         def put_brief():
             with open(brief, 'w') as f:
@@ -8814,6 +8818,7 @@ if args[:2] == ['api', 'graphql']:
                 events = [{'source': {
                     'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
                     'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                    'isCrossRepository': False,
                     'repository': {'nameWithOwner': 'o/a'}}}]
             return {'blockedBy': {'nodes': []},
                     'closedByPullRequestsReferences': {'nodes': []},
@@ -9695,15 +9700,22 @@ def selftest_orchestrator(expect):
 
             test_four_calls = []
             refusals_query = load_repo_script('deps').REFUSALS_QUERY
+            test_four_trusted = load_repo_script('trust').Trust(
+                members=frozenset({'calef'}), bots=frozenset(),
+                settings=load_repo_script('deps').config.load(env={})['trust'])
 
             def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
                 """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
                 reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'closedByPullRequestsReferences': {'nodes': [
+                        {'state': closer, 'number': 9, 'isCrossRepository': False,
+                         'repository': {'nameWithOwner': 'o/r'},
+                         'author': {'__typename': 'User', 'login': 'm'}}]},
                     'timelineItems': {'nodes': [{'source': {
                         'number': 9, 'state': state, 'headRefName': branch,
                         'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'isCrossRepository': False,
                         'repository': {'nameWithOwner': 'o/r'}}}
                         for branch, state, body in lanes]}}}}})
 
@@ -9711,7 +9723,7 @@ def selftest_orchestrator(expect):
                     test_four_calls.append(a)
                     return reply
 
-                return github_clear('o/r', 7, run=fake)
+                return github_clear('o/r', 7, run=fake, trusted=test_four_trusted)
 
             expect('orchestrator launchable test 4 reads',
                    (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
@@ -9726,7 +9738,8 @@ def selftest_orchestrator(expect):
                     'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
                    repo_failure_of(
-                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}',
+                                            trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []
@@ -16384,7 +16397,7 @@ def selftest_helpers(expect):
             detached = run('start', worktree, review_brief, '--agent', 'pull-request-reviewer',
                            '--parent', senior_agent, '--model', CLAUDE_OPUS, '--slot', senior,
                            '--detach')
-            wrong_role = run('start', worktree, review_brief, '--agent', 'junior-engineer',
+            wrong_role = run('start', worktree, review_brief, '--agent', 'senior-engineer',
                              '--parent', senior_agent, '--model', FLASH, '--slot', senior)
             wrong_parent = run('start', worktree, review_brief, '--agent',
                                'pull-request-reviewer', '--parent', 'none', '--model',
@@ -16409,6 +16422,70 @@ def selftest_helpers(expect):
                        'that slot',
                     1, 'opencode_junior: --slot needs a foreground start of a '
                        'pull-request-reviewer'))
+
+            other_session = 'ses_' + 'b' * 26
+            junior_slot_inside = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1',
+                OPENCODE_JUNIOR_LAUNCHED='1')
+            junior_slot_no_detach = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--pull-request', 'o/r#1')
+            junior_slot_no_parent = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--slot', senior,
+                '--detach', '--pull-request', 'o/r#1')
+            junior_slot_no_pr = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach')
+            junior_slot_session = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1', '--session',
+                other_session)
+            junior_slot_model = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1', '--model', FLASH)
+            continue_slot_no_detach = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--pull-request',
+                'o/r#1')
+            continue_slot_no_pr = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--detach')
+            continue_slot_model = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--detach',
+                '--pull-request', 'o/r#1', '--model', FLASH)
+            continue_pr_no_slot = run(
+                'continue', worktree, other_session, brief, '--detach', '--pull-request',
+                'o/r#1')
+            junior_slot_refusal = ('opencode_junior: --slot for a junior needs --detach, '
+                                   '--parent and --pull-request, and no --session or --model')
+            continue_slot_refusal = ('opencode_junior: --slot for a junior fix needs --detach '
+                                     'and --pull-request, and no --model')
+            expect('helper 15 --slot for a junior is refused inside a session, without --detach, '
+                   '--parent or --pull-request, with --session or --model, and on a continue '
+                   'without --detach or --pull-request or with --model, and --pull-request on a '
+                   'continue needs --slot',
+                   (junior_slot_inside.returncode, junior_slot_inside.stderr.split('\n')[0],
+                    junior_slot_no_detach.returncode,
+                    junior_slot_no_detach.stderr.split('\n')[0],
+                    junior_slot_no_parent.returncode,
+                    junior_slot_no_parent.stderr.split('\n')[0],
+                    junior_slot_no_pr.returncode, junior_slot_no_pr.stderr.split('\n')[0],
+                    junior_slot_session.returncode,
+                    junior_slot_session.stderr.split('\n')[0],
+                    junior_slot_model.returncode, junior_slot_model.stderr.split('\n')[0],
+                    continue_slot_no_detach.returncode,
+                    continue_slot_no_detach.stderr.split('\n')[0],
+                    continue_slot_no_pr.returncode, continue_slot_no_pr.stderr.split('\n')[0],
+                    continue_slot_model.returncode,
+                    continue_slot_model.stderr.split('\n')[0],
+                    continue_pr_no_slot.returncode,
+                    continue_pr_no_slot.stderr.split('\n')[0]),
+                   (1, 'opencode_junior: --slot is for the helper server of a slot, outside '
+                       'every session',
+                    1, junior_slot_refusal, 1, junior_slot_refusal, 1, junior_slot_refusal,
+                    1, junior_slot_refusal, 1, junior_slot_refusal,
+                    1, continue_slot_refusal, 1, continue_slot_refusal,
+                    1, continue_slot_refusal, 1,
+                    'opencode_junior: --pull-request on a continue needs --slot'))
 
             release_one = os.path.join(tmp, 'release-one')
             claude_one = os.path.join(tmp, 'claude-one.pid')
@@ -16476,6 +16553,87 @@ def selftest_helpers(expect):
             until(lambda: not helpers_now())
             expect('helper 8 the helper ended and released its row',
                    (code, len(helpers_now()), len(snapshot()['rows'])), (0, 0, 1))
+
+            release_j16 = os.path.join(tmp, 'release-j16')
+            prompt_j16 = os.path.join(tmp, 'prompt-j16')
+            start_j16 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=(f'printf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt_j16)}; '
+                                   f'while [ ! -e {q(release_j16)} ]; do sleep 0.05; done'),
+                FAKE_OPENCODE_RUN_DONE=release_j16, FAKE_OPENCODE_SAY='Outcome: done')
+            junior16 = session_of_text(start_j16.stdout)
+            watch(junior16)
+            held_j16 = bool(junior16) and until(
+                lambda: any(row.get('session') == junior16 and row.get('slot') == senior
+                            for row in helpers_now()))
+            until(lambda: os.path.exists(prompt_j16))
+            prompt16 = read(prompt_j16)
+            state16 = read_state(session_path(junior16, '.json')) if junior16 else {}
+            agent16 = agent_of_session(junior16) if junior16 else None
+            status16 = run('status')
+            helper16_lines = [line for line in status16.stdout.splitlines()
+                              if line.startswith('helper ')]
+            second_j16 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1')
+            with open(release_j16, 'w', encoding='utf-8'):
+                pass
+            if junior16:
+                run('wait', junior16, '--timeout', '30')
+            until(lambda: not helpers_now())
+            expect('helper 16 a junior helper starts in its senior\'s slot, under the senior\'s '
+                   'owner, and a second helper is refused',
+                   (start_j16.returncode,
+                    bool(junior16) and start_j16.stdout.startswith(f'session {junior16}\n'),
+                    held_j16, len(helper16_lines),
+                    bool(helper16_lines) and helper16_lines[0].startswith(
+                        f'helper {junior16} slot={senior} '),
+                    bool(helper16_lines) and ' agent=junior-engineer ' in helper16_lines[0],
+                    (state16 or {}).get('owner'), (state16 or {}).get('helper_of'),
+                    bool(agent16) and HELPER_OWNER_NOTE.format(
+                        host=local_host(), agent=agent16, owner=senior_owner) in prompt16,
+                    f"The lane's owner is {senior_owner}" in prompt16,
+                    all(row.get('session') != junior16 for row in snapshot()['rows']),
+                    second_j16.returncode, second_j16.stderr.split('\n')[0],
+                    len(snapshot()['queue'])),
+                   (0, True, True, 1, True, True, senior_owner, senior, True, True, True,
+                    1, f'opencode_junior: helper not admitted (helpers full 1/1 for {senior}); '
+                       'a helper is never queued', 0))
+
+            fast_launcher = os.path.join(tmp, 'fast-launcher.py')
+            with open(fast_launcher, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'module.FIRST_EVENT_SECONDS = 0\n'
+                        'module.WATCH_SECONDS = 0.1\n'
+                        'module.WAIT_SLICE = 0.1\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1',
+                           FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid-j18'))
+            j18 = subprocess.run(
+                [sys.executable, fast_launcher, 'start', worktree, brief, '--agent',
+                 'junior-engineer', '--parent', senior_agent, '--slot', senior, '--detach',
+                 '--pull-request', 'o/r#1'],
+                env=j18_env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=120)
+            junior18 = session_of_text(j18.stdout)
+            watch(junior18)
+            done_j18 = bool(junior18) and until(
+                lambda: isinstance(read_state(session_path(junior18, '.json')), dict)
+                and read_state(session_path(junior18, '.json')).get('status') == 'ended', 20)
+            state18 = read_state(session_path(junior18, '.json')) if junior18 else {}
+            hand_offs18 = hand_offs()
+            until(lambda: not helpers_now(), 10)
+            expect('helper 18 a helper junior that ends with no event leaves no hand-off',
+                   (j18.returncode, done_j18, (state18 or {}).get('exit'), hand_offs18,
+                    bool(junior18) and os.path.exists(session_path(junior18, '.json'))),
+                   (0, True, 'stopped: no event', [], True))
 
             with open(release, 'w', encoding='utf-8'):
                 pass
@@ -16839,6 +16997,381 @@ def selftest_helpers(expect):
                    (server_error.getvalue(), status_failure, stop_failure),
                    ('opencode_junior: helper server did not start: no helper\n',
                     'live rows broken', 'live rows broken'))
+
+            # 17: a helper junior writes in its senior's worktree, a second junior there is
+            # refused, and a continue --slot is admitted and checks the reserve.
+            group('d', policies['two'], gh_plain_dir)
+            other_tree = os.path.join(tmp, 'other-worktree')
+            os.makedirs(other_tree, exist_ok=True)
+            release_s17 = os.path.join(tmp, 'release-s17')
+            start_s17 = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_s17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_s17, FAKE_OPENCODE_SAY='Outcome: done')
+            senior17 = session_of_text(start_s17.stdout)
+            watch(senior17)
+            until(lambda: any(row.get('session') == senior17 for row in snapshot()['rows']))
+            senior17_agent = agent_of_session(senior17) if senior17 else None
+            senior17_owner = (read_state(session_path(senior17, '.json')) or {}).get('owner') \
+                if senior17 else None
+            release_o17 = os.path.join(tmp, 'release-o17')
+            start_o17 = run(
+                'start', other_tree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#2',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_o17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_o17, FAKE_OPENCODE_SAY='Outcome: done')
+            other17 = session_of_text(start_o17.stdout)
+            watch(other17)
+            until(lambda: any(row.get('session') == other17 for row in snapshot()['rows']))
+            other17_agent = agent_of_session(other17) if other17 else None
+            release_j17 = os.path.join(tmp, 'release-j17')
+            start_j17 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                senior17_agent, '--slot', senior17, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_j17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_j17, FAKE_OPENCODE_SAY='Outcome: done')
+            junior17 = session_of_text(start_j17.stdout)
+            watch(junior17)
+            held_j17 = bool(junior17) and until(
+                lambda: any(row.get('session') == junior17 and row.get('slot') == senior17
+                            for row in helpers_now()))
+            plain17 = run('start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                          'none', '--detach', '--pull-request', 'o/r#1')
+            other_helper17 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                other17_agent, '--slot', other17, '--detach', '--pull-request', 'o/r#1')
+            with open(release_j17, 'w', encoding='utf-8'):
+                pass
+            if junior17:
+                run('wait', junior17, '--timeout', '30')
+            until(lambda: not launcher_running(junior17) and not helpers_now(), 15)
+            cont17_release = os.path.join(tmp, 'release-cont17')
+            cont17 = run(
+                'continue', worktree, junior17, brief, '--detach', '--slot', senior17,
+                '--pull-request', 'o/r#1', FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                FAKE_OPENCODE_RUN=(f'while [ ! -e {q(cont17_release)} ]; do sleep 0.05; done'),
+                FAKE_OPENCODE_RUN_DONE=cont17_release, FAKE_OPENCODE_SAY='Outcome: done')
+            held_cont17 = bool(junior17) and until(
+                lambda: any(row.get('session') == junior17 and row.get('slot') == senior17
+                            for row in helpers_now()))
+            state_cont17 = read_state(session_path(junior17, '.json')) if junior17 else {}
+            with open(cont17_release, 'w', encoding='utf-8'):
+                pass
+            if junior17:
+                run('wait', junior17, '--timeout', '30')
+            until(lambda: not launcher_running(junior17) and not helpers_now(), 15)
+            credit_wrapper = os.path.join(tmp, 'credit-wrapper.py')
+            with open(credit_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'orchestrator = module.load_orchestrator()\n'
+                        'orchestrator.credit_state = lambda *a, **k: (0.5, 0.0)\n'
+                        'module.load_orchestrator = lambda *a, **k: orchestrator\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            credit17 = subprocess.run(
+                [sys.executable, credit_wrapper, 'continue', worktree, junior17, brief,
+                 '--detach', '--slot', senior17, '--pull-request', 'o/r#1'],
+                env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                         FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            credit_rows = [row.get('session') for row in (*snapshot()['rows'], *helpers_now())]
+            release_j17b = os.path.join(tmp, 'release-j17b')
+            start_j17b = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                senior17_agent, '--slot', senior17, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_j17b)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_j17b, FAKE_OPENCODE_SAY='Outcome: done')
+            junior17b = session_of_text(start_j17b.stdout)
+            watch(junior17b)
+            held_j17b = bool(junior17b) and until(
+                lambda: any(row.get('session') == junior17b and row.get('slot') == senior17
+                            for row in helpers_now()))
+            with open(release_s17, 'w', encoding='utf-8'):
+                pass
+            run('wait', senior17, '--timeout', '30')
+            senior_gone17 = until(
+                lambda: not launcher_running(senior17)
+                and not any(row.get('session') == senior17 for row in snapshot()['rows']), 15)
+            plain17b = run('start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                           'none', '--detach', '--pull-request', 'o/r#1')
+            with open(release_j17b, 'w', encoding='utf-8'):
+                pass
+            if junior17b:
+                run('wait', junior17b, '--timeout', '30')
+            until(lambda: not launcher_running(junior17b) and not helpers_now(), 15)
+            with open(release_o17, 'w', encoding='utf-8'):
+                pass
+            if other17:
+                run('wait', other17, '--timeout', '30')
+            expect('helper 17 a helper junior writes in its senior\'s worktree, a second junior '
+                   'there is refused, and a continue --slot is admitted and checks the reserve',
+                   (start_j17.returncode, held_j17, plain17.returncode,
+                    plain17.stderr.split('\n')[0], other_helper17.returncode,
+                    other_helper17.stderr.split('\n')[0],
+                    cont17.returncode, held_cont17,
+                    (state_cont17 or {}).get('owner'),
+                    (state_cont17 or {}).get('helper_of'),
+                    all(row.get('session') != junior17 for row in snapshot()['rows']),
+                    credit17.returncode, credit17.stderr.split('\n')[0],
+                    junior17 in credit_rows, not launcher_running(junior17),
+                    held_j17b, senior_gone17, plain17b.returncode,
+                    plain17b.stderr.split('\n')[0]),
+                   (0, True, 2,
+                    f'opencode_junior: the senior-engineer {senior17} still runs in {worktree}; '
+                    'nothing started', 2,
+                    f'opencode_junior: the senior-engineer {senior17} still runs in {worktree}; '
+                    'nothing started',
+                    0, True, senior17_owner, senior17, True,
+                    1, 'opencode_junior: remaining credit 0.50 USD is under reserve 1.00 USD',
+                    False, True, True, True, 2,
+                    f'opencode_junior: the junior-engineer {junior17b} still runs in '
+                    f'{worktree}; nothing started'))
+
+            # 19: a Claude senior's helper junior is told the senior's owner string.
+            group('e', policies['one'], gh_plain_dir)
+            notes19 = launcher_notes(AGENT, local_host(), 'a', trailer(FLASH),
+                                     owner=f'claude-code@{local_host()}/{"0" * 36}')
+            slot19 = 'ses_' + 'c' * 26
+            ledger19 = ids.default_ledger()
+            root19 = ids.mint(ledger19, None, 'claude-code')
+            senior19 = ids.mint(ledger19, root19, 'claude-code',
+                                handle='session-' + claude_session_id(slot19),
+                                model=CLAUDE_SONNET, agent_type='senior-engineer')
+            claude_owner19 = owner_of(ids, senior19)
+            state19_path = orchestrator.default_state_path()
+            orchestrator.save_state(state19_path, {
+                'rows': [{'session': slot19, 'owner': claude_owner19, 'lane': 'l',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now(),
+                          'dir': worktree, 'writes': True}],
+                'queue': [], 'last_prune': None})
+            start_j19 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior19,
+                '--slot', slot19, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_SAY='Outcome: done')
+            junior19 = session_of_text(start_j19.stdout)
+            watch(junior19)
+            if junior19:
+                run('wait', junior19, '--timeout', '30')
+            state19 = read_state(session_path(junior19, '.json')) if junior19 else {}
+            until(lambda: not launcher_running(junior19), 10)
+            expect('helper 19 a Claude senior\'s helper junior is told the senior\'s owner '
+                   'string',
+                   (f"The lane's owner is claude-code@{local_host()}/{'0' * 36}"
+                    in '\n'.join(notes19),
+                    start_j19.returncode, (state19 or {}).get('owner'), claude_owner19),
+                   (True, 0, claude_owner19, claude_owner19))
+
+            # 20: a continue --slot for a junior refuses what it cannot admit.
+            group('f', policies['two'], gh_plain_dir)
+            ids20 = load_agent_id()
+            ledger20 = ids20.default_ledger()
+            senior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior20_agent = ids20.mint(ledger20, None, 'opencode', handle=senior20,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior20_owner = owner_of(ids20, senior20_agent)
+            junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a3'
+            ids20.mint(ledger20, senior20_agent, 'opencode', handle=junior20,
+                       model=FLASH, agent_type=AGENT)
+            not_junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a4'
+            ids20.mint(ledger20, None, 'opencode', handle=not_junior20, model=FLASH,
+                       agent_type='senior-engineer')
+            other20_agent = ids20.mint(ledger20, None, 'opencode', model=FLASH,
+                                       agent_type='senior-engineer')
+            wrong_parent20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a5'
+            ids20.mint(ledger20, other20_agent, 'opencode', handle=wrong_parent20,
+                       model=FLASH, agent_type=AGENT)
+            message20 = os.path.join(tmp, 'message-20')
+            with open(message20, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state20_base = {
+                'session': junior20, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior20_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior20,
+            }
+            for name20 in (junior20, not_junior20, wrong_parent20):
+                write_state(session_path(name20, '.json'),
+                            dict(state20_base, session=name20))
+
+            def rows20(any_rows=True):
+                slot_rows = [{'session': senior20, 'owner': senior20_owner, 'lane': 'l',
+                              'pid': os.getpid(), 'started': utc_now(),
+                              'heartbeat': utc_now(), 'dir': worktree, 'writes': True}] \
+                    if any_rows else []
+                orchestrator.save_state(state_path(), {'rows': slot_rows, 'queue': [],
+                                                       'last_prune': None})
+
+            rows20()
+
+            def nothing20(any_rows=True):
+                snap = snapshot()
+                state_now = read_state(session_path(junior20, '.json')) or {}
+                return (len(orchestrator.helpers(snap)),
+                        [row.get('session') for row in snap['rows']],
+                        len(snap['queue']), launcher_running(junior20),
+                        state_now.get('status'))
+
+            def cont20(session=junior20, **env):
+                return run('continue', worktree, session, message20, '--detach', '--slot',
+                           senior20, '--pull-request', 'o/r#1', **env)
+
+            continue_wrapper = os.path.join(tmp, 'continue-wrapper-20.py')
+            with open(continue_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, os, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'orchestrator = module.load_orchestrator()\n'
+                        'module.load_orchestrator = lambda *a, **k: orchestrator\n'
+                        'mode = os.environ.get("CONTINUE_TEST_PATCH")\n'
+                        'if mode == "policy-gate":\n'
+                        '    def load_policy(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("fleet paused for helper 20")\n'
+                        '    orchestrator.load_policy = load_policy\n'
+                        'elif mode == "credit-error":\n'
+                        '    def credit_state(*a, **k):\n'
+                        '        raise orchestrator.Error("credit unreadable for helper 20")\n'
+                        '    orchestrator.credit_state = credit_state\n'
+                        'elif mode == "admit-gate":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("admission gate for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "admit-error":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.Error("admission error for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "detach-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        'elif mode == "detach-release-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        '    def release(*a, **k):\n'
+                        '        raise orchestrator.Error("release failed for helper 20")\n'
+                        '    orchestrator.release = release\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+
+            def wrapped20(mode, **env):
+                return subprocess.run(
+                    [sys.executable, continue_wrapper, 'continue', worktree, junior20,
+                     message20, '--detach', '--slot', senior20, '--pull-request', 'o/r#1'],
+                    env=dict(os.environ, CONTINUE_TEST_PATCH=mode, **env),
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+            got20, want20 = [], []
+
+            def refusal20(result, line, code=1, any_rows=True):
+                got20.append((result.returncode, result.stderr.split('\n')[0],
+                              nothing20(any_rows)))
+                want20.append((code, f'opencode_junior: {line}',
+                               (0, [senior20] if any_rows else [], 0, False, 'ended')))
+
+            bad_ledger20 = os.path.join(tmp, 'ledger-20')
+            os.mkdir(bad_ledger20)
+            refusal20(cont20(AGENT_WORKFLOW_LEDGER=bad_ledger20),
+                      f'cannot read the agent ledger {bad_ledger20}: Is a directory')
+            junior_message20 = f'--slot needs a junior of {senior20_agent}, the agent of that slot'
+            refusal20(cont20(not_junior20), junior_message20)
+            refusal20(cont20(wrong_parent20), junior_message20)
+            wrong_pr_state20 = dict(state20_base, pull_request='o/r#2')
+            write_state(session_path(junior20, '.json'), wrong_pr_state20)
+            refusal20(cont20(), "--slot's junior worked on o/r#2, not o/r#1")
+            write_state(session_path(junior20, '.json'), state20_base)
+            missing_policy20 = os.path.join(tmp, 'missing-policy-20.toml')
+            refusal20(cont20(AGENT_WORKFLOW_ORCHESTRATOR=missing_policy20),
+                      f'{missing_policy20}: no such policy file')
+            refusal20(wrapped20('policy-gate'), 'fleet paused for helper 20', code=2)
+            refusal20(wrapped20('credit-error'), 'credit unreadable for helper 20')
+            rows20(any_rows=False)
+            refusal20(cont20(FAKE_OPENCODE_EXPORT='1',
+                             FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      f'helper not admitted ({senior20} holds no slot); a helper is never queued',
+                      any_rows=False)
+            rows20()
+            refusal20(wrapped20('admit-gate', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission gate for helper 20', code=2)
+            refusal20(wrapped20('admit-error', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission error for helper 20')
+            refusal20(wrapped20('detach-fail', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'detach failed for helper 20')
+            release_fail20 = wrapped20('detach-release-fail', FAKE_OPENCODE_EXPORT='1',
+                                       FAKE_OPENCODE_EXPORT_DIRECTORY=worktree)
+            got20.append((release_fail20.returncode, release_fail20.stderr.split('\n')[0],
+                          len(helpers_now()), launcher_running(junior20)))
+            want20.append((1, 'opencode_junior: release failed for helper 20', 1, False))
+            rows20()
+            expect('helper 20 a continue --slot for a junior refuses what it cannot admit',
+                   (tuple(got20),), (tuple(want20),))
+
+            # 21: a helper junior continued without --slot takes its own owner.
+            group('g', policies['two'], gh_plain_dir)
+            ids21 = load_agent_id()
+            ledger21 = ids21.default_ledger()
+            senior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior21_agent = ids21.mint(ledger21, None, 'opencode', handle=senior21,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior21_owner = owner_of(ids21, senior21_agent)
+            junior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a3'
+            junior21_agent = ids21.mint(ledger21, senior21_agent, 'opencode', handle=junior21,
+                                        model=FLASH, agent_type=AGENT)
+            own21 = f'opencode@{local_host()}/{junior21_agent}'
+            message21 = os.path.join(tmp, 'message-21')
+            with open(message21, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state21 = {
+                'session': junior21, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior21_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior21,
+            }
+            write_state(session_path(junior21, '.json'), state21)
+            brief21 = return_brief(read_state(session_path(junior21, '.json')), '2222222')
+            brief_line21 = next((line for line in brief21.splitlines()
+                                 if line.startswith('Junior: ')), '')
+            cont21 = run('continue', worktree, junior21, message21, '--detach',
+                         FAKE_OPENCODE_EXPORT='1',
+                         FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                         FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_after = read_state(session_path(junior21, '.json')) or {}
+            orchestrator.save_state(state_path(), {
+                'rows': [{'session': senior21, 'owner': senior21_owner, 'lane': 'l',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now(),
+                          'dir': worktree, 'writes': True}],
+                'queue': [], 'last_prune': None})
+            write_state(session_path(junior21, '.json'), dict(state21, owner=own21))
+            cont21_slot = run('continue', worktree, junior21, message21, '--detach', '--slot',
+                              senior21, '--pull-request', 'o/r#1',
+                              FAKE_OPENCODE_EXPORT='1',
+                              FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                              FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21_slot.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_slot = read_state(session_path(junior21, '.json')) or {}
+            expect('helper 21 a helper junior continued without --slot takes its own owner',
+                   (brief_line21.split('owner ', 1)[-1].split(', model', 1)[0]
+                    if 'owner ' in brief_line21 else '',
+                    cont21.returncode, state21_after.get('owner'),
+                    state21_after.get('helper_of'),
+                    cont21_slot.returncode, state21_slot.get('owner'),
+                    state21_slot.get('helper_of')),
+                   (own21, 0, own21, None, 0, senior21_owner, senior21))
     finally:
         for proc in procs:
             if proc.poll() is None:
