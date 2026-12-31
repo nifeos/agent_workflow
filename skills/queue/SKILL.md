@@ -59,26 +59,23 @@ person who maintains a project, in text for outside readers, and names no role.
 
 ## Armed by the sweep
 
-Marking a pull request ready asks for it to be armed. The sweep arms one of this host's fleet
-(`**Fleet:**`) that is ready, CLEAN, not held and not armed, whoever its owner line names, and
-changes no owner line: `script/stale_lanes` prints it with the route `arm`, and its header gives the
-exact test. It never prints one whose author is not trusted, one from a fork, or one that waits for
-a review nobody has answered. Seven kinds are not armed by this rule:
+Marking one ready asks for it to be armed. The sweep arms one of this host's fleet
+(`**Fleet:**`) that `script/stale_lanes` prints with route `arm` (its header gives the test),
+whoever its owner line names, changing no owner line. It never prints one from an untrusted author
+or fork, or waiting for an unanswered review. Seven kinds are not armed:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
 - a ready one from a fork is reported to the orchestrator;
-- a ready one by any other author who is not trusted, such as a workflow's pin bump, routes by
-  "Routing";
+- a ready one by any other untrusted author, such as a workflow's pin bump, routes by "Routing";
 - one with an unresolved review thread, printed `threads-open` ("Routing");
-- one recorded `parked: sweep (main red)`, or that the merge queue removed for the failure that an
-  open `main-red` issue names, while such an issue by a trusted author (by the test in "Seating
-  owners") stands in its repository, takes the `main-red` row in "Routing" (`agents/shepherd.md`,
-  "Stalled lanes", says how to read the removal);
-- one whose review wait was answered by anything but a final review that is clean on the current head
-  (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
-  (`agents/shepherd.md`, "Stalled lanes");
-- one where a body line or a comment by a trusted author keeps the arming for someone is reported to
-  the orchestrator.
+- one printed `main-red` by `script/stale_lanes`, recorded `parked: sweep (main red)`, or removed
+  from the merge queue for the failure an open `main-red` issue names, while a trusted such issue
+  stands, takes the `main-red` row (`agents/shepherd.md`, "Stalled lanes", reads the removal);
+- one whose review wait was answered by anything but a final review clean on the head goes to a
+  senior, which reads it first (`agents/senior-engineer.md`, "Ready and arm"; `agents/shepherd.md`,
+  "Stalled lanes");
+- one where a body line or a comment by a trusted author keeps the arming for someone is reported
+  to the orchestrator.
 
 ## The owner line in a sweep
 
@@ -437,11 +434,13 @@ newer than the start that the output's last line names, since an older one is an
 Read the pull request before acting, because an event can be a moment stale. Each event gets one
 action: the first row that matches it.
 
-An unresolved thread holds arming everywhere. `script/stale_lanes` reads the threads of a ready
-pull request it would arm, including a `release` the shepherd arms: any unresolved prints
-`threads-open` (provisional), taking that row below; a failed read prints `orchestrator (review
-threads unread)`. List them with the first query in `agents/senior-engineer.md`, "Review threads";
-`mergeStateStatus` misses them.
+An unresolved thread or a trusted open `main-red` issue (test in "Seating owners") holds arming
+everywhere. For a ready pull request it would arm (including a `release`), `script/stale_lanes`
+reads its threads: any unresolved prints `threads-open` (provisional), a failed read
+`orchestrator (review threads unread)`. It reads open `main-red` issues: unless it closes one
+or says `Part of` it, it prints `main-red` (provisional), cause `main red <issue>`, taking that
+row; a failed read `orchestrator (main-red unread)`. List threads as
+`agents/senior-engineer.md`, "Review threads", says; `mergeStateStatus` misses them.
 
 | event | action |
 |---|---|

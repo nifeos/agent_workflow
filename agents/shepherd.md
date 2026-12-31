@@ -201,29 +201,30 @@ session, since `here` means that session. Act on each line by its route:
   else report it. Read it again, its author included ("Work", first bullet). When that still
   holds, post `Owner stale: <owner> idle since <time>; released`, set the owner to `none` with the
   time, and route the pull request in the same turn as one that nobody owns: arm it when it passes
-  the test of the `arm` route (the script read its threads; unresolved or unread is not `release`),
+  the test of the `arm` route (the script read threads and open `main-red` issues; unresolved,
+  unread or `main-red` is not `release`),
   and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line in a sweep"). When
   the line ends in `waiting a comment was edited by another account`, release the owner and go no
   further: arm nothing, start nobody, and report it as the `orchestrator` route.
 - `arm`: it is ready, CLEAN, not held and not armed, its author is trusted, and the script found
-  no unresolved review thread. Read it again, then arm it by the table of `skills/queue/senior.md`
-  and change no owner line. One with an unresolved thread prints `threads-open` instead
-  (`skills/queue/SKILL.md`, "Routing").
-  While an open `main-red` issue by a trusted author (by the test in
-  `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
-  One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
-  other, read its newest removal from the merge queue:
+  no unresolved thread and no trusted open `main-red` issue withholding it. Read it again, then
+  arm it by the table of `skills/queue/senior.md` and change no owner line. An unresolved thread
+  prints `threads-open`; a trusted open `main-red` issue (test in `skills/queue/SKILL.md`,
+  "Seating owners") prints `main-red` (provisional), cause `main red <issue>`, unless the pull
+  request closes it or says `Part of` it; take either row in "Routing". One that closes it or says
+  `Part of` it repairs main, keeps `arm`, and still takes two checks of yours. One recorded
+  `parked: sweep (main red)` takes the `main-red` row. For any other, read its newest removal from
+  the merge queue:
   `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason beforeCommit{oid}}}}}}}' -f o=<owner> -f r=<repo> -F n=<N>`.
-  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`. When it
-  shows the failure that the issue names, treat the pull request as `ejected`: it takes the same
-  row. For a pull request that repairs main, a removal from before its newest commit does not count:
-  arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
-  When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
-  arm only when the final review is clean on the current head
-  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
-  review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
-  leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
-  for someone, whatever its line ends in, arm nothing and report it to the orchestrator.
+  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`; if it
+  shows the failure the issue names, treat it as `ejected`, taking the same row. For one that
+  repairs main, a removal before its newest commit does not count: arm it. `script/stale_lanes`
+  reads neither the record nor the removal. On `answered waiting ...`, read that review before
+  arming; arm only if the final review is clean on the current head
+  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"; a plan review never is).
+  Otherwise arm nothing and start a fresh senior on it as `new-lane` below says, or leave it to
+  its owner if that agent still runs. When a body line or a comment by a trusted author keeps the
+  arming for someone, whatever its line ends in, arm nothing and report it to the orchestrator.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
