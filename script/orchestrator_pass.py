@@ -143,9 +143,10 @@ so the word of the fleet's provider does not stop the others. Between those ends
 limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
 (`daily-limit`, `[pass] starts_per_day`) after the issue-state step.
 
-THE REVIEWS. A pull request whose lane line names another fleet is skipped and counted
-`other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
-other GitHub read is made for it. When a review waits and does not rest after a failure, run
+THE REVIEWS. A queued review of another fleet's pull request is not skipped here: `review_wait next`
+starts its `carry`, which drops it as `other-fleet`, so it counts as a started review and not in
+`other-fleet <n>`. A review that a lane waits for and nobody queued is not asked for when the lane
+is another fleet's. When a review waits and does not rest after a failure, run
 `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
 Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the

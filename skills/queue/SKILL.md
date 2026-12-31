@@ -58,11 +58,11 @@ person who maintains a project, in text for outside readers, and names no role.
 
 ## Armed by the sweep
 
-Marking a pull request ready asks for it to be armed. The sweep arms one of this host's fleet (`**Fleet:**`) that is ready, CLEAN, not held and not
-armed, whoever its owner line names, and changes no owner line: `script/stale_lanes` prints it
-with the route `arm`, and its header gives the exact test. It never prints one whose author
-is not trusted, one from a fork, or one that waits for a review nobody has answered. Seven kinds are
-not armed by this rule:
+Marking a pull request ready asks for it to be armed. The sweep arms one of this host's fleet
+(`**Fleet:**`) that is ready, CLEAN, not held and not armed, whoever its owner line names, and
+changes no owner line: `script/stale_lanes` prints it with the route `arm`, and its header gives the
+exact test. It never prints one whose author is not trusted, one from a fork, or one that waits for
+a review nobody has answered. Seven kinds are not armed by this rule:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
 - a ready one from a fork is reported to the orchestrator;
