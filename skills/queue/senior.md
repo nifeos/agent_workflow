@@ -113,15 +113,17 @@ such refusal in a row. At any other refusal, or at that third one, it releases t
 that still names it, reports the message, and, unless another owner has the line, ends with that
 same line. When something in "Ready and arm" withholds the arming, it does not call `watch`, or
 calls it no more: it releases the owner line, names the hold in its report and ends as step 9 says,
-with no `WAITING watch` line. After any other event it calls `watch` again while the pull request is
-not merged. It does not hand off, post a `WAITING` line or end while it can make the next call. The
-hand-off, the `WAITING` lines and the chain are the safety net for a session without a helper
-server, and for one that is lost, is over the token ceiling or has to change its model.
+with no `WAITING watch` line. After an event that it handled and that left it the owner line, it
+calls `watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
+line or end while it can make the next call. The hand-off, the `WAITING` lines and the chain are
+the safety net for a session without a helper server, and for one that is lost, is over the token
+ceiling or has to change its model.
 
 A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
-change its model. Until then the owner line names the owner and the owner's session runs on; its
-time limit is one of quiet, and each growth of its log moves the deadline out again (README, "Heavy
-commands").
+change its model. Until then the owner line names the owner and the owner's session runs on. An
+opencode owner's time limit is one of quiet, and each growth of its log moves the deadline out
+again (README, "Heavy commands"). A Claude Sonnet owner keeps the wall-clock limit, since Claude
+Code runs have no token ceiling.
 
 ## Arming, per repository
 
@@ -149,17 +151,17 @@ bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
 In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
-request ready keeps its owner line until it has armed it or routed the failure. It runs `gh pr ready
-<N>`, then `script/pr_wait <owner>/<repo>#<N> --timeout 3000` ("The watcher"), arms on the `unarmed`
-event, routes any other event by "Routing", and only then sets the owner to `none`. On `timeout` a
-session without a helper server sets the owner to `none` and leaves the arming to the sweep's `arm`
-route ("Armed by the sweep"); an owner with one calls `watch` again ("The owner's session"). This
-binds a Claude Code lane and an owner. An opencode senior with a helper server keeps the owner line,
-arms, and calls `script/helper watch <owner>/<repo>#<N> <worktree>` after `gh pr ready <N>` ("The
-owner's session"). An opencode senior without a helper server cannot wait, so it releases the owner
-line after `gh pr ready <N>` and ends with a `WAITING watch` line
-(`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A sweep starts no watcher and
-follows "The finished draft" instead.
+request ready keeps its owner line until it has armed it or routed the failure. It runs `gh pr
+ready <N>`, then `script/pr_wait <owner>/<repo>#<N> --timeout 3000` ("The watcher"), arms on the
+`unarmed` event, routes any other event by "Routing", and only then sets the owner to `none`. On
+`timeout` a session without a helper server sets the owner to `none` and leaves the arming to the
+sweep's `arm` route ("Armed by the sweep"); an owner with one calls `watch` again ("The owner's
+session"). This binds a Claude Code lane and an owner. An opencode senior with a helper server
+keeps the owner line, calls `script/helper watch <owner>/<repo>#<N> <worktree>` after `gh pr ready
+<N>`, arms on `unarmed` and watches on ("The owner's session"). An opencode senior without a helper
+server cannot wait, so it releases the owner line after `gh pr ready <N>` and ends with a `WAITING
+watch` line (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A sweep starts no
+watcher and follows "The finished draft" instead.
 
 ## Armed
 
