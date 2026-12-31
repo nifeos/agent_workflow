@@ -78,7 +78,8 @@ architect.
 5. **Rule two-way doors** on how the fleet works: comment `Ruling: <what> (provisional)` on the
    issue, with what would reverse it, and list each ruling in your report.
 6. **Put one-way doors in the decision queue** with an `Ask:` comment, as `skills/writing/SKILL.md`
-   ("Asking for a ruling") says; the repository's owner checks it and adds `needs-architect`.
+   ("Asking for a ruling") says; add `needs-architect` in the same step, and the repository's owner
+   checks it while the label is on.
    That section's two-way test decides which these are. Among them are widening an agent's
    permissions, money and quotas, anything outward-facing, security boundaries, and removing a gate.
 7. **Request an order.** Request a priority and an order for your issues; the nifeos/agent_workflow

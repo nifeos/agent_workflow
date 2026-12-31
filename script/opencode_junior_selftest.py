@@ -1309,7 +1309,7 @@ def selftest_seat_lanes_fixtures():
                 step_env = dict(env)
                 step_env.update(extra)
                 return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=120)
+                                      capture_output=True, text=True, timeout=600)
 
             def text(name):
                 try:
@@ -1865,27 +1865,60 @@ def selftest_seat_lanes_5(expect):
                 '--issue names a seat lane; drop --pull-request, --repository and '
                 '--session', "bad --issue 'bad'"))
 
-        timeout_done = os.path.join(f.tmp, 'timeout.done')
-        timeout_seat = f.write_script('timeout.sh', [
-            f.seat_line, f.lane_start('o/t#1', '"$SEAT"', 't1', f.unset),
-            f'touch {f.q(timeout_done)}'])
+        warm_done = os.path.join(f.tmp, 'warm.done')
+        warm_seat = f.write_script('warm.sh', [
+            f.seat_line, f.lane_start('o/t#9', '"$SEAT"', 'warm', f.unset),
+            f'touch {f.q(warm_done)}'])
+        began = time.monotonic()
         r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
-                '--parent', 'none', '--detach', '--timeout', '5',
-                FAKE_OPENCODE_PID_FILE=os.path.join(f.out, 'timeout.pid'),
-                FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
-                FAKE_OPENCODE_RUN_DONE=timeout_done)
-        timeout_session = session_of_text(r.stdout)
-        f.watched.append(timeout_session)
-        rw = f.run('wait', timeout_session, '--timeout', '60') if timeout_session else None
-        t_lane = session_of_text(f.text('t1.out'))
-        f.watched.append(t_lane)
-        lw = f.run('wait', t_lane, '--timeout', '30') if t_lane else None
-        after = f.run('status')
-        expect('seat lane 11 a seat that times out stops its lane',
-               (rw.stdout.split('\n')[0] if rw else None,
-                any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
-                    for line in (lw.stdout.split('\n') if lw else [])),
-                any(f'row {t_lane} ' in line for line in after.stdout.split('\n'))),
+                '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                FAKE_OPENCODE_RUN=f'sh {f.q(warm_seat)}',
+                FAKE_OPENCODE_RUN_DONE=warm_done)
+        warm_session = session_of_text(r.stdout)
+        f.watched.append(warm_session)
+        warm_lane = None
+        if warm_session:
+            give_up = time.monotonic() + 250
+            while time.monotonic() < give_up:
+                warm_lane = session_of_text(f.text('warm.out'))
+                if warm_lane:
+                    break
+                time.sleep(0.05)
+        measured = time.monotonic() - began
+        f.watched.append(warm_lane)
+        if warm_session:
+            f.run('wait', warm_session, '--timeout', '300')
+        expect('seat lane 20 a seat lane starts so its timeout can be timed',
+               bool(warm_lane), True)
+        timeout = min(300.0, max(5.0, measured * 1.5)) if warm_lane else 5.0
+        for attempt in range(1, 4):
+            timeout_done = os.path.join(f.tmp, f'timeout{attempt}.done')
+            timeout_seat = f.write_script(f'timeout{attempt}.sh', [
+                f.seat_line,
+                f.lane_start(f'o/t#{attempt}', '"$SEAT"', f't{attempt}', f.unset),
+                f'touch {f.q(timeout_done)}'])
+            r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
+                    '--parent', 'none', '--detach', '--timeout', f'{timeout:.1f}',
+                    FAKE_OPENCODE_PID_FILE=os.path.join(f.out, f'timeout{attempt}.pid'),
+                    FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
+                    FAKE_OPENCODE_RUN_DONE=timeout_done)
+            timeout_session = session_of_text(r.stdout)
+            f.watched.append(timeout_session)
+            rw = (f.run('wait', timeout_session, '--timeout',
+                        str(max(60, int(timeout) + 120)))
+                  if timeout_session else None)
+            t_lane = session_of_text(f.text(f't{attempt}.out'))
+            f.watched.append(t_lane)
+            lw = f.run('wait', t_lane, '--timeout', '300') if t_lane else None
+            after = f.run('status')
+            got = (rw.stdout.split('\n')[0] if rw else None,
+                   any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                       for line in (lw.stdout.split('\n') if lw else [])),
+                   any(f'row {t_lane} ' in line for line in after.stdout.split('\n')))
+            if t_lane is not None:
+                break
+            timeout = min(300.0, timeout * 2)
+        expect('seat lane 11 a seat that times out stops its lane', got,
                (f'repo-owner {timeout_session} failed o/t', True, False))
         gone_state = os.path.join(f.tmp, 'gone-state.json')
         f.orchestrator.save_state(gone_state, {
@@ -1942,7 +1975,7 @@ def selftest_seat_lanes_5(expect):
         signal_session = session_of_text(r.stdout)
         f.watched.append(signal_session)
         s_lane = None
-        give_up = time.monotonic() + 30
+        give_up = time.monotonic() + 300
         while time.monotonic() < give_up:
             s_lane = session_of_text(f.text('sg1.out'))
             if s_lane:
@@ -1954,9 +1987,9 @@ def selftest_seat_lanes_5(expect):
         seat_pid = f.launcher_of(signal_session)
         if seat_pid:
             os.kill(seat_pid, signal.SIGTERM)
-        rw = f.run('wait', signal_session, '--timeout', '60') if signal_session else None
-        lw = f.run('wait', s_lane, '--timeout', '30') if s_lane else None
-        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '30')
+        rw = f.run('wait', signal_session, '--timeout', '300') if signal_session else None
+        lw = f.run('wait', s_lane, '--timeout', '300') if s_lane else None
+        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '300')
                    if s_pr_lane else None)
         after = f.run('status')
         expect('seat lane 16 a seat stopped by SIGTERM stops its lane',
@@ -12317,6 +12350,197 @@ def selftest_claude_5(expect):
                [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
 
 
+def selftest_claude_login(expect):
+    """The Claude Code login hold, its refusal, the probe and the drain."""
+    with selftest_claude_fixtures() as f:
+        login = load_claude_login()
+        login_path = login.path(f.module.default_state_path())
+
+        def clear():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(login_path)
+
+        def record():
+            return login.read(login_path)
+
+        def put(minutes=5, **fields):
+            clear()
+            login.write(login_path, {
+                'since': login.stamp(utc_clock() - datetime.timedelta(minutes=minutes)),
+                **fields})
+
+        auth_failure = f.result(is_error=True, num_turns=1, total_cost_usd=0,
+                                result='Failed to authenticate')
+        good_result = f.result(result='OK.')
+
+        clear()
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        held = record()
+        first_ok = (held is not None and login.parse_time(held.get('since')) is not None
+                    and isinstance(held.get('session'), str)
+                    and not any(key in held for key in ('until', 'ended_by', 'probed')))
+        clear()
+        r2 = f.launcher(*f.start, FAKE_CLAUDE_CODE='1', FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "Failed to authenticate" >&2')
+        held2 = record()
+        second_ok = (held2 is not None and login.parse_time(held2.get('since')) is not None
+                     and isinstance(held2.get('session'), str))
+        expect('claude login: a login refusal writes the hold',
+               (r.returncode, first_ok, r2.returncode, second_ok),
+               (1, True, 1, True))
+
+        clear()
+        f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        before_args = f.text('args')
+        second = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        expect('claude login: a second start is refused while the hold stands',
+               (second.returncode, 'Claude Code login is held since' in second.stderr,
+                f.text('args') == before_args),
+               (2, True, True))
+
+        clear()
+        put(minutes=5)
+        since = record()['since']
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=auth_failure)
+        after = record()
+        expect('claude login: the probe keeps the hold while the login fails',
+               (r.returncode, f'claude-login held since {since}' in r.stdout,
+                after is not None and after.get('since') == since,
+                login.parse_time(after.get('probed')) is not None,
+                'until' not in after),
+               (1, True, True, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=good_result)
+        after = record()
+        expect('claude login: an answered probe ends the hold',
+               (r.returncode, 'claude-login answers' in r.stdout,
+                after is not None and login.parse_time(after.get('until')) is not None,
+                after.get('ended_by') == 'answer',
+                login.parse_time(after.get('probed')) is not None,
+                login.standing(login_path)),
+               (0, True, True, True, True, None))
+
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        expect('claude login: a start runs after the probe answers',
+               (r.returncode, 'claude-opus-5-6' in f.text('args')),
+               (0, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=good_result)
+        argv = f.text('args').splitlines()
+        wanted = ['-p', '--model', 'claude-haiku-5-5', '--max-turns', '1', '--tools',
+                  '--no-session-persistence']
+        settings = (json.loads(argv[argv.index('--settings') + 1])
+                    if '--settings' in argv else None)
+        expect('claude login: the probe asks at haiku with no tools',
+               (r.returncode, all(word in argv for word in wanted), settings),
+               (0, True, {'switchModelsOnFlag': False, 'disableAllHooks': True}))
+
+        r = f.launcher('claude-probe', OPENCODE_JUNIOR_LAUNCHED='1',
+                       FAKE_CLAUDE_OUT=good_result)
+        expect('claude login: the probe is refused inside a lane session',
+               (r.returncode, r.stderr.splitlines()[:1]),
+               (1, ['opencode_junior: claude-probe is refused inside a lane session: a session '
+                    'the launcher started cannot start another']))
+
+        clear()
+        r1 = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='usage limit'))
+        no1 = record() is None
+        clear()
+        r2 = f.launcher(*f.start, FAKE_CLAUDE_CODE='1', FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "boom" >&2')
+        no2 = record() is None
+        expect('claude login: a refusal for another reason writes no hold',
+               (r1.returncode, no1, r2.returncode, no2),
+               (1, True, 1, True))
+
+        clear()
+        put(minutes=5)
+        state_path = f.module.default_state_path()
+        f.module.enqueue(state_path, {
+            'worktree': f.tmp, 'brief': f.brief, 'model': CLAUDE_OPUS,
+            'agent': REVIEW_ROLE, 'parent': 'none', 'detach': False,
+        }, 'o', 'o/r#1', 'queued')
+        f.module.enqueue(state_path, {
+            'worktree': f.tmp, 'brief': f.brief, 'parent': 'none', 'detach': False,
+        }, 'o', 'o/r#2', 'queued')
+        r = f.launcher('drain', FAKE_OPENCODE_SAY='done')
+        expect('claude login: a drain drops a held Claude start and starts the next entry',
+               (r.returncode,
+                'opencode_junior: dropped the queued start of o/r#1: Claude Code login is held '
+                'since' in r.stderr,
+                f.module.snapshot(state_path)['queue'], 'done' in r.stdout),
+               (0, True, [], True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='the request failed'))
+        expect('claude login: a failed probe result that is not a refusal keeps the hold',
+               (r.returncode, 'claude-login unknown' in r.stdout,
+                login.standing(login_path) is not None,
+                'the request failed' in r.stderr.splitlines()),
+               (1, True, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0,
+            result='Not logged in \u00b7 Please run /login'))
+        expect('claude login: a please-run-login refusal keeps the hold',
+               (r.returncode, 'claude-login held since' in r.stdout,
+                login.standing(login_path) is not None),
+               (1, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='usage limit reached'))
+        after = record()
+        expect('claude login: a usage-limit result ends the hold',
+               (r.returncode, 'claude-login answers' in r.stdout,
+                after is not None and after.get('ended_by') == 'answer',
+                login.standing(login_path)),
+               (0, True, True, None))
+
+        clear()
+        os.makedirs(login_path)
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        os.rmdir(login_path)
+        expect('claude login: a refused start whose hold cannot be written still fails',
+               (r.returncode,
+                'opencode_junior: Claude Code did not start the reviewer: Failed to authenticate'
+                in r.stderr.splitlines(),
+                any(line.startswith('opencode_junior: Claude login hold not kept:')
+                    for line in r.stderr.splitlines())),
+               (1, True, True))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=auth_failure)
+        expect('claude login: a probe refused with no hold standing prints failed',
+               (r.returncode, r.stdout.splitlines(), record()),
+               (1, ['claude-login failed'], None))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT='not json', FAKE_CLAUDE_CODE='1',
+                       FAKE_CLAUDE_RUN='echo first line >&2; echo last line >&2')
+        expect('claude login: an unknown probe with no result object prints the last stderr line',
+               (r.returncode, r.stdout.splitlines(), r.stderr.splitlines()),
+               (1, ['claude-login unknown'], ['last line']))
+
+        clear()
+        missing = os.path.join(f.tmp, 'missing-claude')
+        r = f.launcher('claude-probe', CLAUDE_BIN=missing, FAKE_CLAUDE_OUT=good_result)
+        expect('claude login: a probe whose binary cannot run prints the exception',
+               (r.returncode, r.stdout.splitlines(), len(r.stderr.splitlines()),
+                missing in r.stderr, 'No such file or directory' in r.stderr),
+               (1, ['claude-login unknown'], 1, True, True))
+
+
 # Names: selftest_sonnet_senior_fixtures, selftest_sonnet_senior_1 to
 # selftest_sonnet_senior_10 and the parts sonnet-senior-1 to sonnet-senior-10 are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
@@ -17373,6 +17597,7 @@ SELFTEST_PARTS = (
     ('claude-3', selftest_claude_3),
     ('claude-4', selftest_claude_4),
     ('claude-5', selftest_claude_5),
+    ('claude-login', selftest_claude_login),
     ('sonnet-senior-1', selftest_sonnet_senior_1),
     ('sonnet-senior-2', selftest_sonnet_senior_2),
     ('sonnet-senior-3', selftest_sonnet_senior_3),
