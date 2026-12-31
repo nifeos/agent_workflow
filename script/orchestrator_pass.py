@@ -16537,7 +16537,7 @@ def selftest(junior, module, chosen_part):
                     expect('claude-login the waiting reviews start in the pass after the probe '
                            'answers',
                            (answered, second.commands.made(), 'review o/r#1' in second.parts),
-                           (([('claude-probe',)], None, True), [('next',)], True))
+                           (([('claude-probe',)], None, True), [('next', 'o/r#1')], True))
 
                 with lanes():
                     put_claude_login(minutes=5)
