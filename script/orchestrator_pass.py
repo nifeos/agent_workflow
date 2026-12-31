@@ -4362,9 +4362,7 @@ class Round:
         """Whether the Claude week limit lets the pull request of the board node `node` start on
         Claude; any failure gives False (it waits)."""
         try:
-            reading = self.claude_week()
-            if not reading['limited']:
-                return True
+            self.claude_week()
             week_module = self.week_module
             senior_model = self.junior.load_beside(
                 'senior_model', self.junior.SENIOR_MODEL_PATH)
@@ -17546,6 +17544,73 @@ def selftest(junior, module, chosen_part):
                                  if part.startswith('claude-week-wait')]),
                                (['review nifeos/r#6', 'review nifeos/r#7'], None, None,
                                 True, []))
+
+                with scratch():
+                    set_policy(claude_week_limit=0.90, claude_week_reset=week_reset,
+                               claude_seniors_at_limit=4)
+                    write_usage(week=0.90)
+                    gh = week_review_gh()
+                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                   gh.world.scripts)
+                    round_.policy = module.load_policy(announce=False)
+                    expect('pass week allowed malformed node is false',
+                           round_.week_allowed({'pull_request': 'nifeos/r#6',
+                                                'labels': 'bad'}),
+                           False)
+
+                with scratch():
+                    set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                               claude_week_reset=week_reset, claude_seniors_at_limit=4)
+                    write_usage(week=0.90)
+                    gh = week_review_gh()
+                    state_with(reviews=[
+                        waiting_review(9, pull_request='nifeos/r#9', queued=ago(minutes=2),
+                                       model=junior.FLASH)])
+                    r = once(gh=gh)
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    expect('pass week reviews ignore a non-Claude entry',
+                           (r.code, 'week_reason' in by_pr['nifeos/r#9'],
+                            by_pr['nifeos/r#9'].get('week_reason'),
+                            [part for part in r.parts
+                             if part.startswith('claude-week-wait')]),
+                           (0, False, None, []))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                               claude_week_reset=week_reset, claude_seniors_at_limit=4)
+                    write_usage(week=0.90)
+                    gh = week_review_gh()
+                    state_with(reviews=[
+                        waiting_review(10, pull_request=42, queued=ago(minutes=2),
+                                       model=junior.CLAUDE_OPUS,
+                                       rest_until='2999-01-01T00:00:00Z')])
+                    r = once(gh=gh)
+                    after = module.reviews(module.snapshot())
+                    expect('pass week reviews skip a non-string pull request',
+                           (r.code, len(after), 'week_reason' in after[0],
+                            after[0].get('pull_request'),
+                            [part for part in r.parts
+                             if part.startswith('claude-week-wait')]),
+                           (0, 1, False, 42, []))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                               claude_week_reset=week_reset, claude_seniors_at_limit=4)
+                    write_usage(week=0.90)
+                    gh = week_review_gh()
+                    state_with(reviews=[
+                        week_review_entry(6, 2, week_reason=week_reason_text)])
+                    with open(os.path.join(folder(module), 'pass.json'), 'w',
+                              encoding='utf-8') as handle:
+                        json.dump({'hand_offs': {}, 'starts': []}, handle)
+                    before = read('pass.json')
+                    r = once(gh=gh, dry=True)
+                    expect('pass week reviews dry run prints and counts',
+                           (r.code, review_lines(r, 'skip review '),
+                            f'claude-week-wait 1 ({week_reason_text})' in r.parts,
+                            read('pass.json') == before),
+                           (0, [f'skip review nifeos/r#6 {week_reason_text}'], True, True))
 
             # -- the chain --
 

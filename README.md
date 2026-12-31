@@ -283,9 +283,10 @@ The three `[host]` settings and their defaults are `claude_week_limit = 0.90`,
 before a reset that has passed counts as old) and `claude_seniors_at_limit = 1`. While the week
 limit applies, `claude_seniors_at_limit` bounds the live Claude seniors (Sonnet and Opus
 together; 0 starts none); otherwise `claude_seniors` bounds them when over 0 and 0 leaves Sonnet
-starts unbounded. A pass counts a held Sonnet senior on its line as `sonnet-bound <n> (<pull
-request> <live> of <cap> Claude seniors run)` and a held review as `claude-week-wait <n>
-(<reason>)`, and says `claude-usage-unread (<missing|unreadable|invalid>)` or `claude-usage-old
+starts unbounded. A pass counts a Sonnet senior held by the week limit and a held review as
+`claude-week-wait <n> (<reason>)`; a Sonnet senior beyond the cap is counted
+`sonnet-bound <n> (<pull request> <live> of <cap> Claude seniors run)`. It also says
+`claude-usage-unread (<missing|unreadable|invalid>)` or `claude-usage-old
 (<detail>)` when `claude-usage.json` beside the state file is unreadable or old, which counts as
 below the limit. A checkout older than any of these keys refuses a policy file that holds it
 (`unknown key`), as with the other host keys.

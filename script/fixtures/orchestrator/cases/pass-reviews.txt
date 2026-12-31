@@ -37,9 +37,13 @@ pass one waiting review sets no rank
 pass then chain
 pass waiting reviews go by rank
 pass waiting reviews of one rank start the older first
+pass week allowed malformed node is false
 pass week reviews after reset clear and start
+pass week reviews dry run prints and counts
+pass week reviews ignore a non-Claude entry
 pass week reviews mark and clear
 pass week reviews old clears and starts
+pass week reviews skip a non-string pull request
 pass week reviews unreadable clears and starts
 pull level
 pull level guards

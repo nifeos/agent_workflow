@@ -5930,6 +5930,68 @@ def selftest_week(check, home):
         check('week old file prints no note',
               (code, 'claude-usage-' in '\n'.join(out) + err, len(ran)),
               (0, False, 1))
+
+        fresh()
+        write_usage(week=0.90)
+        real_pull_facts = globals()['pull_facts']
+
+        def boom(_pr, _run=None):
+            raise Failure('boom')
+
+        globals()['pull_facts'] = boom
+        ran.clear()
+        try:
+            code, out, err = run(arguments(pr5), name=pr5)
+        finally:
+            globals()['pull_facts'] = real_pull_facts
+        reason_boom = f"{reason}; its facts could not be read: boom"
+        after = entries()[0]
+        check('week gate facts read failure queues',
+              (code, out, ran, after.get('week_reason'), after['failures'],
+               'failed_at' in after),
+              (4, [f'event {pr5} review-queued 1 ({reason_boom})'], [],
+               reason_boom, 0, False))
+
+        fresh()
+        write_usage(week=0.89)
+        held = make_entry(pr5, pid=os.getpid(), held=utc_now(), week_reason='old reason')
+        orchestrator.save_state(state_path, {
+            'rows': [], 'queue': [], 'last_prune': None, 'reviews': [held]})
+        ran.clear()
+        choice = {'capability': 'plan-review', 'entry': None, 'model': launcher.CLAUDE_OPUS,
+                  'skipped': [], 'tried': []}
+        code, line, _lines, _brief, later = run_reviewer(
+            pr5, arguments(pr5), entry=held, choice=choice)
+        after = entries()[0]
+        check('week allowed run clears a stored week_reason',
+              (code, len(ran), 'week_reason' in after, after.get('week_reason')),
+              (0, 1, False, None))
+
+        fresh()
+        write_usage(week=0.90)
+        no_line = arguments(pr5)
+        no_line.remove('--line')
+        ran.clear()
+        code, out, err = run(no_line, name=pr5)
+        check('week review without an entry refuses',
+              (code, out, ran, entries()),
+              (3, [f'event {pr5} review-refused {reason}'], [], []))
+
+        fresh()
+        write_usage(week=0.90)
+        real_return = orchestrator.return_review
+
+        def gone(*_args, **_options):
+            return None
+
+        orchestrator.return_review = gone
+        try:
+            code, out, err = run(arguments(pr5), name=pr5)
+        finally:
+            orchestrator.return_review = real_return
+        check('week review gone from queue fails',
+              (code, out, err.strip()),
+              (1, [], f'review_wait: the review of {pr5} is gone from the queue'))
     finally:
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice, trust.gh \
             = real
