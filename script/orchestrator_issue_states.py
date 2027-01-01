@@ -27,14 +27,15 @@ Each classified issue gets the first state that holds, in this order:
 2. `waits-issue`: it has a wait edge to an open issue or an open pull request, or open sub-issues,
    or the `batching` label (or a `blockedBy` test 4 line, in `finish`).
 3. `waits-person`: its body has a `Waits for:` line that `findings.WAIT_LINE` matches with a
-   non-empty who; or it carries a label in `PERSON_LABELS` and the question is written on it. A
-   comment counts only when its author `wait_trusted` accepts and `trust.edited_by_another` is
-   false. For `needs-architect`, the newest trusted own comment whose first non-fenced line begins
-   `Ask:` is newer than every trusted own comment whose lines include one beginning `Ruling:`, or
-   the body has lines beginning `Fails the two-way test:` and `Standing rulings:`. For
-   `needs-owner`, `needs-settings` and `needs-bench`, a trusted own comment has a first non-fenced
-   line beginning `Ask:` or `Needs:`, or a line outside fenced code that `findings.WAIT_LINE`
-   matches.
+   non-empty who; or it carries a label in `PERSON_LABELS` and the question is written on it; or
+   its `### The engineer` field names another engineer or model (`security_senior.engineer_refusal`
+   gives a reason). A comment counts only when its author `wait_trusted` accepts and
+   `trust.edited_by_another` is false. For `needs-architect`, the newest trusted own comment whose
+   first non-fenced line begins `Ask:` is newer than every trusted own comment whose lines include
+   one beginning `Ruling:`, or the body has lines beginning `Fails the two-way test:` and
+   `Standing rulings:`. For `needs-owner`, `needs-settings` and `needs-bench`, a trusted own comment
+   has a first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that
+   `findings.WAIT_LINE` matches.
 4. `waits-date`: a valid `Not before: YYYY-MM-DD; <reason>` line outside fenced code whose latest
    day is later than the pass's UTC date.
 5. `free`: no earlier state holds, `triage.ready` keeps it, it has no open sub-issues, no open wait
@@ -473,6 +474,8 @@ def preliminary(issues, classified, pairs, live, pr_links, comments, scripts, no
             state = WAITS_ISSUE
         elif _person_question(issue, key, comments or {}, scripts, fallback, wait_trusted,
                               trusted, labels):
+            state = WAITS_PERSON
+        elif scripts.security_senior.engineer_refusal(issue, scripts.triage) is not None:
             state = WAITS_PERSON
         else:
             _held, day, bad = scripts.triage.not_before(body, now)
@@ -1398,6 +1401,7 @@ def selftest():
     deps = _load_beside('repo_owner_deps', os.path.join(repo_scripts, 'deps.py'))
     trust_mod = _load_beside('repo_owner_trust', os.path.join(repo_scripts, 'trust.py'))
     findings = _load_beside('repo_owner_findings', os.path.join(repo_scripts, 'findings.py'))
+    security_senior = _load_beside('security_senior', os.path.join(here, 'security_senior.py'))
     issue_status = _load_beside('issue_status', os.path.join(here, 'issue_status'))
     waits = _load_beside('orchestrator_waits', os.path.join(here, 'orchestrator_waits.py'))
     fallback = _load_beside('sonnet_fallback', os.path.join(here, 'sonnet_fallback.py'))
@@ -1426,7 +1430,8 @@ def selftest():
         bots=frozenset({'nifeos-agents[bot]'}),
         settings=settings['trust'])
     scripts = types.SimpleNamespace(
-        settings=settings, triage=triage, deps=deps, trust=trust_mod, findings=findings)
+        settings=settings, triage=triage, deps=deps, trust=trust_mod, findings=findings,
+        security_senior=security_senior)
 
     def wait_trusted(author):
         if isinstance(author, dict):
@@ -1515,6 +1520,7 @@ def selftest():
         issue(12, labels=('triaged',), body='Not before: 2026-12-31; later'),
         issue(13, labels=('batching',)),
         issue(14, labels=('triaged',), open_sub_issues=2),
+        issue(15, labels=('triaged',), body='### The engineer\n\nClaude Opus\n'),
     ]
     fixture_comments = {
         ('o/r', 5): [comment('Ask: who owns this?')],
@@ -1526,7 +1532,7 @@ def selftest():
         fixture, pr_refs=('o/r#20',), pr_links={'o/r#2': {'o/r#20'}},
         live={'o/r#1'}, comments=comments_map(fixture, fixture_comments), free=0)
     expect('case 1: states', (counts, alarms),
-           ({WORKING: 2, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 5, WAITS_DATE: 1}, []))
+           ({WORKING: 2, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 6, WAITS_DATE: 1}, []))
     expect('case 1: working by live and pull request, free, waits-issue and waits-date',
            (states['o/r#1'], states['o/r#2'], states['o/r#3'], states['o/r#4'],
             states['o/r#6'], states['o/r#13'], states['o/r#14'], states['o/r#12']),
@@ -1534,16 +1540,20 @@ def selftest():
             WAITS_DATE))
     expect('case 1: person waits',
            (states['o/r#5'], states['o/r#7'], states['o/r#8'], states['o/r#9'],
-            states['o/r#10']),
-           (WAITS_PERSON, WAITS_PERSON, WAITS_PERSON, WAITS_PERSON, WAITS_PERSON))
+            states['o/r#10'], states['o/r#15']),
+           (WAITS_PERSON, WAITS_PERSON, WAITS_PERSON, WAITS_PERSON, WAITS_PERSON,
+            WAITS_PERSON))
     expect('case 1: the free candidate and its free list', (candidates, free_refs),
            (['o/r#3'], [as_map(fixture)['o/r#3']]))
 
     claim_issue = issue(30, labels=('needs-owner',))
     edited_issue = issue(31, labels=('needs-owner',))
-    neg_states, _neg_candidates = preliminary(
-        as_map([claim_issue, edited_issue]),
-        as_map([claim_issue, edited_issue]),
+    any_issue = issue(
+        32, labels=('triaged',),
+        body='### The engineer\n\nany\n\nAgent ID: 01a2cafd-e91e-792a-ad92-8eb7ac66f42d')
+    neg_states, neg_candidates = preliminary(
+        as_map([claim_issue, edited_issue, any_issue]),
+        as_map([claim_issue, edited_issue, any_issue]),
         [], set(), {}, {
             'o/r#30': [comment('I claim this.')],
             'o/r#31': [comment('Ask: who?', edited='2026-12-29T01:00:00Z',
@@ -1551,6 +1561,8 @@ def selftest():
         }, scripts, now, fallback, wait_trusted, trusted)
     expect('case 1: a claim or an untrusted edit is not waits-person',
            (neg_states['o/r#30'], neg_states['o/r#31']), (None, None))
+    expect('case 1: an engineer ruling of any with an Agent ID is no person wait',
+           (neg_states['o/r#32'], 'o/r#32' in neg_candidates), (None, True))
 
     # 2. test 4 refusals and the merged-part reason cut.
     t4 = [

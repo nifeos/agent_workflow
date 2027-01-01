@@ -241,14 +241,20 @@ def issue_start_refusal(repository, number, triage, deps, trust, settings, lists
 def engineer_refusal(issue, triage):
     """Why the ordinary engineer must not start on `issue`, or None: its `### The engineer` field
     names another engineer or model. The field is read with `triage.field_text(issue.get('body')
-    or '', ('the engineer', 'engineer'))`, so `### The engineer` and `Engineer:` forms both work. A
-    missing or `_No response_` field gives None, as does text that is `any` or `none` after
-    stripping surrounding whitespace, bold, underscore and backtick marks and a trailing full stop,
-    in any letter case. Any other text gives `its engineer ruling does not allow the ordinary
-    engineer: <text>`, with the text shortened to 200 characters. Name: provisional, minted
-    2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
+    or '', ('the engineer', 'engineer'))`, so `### The engineer` and `Engineer:` forms both work.
+    Lines that begin `Agent ID:` are dropped before the field is judged, since `skills/writing/
+    SKILL.md` puts that line in an agent-filed body and it falls in this section when no heading
+    follows. A missing field, or a remainder that is empty or `_No response_`, gives None, as does
+    text that is `any` or `none` after stripping surrounding whitespace, bold, underscore and
+    backtick marks and a trailing full stop, in any letter case. Any other text gives `its engineer
+    ruling does not allow the ordinary engineer: <text>`, with the text shortened to 200
+    characters. Name: provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
     text = triage.field_text(issue.get('body') or '', ('the engineer', 'engineer'))
-    if text is None or text == '_No response_':
+    if text is None:
+        return None
+    text = '\n'.join(line for line in text.splitlines()
+                     if not line.startswith('Agent ID:')).strip()
+    if text in ('', '_No response_'):
         return None
     word = text.strip().strip('*_`').strip().rstrip('.').strip().strip('*_`').strip()
     if word.lower() in ('any', 'none'):

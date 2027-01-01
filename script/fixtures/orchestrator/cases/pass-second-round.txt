@@ -35,6 +35,8 @@ pass longest startable first
 pass high before an older medium
 pass seats no owner before a Not before day
 pass seats an owner on a Not before day
+pass seats no owner before an engineer ruling
+pass seats an owner on an engineer ruling of any
 pass a day does not raise a medium to high
 pass a day does not raise a low
 pass days do not raise a low above high
