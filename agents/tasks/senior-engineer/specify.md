@@ -118,14 +118,14 @@
      "Ready and arm") (step 8), when the work touches the kernel, a wire format, a published
      crate's interface or a trust, permission or acceptance boundary, or is not mechanical and
      spans over five files.
-     Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
-     junior's or your own on a lane you make yourself. Run it
+     Launch the reviewer with `final` and the pull request's URL, and answer with a commit from
+     the junior. Run it
      again only when it is not clean on the current head once its findings are answered ("Ready and
      arm"), or says it was cut short: a new review alone answers that finding.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
-     junior make it, or on a lane you make yourself make it yourself. File an issue and wait for
+     junior make it. File an issue and wait for
      it only when the change belongs to another repository, needs a design of its own, or would
      make this lane a security lane (`script/senior_model`).
    - After every finding is answered, reply on each inline review thread and resolve every thread

@@ -122,9 +122,6 @@ BUGS.
 - An agent that `new` mints, and one whose Agent call names no step, has no run row, and neither has
   a top-level session. A continued junior counts as `repair`, also when it only finishes its build,
   and a continued reviewer as `code-review`, also when it read a plan or an ask.
-- A senior that makes the change itself (nifeos/agent_workflow#768) has no `build` row: its build
-  counts under the step its session started for, most often `plan-answer`. The line `Senior made
-  the change: yes` in the pull request's body marks such a lane.
 - `named_item` takes the first item a brief names. It is asked only where the start names none.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger file name and
