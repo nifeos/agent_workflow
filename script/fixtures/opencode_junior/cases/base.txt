@@ -119,10 +119,11 @@ parse detach
 parse sweep detaches
 sweep start inside a session refused
 parse repository
-parse repository needs repo-owner
+parse repository needs a repository role
 parse repository other role
-parse rank needs repository
-parse bad rank
+parse chosen start
+parse chosen junior-start
+parse chosen refused on another command
 parse bad repository
 parse repository and pull request
 parse detach needs a target

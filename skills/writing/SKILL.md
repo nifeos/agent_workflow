@@ -85,26 +85,25 @@ issue costs a triage, a lane, a review and a merge; take the first that fits:
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
-wording or an untested branch. When you cannot tell, it is not small.
-New work, such as a feature or a design, is not a finding: it gets its own issue.
+wording or an untested branch. A gap or error in a README, CONTRIBUTING, SECURITY or rustdoc text is
+small, whatever it breaks for the reader, unless it is a security matter, blocks other work or was
+asked for. When you cannot tell, it is not small. New work, such as a feature or a design, is not a
+finding: it gets its own issue.
 
-A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
-in more than one repository, is tracked in one checklist issue in partsfoundry/crate-workflows,
-which the lane that adds or tightens the check files before its pull request merges, not in an issue
-in each repository: it runs the caller census there with `--file-issue`
-(`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
-`Checklist:`, and a lane finds the open ones with
-`gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
-checklist issue has one line for each affected repository, saying which file and change it needs;
-no issue is filed in those repositories. The checklist issue carries the label
-`needs-owner` while a line is unticked, so no lane takes it, and the owner of
-partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
-repository's `crate-workflows` pin does its line's change in the same pull request; the lane
-comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it arms, and the owner of
-partsfoundry/crate-workflows ticks the line once that pull request has merged
-(`agents/repo-owner.md`, "Delegation"). A repository gets its own issue when its fix needs a
-design, a decision or more than the pin move, for example whether the crate supports 32-bit
-targets.
+A stranger run opens at most one cleanup issue, plus findings that get their own issue.
+
+One rule change that needs the same edit in many repositories is one issue with a checklist, in the
+repository that owns the rule. Its title begins `Checklist:`, and a lane finds them with `gh issue
+list -R <owner>/<repo> --state open --search 'Checklist in:title'`. Each line names a repository,
+the file and the change. It carries `needs-owner` while a line is unticked, so no lane takes it; its
+repository's owner asks each named owner to do its line, and closes it when all are ticked. One case
+is a check that a release of partsfoundry/crate-workflows adds or tightens: the lane that adds or
+tightens it runs the caller census there with `--file-issue` (`helpers/check_census.py`) before its
+pull request merges, which opens or updates the issue. A lane that moves a repository's
+`crate-workflows` pin does its line's change in the same pull request, and comments `<owner>/<repo>:
+<pull request URL>` on the checklist issue when it arms; the owner of partsfoundry/crate-workflows
+ticks the line once it merges (`agents/repo-owner.md`, "Delegation"). A repository gets its own
+issue when its fix needs a design, a decision or more than the pin move.
 
 File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever repository
 the issue is filed, whatever form that repository holds; the body is that form's `### <label>`
@@ -238,10 +237,10 @@ architect's alone").
 
 1. The ask's author posts the `Ask:` comment below, then holds the item: an issue with
    `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a checkout
-   of nifeos/agent_workflow, which creates a missing label, and a pull request with `blocked`. On a
-   ready pull request the author also makes it a draft (`gh pr ready <N> --undo`). An ask that says
-   it fails the two-way test gets `needs-architect` when posted; a pass labels one whose author
-   forgot. When a labeler hold is on already, the author leaves every label as it is.
+   of nifeos/agent_workflow, which creates a missing label, and a pull request with the label
+   `needs-owner`. On a ready pull request the author also makes it a draft (`gh pr ready <N> --undo`).
+   An ask that says it fails the two-way test gets `needs-architect` when posted; a pass labels one
+   whose author forgot. When a labeler hold is on already, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or

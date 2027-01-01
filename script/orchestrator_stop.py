@@ -227,12 +227,15 @@ def opencode_session(junior, words):
 
 
 def claude_run(junior, words):
-    """`(session or None,)` for a Claude Code run as the launcher starts one, else None."""
+    """`(session or None,)` for a Claude Code run as the launcher starts one, else None. A
+    `--resume <uuid>` names the earlier launcher session, so it gives `(None,)`."""
     for b in (0, 1):
         if (words[b + 1:b + 3] == ['-p', '--agent'] and len(words) > b + 6
-                and words[b + 3] in junior.ROLES and words[b + 4] == '--session-id'
-                and words[b + 6] == '--agents'):
-            return (junior.session_of_claude(words[b + 5]),)
+                and words[b + 3] in junior.ROLES and words[b + 6] == '--agents'):
+            if words[b + 4] == '--session-id':
+                return (junior.session_of_claude(words[b + 5]),)
+            if words[b + 4] == '--resume':
+                return (None,)
     return None
 
 
@@ -755,6 +758,17 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
 
     def claude_words(role, session_uuid):
         return ['claude', '-p', '--agent', role, '--session-id', session_uuid, '--agents', '{}']
+
+    resumed = ['claude', '-p', '--agent', junior.REVIEW_ROLE, '--resume', random_uuid,
+               '--agents', '{}']
+    expect('claude_run reads --session-id and --resume in place and neither elsewhere',
+           (claude_run(junior, claude_words('senior-engineer', claude)),
+            claude_run(junior, resumed),
+            claude_run(junior, ['claude', '-p', '--agent', junior.REVIEW_ROLE, '--agents', '{}',
+                                '--resume', random_uuid]),
+            claude_run(junior, ['claude', '-p', '--resume', random_uuid, '--agent',
+                                junior.REVIEW_ROLE, '--agents', '{}'])),
+           ((name('d'),), (None,), None, None))
 
     for label, words, session in (
             ('a launcher run', launcher_words(), '-'),
