@@ -446,3 +446,6 @@ remove_taken needs the session when given
 status prints one slot line, one waiting line and one taken line
 status prints slot, waiting and taken lines from the orchestrator
 status prints no waiting line without records
+start marks a person's lost slot manual only after it starts
+status prints a lost line
+start reports a failure to mark lost slots manual

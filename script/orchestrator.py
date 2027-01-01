@@ -172,6 +172,11 @@ wait outside the factory, one record each: `{"issue", "owner", "session", "workt
 first record that matches any of them, `add_waiting(path, record)` appends a record and removes the
 row of its session in the same write, freeing the slot, and `remove_waiting(path, issue, session)`
 takes a record away. None of them refuses a closed gate, since giving up a slot starts nothing.
+`lost` is absent until first written, and a map from the lower-case issue or pull request to
+`{"count", "keys", "notified", "claim"}`: the losses of a slot's owner, each loss keyed by its
+session, runs, start and launcher pid, its outcome in `keys`, and the claim of the starter that is
+picking it up. `script/orchestrator_lost.py` owns it; a third loss goes to the maintainer instead
+of a fourth start.
 Name: provisional, `ISSUE_FORM`, `WAIT_KINDS`, `WAIT_REFUSED`, `waiting`, `wait_text`,
 `waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record. `taken` is absent until it is first written, and a list after that of
 the items that a slot holds while it helps its issue: `{"item", "session", "owner", "kind",
@@ -180,6 +185,9 @@ the first record matching an item or a session, `add_taken(path, record)` append
 lock and refuses a malformed one, and `remove_taken(path, item, session)` removes a matching
 record. Name: provisional, `taken`, `taken_for`, `add_taken` and `remove_taken`, minted 2027-01-01
 (UTC) in nifeos/agent_workflow#896.
+The state key `lost`, `script/orchestrator_lost.py` and its names are provisional, minted
+2027-01-01 (UTC) by lane/894-lost-sessions. The `replace_session` option of `admit` is provisional,
+minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
@@ -1218,27 +1226,33 @@ def kept_slots(state, now=None):
 
 
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
-          run_shell=run_shell, out=sys.stderr, queue=True, behind_queue=True):
+          run_shell=run_shell, out=sys.stderr, queue=True, behind_queue=True,
+          replace_session=None):
     """Admit a start, or queue it and name its position.
 
     Admit a start when a slot and the owner cap allow, the slot is not one kept from new work and,
     with `behind_queue`, no queued request whose owner is under `per_owner` has a place at or
-    before the new request's in the one order of work; else queue it and name its position.
+    before the new request's in the one order of work; else queue it and name its position. With
+    `replace_session`, the row of that session is replaced in the same lock, so a lost slot's
+    resume does not free its slot for another start in between.
     """
     return _with_disk(policy, path,
                       lambda check_disk: _admit(policy, path, request, session, owner, lane, pid,
-                                                out, queue, behind_queue, check_disk),
+                                                out, queue, behind_queue, check_disk,
+                                                replace_session),
                       measure, run_shell, out)
 
 
 def _admit(policy, path, request, session, owner, lane, pid, out, queue, behind_queue,
-           check_disk):
+           check_disk, replace_session=None):
     """One attempt of `admit` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
         reclaim_stale(state, out=out)
         rows = state['rows']
+        if replace_session is not None:
+            rows = [row for row in rows if row.get('session') != replace_session]
         slots = policy['slots']
         if len(rows) >= slots:
             reason = f'slots full {len(rows)}/{slots}'
@@ -1276,7 +1290,7 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, behind_
         except Error:
             save_state(path, state)
             raise
-        state['rows'].append(_row(session, owner, lane, pid))
+        state['rows'] = rows + [_row(session, owner, lane, pid)]
         save_state(path, state)
         return {'admitted': True}
 

@@ -1449,7 +1449,9 @@ one new senior from the record on the issue; it adds no GitHub read, since the i
 reads the graph, board and comments already. `script/opencode_junior status` and
 `script/orchestrator status` print one `slot` line for each slot (issue, owner, present step, live
 helper, since and held minutes), one `waiting` line for each issue that waits outside with what it
-waits for, and one `taken` line for each item that a slot holds while it helps its issue.
+waits for, one `taken` line for each item that a slot holds while it helps its issue, and one `lost` line
+for each issue whose owner was lost, with `given up: a person must start it again` after the third
+loss.
 
 The `help` call helps the item that the issue of the slot waits for, when the host policy's
 `[host] help_waits` is true; the key is false when absent, and with it off the call takes nothing.
@@ -1469,6 +1471,22 @@ that item what the issue of the slot needs. A taken item is recorded in `taken` 
 and goes back with `script/helper help --release <item> <worktree>`, which sets its owner line to
 `none` and removes the record; `wait` releases each item the slot holds too. The setting is
 provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
+When the session of a slot is lost, by a crash, a restart or a shutdown of the host, the slot
+starts its issue again (`script/orchestrator_lost.py`): the helper server of the slot does it at
+once while it lives, and a pass is the safety net for a loss that no server saw. It resumes the
+same session with `continue --detach --recover <issue>` where opencode can still resume it, else
+starts one senior from the record on the pull request (or issue) with `start ... --recover
+<issue>`. A helper that was running goes on, and the owner that comes back gets its result: the
+resumed session's brief names the call, and a resumed server keeps serving that session. Two
+starters of one lost slot start one owner. A loss is picked up only while the gate is open: after a
+stop by the shutdown service the server waits until the fleet starts again, and after a stop or a
+pause by a person nothing starts by itself. An issue whose owner is lost three times goes to the
+maintainer instead of a fourth start: no owner starts, the reason is kept in the state, a comment
+and its hold label are written on the item, and `status` prints a `lost` line for it. A pass starts
+a lost slot as existing work, ahead of new work, within its slots, daily limit and credit. The
+names `lost`, `lost_lines`, `lost_slots`, `recover_slot`, the `lost` status line and `--recover`
+are provisional.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
@@ -1619,7 +1637,8 @@ on the host. `script/orchestrator pass` does one round and exits. Every start th
 its own choice uses the one order of work, whose terms are in `skills/queue/order-of-work.md` and
 whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
-starts that the launcher queued (`script/opencode_junior drain`, once for each), the issues whose
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the slots whose
+owner session was lost (`script/orchestrator_lost.py`), the issues whose
 outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
 senior within five, the Claude Sonnet senior of each lane that is
