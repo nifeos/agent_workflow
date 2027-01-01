@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Measure which lines of each script its self-tests run, and compare two measures.
 
-    script/line_coverage measure <checkout> <result.json>
+    script/line_coverage measure <checkout> <result.json> [--units <units.json>]
+    script/line_coverage shard <base-checkout> <head-checkout> <K>/<N>
+    script/line_coverage merge <result.json> <partial.json>...
     script/line_coverage compare <base.json> <head.json>
     script/line_coverage --selftest
 
@@ -10,25 +12,53 @@ run and the lines that did. The scripts are the regular files directly under `sc
 `script/hooks/` and `agents/<role>/scripts/` that end in `.py` or whose first line names python. A
 script has a self-test when it is executable and `--selftest` is in its text, or in the text of the
 file of the same name with `.py` added beside it, except for a script named in `NO_SELF_TEST`. The
-self-tests run two at a time. The slowest
-start first, and those that must run by themselves run before the others. Each has the checkout as
-working directory, a limit of 1,500 seconds and an environment of `PATH`, a scratch `HOME` of its
-own and `LANG` alone. Each is run by the `python3` of a virtual environment made for the measure,
-which holds the recorder: a module, imported by a `.pth` file, that writes each line of the checkout
-the first time a process runs it (`sys.monitoring`, Python 3.12 or later). Two processes may append
-to the one file of lines at once: each line is one `write` to a descriptor opened with `O_APPEND`,
-so none overwrites or splits another. The lines that can run are those of the compiled code. A
-function or class at the top of a module whose name contains `selftest`, in upper or lower case, is
-left out of both counts.
+self-tests run two at a time. The slowest start first, and those that must run by themselves run
+before the others. Each has the checkout as working directory, a limit of 1,500 seconds and an
+environment of `PATH`, a scratch `HOME` of its own and `LANG` alone. Each is run by the `python3`
+of a virtual environment made for the measure, which holds the recorder: a module, imported by a
+`.pth` file, that writes each line of the checkout the first time a process runs it
+(`sys.monitoring`, Python 3.12 or later). Two processes may append to the one file of lines at
+once: each line is one `write` to a descriptor opened with `O_APPEND`, so none overwrites or splits
+another. The lines that can run are those of the compiled code. A function or class at the top of
+a module whose name contains `selftest`, in upper or lower case, is left out of both counts.
+
+A unit is one self-test invocation. A script with parts has one unit for each part,
+`(script, part)`, run as `script --selftest part`; any other script has one unit,
+`(script, None)`, run as `script --selftest`. The parts of a script are the names of the `.txt`
+files under `script/fixtures/<script basename>/cases/`, sorted; this matches `SELFTEST_PARTS` of
+`script/opencode_junior` and `script/orchestrator`. Measuring the parts of a script and joining
+their recorded lines is the same as measuring the whole self-test for the counted lines, because
+the top-level functions and classes whose names contain `selftest`, which hold the whole-self-test
+wrappers, are left out of the can-run lines by `lines_left_out`.
+
+`shard` computes the units of <base-checkout> and <head-checkout> together, gives each a weight
+from the table `WEIGHTS` (seconds, measured on the coverage run of #1155; a script with parts
+splits its weight across its parts; a unit not named there has `DEFAULT_WEIGHT`), and places the
+units in order of decreasing weight into the lightest of N shards, ties to the lowest shard. It
+prints the JSON list of `[script, part]` of shard K (1 to N), so every runner computes the same
+assignment. A new heavy unit is one unit and sets the floor of its shard. `measure --units` reads
+such a list, runs the units that exist in the checkout (a unit missing from that side is skipped)
+and writes a partial result: the fields of a result, `python`, `failed`, `retried` and `scripts`,
+plus `units`, the list of `{script, part, status, first}` for each unit run. Without `--units`,
+`measure` runs all units and writes the result alone, without `units`.
+
+`merge` joins the partial results of one side into one result in the form of a result: the `run`
+lines of each script are joined, the `lines` of a script must be the same in every partial, a
+script is in `failed` when any of its units failed (the status of the first failed unit in sorted
+order), and is in `retried` when none failed and a unit failed once and passed on its second run.
+It exits 2 on differing `python` versions, on inconsistent `lines`, on a unit measured twice, or
+on a wrong call.
 
 A self-test that exits with a failure is run once more, and counts as failed only when the second
-run fails too; one that runs out of time is not repeated. The lines of both runs count. It prints
-one line for each run of a self-test with its exit status and seconds, and the whole standard error
-of a run that did not exit 0, in one write, so that the texts of two scripts do not mix. A self-test
-whose second run passes is printed as such, and `compare` names it. Only the job `coverage` runs
-`measure` on this repository, so `lint` and `rehearsal` run nothing twice. It exits 0 when the
-result is written, even when a self-test failed, since `compare` decides, and 2 on a wrong call or a
-Python without `sys.monitoring`.
+run fails too; one that runs out of time is not repeated. This is per unit. The lines of both runs
+count. It prints one line for each run of a self-test with its exit status and seconds, and the
+whole standard error of a run that did not exit 0, in one write, so that the texts of two scripts
+do not mix. A self-test whose second run passes is printed as such, and `compare` names it. Only
+the `coverage` workflow runs `measure` on this repository, so `lint` and `rehearsal` run nothing
+twice. It exits 0 when the result is written, even when a self-test failed, since `compare`
+decides, and 2 on a wrong call or a Python without `sys.monitoring`. The workflow runs 12 measure
+jobs, one per shard, each measuring its shard for base and head at once and uploading both partial
+results, and then the job `coverage` merges the partials and runs `compare`.
 
 `compare` prints a Markdown table of the scripts whose numbers differ, the totals, and every
 script's share on the head, and appends the same text to the file `GITHUB_STEP_SUMMARY` names when
@@ -37,8 +67,8 @@ did not run rises by more than 3 (the measured noise of 2 and one more), when a 
 the head and not on the base, or when the two results come from two Python versions; 2 on a wrong
 call; otherwise 0. A new or removed script never fails, and there is no target share.
 
-`--selftest` runs `measure` on a small checkout of its own and `compare` on results written by
-hand. It exits 0 when every case passes and 1 otherwise.
+`--selftest` runs `measure`, `shard` and `merge` on small checkouts of its own and `compare` on
+results written by hand. It exits 0 when every case passes and 1 otherwise.
 
 BUGS. A line is not a branch, so a line that ran is not a line whose result is checked. A script
 that a test copies to another folder is not counted there. A process with a `PATH` of its own is
@@ -48,7 +78,13 @@ module is counted as code unless `selftest` is in its name. A program with no `-
 `script/rehearsal` and `script/rule_hook_plugin_test`, is listed with only the lines that other
 self-tests run. A fall of up to 3 lines is not seen. A self-test that fails now and then does not
 fail the comparison when its second run passes; it is named there, and the first run's standard
-error is in the log. The second run can go once nifeos/agent_workflow#403 is fixed.
+error is in the log. The second run can go once nifeos/agent_workflow#403 is fixed. The weights
+are static and a script's weight is split evenly across its parts, so a part much slower than its
+siblings can load its shard unevenly, and a new heavy script with no parts sets its shard's floor.
+A script with a `script/fixtures/<basename>/cases/` folder of `.txt` files is taken as part-capable
+even if it does not accept a part argument. A self-test that passes as a whole but fails for one
+part fails the measure. A measure job that fails fails the final `coverage` job without a
+comparison.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/446-line-coverage (#446).
 """
@@ -66,9 +102,84 @@ import time
 LIMIT = 1500
 NOISE = 3
 JOBS = 2
-# The self-tests that take the longest, longest first. They start before the others, so that the
-# longest of all does not start last and add its whole time to the run.
-SLOWEST = ("script/opencode_junior", "script/orchestrator", "script/canary")
+# Seconds of a unit, from the coverage run of #1155 (the larger of base and head). The two scripts
+# with parts carry the sum of their parts under the recorder, so their parts share the whole. A
+# unit not listed has DEFAULT_WEIGHT, the average measured unit.
+WEIGHTS = {
+    "script/opencode_junior": 1900.0,
+    "script/canary": 587.8,
+    "script/orchestrator": 450.0,
+    "script/helper": 194.8,
+    "script/review_wait": 111.9,
+    "script/short_wait.py": 60.1,
+    "agents/repo-owner/scripts/security_findings.py": 53.4,
+    "script/heavy": 34.5,
+    "script/executive_checks": 20.4,
+    "script/permission_probe": 15.9,
+    "script/lint": 15.1,
+    "script/gh_reads": 13.4,
+    "script/sandbox_token.py": 11.9,
+    "script/dependency_verdict": 10.3,
+    "script/installation_token": 9.0,
+    "script/trial_log": 9.0,
+    "script/reproduction": 8.9,
+    "script/sandbox_egress.py": 8.4,
+    "script/stable_worktree": 7.7,
+    "script/model_capabilities": 7.3,
+    "agents/repo-owner/scripts/triage.py": 5.3,
+    "script/rework_report": 5.2,
+    "script/sandbox": 4.8,
+    "agents/repo-owner/scripts/lease.py": 4.6,
+    "script/hooks/refuse-rule-breaks": 3.6,
+    "script/pull_request_body": 3.1,
+    "script/line_coverage": 3.0,
+    "script/stable": 2.8,
+    "script/owner_state": 2.7,
+    "script/sandbox_model.py": 2.7,
+    "script/stale_lanes": 2.7,
+    "agents/repo-owner/scripts/deps.py": 2.6,
+    "agents/repo-owner/scripts/inbox.py": 2.3,
+    "script/run_scratch.py": 2.3,
+    "agents/repo-owner/scripts/trust.py": 2.0,
+    "script/app_installations": 1.9,
+    "script/issue_status": 1.9,
+    "agents/intake/scripts/intake_read.py": 1.8,
+    "agents/intake/scripts/intake_sessions.py": 1.8,
+    "agents/intake/scripts/intake_write.py": 1.8,
+    "script/close_pull_request": 1.8,
+    "agents/repo-owner/scripts/ledger.py": 1.6,
+    "agents/repo-owner/scripts/read.py": 1.6,
+    "agents/repo-owner/scripts/label_repair.py": 1.5,
+    "script/stranger_run": 1.5,
+    "agents/repo-owner/scripts/findings.py": 1.4,
+    "agents/repo-owner/scripts/ruling.py": 1.3,
+    "agents/repo-owner/scripts/request.py": 1.2,
+    "script/executive_guard": 1.1,
+    "agents/repo-owner/scripts/outbound.py": 1.0,
+    "script/agent_id": 0.9,
+    "script/ownership_table": 0.9,
+    "agents/repo-owner/scripts/config.py": 0.7,
+    "agents/repo-owner/scripts/palette.py": 0.6,
+    "script/block_edit": 0.5,
+    "script/fleet_claim.py": 0.5,
+    "script/lane_measures": 0.5,
+    "script/post_review": 0.5,
+    "script/visible_text": 0.4,
+    "script/scratch_sweep": 0.3,
+    "script/fleet_owner.py": 0.2,
+    "script/lane_tokens": 0.2,
+    "script/low_risk_review.py": 0.2,
+    "script/merge_records": 0.2,
+    "script/pin_drift": 0.2,
+    "script/pr_wait": 0.2,
+    "script/pull_request_figures": 0.2,
+    "script/standard_senior.py": 0.2,
+    "script/starting_context": 0.2,
+    "script/owners": 0.1,
+    "script/senior_model": 0.1,
+    "script/trial_cost": 0.1,
+}
+DEFAULT_WEIGHT = 20.0
 # The self-tests that run by themselves, before the others. The self-test of `script/stale_lanes`
 # fails when a file in `script/__pycache__` changes while it runs, and other self-tests write there.
 ALONE = ("script/stale_lanes",)
@@ -146,6 +257,62 @@ def has_self_test(root, script):
                for text in (path, path + ".py"))
 
 
+def unit_key(unit):
+    script, part = unit
+    return script, part or ""
+
+
+def unit_name(unit):
+    script, part = unit
+    return script if part is None else f"{script} --selftest {part}"
+
+
+def parts_of(root, script):
+    """The part names of a script, from its `.txt` case files, sorted, or an empty list."""
+    folder = os.path.join(root, "script", "fixtures", os.path.basename(script), "cases")
+    if not os.path.isdir(folder):
+        return []
+    return sorted(name[:-4] for name in os.listdir(folder)
+                  if name.endswith(".txt") and os.path.isfile(os.path.join(folder, name)))
+
+
+def units_of(root):
+    """The units of a checkout: each part of a script with parts, else the script itself."""
+    units = []
+    for script in scripts_of(root):
+        if not has_self_test(root, script):
+            continue
+        parts = parts_of(root, script)
+        if parts:
+            units.extend((script, part) for part in parts)
+        else:
+            units.append((script, None))
+    return sorted(units, key=unit_key)
+
+
+def weights_of(units):
+    """The weight of each unit; a script with parts splits its weight across its parts."""
+    counts = {}
+    for script, part in units:
+        if part is not None:
+            counts[script] = counts.get(script, 0) + 1
+    return {unit: WEIGHTS.get(unit[0], DEFAULT_WEIGHT) /
+                 (counts[unit[0]] if unit[1] is not None else 1)
+            for unit in units}
+
+
+def shard_of(units, number, count):
+    """The units of shard `number` (1 to `count`), greedy longest-processing-time first."""
+    weights = weights_of(units)
+    bins = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for unit in sorted(units, key=lambda unit: (-weights[unit], unit_key(unit))):
+        index = min(range(count), key=lambda index: (loads[index], index))
+        bins[index].append(unit)
+        loads[index] += weights[unit]
+    return sorted(bins[number - 1], key=unit_key)
+
+
 def lines_left_out(source):
     """The lines of the functions and classes at the top of a module that are its self-test."""
     out = set()
@@ -181,14 +348,17 @@ def make_recorder(scratch, root, data):
     return os.path.join(environment, "bin")
 
 
-def run_self_test(root, script, programs, home, errors):
-    """The exit status of one self-test, or OUT_OF_TIME. Standard error goes to `errors`."""
+def run_self_test(root, unit, programs, home, errors):
+    """The exit status of one self-test unit, or OUT_OF_TIME. Standard error goes to `errors`."""
+    script, part = unit
     environment = {
         "PATH": programs + os.pathsep + os.environ.get("PATH", os.defpath),
         "HOME": home,
         "LANG": "C.UTF-8",
     }
     command = [os.path.join(programs, "python3"), os.path.join(root, script), "--selftest"]
+    if part is not None:
+        command.append(part)
     with open(errors, "wb") as handle:
         try:
             return subprocess.run(command, cwd=root, env=environment, stdin=subprocess.DEVNULL,
@@ -198,17 +368,18 @@ def run_self_test(root, script, programs, home, errors):
             return OUT_OF_TIME
 
 
-def order(scripts):
-    """The scripts that run by themselves, and the rest with the slowest first."""
-    alone = [script for script in scripts if script in ALONE]
-    rest = sorted((script for script in scripts if script not in ALONE),
-                  key=lambda script: SLOWEST.index(script) if script in SLOWEST else len(SLOWEST))
+def order(units, weights):
+    """The units that run by themselves, and the rest with the slowest first."""
+    key = lambda unit: (-weights[unit], unit_key(unit))
+    alone = sorted((unit for unit in units if unit[0] in ALONE), key=key)
+    rest = sorted((unit for unit in units if unit[0] not in ALONE), key=key)
     return alone, rest
 
 
-def run_with_retry(root, script, programs, scratch):
-    """The status of the last run of a self-test, and that of a failed first run that a second run
-    made good, or None."""
+def run_with_retry(root, unit, programs, scratch):
+    """The status of the last run of a self-test unit, and that of a failed first run that a second
+    run made good, or None."""
+    label = unit_name(unit)
     own = tempfile.mkdtemp(dir=scratch)
     home = os.path.join(own, "home")
     errors = os.path.join(own, "errors")
@@ -219,14 +390,14 @@ def run_with_retry(root, script, programs, scratch):
     # once nifeos/agent_workflow#403 is fixed.
     for _ in range(2):
         start = time.monotonic()
-        status = run_self_test(root, script, programs, home, errors)
+        status = run_self_test(root, unit, programs, home, errors)
         text = status if status == OUT_OF_TIME else f"exit {status}"
-        report = [f"{script}: {text}, {time.monotonic() - start:.1f} s"]
+        report = [f"{label}: {text}, {time.monotonic() - start:.1f} s"]
         if status != 0:
             lines = read_bytes(errors).decode(errors="replace").splitlines()
             report += [f"  {line}" for line in lines]
         elif first is not None:
-            report.append(f"{script}: failed once, and a second run passed")
+            report.append(f"{label}: failed once, and a second run passed")
         # One write, so that the texts of two scripts do not mix.
         sys.stdout.write("\n".join(report) + "\n")
         sys.stdout.flush()
@@ -238,54 +409,174 @@ def run_with_retry(root, script, programs, scratch):
     return status, None
 
 
-def measure(checkout, result):
+def statuses(records):
+    """The failed and retried maps of the scripts of a list of unit records."""
+    failed = {}
+    retried = {}
+    by_script = {}
+    for record in sorted(records, key=lambda record: (record["script"], record["part"] or "")):
+        by_script.setdefault(record["script"], []).append(record)
+    for script in sorted(by_script):
+        units = by_script[script]
+        bad = next((record["status"] for record in units if record["status"] != 0), None)
+        if bad is not None:
+            failed[script] = bad
+        else:
+            first = next((record["first"] for record in units
+                          if record["first"] is not None), None)
+            if first is not None:
+                retried[script] = first
+    return failed, retried
+
+
+def read_units(path):
+    """The units in a JSON list of [script, part], or ValueError."""
+    with open(path) as handle:
+        listed = json.load(handle)
+    if not isinstance(listed, list):
+        raise ValueError("the units must be a list")
+    units = []
+    for item in listed:
+        if (not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str)
+                or not (item[1] is None or isinstance(item[1], str))):
+            raise ValueError("each unit must be [script, part or null]")
+        units.append((item[0], item[1]))
+    return units
+
+
+def measure(checkout, result, units_path=None):
     if not hasattr(sys, "monitoring"):
         print("line_coverage: Python 3.12 or later is needed")
         return 2
     root = os.path.realpath(checkout)
     scripts = scripts_of(root)
-    failed = {}
-    retried = {}
+    all_units = units_of(root)
+    if units_path is not None:
+        try:
+            requested = set(read_units(units_path))
+        except (OSError, ValueError) as error:
+            print(f"line_coverage: cannot read units: {error}", file=sys.stderr)
+            return 2
+        selected = [unit for unit in all_units if unit in requested]
+    else:
+        selected = all_units
+    weights = weights_of(all_units)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         scratch = os.path.realpath(temporary)
         data = os.path.join(scratch, "lines")
         programs = make_recorder(scratch, root, data)
         # What can run is read before any self-test can change a file.
         can_run = {script: lines_that_can_run(os.path.join(root, script)) for script in scripts}
-        alone, rest = order([script for script in scripts if has_self_test(root, script)])
-        outcomes = {script: run_with_retry(root, script, programs, scratch) for script in alone}
+        alone, rest = order(selected, weights)
+        outcomes = {unit: run_with_retry(root, unit, programs, scratch) for unit in alone}
         pool = concurrent.futures.ThreadPoolExecutor(JOBS)
         try:
-            futures = {pool.submit(run_with_retry, root, script, programs, scratch): script
-                       for script in rest}
+            futures = {pool.submit(run_with_retry, root, unit, programs, scratch): unit
+                       for unit in rest}
             # `result` raises what a worker raised.
             for future in concurrent.futures.as_completed(futures):
                 outcomes[futures[future]] = future.result()
         finally:
             pool.shutdown(cancel_futures=True)
-        # In the order of `scripts`, whatever ended first.
-        for script in scripts:
-            if script not in outcomes:
-                continue
-            status, first = outcomes[script]
-            if status != 0:
-                failed[script] = status
-            elif first is not None:
-                retried[script] = first
+        records = [{"script": unit[0], "part": unit[1], "status": outcomes[unit][0],
+                    "first": outcomes[unit][1]}
+                   for unit in selected]
+        failed, retried = statuses(records)
         ran = {}
         if os.path.exists(data):
             for entry in read_bytes(data).splitlines():
                 path, _, number = os.fsdecode(entry).rpartition(":")
                 ran.setdefault(path, set()).add(int(number))
+    scripts_out = {script: {"lines": sorted(lines),
+                            "run": sorted(lines & ran.get(script, set()))}
+                   for script, lines in can_run.items()}
     out = {
         "python": platform.python_version(),
         "failed": failed,
         "retried": retried,
-        "scripts": {script: {"lines": sorted(lines),
-                             "run": sorted(lines & ran.get(script, set()))}
-                    for script, lines in can_run.items()},
+        "scripts": scripts_out,
     }
+    if units_path is not None:
+        out = {
+            "python": platform.python_version(),
+            "units": records,
+            "failed": failed,
+            "retried": retried,
+            "scripts": scripts_out,
+        }
     with open(result, "w") as handle:
+        json.dump(out, handle, indent=1)
+        handle.write("\n")
+    return 0
+
+
+def shard(base, head, spec):
+    """Print the units of shard K of N, as JSON."""
+    pieces = spec.split("/")
+    if len(pieces) != 2 or not all(piece.isdigit() for piece in pieces):
+        print(f"line_coverage: bad shard {spec!r}, wanted K/N", file=sys.stderr)
+        return 2
+    number, count = int(pieces[0]), int(pieces[1])
+    if not 1 <= number <= count:
+        print(f"line_coverage: shard {number} is not in 1 to {count}", file=sys.stderr)
+        return 2
+    for root in (base, head):
+        if not os.path.isdir(root):
+            print(f"line_coverage: no checkout {root}", file=sys.stderr)
+            return 2
+    units = sorted(set(units_of(base)) | set(units_of(head)), key=unit_key)
+    chosen = shard_of(units, number, count)
+    print(json.dumps([[script, part] for script, part in chosen]))
+    return 0
+
+
+def merge(out_path, partial_paths):
+    """Join the partial results of one side into one result, or return 2 on a mismatch."""
+    partials = []
+    try:
+        for path in partial_paths:
+            with open(path) as handle:
+                partials.append(json.load(handle))
+    except (OSError, ValueError) as error:
+        print(f"line_coverage: cannot read partial: {error}", file=sys.stderr)
+        return 2
+    versions = sorted({str(partial.get("python")) for partial in partials})
+    if len(versions) != 1:
+        print(f"line_coverage: the partials come from Python {', '.join(versions)}",
+              file=sys.stderr)
+        return 2
+    scripts = {}
+    records = {}
+    for partial in partials:
+        if not isinstance(partial.get("units"), list) or not isinstance(partial.get("scripts"), dict):
+            print("line_coverage: a partial has no units or scripts", file=sys.stderr)
+            return 2
+        for script, entry in partial["scripts"].items():
+            lines, run = entry.get("lines"), entry.get("run")
+            if not isinstance(lines, list) or not isinstance(run, list):
+                print(f"line_coverage: {script}: a partial has no lines or run", file=sys.stderr)
+                return 2
+            if script in scripts:
+                if scripts[script]["lines"] != lines:
+                    print(f"line_coverage: {script}: inconsistent lines", file=sys.stderr)
+                    return 2
+                scripts[script]["run"] = sorted(set(scripts[script]["run"]) | set(run))
+            else:
+                scripts[script] = {"lines": list(lines), "run": sorted(set(run))}
+        for record in partial["units"]:
+            key = (record["script"], record["part"])
+            if key in records:
+                print(f"line_coverage: {unit_name(key)}: measured twice", file=sys.stderr)
+                return 2
+            records[key] = record
+    failed, retried = statuses(records.values())
+    out = {
+        "python": versions[0],
+        "failed": failed,
+        "retried": retried,
+        "scripts": {script: scripts[script] for script in sorted(scripts)},
+    }
+    with open(out_path, "w") as handle:
         json.dump(out, handle, indent=1)
         handle.write("\n")
     return 0
@@ -451,9 +742,49 @@ SELFTEST_SCRIPTS["script/meet_first"] = SELFTEST_MEET.format(own="first", other=
 SELFTEST_SCRIPTS["script/meet_second"] = SELFTEST_MEET.format(own="second", other="first")
 
 
+SELFTEST_PARTS_MAIN = '''#!/usr/bin/env python3
+import sys
+
+
+def part_a():
+    return 1  # @part_a
+
+
+def part_b():
+    return 2  # @part_b
+
+
+def selftest(part):  # @selftest
+    if part == "part-a":
+        part_a()  # @in_selftest_a
+    elif part == "part-b":
+        part_b()  # @in_selftest_b
+
+
+if sys.argv[1:] in (["--selftest", "part-a"], ["--selftest", "part-b"]):
+    selftest(sys.argv[2])
+'''
+SELFTEST_PLAIN = '''#!/usr/bin/env python3
+import sys
+
+value = 1  # @plain
+
+
+def selftest():  # @selftest
+    pass
+
+
+if sys.argv[1:] == ["--selftest"]:
+    selftest()
+'''
+
+
 def selftest_marked(script, mark):
     """The number of the line of a self-test script that carries `# @<mark>`."""
-    for number, line in enumerate(SELFTEST_SCRIPTS[script].split("\n"), 1):
+    text = SELFTEST_SCRIPTS.get(script)
+    if text is None:
+        text = {"script/withparts": SELFTEST_PARTS_MAIN, "script/plain": SELFTEST_PLAIN}[script]
+    for number, line in enumerate(text.split("\n"), 1):
         if line.endswith("# @" + mark):
             return number
     raise AssertionError(f"no line marked {mark} in {script}")
@@ -527,14 +858,34 @@ def selftest_measure(top, cases):
     ]
 
 
+def selftest_checkout(top, name, scripts, parts=None):
+    root = os.path.join(top, name)
+    for script, text in scripts.items():
+        path = os.path.join(root, script)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(text)
+        if not script.endswith(".py"):
+            os.chmod(path, 0o755)
+    for script, names in (parts or {}).items():
+        folder = os.path.join(root, "script", "fixtures", os.path.basename(script), "cases")
+        os.makedirs(folder, exist_ok=True)
+        for part in names:
+            with open(os.path.join(folder, part + ".txt"), "w") as handle:
+                handle.write("case\n")
+    return root
+
+
 def selftest_order(cases):
-    listed = ["script/a", "script/canary", "script/stale_lanes", "script/orchestrator", "script/b",
-              "script/opencode_junior"]
-    wanted = (["script/stale_lanes"],
-              ["script/opencode_junior", "script/orchestrator", "script/canary", "script/a",
-               "script/b"])
-    cases.append(("the slowest start first, and stale_lanes runs alone", order(listed) == wanted,
-                  order(listed)))
+    units = [(script, None) for script in ["script/a", "script/canary", "script/stale_lanes",
+                                           "script/orchestrator", "script/b",
+                                           "script/opencode_junior"]]
+    weights = {unit: WEIGHTS.get(unit[0], DEFAULT_WEIGHT) for unit in units}
+    wanted = ([("script/stale_lanes", None)],
+              [("script/opencode_junior", None), ("script/canary", None),
+               ("script/orchestrator", None), ("script/a", None), ("script/b", None)])
+    cases.append(("the slowest start first, and stale_lanes runs alone", order(units, weights) == wanted,
+                  order(units, weights)))
 
 
 def selftest_result(run, lines=100, failed=None, python="3.12.0", retried=None):
@@ -577,12 +928,248 @@ def selftest_compare(top, cases):
     cases.append(("GITHUB_STEP_SUMMARY gets the text", summary == done.stdout != "", summary))
 
 
+def selftest_parts(top, cases):
+    parts_root = selftest_checkout(top, "parts",
+                                   {"script/withparts": SELFTEST_PARTS_MAIN,
+                                    "script/plain": SELFTEST_PLAIN},
+                                   {"script/withparts": ["part-a", "part-b"]})
+    wanted = [["script/plain", None], ["script/withparts", "part-a"],
+              ["script/withparts", "part-b"]]
+    listed = selftest_call("shard", parts_root, parts_root, "1/1")
+    try:
+        listed_units = json.loads(listed.stdout) if listed.returncode == 0 else None
+    except ValueError:
+        listed_units = None
+    cases.append(("unit discovery: a script with parts has a unit for each part",
+                  listed.returncode == 0 and listed_units == wanted,
+                  (listed.returncode, listed.stdout, listed.stderr)))
+    first = selftest_call("shard", parts_root, parts_root, "1/2")
+    again = selftest_call("shard", parts_root, parts_root, "1/2")
+    second = selftest_call("shard", parts_root, parts_root, "2/2")
+    cases.append(("shard assignment is deterministic", first.returncode == 0
+                  and first.stdout == again.stdout, (first.stdout, again.stdout)))
+    try:
+        shards = [json.loads(first.stdout), json.loads(second.stdout)]
+    except ValueError:
+        shards = [[], []]
+    union = sorted([unit for shard in shards for unit in shard],
+                   key=lambda unit: (unit[0], unit[1] or ""))
+    cases.append(("the shards cover every unit once", first.returncode == 0
+                  and second.returncode == 0 and union == wanted
+                  and len(union) == len({(unit[0], unit[1]) for unit in union}),
+                  (union, wanted)))
+    for spec in ("0/2", "3/2", "x", "1/0"):
+        done = selftest_call("shard", parts_root, parts_root, spec)
+        cases.append((f"shard {spec} is refused",
+                      done.returncode == 2 and "line_coverage:" in done.stderr,
+                      (done.returncode, done.stderr)))
+    done = selftest_call("shard", os.path.join(top, "missing"), parts_root, "1/1")
+    cases.append(("shard refuses a missing checkout",
+                  done.returncode == 2 and "no checkout" in done.stderr,
+                  (done.returncode, done.stderr)))
+
+    whole_path = os.path.join(top, "parts-whole.json")
+    whole_done = selftest_call("measure", parts_root, whole_path)
+    whole = {}
+    if os.path.exists(whole_path):
+        with open(whole_path) as handle:
+            whole = json.load(handle)
+
+    def ran(result, mark):
+        return selftest_marked("script/withparts", mark) in \
+            result["scripts"].get("script/withparts", {}).get("run", [])
+
+    cases.append(("a whole measure of parts runs every part and has no units field",
+                  whole_done.returncode == 0 and "units" not in whole
+                  and ran(whole, "part_a") and ran(whole, "part_b")
+                  and not ran(whole, "in_selftest_a") and not ran(whole, "in_selftest_b"),
+                  (whole_done.returncode, whole)))
+    units_a = os.path.join(top, "units-a.json")
+    units_b = os.path.join(top, "units-b.json")
+    with open(units_a, "w") as handle:
+        json.dump([["script/withparts", "part-a"], ["script/missing", None]], handle)
+    with open(units_b, "w") as handle:
+        json.dump([["script/withparts", "part-b"], ["script/plain", None]], handle)
+    partial_a_path = os.path.join(top, "partial-a.json")
+    partial_b_path = os.path.join(top, "partial-b.json")
+    done_a = selftest_call("measure", parts_root, partial_a_path, "--units", units_a)
+    done_b = selftest_call("measure", parts_root, partial_b_path, "--units", units_b)
+    partial_a = partial_b = {}
+    for path, name in ((partial_a_path, "a"), (partial_b_path, "b")):
+        if os.path.exists(path):
+            with open(path) as handle:
+                if name == "a":
+                    partial_a = json.load(handle)
+                else:
+                    partial_b = json.load(handle)
+    cases.append(("a partial measure runs only its units and records their statuses",
+                  done_a.returncode == 0 and partial_a.get("units") ==
+                  [{"script": "script/withparts", "part": "part-a", "status": 0,
+                    "first": None}]
+                  and ran(partial_a, "part_a") and not ran(partial_a, "part_b"),
+                  (done_a.returncode, partial_a)))
+    merged_path = os.path.join(top, "parts-merged.json")
+    merged_done = selftest_call("merge", merged_path, partial_a_path, partial_b_path)
+    merged = {}
+    if os.path.exists(merged_path):
+        with open(merged_path) as handle:
+            merged = json.load(handle)
+    cases.append(("the merge of the parts equals the whole measure",
+                  done_a.returncode == 0 and done_b.returncode == 0
+                  and merged_done.returncode == 0 and merged == whole,
+                  (merged_done.returncode, merged_done.stderr, merged, whole)))
+    bad_units = os.path.join(top, "bad-units.json")
+    for text, label in (('{}', "not a list"), ('[["script/x"]]', "not a pair")):
+        with open(bad_units, "w") as handle:
+            handle.write(text)
+        done = selftest_call("measure", parts_root, os.path.join(top, "bad.json"),
+                             "--units", bad_units)
+        cases.append((f"measure refuses units that are {label}",
+                      done.returncode == 2 and "cannot read units" in done.stderr,
+                      (done.returncode, done.stderr)))
+    done = selftest_call("measure", parts_root, os.path.join(top, "bad.json"),
+                         "--units", os.path.join(top, "missing-units.json"))
+    cases.append(("measure refuses a missing units file",
+                  done.returncode == 2 and "cannot read units" in done.stderr,
+                  (done.returncode, done.stderr)))
+
+
+def selftest_merge(top, cases):
+    base = selftest_checkout(top, "side-base", {"script/old": SELFTEST_PLAIN})
+    head = selftest_checkout(top, "side-head", {"script/new": SELFTEST_PLAIN})
+    listed = selftest_call("shard", base, head, "1/1")
+    try:
+        units = json.loads(listed.stdout) if listed.returncode == 0 else None
+    except ValueError:
+        units = None
+    cases.append(("shard joins the units of the base and the head",
+                  units == [["script/new", None], ["script/old", None]],
+                  (listed.returncode, listed.stdout, listed.stderr)))
+    units_path = os.path.join(top, "side-units.json")
+    with open(units_path, "w") as handle:
+        json.dump(units or [], handle)
+    base_partial = os.path.join(top, "side-base.json")
+    head_partial = os.path.join(top, "side-head.json")
+    done_base = selftest_call("measure", base, base_partial, "--units", units_path)
+    done_head = selftest_call("measure", head, head_partial, "--units", units_path)
+    with open(base_partial) as handle:
+        base_result = json.load(handle)
+    with open(head_partial) as handle:
+        head_result = json.load(handle)
+    cases.append(("a unit missing on one side is skipped there",
+                  done_base.returncode == 0 and done_head.returncode == 0
+                  and [unit["script"] for unit in base_result["units"]] == ["script/old"]
+                  and [unit["script"] for unit in head_result["units"]] == ["script/new"],
+                  (base_result["units"], head_result["units"])))
+    base_merged = os.path.join(top, "side-base-merged.json")
+    head_merged = os.path.join(top, "side-head-merged.json")
+    done = selftest_call("merge", base_merged, base_partial)
+    done = selftest_call("merge", head_merged, head_partial)
+    compared = selftest_call("compare", base_merged, head_merged)
+    cases.append(("compare accepts a script present on one side only",
+                  done.returncode == 0 and compared.returncode == 0
+                  and "`script/new`" in compared.stdout and "`script/old`" in compared.stdout,
+                  (done.returncode, compared.returncode, compared.stdout, compared.stderr)))
+
+    def write(name, result):
+        path = os.path.join(top, name)
+        with open(path, "w") as handle:
+            json.dump(result, handle)
+        return path
+
+    def partial(python="3.12.0", units=(), scripts=None):
+        return {"python": python, "units": list(units), "failed": {}, "retried": {},
+                "scripts": scripts or {"script/a": {"lines": [1, 2, 3, 4], "run": [1, 2]}}}
+
+    def unit(script, part, status, first=None):
+        return {"script": script, "part": part, "status": status, "first": first}
+
+    out = os.path.join(top, "merged.json")
+    first = write("p1.json", partial(units=[unit("script/a", "a", 1)],
+                                     scripts={"script/a": {"lines": [1, 2, 3, 4],
+                                                           "run": [1, 2]}}))
+    second = write("p2.json", partial(units=[unit("script/a", "b", 0)],
+                                      scripts={"script/a": {"lines": [1, 2, 3, 4],
+                                                            "run": [3, 4]}}))
+    done = selftest_call("merge", out, first, second)
+    with open(out) as handle:
+        merged = json.load(handle)
+    cases.append(("merge joins the run lines and keeps a failure",
+                  done.returncode == 0 and merged["failed"] == {"script/a": 1}
+                  and merged["retried"] == {}
+                  and merged["scripts"]["script/a"]["run"] == [1, 2, 3, 4]
+                  and "units" not in merged,
+                  (done.returncode, done.stderr, merged)))
+    retried = write("p3.json", partial(units=[unit("script/a", "a", 0, 1)],
+                                       scripts={"script/a": {"lines": [1, 2, 3, 4],
+                                                             "run": [1]}}))
+    passed = write("p4.json", partial(units=[unit("script/a", "b", 0)],
+                                      scripts={"script/a": {"lines": [1, 2, 3, 4],
+                                                            "run": [2]}}))
+    done = selftest_call("merge", out, retried, passed)
+    with open(out) as handle:
+        merged = json.load(handle)
+    cases.append(("merge records a retry when no unit failed",
+                  done.returncode == 0 and merged["retried"] == {"script/a": 1}
+                  and merged["failed"] == {},
+                  (done.returncode, done.stderr, merged)))
+    multi = write("p5.json", partial(units=[unit("script/a", "b", 2),
+                                            unit("script/a", "a", 1),
+                                            unit("script/a", "c", 0, 1)],
+                                     scripts={"script/a": {"lines": [1, 2, 3, 4],
+                                                           "run": [1]}}))
+    done = selftest_call("merge", out, multi)
+    with open(out) as handle:
+        merged = json.load(handle)
+    cases.append(("merge takes the first failed part in sorted order and drops the retry",
+                  done.returncode == 0 and merged["failed"] == {"script/a": 1}
+                  and merged["retried"] == {},
+                  (done.returncode, done.stderr, merged)))
+    other_python = write("p6.json", partial(python="3.13.0"))
+    done = selftest_call("merge", out, first, other_python)
+    cases.append(("merge refuses differing Python versions",
+                  done.returncode == 2 and "3.12.0, 3.13.0" in done.stderr,
+                  (done.returncode, done.stderr)))
+    other_lines = write("p7.json", partial(units=[unit("script/a", "c", 0)],
+                                           scripts={"script/a": {"lines": [1, 2, 3],
+                                                                 "run": [1]}}))
+    done = selftest_call("merge", out, first, other_lines)
+    cases.append(("merge refuses inconsistent lines",
+                  done.returncode == 2 and "inconsistent lines" in done.stderr,
+                  (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, first, first)
+    cases.append(("merge refuses a unit measured twice",
+                  done.returncode == 2 and "measured twice" in done.stderr,
+                  (done.returncode, done.stderr)))
+    empty = write("p8.json", {"python": "3.12.0"})
+    done = selftest_call("merge", out, empty)
+    cases.append(("merge refuses a partial without units or scripts",
+                  done.returncode == 2 and "no units or scripts" in done.stderr,
+                  (done.returncode, done.stderr)))
+    broken = write("p9.json", {"python": "3.12.0", "units": [],
+                               "scripts": {"script/a": {"run": []}}})
+    done = selftest_call("merge", out, broken)
+    cases.append(("merge refuses a script without lines or run",
+                  done.returncode == 2 and "no lines or run" in done.stderr,
+                  (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, os.path.join(top, "missing-partial.json"))
+    cases.append(("merge refuses a missing partial",
+                  done.returncode == 2 and "cannot read partial" in done.stderr,
+                  (done.returncode, done.stderr)))
+
+
 def selftest():
     cases = []
     with tempfile.TemporaryDirectory() as top:
         selftest_measure(top, cases)
         selftest_compare(top, cases)
+        selftest_parts(top, cases)
+        selftest_merge(top, cases)
     selftest_order(cases)
+    done = selftest_call("nonsense")
+    cases.append(("a wrong call exits 2 with the commands",
+                  done.returncode == 2 and "line_coverage shard" in done.stderr,
+                  (done.returncode, done.stderr)))
     bad = [(label, seen) for label, passed, seen in cases if not passed]
     for label, seen in bad:
         print(f"line_coverage selftest: {label}: {str(seen)[:600]}", file=sys.stderr)
@@ -598,8 +1185,14 @@ def main(argv):
         return selftest()
     if len(argv) == 4 and argv[1] == "measure":
         return measure(argv[2], argv[3])
+    if len(argv) == 6 and argv[1] == "measure" and argv[4] == "--units":
+        return measure(argv[2], argv[3], argv[5])
     if len(argv) == 4 and argv[1] == "compare":
         return compare(argv[2], argv[3])
+    if len(argv) == 5 and argv[1] == "shard":
+        return shard(argv[2], argv[3], argv[4])
+    if len(argv) >= 4 and argv[1] == "merge":
+        return merge(argv[2], argv[3:])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2
 

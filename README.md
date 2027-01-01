@@ -95,10 +95,13 @@ and checks that each refuses what its script refuses and refuses every call when
 run.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
-A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
+The `coverage` workflow reports on each pull request the share of each Python script's lines that
 its self-tests run, on the base and on the head, and fails when a script's share falls while more
 than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
-the base. It sets no target percentage. The job `lint` runs `script/line_coverage --selftest`.
+the base. It sets no target percentage. The workflow measures the self-test units in 12 shards in
+parallel, each shard measuring its share of the units for the base and the head, and the final job
+`coverage`, the required check, merges the partial results and compares them. The job `lint` runs
+`script/line_coverage --selftest`.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
