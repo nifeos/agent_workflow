@@ -601,9 +601,9 @@ reviewer is and whose `per_owner` bounds it, never whether a session outside a l
 shepherd may start one.
 Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
 senior and `per_owner` bounds it. No reviewer is put on the queue, whoever starts it, and one is
-admitted as under `order = "oldest-waiting-first"`, so a queued request never holds it back: a
-refusal prints `opencode_junior: not admitted (<reason>); script/review_wait run queues a plan or
-final reviewer, and any other is started again when a slot is free` and exits 1. A
+admitted with `behind_queue=False` in the one order of work, so a queued request never holds it
+back: a refusal prints `opencode_junior: not admitted (<reason>); script/review_wait run queues a
+plan or final reviewer, and any other is started again when a slot is free` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
@@ -1352,9 +1352,9 @@ launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating 
 that an opencode `subagent` call starts inside a run is not. A launched shepherd's senior is
 counted once `drain` has started it, and one that a role still launches with a `subagent` call is
 not. The seniors of one sweep share the shepherd's owner string, and the starts that a seat
-requests share the seat's with its seat lanes. Under `oldest-waiting-first`, when that owner is at
-`per_owner` and its next senior heads the queue, `drain` starts nothing behind it until one of that
-owner's runs ends. The `tool_output` and `compaction`
+requests share the seat's with its seat lanes. `drain` orders every queued entry by the one order
+of work (`next_index` in `script/orchestrator.py`) and starts the first whose owner is under
+`per_owner`, skipping owners at their cap. The `tool_output` and `compaction`
 settings in `opencode/opencode.json` are global to every role run with this configuration directory,
 and when opencode's own model table gives a window not larger than the buffer, opencode falls back
 to its default threshold.

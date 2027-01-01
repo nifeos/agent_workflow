@@ -96,7 +96,8 @@ are ordered by the one order of work, from the stored fields that a pass writes 
 `script/review_wait next`, and with fewer than two it reads nothing for them. A pull request's
 level is that of the most urgent open issue it closes,
 is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
-medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
+`medium`, the `DEFAULT_LEVEL` of `script/order_of_work.py`. A pass that orders two or more pull
+requests reads the waiting graph
 once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
 shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
@@ -190,8 +191,9 @@ no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that
 and is asked again by each pass.
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
-which means that a queued start has the earlier deadline, run `script/opencode_junior drain` once
-for each queued start while a slot is free, the day has a start left and the credit word allows one.
+which means that a queued start whose owner is under `per_owner` has a place at or before the
+hand-off's in the one order of work, run `script/opencode_junior drain` once for each queued start
+while a slot is free, the day has a start left and the credit word allows one.
 The command runs in a session of its own and is never stopped, since it may be the parent of a run
 by then. A detached entry gets `START_SECONDS` and any other 30 seconds. The pass prints
 `queued <session> <lane>` for each start, or `queued foreground <lane>` for one that still runs. The
@@ -885,10 +887,10 @@ it. A sweep that a pass starts, or that was queued, is detached, so `script/open
 republishes none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines
 of the runs that ended before it began, and the next sweep finds their pull requests. A line that a
 run writes in a comment only is not seen. A pull request with an open review thread can fill the
-pass's `WATCH_LIMIT` of ready watch targets until its threads resolve. Under
-`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
-behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. A dry run names each waiting review
+pass's `WATCH_LIMIT` of ready watch targets until its threads resolve. In the one order of work,
+a queued start whose owner is under `per_owner` and whose place is at or before a hand-off's holds
+the hand-off, which waits for a later pass. A repository whose reads keep failing ends one pass in
+each `REST_MINUTES`. A dry run names each waiting review
 that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. A seat
 that the launcher queued keeps the path of its worktree, and `clean` can remove that after 24
 hours, which then fails the start. While the checkout is held, the pass runs a launcher and a
@@ -915,10 +917,11 @@ entry of `unfinished_exempt` or a new `Blocked-by:` line elsewhere can take up t
 to seat an owner. A `move` that is stopped or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
 the checkout right. A changed file in a checkout that is on `main` ends each pass as `on-branch`,
-without its name. Under `earliest-deadline-first`, new work that is refused a kept slot joins the
-queue, and the queue can then hold back the hand-off that the slot was kept for, when its deadline
-is the earlier one. The next pass drains it first, as it does any queued start with the earlier
-deadline. A returning senior that a sweep starts, a junior that its senior starts directly, a
+without its name. New work that is refused a kept slot joins the queue, and in a later pass the
+queue can hold back a hand-off when the queued entry's owner is under `per_owner` and its place in
+the one order of work is at or before the hand-off's. `drain` starts the queued entry with the
+smallest place whose owner is under `per_owner`, skipping owners at their cap. A returning senior
+that a sweep starts, a junior that its senior starts directly, a
 Claude senior and a shepherd (a sweep, a watch run or the follow-up of a review) count as new work,
 since `admit` cannot tell them from it. They are queued, and stay queued after the note has
 expired, until a pass or a `drain` starts them. While every slot is taken, a pass also counts work
@@ -996,10 +999,10 @@ the reason `no event twice`.
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
 `CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
-Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `PULL_LEVEL_DEFAULT`,
-`Round.level_of`, `Round.pull_level`, `Round.default_rank`, `Round.pull_rank`,
-`Round.pull_rank_for`, `Round.board_nodes`, `Round.board`, `Round.pull_levels`,
-`Round.issue_status_module` and `Round.ordered_by_level`.
+Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `Round.level_of`,
+`Round.pull_level`, `Round.board_nodes`, `Round.board`, `Round.pull_levels` and
+`Round.issue_status_module`. `PULL_LEVEL_DEFAULT`, `Round.default_rank`, `Round.pull_rank`,
+`Round.pull_rank_for` and `Round.ordered_by_level` are removed by nifeos/agent_workflow#979.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
