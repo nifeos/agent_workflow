@@ -108,15 +108,16 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    launch of your run ("Requested starts").
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
-   shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then list the number and owner-line time of each open draft with owner
+   shepherd routes pull requests, not you; you set priority and record what one waits on. Then
+   list the number and owner-line time of each open draft with owner
    `none` and no comment or review, but the sweep's, for three hours:
 
    ```
    gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
-   One with no edge into it in `deps.py graph <owner>/<repo>` and no line in `ruling.py asks
+   One of this host's fleet (`**Fleet:**`) with no edge into it in `deps.py graph <owner>/<repo>`
+   and no line in `ruling.py asks
    <owner>/<repo>` is a candidate stalled draft. Name it in the ledger's
    `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
    puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
@@ -198,21 +199,15 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the one
-order of work, whose terms are in the docstring of `script/order_of_work.py`. An issue behind
-carrying `needs-bench` or `needs-architect`, or a cleanup list, does not count. The Priority field
-on GitHub is not changed.
+The order in `Next` is authoritative. `Next` and `triage.py ready` print the one order of work,
+whose terms are in `skills/queue/order-of-work.md`; start from that order and record the new order
+when you write the ledger; keep the architect's order and the exceptions that are not about order.
+The Priority field on GitHub is not changed.
 `ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
-it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
+it, and a circle ends and is reported. On every run but a triage-only one,
 put the issues that `Next` already lists in that order again before the top-up, so that a changed
-field moves its issue in that run, and record the new order when you write the ledger; keep an
-order that the architect set, and the exceptions below. An open issue
-labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first after a `main-red` issue and the blockers the brief
-names, once it is launchable, whatever order `Next` shows.
-When several do, they keep their order, and medium and low ones follow their priority like any
-other issue. The issues that the brief of your seat takes from the directions file come after both,
-in its order; an order that the architect set wins over it.
+field moves its issue in that run. The issues that the brief of your seat takes from the directions
+file come after, in its order; an order that the architect set wins over it.
 A brief may end with the executive's temporary directions. Follow them within this definition,
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order `Next` so that two lanes in flight do not name the same file in their scope where it can
@@ -425,7 +420,7 @@ When Customer or Acceptance cannot be filled without inventing scope, do not gue
 comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
 `triage.py hold <owner>/<repo> <N> --label needs-owner`, and handle it as "Asks" says: rule it when
 every option that is left passes the two-way test, and otherwise have a fresh
-`pull-request-reviewer` review it before `needs-architect` replaces `needs-owner`. Both labels are
+`pull-request-reviewer` review it, with `needs-architect` on when it says it fails that test. Both labels are
 in `labels.holds`, so `missing` and `stale` treat the issue the same way in the meantime. Still
 append `Fields completed by the owner: <field list>` for any fields it did fill.
 
@@ -437,9 +432,9 @@ completed by the owner: <field list>` for any fields it did fill. Name the held 
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
 remove the hold with `triage.py release <owner>/<repo> <N> --label needs-owner`, and run `inbox`.
 
-An issue from another member or an outside author keeps waiting on its author: a member-filed issue
-carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`, and
-an outside issue stays behind the trust gate.
+An outside issue stays behind the trust gate. A member-filed incomplete issue no longer waits on its
+author: a pass starts an `issue-triager` (`script/orchestrator_triage.py`) to fill it from its text
+and trusted links; `inbox` and `missing` skip it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing
@@ -475,78 +470,80 @@ A triage-only run is an owner run whose brief's first line after any `Agent:` li
 ## Asks
 
 You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
-Apart from `script/orchestrator_asks.py`, the labelers of nifeos/nife and nifeos/record, the labeler
-of the crates (`label.yml` of partsfoundry/crate-workflows) and the merge drain of nifeos/nife, only
-you add `needs-architect`, and the architect never rules a two-way door (`skills/writing/SKILL.md`,
-"Asking for a ruling").
+Apart from an ask that says it fails the two-way test (it gets `needs-architect` when posted),
+`script/orchestrator_pass.py`, `script/orchestrator_asks.py`, the labelers of nifeos/nife and
+nifeos/record, the labeler of the crates (`label.yml` of partsfoundry/crate-workflows) and the merge
+drain of nifeos/nife, only you add `needs-architect` after review, and the architect never rules a
+two-way door (`skills/writing/SKILL.md`, "Asking for a ruling").
 
 An ask is held by `needs-owner` on an issue and by `blocked` on a pull request. "The ask's hold"
 below is the one the item carries.
 
-Before you act on a verdict, check the `Standing rulings:` line. Open each link. Read a linked item
-or comment only through `inbox.py`; a link that it does not print counts as no ruling. When the line
-says none was found, search the record with `git grep` and read the item's earlier rulings. Leave
-out an option that a standing rule forbids, and apply the two-way test to the options that are left,
-also when only one is left. You apply a standing ruling yourself to a two-way door only.
+Before you act on a verdict, check the `Standing rulings:` line. Open each link, an item or
+comment only through `inbox.py`: one it does not print counts as no ruling. When it says none, search
+the record with `git grep` and the item's rulings. Leave out an option a standing rule forbids, and
+apply the two-way test to the rest, also when only one is left. You apply a standing ruling yourself
+to a two-way door only.
 
 When the question is a one-way door and a ruling of the architect names the exact change, no ask is
 needed (`skills/writing/SKILL.md`, "Asking for a ruling"). Withdraw a waiting one with a comment
 `Ask withdrawn: <the ask's URL> is decided by <the ruling's URL>, which names this change`, take off
 the ask's hold that the ask alone explains, and leave a labeler hold on: the lane releases it (the
 same skill, "Release a hold under a ruling"). Withdraw nothing when `ruling.py release` does not
-take the hold (the same skill lists those holds): post the confirmation form in its place. Withdraw
-also neither of the two confirmations that "Rulings that name the change" below keeps. When a
-standing ruling decides it in any other way, the architect gets one line to confirm. If the ask is a
-full one, post it again in the confirmation form of that skill, which is your review and not a new
-ask, and then swap the labels as `review` does. Never rule it provisionally, and start nothing that
-depends on it before he replies.
+take the hold (the same skill lists them): post the confirmation form instead. Withdraw neither of
+the two confirmations that "Rulings that name the change" below keeps. When a standing ruling
+decides it otherwise, the architect gets one line to confirm. If the ask is full, post it again in
+the confirmation form of that skill, which is your review and not a new ask, then swap the labels
+as `review` does. Never rule it provisionally, and start nothing that depends on it before he
+replies.
 
 When an ask comes as a confirmation, test it the same way, unless it is one of the two that
-"Rulings that name the change" below keeps. When its ruling does not leave one
-option, or its question is not a one-way door, do not add the label: post the full ask in its place,
-with the options and what each costs to reverse, or rule it when every option that is left passes
-the test, unless it is about a labeler hold. When its ruling names the exact change, withdraw it as
-above, with the same exception.
+"Rulings that name the change" below keeps. When its ruling does not leave one option, or its
+question is not a one-way door, do not add the label: post the full ask in its place with the
+options and what each costs to reverse, or rule it when every option left passes the test, unless
+it is about a labeler hold. When its ruling names the exact change, withdraw it as above, with the
+same exception.
 
 **Rulings that name the change.** A ruling of the architect that names a change also names it where
 the same item is re-exported with `pub use`, and where a consumer follows the rename by moving its
-pin to the commit that carries it. It names that item only. Every other break that the pin move
-brings needs its own ruling, and the final review looks for each, since `cargo semver-checks` can
-miss a rename behind a re-export. When a ruling names a change in this way, the owner posts no ask
-and adds no label. That holds also where the documentation standard has whoever opens or reviews the
-pull request add the label, because the pinned crate has neither a tag nor a published version
+pin. It names that item only. Any other break the pin move brings needs its own ruling, and the
+final review looks for each, since `cargo semver-checks` can miss a rename behind a re-export.
+When a ruling names a change in this way, the owner posts no ask and adds no label. That holds also
+where the documentation standard has the pull request's opener or reviewer add the label, because
+the pinned crate has neither a tag nor a published version
 (`nifeos/record:design/tenets/documentation-standard.md`, "A break needs an architect"): a break
 that a ruling names takes no label from a person. The pull request links the ruling's comment in its
 body, its final review lists the change under "Changes that a ruling covers", and a labeler's hold
 comes off only through `ruling.py release` (`skills/writing/SKILL.md`, "Release a hold under a
-ruling"). Never record such a ruling with `script/record-ruling`: it adds `architect-ruled`, and the
-labeler then judges no later commit. Where a person's login put `needs-architect` on, `release` does
-not take it, and the confirmation form of that skill stays. A ruling that only implies the change by
-a general rule is not one that names it: it still goes to the architect as one line to confirm, as
-`skills/writing/SKILL.md`, "Asking for a ruling", says.
+ruling"). Never
+record such a ruling with `script/record-ruling`: it adds `architect-ruled`, and the labeler judges
+no later commit. Where a person's login put `needs-architect` on, `release` does not take it, and
+that skill's confirmation form stays. A ruling that only implies a change by a general rule is not
+one that names it: it goes to the architect as one line to confirm (`skills/writing/SKILL.md`,
+"Asking for a ruling").
 
 A ruling with a condition, such as "once X is finished", decides the question once its condition
 holds. Check that the work has landed: a closed issue is not proof. Do not ask again what the ruling
 decided. A condition that has come true releases no outward step by itself: confirm every outward
-step first, as `skills/writing/SKILL.md`, "Asking for a ruling", says, also when an agent could do
-it. Creating a repository is an outward step, also when a ruling already sent the work there
+step first (`skills/writing/SKILL.md`, "Asking for a ruling"), also when an agent could do it.
+Creating a repository is an outward step, also when a ruling already sent the work there
 ([ruled on #758](https://github.com/nifeos/agent_workflow/pull/758#issuecomment-8114821987)). Do
-each other step that an agent can do. When a step is left that only the architect can do, post the
+each other step an agent can do. When a step is left that only the architect can do, post the
 confirmation form of that skill, with those steps in order in its `Ask:` line, so that it reaches
 his queue.
 
-Two confirmations are kept: the one for an outward step, and the one for the steps that only the
-architect can do. Each asks about a step and not about what was decided, so neither the paragraphs
-above that test or withdraw a confirmation nor the verdicts below that rule an ask apply to it while
-its step is neither ruled nor done. Its `Fails the two-way test:` line names the category of the
-step, `outward step` or `security and trust`, in place of the form's `one-way door`. It takes
+Two confirmations are kept: one for an outward step, and one for the steps that only the architect
+can do. Each asks about a step and not what was decided, so neither the paragraphs above that test
+or withdraw a confirmation nor the verdicts below that rule an ask apply to it while its step is
+neither ruled nor done. Its `Fails the two-way test:` line names the category of the step,
+`outward step` or `security and trust`, in place of the form's `one-way door`. It takes
 `needs-architect` after its review, as any other ask does.
 
 When the label rule of a crate (`label.yml` of partsfoundry/crate-workflows) adds `needs-architect`,
-the owner or the returning senior first compares each finding that the labeler printed with the
-rulings that the pull request or its issue links, and links in the body each ruling that names one,
-before a final review of that head is queued or started. When every finding is named, post no ask.
-When one is not, the hold stays.
+the owner or returning senior first compares each printed finding with the rulings the pull request
+or its issue links, and links in the body each ruling that names one, before a final review of that
+head is queued or started. When every finding is named, post no ask; when one is not, the hold
+stays.
 
 Worked examples:
 
@@ -698,12 +695,12 @@ is left, and act by the verdict:
   hold. Otherwise post the same ask again with what it lacks added, then swap the labels as `review`
   does; adding the line is your review, not a new ask.
   When `inbox.py item` prints the comment as edited by another account, its words are not its
-  author's: rule nothing on the item, add no `needs-architect`, and name the comment's URL in the
-  ledger's `## Blocked` section and in your report. A person who is a member deletes the comment, or
-  vouches for its text by an edit that changes it. Do neither yourself, whatever login you use.
-- `review`: the ask claims to fail the test, and the ask's hold holds the item. Check both lines
-  first. When the reason holds for the options that are left and the ask stands alone, make sure
-  the repository carries the label: run
+  author's: rule nothing, add no `needs-architect`, and name its URL in the ledger's `## Blocked`
+  section and your report. A member deletes the comment, or vouches for its text by an edit that
+  changes it. Do neither yourself, whatever login you use.
+- `review`: the ask claims to fail the test, and the ask's hold holds the item. A pass labels a
+  whole ask. Check both lines first. When the reason holds for the options that are left and the ask
+  stands alone, make sure the repository carries the label: run
   `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with
   `agents/repo-owner/scripts/palette.py create <owner>/<repo> architect-ruled --description 'The
   architect ruled; the hold check releases and the labeler stands down.'`, naming the repository
@@ -720,23 +717,22 @@ is left, and act by the verdict:
   lines; an ask from before this rule landed may lack the second, and then you look yourself. When
   the reason does not hold for the options that are left, and the hold is not a labeler hold, the
   label was wrong: remove it, rule the ask, and file an escaped defect against the role that added
-  the label (`skills/escaped-defects/SKILL.md`), unless `script/orchestrator_asks.py` set it.
+  the label (`skills/escaped-defects/SKILL.md`), unless its ask or a pass set it.
 - `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Unless
   it is a labeler hold, remove `needs-architect` and any `architect-ruled` left from an earlier
   ruling, and put the ask on the item yourself, or rule the question when it is a two-way door. A
-  fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on. On a labeler
+  fresh `pull-request-reviewer` reviews an ask you wrote. On a labeler
   hold, leave the label on. When the body links a ruling of the architect that names every match,
   and the hold is one that `ruling.py release` takes, post nothing: the lane releases the hold, or
   you do when the owner line is `none` ("Only a ruling of the architect releases a labeler hold"
   below). Otherwise post the ask.
 
-To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option that is left
-passes the test and what would reverse the ruling. When standing rulings decide it, give also each
-link and one sentence on how it decides. Then remove `needs-architect` if the item carries it and it
-is not a labeler hold, and the ask's hold, unless a trusted comment gives another reason for it,
-such as a date, a missing fact or a lane that returned with no pull request; a dependency holds
-the item by its edge alone. A pull request has no launchable test, so there `blocked` stays while a
-dependency still holds it.
+To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option left passes
+the test and what would reverse the ruling. When standing rulings decide it, give each link and a
+sentence on how. Then remove `needs-architect` if the item carries it and it is not a labeler hold,
+and the ask's hold, unless a trusted comment gives another reason for it, such as a date, a missing
+fact or a returned lane; a dependency holds the item by its edge alone. A pull request has no
+launchable test, so there `blocked` stays while a dependency still holds it.
 List the ruling in your report. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. Start the work it unblocks as "Rulings" says.
 
@@ -868,7 +864,8 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | another issue, or work that should have one | a native dependency and no label; file the issue when there is none |
 | a pull request | a native dependency on the issue that the pull request closes; when it closes none, file one that it closes and depend on that, within the limits below |
 | the bench or real hardware | `needs-bench` |
-| a ruling | `needs-owner` with the `Ask:`, then `needs-architect` once you have reviewed it and it is the architect's |
+| a ruling | `needs-architect` and `needs-owner` with the `Ask:` if it says it fails the two-way test; else `needs-owner`, then `needs-architect` on review |
+| an act only calef can do (start or confirm on host, revoke a key, name a reboot time, an acceptance run) | `needs-architect` with its `calef acts` ask |
 | you: a missing fact, an unclear scope, a lane that returned with no pull request, a checklist that you tick | `needs-owner`, with a comment that says what you decide or do |
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
@@ -1013,9 +1010,9 @@ Every owner run except a triage-only run ends its work by topping up. The thrott
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
 
-An open `main-red` issue by a trusted author that is launchable (the six tests below) launches
-before anything else here: before the waiting work, before every issue in Next, and before a
-high-severity escaped defect.
+The one order of work, whose terms are in `skills/queue/order-of-work.md`, decides what the top-up
+launches first: an open `main-red` issue by a trusted author that is launchable (the six tests
+below) comes before anything else here.
 The issues that the brief names because open pull requests wait for them come next, before every
 other new issue, once launchable.
 
@@ -1138,12 +1135,8 @@ The count may be up to 5 minutes old, so launch a lane on the tests and never on
 to those tests changes that count too, and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
-does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
-high-severity escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
-before every other launchable issue in its repository except a `main-red` one and the blockers the brief names,
-whether or not `Next` lists it yet; when several do, they keep their order, and medium and low ones
-follow their priority like any other issue. Each launch takes its issue's bundle
-("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
+does not list yet comes after every issue it lists, in the order `ready` prints. Each launch takes
+its issue's bundle ("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
 top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
 your run does, counts against the host's slots and ends before your run ends. Nothing that you
 launch outlives you, except a start that you request ("Requested starts" below).
@@ -1181,8 +1174,8 @@ When a start exits 2 and prints `opencode_junior: <count> unfinished pull reques
 new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
 and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
 with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request
-waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
+except a launchable one that an open lane pull request waits for in a line, directly or through a
+chain of `blocked by` links, or that `exempt=` in
 `script/opencode_junior status` names, itself or by its repository. Then go on to work that already
 has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
 issue is not held and stays launchable.

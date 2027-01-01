@@ -31,6 +31,8 @@ route file refuses permissions for organization-steward
 route file refuses mode for organization-steward
 route file refuses permissions for repo-owner
 route file refuses mode for repo-owner
+route file refuses permissions for issue-triager
+route file refuses mode for issue-triager
 route file refuses openrouter beside gateway
 route file refuses openrouter for gateway
 route file refuses vercel beside gateway
@@ -166,6 +168,7 @@ route file accepts the role technical-writer alone
 route file accepts the role pull-request-reviewer alone
 route file accepts the role organization-steward alone
 route file accepts the role repo-owner alone
+route file accepts the role issue-triager alone
 route file accepts the role orchestrator alone
 route file refuses a named pipe
 route file refuses an absent file

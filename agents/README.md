@@ -18,9 +18,10 @@ core with any one of its task files may have 28,000. The definitions split this 
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/tasks/senior-engineer/specify.md` step 5 says; also a risky lane's final head before arming | `writing` |
-| `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
+| `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the organization steward for the partsfoundry and nifeos organizations through the read-only app; reads the private policy, inventories each organization that the policy covers, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
 | `executive` | the route file's max model under opencode, or inherit | permissions from `opencode/agents/executive.md`; `script/executive_guard` and its plugin enforce its limits | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
+| `issue-triager` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Write | fills missing fields of one repository's untriaged issues from their own text and trusted links, sets native dependencies, security class, parent, duplicate comment and unset Priority; never closes an issue or changes a status, project field or set Priority | `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | a competent outside developer who needs what a repository offers for a project of their own: finds out whether it can use it and whether it trusts it, and uses it in a small program, as a witness | nothing; run only by script/stranger_run |
 | `intake` | sonnet, never started there | `intake_read`, `intake_titles`, `intake_write` | gives an outside issue its first answer: reads it as a person sees it and posts one comment that a script builds; a maintainer decides | nothing; no launcher starts it yet (#170) |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
@@ -70,8 +71,9 @@ their own models.
 | `lane` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
 | `technical-writer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | prose that carries a decision |
 | `pull-request-reviewer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
-| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1214` | partsfoundry organization inventory, policy drift, and proposals, read-only |
+| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1214` | partsfoundry and nifeos organization inventory, policy drift, and proposals, read-only |
 | `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
+| `issue-triager` | `vercel/deepseek/deepseek-v4.1-flash-1214` | fills missing fields of untriaged issues from their own text and trusted links |
 
 A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a fresh
 senior judges the result, except for a small lane that the trial of #768 picks, where the senior
@@ -90,9 +92,10 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 ordered list of entries with
 `model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
 `script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
-and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher,
-effort and panels
-are #876.
+and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher asks
+the settings for a start's, continue's and drain's model too, a reviewer starts only on a model
+listed for its review capability, and effort and panels are later parts of #876, with the defaults
+unchanged.
 
 ## Quota mode
 
@@ -149,9 +152,10 @@ that `script/stranger_run` leaves in its logs directory (`journal.md`), the repo
 the repository's `docs/stranger-test.md`, and in a workspace the page of each package the stranger
 used and the root page. It records the assessment as a `| Point | Outcome | Why |` table in the pull
 request that records the run, or after the `Result of that run:` paragraph of
-`docs/stranger-test.md`, files each finding of the report, and each `missed` or `went wrong` point
-that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an issue",
-says, and never changes the stranger's report, which is committed as written. The calling lane
+`docs/stranger-test.md`, and files each finding of the report, and each `missed` or `went wrong`
+point that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an
+issue", says: a small finding that the pull request does not fix is a line on the repository's one
+open cleanup issue. It never changes the stranger's report, which is committed as written. The calling lane
 commits that report beside the repository's `docs/stranger-test.md`, sets `Last run:` there only
 after the second step is written, and summarizes the result. `script/stranger_run --probe` checks
 the isolation alone.

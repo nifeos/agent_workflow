@@ -53,6 +53,7 @@ between an issue and its merge (nifeos/agent_workflow#630). `step` is one of `ST
   final-review       a senior returns to a finished build or to its code review
   repair             a junior's stop or failure, a failed check, a conflict, an open thread, a fix
   pick-up            a senior goes on with a lane that stood still
+  triage             an issue triager fills missing fields of untriaged issues
   research, sweep, seat   a gatherer's question, a shepherd's run, a repository owner's turn
 `subject` is the pull request or issue as `<owner>/<repo>#<N>`, a seat's `<owner>/<repo>`, or `none`
 for a run that has none, such as a sweep of the board. `reason` is one lower-case word, with
@@ -62,7 +63,8 @@ open pull request begins with one of these: `plan-review <review URL>`, `final-r
 `junior <session> done|stopped|failed|refused`, `The event is STOP sonnet-fallback on`, `The event
 is idle-lane on`, `The event is the end of a wait on`, `new-lane`, or an event of "Routing" in
 `skills/queue/SKILL.md`: `check-failed`, `behind`, `dirty`, `queue-unmergeable`, `ejected` or
-`threads-open`. A reviewer's begins with `plan`, `final`, `dependency` or `ask` and a
+`threads-open`. A shepherd brief that begins `Alarm ` gives step `sweep` and reason `alarm` (an
+alarm engineer). A reviewer's begins with `plan`, `final`, `dependency` or `ask` and a
 URL; after `plan` and `final` the URL can stand on a later line.
 
 THE PRIVACY RULE. The ledger is machine-local, under the user's state directory, created 0600, in a
@@ -128,7 +130,8 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger f
 AGENT_WORKFLOW_LEDGER are provisional too. The run row and its keys `step`, `subject` and `reason`,
 the step `ask-review` and the first word `ask`, `STEPS`, `REASON_FORM`, `ITEM_FORM`, `SENIORS`,
 `REVIEWER`, `SHEPHERD`, `BRIEF_STEPS`, `ROLE_STEPS`, `launch_step`, `named_item` and `add_run` are
-provisional, minted 2026-12-29 (UTC) by lane/630-step-costs.
+provisional, minted 2026-12-29 (UTC) by lane/630-step-costs. The reason `alarm` of `BRIEF_STEPS`
+is provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007.
 """
 
 import argparse
@@ -153,7 +156,8 @@ LAUNCH_KEYS = ("row", "agent", "parent", "harness", "handle", "model", "agent_ty
                "start", "tool_use_id")
 HANDLE_KEYS = ("row", "agent", "handle", "model", "time")
 STEPS = ("specify", "plan-review", "ask-review", "build", "plan-answer", "code-review",
-         "dependency-review", "final-review", "repair", "pick-up", "sweep", "seat", "research")
+         "dependency-review", "final-review", "repair", "pick-up", "sweep", "seat", "research",
+         "triage")
 REASON_FORM = re.compile(r"[a-z][a-z0-9-]{0,39}")
 ITEM_FORM = (r"(?:https://github\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
              r"(?:#|/pull/|/issues/)([1-9][0-9]*)")
@@ -177,6 +181,7 @@ BRIEF_STEPS = (
     (REVIEWER, r"dependency \S", "dependency-review", "dependency"),
     (REVIEWER, r"ask(-review)? \S", "ask-review", "ask"),
     (SHEPHERD, r"(watch|review-ended) \S", "sweep", "{}"),
+    (SHEPHERD, r"Alarm \S", "sweep", "alarm"),
 )
 # the roles whose every start is one step, whatever the brief says
 ROLE_STEPS = {
@@ -186,6 +191,7 @@ ROLE_STEPS = {
     "repo-owner": ("seat", "turn"),
     "organization-steward": ("seat", "turn"),
     "shepherd": ("sweep", "due"),
+    "issue-triager": ("triage", "untriaged"),
 }
 
 
@@ -790,7 +796,12 @@ def selftest():
                     ("senior-engineer", "Go on.", {"continued": True}, ("repair", "continued")),
                     ("shepherd", "Go on.", {"continued": True}, ("sweep", "continued")),
                     ("shepherd", "watch o/r#1", {}, ("sweep", "watch")),
+                    ("shepherd", "Alarm free-waiting:o/r#1 of kind free-waiting: x.", {},
+                     ("sweep", "alarm")),
+                    ("shepherd", "Agent: a · Parent: none\n\nAlarm refused:o/r#2 of kind "
+                     "refused: x.", {}, ("sweep", "alarm")),
                     ("shepherd", "sweep the board", {}, ("sweep", "due")),
+                    ("shepherd", "sweep o/r#1 and o/r#2", {}, ("sweep", "due")),
                     ("pull-request-reviewer", "plan u", {}, ("plan-review", "plan")),
                     ("pull-request-reviewer", "final u", {}, ("code-review", "final")),
                     ("pull-request-reviewer", "plan\nhttps://github.com/o/r/pull/1", {},
@@ -806,6 +817,7 @@ def selftest():
                      ("dependency-review", "dependency")),
                     ("pull-request-reviewer", "Look at o/r#1.", {}, None),
                     ("repo-owner", "Take the seat for o/r.", {}, ("seat", "turn")),
+                    ("issue-triager", "Triage the issues of o/r.", {}, ("triage", "untriaged")),
                     ("Explore", "plan u", {}, None), (None, "plan u", {}, None)):
                 check("46 the step of " + str(role) + " on " + repr(brief[-30:]) + str(more),
                       launch_step(role, brief, **more) == want)

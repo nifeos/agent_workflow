@@ -15,32 +15,118 @@ chain beside a pass
 chain fails
 chain junior
 chain leaves the step
+chain other fleet
 chain other review
 chain refused
 chain review
-chain sets the waiting review ranks
+chain review already queued
+chain review starts only its pull request
 chain then pass
 failed first board read
 idle graph timeout
 one open pull request reads one shared board and the waiting graph once
 pass Sonnet seniors go by level
 pass dry run starts a review without a waiting text first
-pass dry run waiting reviews go by rank and write no rank
-pass failed board read keeps a stored rank
-pass failed graph read keeps a stored rank
+pass dry run waiting reviews go by the one order and write no fields
+pass failed board read keeps stored fields
+pass failed graph read keeps a stored urgent level
 pass hand-offs go by level
 pass high pull request before an older medium
 pass idle lanes go by level
 pass idle review asks go by level
 pass level unreadable leaves medium
-pass one waiting review sets no rank
+pass one waiting review reads the graph and board once
 pass then chain
-pass waiting reviews go by rank
-pass waiting reviews of one rank start the older first
+pass waiting reviews go by the one order
+pass waiting reviews of one level start the older served issue first
 pull level
 pull level guards
 pull level missing number and cache
-pull rank cached, broken board and order
-pull rank for a non-string reads nothing
-pull rank without scripts
-review_ranks reads nothing for one entry
+pull item uses the cache and reads nothing
+pull item reads the board node and treats a bad ref as empty
+pull level without scripts gives medium
+store_order reads nothing without entries
+ordered by work sorts and falls back
+pass stores the order fields in a queued issue and pull request
+pass fields then review_wait next starts in the one order
+pass fields then drain starts the blocker before an older todo
+run candidates allowed zero starts only a review
+run candidates sonnet leaves allowed
+run candidates allowed hand-off before sonnet
+allowed zero follows a released return
+pass reviews per_owner gives the second slot to the next item
+pass review waiting text waits for the one without
+no settings file uses the one order
+old queue settings still run a pass
+idle review due is asked when no slot starts the lane
+sonnet no slot leaves security_lanes false
+pull item without a node is medium and reads nothing
+failed board read: two hand-offs cause no second board read
+hand-off without pull_request is skipped as bad-record
+dry pass with one review and one queued request starts nothing
+pass queue candidate starts next_index
+pass chosen start admits ahead of the queue
+order.json lists the first ten launchable issues
+order lines read missing unread and good
+order writes only after the graph and the board
+best_startable puts In progress before an older Todo
+best_startable puts urgent before high
+best_startable gives a blocker the place of what waits for it
+pass candidates filter Backlog before best_startable
+issue start: Backlog is not started whatever its level
+issue start: a Backlog main-red issue moves and starts
+issue start: a Backlog main-red issue whose move fails is not started
+issue start: unaccepted, held and blocked main-red Backlog is not moved
+issue start: dry run does not move a Backlog main-red issue
+issue start waits for held_without_lane
+issue cap: two issues together start only one
+issue proof: one free slot and ten issues read one proof
+sonnet lost slot keeps its memory and is due next pass
+one slot: red main issue before urgent issue
+one slot: urgent issue before high pull request
+one slot: older urgent issue before newer started urgent
+one slot: low pull request before high issue
+one slot: In progress issue before an older Todo
+one slot: Todo issue before Backlog with start_backlog false
+one slot: a blocker takes the place of what waits for it
+one slot: an item that can only wait gives its place
+pass hand-offs go by served issue age
+return pulls go by served issue age
+order write with unread scripts writes nothing
+order write failure removes its temporary file
+order places with unread scripts gives none
+store order with unread scripts writes nothing
+store order skips a bad review ref and an unknown issue
+store order reads the board when the pass did not
+pull item with an unreadable node falls back to its ref
+pull level survives a node whose age raises
+level of an order entry with no level is medium
+start review at the daily limit counts it and stops
+start queued in a dry run without its copy or entry settles
+start queued on an empty queue uncounts and settles
+return candidates with no room skip an unfollowed end
+return candidates with an unreadable ledger stop the pass
+step wrappers pass the allowance through
+queue and return wrappers run candidates and finish
+security findings in a dry run return without a read
+brief write failure removes its temporary file
+idle candidates with an unreadable ledger return no candidates
+issue candidates with an unreadable ledger stop the pass
+step module wrappers run candidates and finish
+chain review with no startable entry leaves it to a pass
+chain review that did not start leaves it to a pass
+idle junior with no parent starts with none
+issue start: a Backlog main-red move read failure is not started
+issue start: a proof read failure settles and reaches the proof limit
+issue start: no worktree stops the issue step
+issue start: a claim read failure counts a proof and closes at the limit
+issue start: a queued start ends the issue step
+issue start: a timed-out start ends the issue step
+sonnet candidates with an unreadable ledger stop the pass
+sonnet run_root failure drops a new entry and stops the step
+sonnet closed step refuses the next candidate
+sonnet probing failure closes the step
+sonnet probing start closes the step
+pass reads the board once for two hand-offs when the issue step read nothing
+pass stops when the issue-state step stops it
+pass queue candidate stops when the drain emptied the queue

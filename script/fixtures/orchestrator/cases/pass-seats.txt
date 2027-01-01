@@ -177,7 +177,7 @@ remainder: an open one alone
 remainder: an untrusted author
 remainder: another organization
 remainder: before an ask
-remainder: its place is that of the newer merge
+remainder: the one order places it by its issue age
 remainder: its seat ended with exit 1, with exit 0
 remainder: only a merged part
 remainder: seated and not due
@@ -232,3 +232,11 @@ seats max
 seats max
 seats max
 seats max
+pass edges read once
+pass shared edges read once
+pass test 4 reads ready issues in one call
+pass test 4 broken batch falls back to single reads
+pass split-query moves keeps login fields with the login
+pass probe login query matches the App query
+pass probe one answer is not startable
+pass probe same issue in both answers is startable

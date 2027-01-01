@@ -4,7 +4,7 @@ An issue is one piece of work, and the merge of its pull request closes it. Thes
 every repository of nifeos and partsfoundry.
 
 Two lists are not split and are not named by triage: the cleanup issue and a `Checklist:` issue
-of partsfoundry/crate-workflows (`skills/writing/SKILL.md`, "Filing an issue").
+(`skills/writing/SKILL.md`, "Filing an issue").
 
 - **Its pull request closes it.** A pull request that carries the whole of its issue says
   `Closes #N` (or `Closes <owner>/<repo>#N`). `Part of #N` is for a parent of sub-issues, or for an
