@@ -1608,6 +1608,161 @@ def selftest():
     warnings = [l for l in err.getvalue().split('\n')
                 if l.startswith('lane_measures: nifeos/record#30: ')]
     expect('summarize: one warning for nifeos/record#30', len(warnings), 1)
+
+    def fake_pages():
+        state = {'served': {}, 'escaped': 0}
+
+        def serve(variables):
+            if 'escaped-defect' in variables.get('q', ''):
+                state['escaped'] += 1
+                with open(os.path.join(FIXTURES, f'escaped_{state["escaped"]}.json')) as f:
+                    return json.load(f)
+            day = re.search(r'closed:(\S+)\.\.', variables['q']).group(1)
+            state['served'][day] = state['served'].get(day, 0) + 1
+            with open(os.path.join(FIXTURES, f'search_{day}_{state["served"][day]}.json')) as f:
+                return json.load(f)
+        return serve
+
+    with tempfile.TemporaryDirectory() as tmp:
+        missing = os.path.join(tmp, 'missing')
+        empty_claude = os.path.join(tmp, 'claude')
+        os.makedirs(empty_claude)
+        errs = io.StringIO()
+        with contextlib.redirect_stderr(errs):
+            text = summarize(fake_pages(), datetime.date(2026, 12, 7),
+                             datetime.date(2026, 12, 8), token_rows=None,
+                             ledger=missing, claude_dir=missing, opencode_db=missing)
+        expect('summarize stores: missing ledger line',
+               'no agent ledger at' in errs.getvalue(), True)
+        expect('summarize stores: missing Claude line',
+               'no Claude Code store at' in errs.getvalue(), True)
+        expect('summarize stores: missing opencode line',
+               'no opencode store at' in errs.getvalue(), True)
+        expect('summarize stores: table still printed', '| no run row |' in text, True)
+        errs = io.StringIO()
+        with contextlib.redirect_stderr(errs):
+            summarize(fake_pages(), datetime.date(2026, 12, 7), datetime.date(2026, 12, 8),
+                      token_rows=None, ledger=missing, claude_dir=empty_claude,
+                      opencode_db=missing)
+        expect('summarize stores: empty Claude store is read',
+               'no Claude Code store at' in errs.getvalue(), False)
+        bad_ledger = os.path.join(tmp, 'unreadable-ledger')
+        with open(bad_ledger, 'w') as f:
+            f.write('{}\n')
+        os.chmod(bad_ledger, 0)
+        try:
+            errs = io.StringIO()
+            with contextlib.redirect_stderr(errs):
+                summarize(fake_pages(), datetime.date(2026, 12, 7),
+                          datetime.date(2026, 12, 8), token_rows=None,
+                          ledger=bad_ledger, claude_dir=missing, opencode_db=missing)
+            expect('summarize stores: unreadable ledger line',
+                   'cannot read the agent ledger' in errs.getvalue(), True)
+        finally:
+            os.chmod(bad_ledger, 0o600)
+        bad_db = os.path.join(tmp, 'not-a-database.db')
+        with open(bad_db, 'w') as f:
+            f.write('not a sqlite database')
+        errs = io.StringIO()
+        with contextlib.redirect_stderr(errs):
+            summarize(fake_pages(), datetime.date(2026, 12, 7), datetime.date(2026, 12, 8),
+                      token_rows=None, ledger=missing, claude_dir=missing,
+                      opencode_db=bad_db)
+        expect('summarize stores: unreadable opencode line',
+               'cannot read the opencode store' in errs.getvalue(), True)
+
+    big = {'rateLimit': {'cost': 1, 'remaining': 10},
+           'search': {'issueCount': 1001,
+                      'pageInfo': {'hasNextPage': False, 'endCursor': 'e'},
+                      'nodes': []}}
+    errs = io.StringIO()
+    with contextlib.redirect_stderr(errs):
+        issues = fetch_escaped(lambda variables: big, datetime.date(2026, 12, 7),
+                               datetime.date(2026, 12, 8))
+    expect('fetch_escaped: warns above 1000', '1001 escaped defects' in errs.getvalue(), True)
+    expect('fetch_escaped: returns the nodes', issues, [])
+
+    saved_run = subprocess.run
+    commands = []
+    try:
+        def record_run(cmd, **kwargs):
+            commands.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, '{"data": {"ok": 1}}', '')
+
+        subprocess.run = record_run
+        data = live_fetch({'query': 'query{}', 'q': 'text', 'after': 'cursor'})
+        expect('live_fetch: reads the query, q and after',
+               (data, commands[-1][-6:]),
+               ({'ok': 1}, ['-f', 'query=query{}', '-f', 'q=text', '-f', 'after=cursor']))
+        data = live_fetch({'q': 'only-q', 'after': None})
+        expect('live_fetch: falls back to SEARCH_QUERY and omits a None after',
+               (data, 'query=' + SEARCH_QUERY in commands[-1],
+                any(arg == 'after=None' for arg in commands[-1])),
+               ({'ok': 1}, True, False))
+
+        def fail_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, '', 'boom')
+
+        subprocess.run = fail_run
+        try:
+            live_fetch({'q': 'x', 'after': None})
+            raised = None
+        except RuntimeError as error:
+            raised = str(error)
+        expect('live_fetch: raises on a failed call', 'boom' in (raised or ''), True)
+    finally:
+        subprocess.run = saved_run
+
+    saved_live = globals()['live_fetch']
+    saved_summarize = globals()['summarize']
+    try:
+        seen_args = {}
+
+        def stub_summarize(fetch, since, until, token_rows=None, ledger=None,
+                           claude_dir=None, opencode_db=None):
+            seen_args.update({'fetch': fetch, 'since': since, 'until': until,
+                              'ledger': ledger, 'claude_dir': claude_dir,
+                              'opencode_db': opencode_db})
+            return 'summary text\n'
+
+        globals()['summarize'] = stub_summarize
+        out, errs = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+            code = main(['lane_measures', 'summary', '--since', '2026-12-07',
+                         '--until', '2026-12-08', '--claude-dir', '/c',
+                         '--opencode-db', '/o', '--ledger', '/l'])
+        expect('run_summary: passes the options',
+               (code, out.getvalue(), seen_args.get('since'), seen_args.get('until'),
+                seen_args.get('claude_dir'), seen_args.get('opencode_db'),
+                seen_args.get('ledger'), seen_args.get('fetch') is saved_live),
+               (0, 'summary text\n', datetime.date(2026, 12, 7),
+                datetime.date(2026, 12, 8), '/c', '/o', '/l', True))
+
+        def raising_summarize(*args, **kwargs):
+            raise RuntimeError('failed')
+
+        globals()['summarize'] = raising_summarize
+        out, errs = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+            code = main(['lane_measures', 'summary', '--since', '2026-12-07',
+                         '--until', '2026-12-08'])
+        expect('run_summary: a failed summary exits 1',
+               (code, 'the summary failed' in errs.getvalue()), (1, True))
+        for label, argv, text in (
+                ('a reversed range', ['summary', '--since', '2026-12-08',
+                                      '--until', '2026-12-07'], 'is after'),
+                ('a range over 31 days', ['summary', '--since', '2026-01-01',
+                                          '--until', '2026-03-01'], 'over 31 days'),
+                ('a malformed date', ['summary', '--since', 'x'], 'not a YYYY-MM-DD'),
+                ('an invalid date', ['summary', '--since', '2026-13-01'], 'not a date')):
+            out, errs = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+                code = main(['lane_measures'] + argv)
+            expect(f'run_summary: {label} exits 1',
+                   (code, text in errs.getvalue()), (1, True))
+    finally:
+        globals()['live_fetch'] = saved_live
+        globals()['summarize'] = saved_summarize
     with tempfile.TemporaryDirectory() as tmp:
         for label, text, want in (('a good body', first_want, 0), ('no section', 'No section.\n', 1)):
             path = os.path.join(tmp, 'body.md')
