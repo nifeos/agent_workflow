@@ -251,8 +251,9 @@ never replaced by a default. `agents/README.md` carries the same table.
 
 Which model serves a review comes from `[models.capabilities]` in the repo-owner configuration
 (`agents/repo-owner/config.toml`, and a host's own file). Its keys are capability names: each role
-of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
-`research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
+of `ROLES` (`repo-owner`, `issue-triager`, `senior-engineer`, `lane`, `pull-request-reviewer`,
+`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`),
+`security-engineer`,
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
 `security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
 ordered list of entries, each with
@@ -1756,11 +1757,23 @@ repository whose `(number, updatedAt)` digest changed or whose last run stopped 
 had an unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or
 ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
 `triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
-`pass.json`. A pass that ends before that step (for example for slots, the daily limit, a credit
-word, GitHub low, or a stopped word of an earlier step) triages nothing
-(`script/orchestrator_triage.py`). The triage step and its names
-`untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional,
-minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
+`pass.json`. It starts one `issue-triager` for each repository whose accepted untriaged issues still
+lack a field (`triage.needs_fields`, held issues included), after writing `triage_agents` and unless
+a live row or queue entry has the repository as its lane (`triage-busy <repository>`). The agent
+fills only what the issues' own text and trusted links support, sets native dependencies and the
+security class, attaches a parent named in the text, comments `Possible duplicate of <reference>.`
+once without adding a label and still fills the fields, sets an unset Priority and never raises or
+lowers a set one, and runs `triage.py inbox` at the end. It never closes an issue, changes a status
+or project field, or edits the body of an accepted issue whose author is outside `[trust]`; for a
+public issue it reads a linked repository's `private` field first and opens and quotes nothing from
+a private or unreadable repository. A timeout keeps `triage_agents`, a failed start rests the
+repository `HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs with at
+least `TRIAGE_AGENT_HOURS` (24) between agents. A pass that ends before that step (for example for
+slots, the daily limit, a credit word, GitHub low, or a stopped word of an earlier step) triages
+nothing (`script/orchestrator_triage.py`). The triage step, the role `issue-triager` and its names
+`untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed`, `triage-busy`, `triage_agents`,
+`TRIAGE_AGENT_HOURS` and `triaged` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#1035.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1880,8 +1893,10 @@ the exception: its repository rests 10 minutes after the attempt, and after that
 count is at the limit. The cap does this once for a repository: while a second such seat is still
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for untriaged issues that an owner can act on and for assigned issues whose claim has lapsed. The
-same such work, unchanged, gets two seats and then none for 24 hours. A pass
+for assigned issues whose claim has lapsed. The same such work, unchanged, gets `CLAIM_SEATS` (2)
+seats together and then none for `CLAIM_HOURS` (24) (`claims-rests`). The claims rest and its names
+`CLAIM_SEATS`, `CLAIM_HOURS` and `claims-rests` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#1043. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
@@ -1898,9 +1913,9 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
-At the cap on unfinished pull requests a pass seats an owner for a ready or an untriaged issue only
-when the launcher would start its lane, which costs one search and the two member lists in each pass
-that has such an issue, or a seat that the cap stopped, to decide.
+At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
+launcher would start its lane, which costs one search and the two member lists in each pass that
+has such an issue, or a seat that the cap stopped, to decide.
 
 The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
 engineer of the next launchable triaged open issue or issues, before new owners. Every repository

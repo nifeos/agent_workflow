@@ -94,6 +94,7 @@ pull_request_reads_per_run = 20
 # docstring states the security test); `agents/tasks/senior-engineer/specify.md` step 5 states the reviews.
 [models.routes]
 repo-owner = "vercel/deepseek/deepseek-v4.1-flash-1214"
+issue-triager = "vercel/deepseek/deepseek-v4.1-flash-1214"
 senior-engineer = "vercel/deepseek/deepseek-v4.1-flash-1214"
 lane = "vercel/deepseek/deepseek-v4.1-flash-1214"
 pull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1214"
@@ -127,6 +128,10 @@ address = "noreply@deepseek.com"
 # `non_public = true` because every current model serves private repositories today.
 [[models.capabilities.repo-owner]]
 route = "repo-owner"
+non_public = true
+
+[[models.capabilities.issue-triager]]
+route = "issue-triager"
 non_public = true
 
 [[models.capabilities.senior-engineer]]

@@ -1,4 +1,5 @@
-"""Run the mechanical triage of every repository in a pass, and record what was untriaged.
+"""Run the mechanical triage of every repository in a pass, start one `issue-triager` for each
+repository whose incomplete issues still lack a field, and record what was untriaged.
 
 THE STEP. After the issue-start step and before the seats, a pass runs `triage`, called by
 `Round.triage_step` (`script/orchestrator_pass.py`). It reads the untriaged issues of both
@@ -30,8 +31,25 @@ repository with an unread acceptance is read again at the next pass. A failure o
 the next repository; the lines it had already printed are forwarded and its `triaged` count is
 added before that, since an issue it labelled is not visited again. After a successful search,
 and not in a dry run, the pass drops every `triage_seen` entry whose repository the search did not
-return, and saves. A dry run reads no issues, calls no `inbox` and writes nothing: it prints
-`would triage <repository>` or `skip triage <repository> unchanged`, and does not write the record.
+return, and saves. A dry run reads no issues, calls no `inbox`, starts no agent and writes nothing:
+it prints `would triage <repository>` or `skip triage <repository> unchanged`, and does not write
+the record.
+
+THE ISSUE-TRIAGER START. After a successful `inbox` for a repository, `start_triage_agent` reads
+`triage.needs_fields(repository, result['issues'], labels, trusted)`: the accepted untriaged
+issues that lack a field, held issues included and issues waiting on their author included. When
+there are none it does nothing. When a live row or a queue entry has the repository as its `lane`,
+it counts `triage-busy <repository>`, keeps `triage_seen[repository]['more'] = True` and starts
+none. Otherwise it reads `triage_agents[repository]`: an entry with `failed` less than
+`HAND_OFF_MINUTES` old rests the repository and keeps `more` true; an issue whose number has
+`updatedAt` equal to the stored one rests, and no issue starts less than `TRIAGE_AGENT_HOURS`
+after the last start. For the issues that are eligible, it writes `triage_agents[repository]` with
+`at` and their `updatedAt` values, saves, writes the brief `triage--<owner>--<repo>.md`, counts one
+start and starts `script/opencode_junior start ... --agent issue-triager --repository <repository>
+--parent none --detach`. A timeout keeps the entry, so the next pass starts none; a failed start
+sets `failed` to the time, clears `issues`, sets `more` true and saves, resting the repository for
+`HAND_OFF_MINUTES`. The step starts at most one agent for a repository, after trying every issue
+that `inbox` read.
 
 THE RECORD AND STATUS LINES. After every successful search, and not in a dry run, the pass writes
 `untriaged.json` (mode 0600, written through a temporary file and `os.replace`) in its state
@@ -53,6 +71,9 @@ at every pass, since `result['unread']` keeps its `triage_seen` entry `more` tru
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035: this module,
 `UNTRIAGED_FILE`, `write_record`, `read_record`, `status_lines` and `triage`.
+`AGENT_ROLE`, `AGENT_KIND`, `TRIAGE_BRIEF`, `_triage_busy`, `start_triage_agent`, the key
+`triage_agents` of `pass.json` and the words `triage-busy` and `triage-timeout` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1043.
 """
 
 import contextlib
@@ -67,6 +88,17 @@ import tempfile
 UNTRIAGED_FILE = 'untriaged.json'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 TRIAGED_LINE = re.compile(r'^#[0-9]+ triaged: ')
+AGENT_ROLE = 'issue-triager'
+AGENT_KIND = 'triage'
+TRIAGE_BRIEF = (
+    'Triage the untriaged issues of {repository} that lack a field.\n\n'
+    'Repository: https://github.com/{repository}\n'
+    'Issues: {references}\n\n'
+    'Read each issue with `agents/repo-owner/scripts/inbox.py item <owner>/<repo>#<N>` and follow '
+    '`agents/issue-triager.md`. Fill missing fields only from the issue\'s own text and its '
+    'trusted links, and run `triage.py inbox {repository}` at the end. Never close an issue, '
+    'change a status or project field, or edit the body of an accepted issue whose author is '
+    'outside [trust].\n')
 
 
 def _parse_time(text):
@@ -166,6 +198,7 @@ def triage(round_, passing):
         write_record(passing.folder(round_.module), now.strftime(TIME_FORMAT), count, oldest)
     trusted = None
     triaged_total = 0
+    labels = scripts.settings['labels']
     for repository in sorted(by_repository):
         issues_for = by_repository[repository]
         digest = hashlib.sha256(json.dumps(
@@ -206,9 +239,104 @@ def triage(round_, passing):
         if failed is not None:
             round_.count('triage-failed', f'{repository} {failed}')
             continue
-        round_.memory.setdefault('triage_seen', {})[repository] = {
+        seen = round_.memory.setdefault('triage_seen', {})[repository] = {
             'digest': digest,
             'more': bool(result.get('stopped') or result.get('unread'))}
         round_.save()
+        start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen)
     if triaged_total > 0:
         round_.notes.append(f'triaged {triaged_total}')
+
+
+def _stamp(now):
+    return now.strftime(TIME_FORMAT)
+
+
+def _triage_busy(round_, repository):
+    """Whether a live row or a queue entry has `repository` as its lane."""
+    state = round_.module.snapshot()
+    wanted = repository.lower()
+    for row in state.get('rows') or []:
+        if (isinstance(row, dict) and round_.module.is_alive(row.get('pid'))
+                and isinstance(row.get('lane'), str) and row['lane'].lower() == wanted):
+            return True
+    for entry in state.get('queue') or []:
+        if (isinstance(entry, dict) and isinstance(entry.get('lane'), str)
+                and entry['lane'].lower() == wanted):
+            return True
+    return False
+
+
+def start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen):
+    """Start one `issue-triager` for the accepted untriaged issues `inbox` read that still lack a
+    field. `triage_agents` is written before the start; a timeout keeps it, a failed start rests
+    the repository `HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs
+    from the one its last agent started with, with at least `TRIAGE_AGENT_HOURS` between agents."""
+    try:
+        needed = round_.read(scripts.triage.needs_fields, repository,
+                             result.get('issues') or [], labels, trusted)
+    except passing.ReadFailed as err:
+        round_.count('triage-failed', f'{repository} {err}')
+        seen['more'] = True
+        round_.save()
+        return
+    if not needed:
+        return
+    if _triage_busy(round_, repository):
+        round_.count('triage-busy', repository)
+        seen['more'] = True
+        round_.save()
+        return
+    memory = round_.memory.setdefault('triage_agents', {})
+    entry = memory.get(repository)
+    now = round_.clock()
+    if isinstance(entry, dict) and entry.get('failed'):
+        failed = _parse_time(entry['failed'])
+        if failed is not None and now - failed < datetime.timedelta(
+                minutes=passing.HAND_OFF_MINUTES):
+            seen['more'] = True
+            round_.save()
+            return
+    last = entry.get('issues') if isinstance(entry, dict) else None
+    last = last if isinstance(last, dict) else {}
+    started = _parse_time(entry.get('at')) if last and isinstance(entry, dict) else None
+    eligible = []
+    rested = False
+    for issue in needed:
+        number = str(issue['number'])
+        updated = issue.get('updatedAt')
+        if number in last and last[number] == updated:
+            continue
+        if started is not None and now - started < datetime.timedelta(
+                hours=passing.TRIAGE_AGENT_HOURS):
+            rested = True
+            continue
+        eligible.append(issue)
+    if not eligible:
+        if rested:
+            seen['more'] = True
+            round_.save()
+        return
+    root = round_.run_root()
+    if root is None:
+        return
+    issues = {key: value for key, value in last.items()
+              if key in {str(issue['number']) for issue in needed}}
+    for issue in eligible:
+        issues[str(issue['number'])] = issue.get('updatedAt')
+    written = {'at': _stamp(now), 'issues': issues}
+    memory[repository] = written
+    round_.save()
+    references = ' '.join(f"{repository}#{issue['number']}" for issue in eligible)
+    text = TRIAGE_BRIEF.format(repository=repository, references=references)
+    brief = round_.write_brief(
+        'triage--' + repository.replace('/', '--') + '.md', text)
+    at = round_.count_start()
+    outcome = round_.begin(
+        ['start', root, brief, '--agent', AGENT_ROLE, '--repository', repository,
+         '--parent', 'none', '--detach'], at, AGENT_KIND, repository, root)
+    if outcome == 'failed':
+        written['failed'] = _stamp(round_.clock())
+        written.pop('issues', None)
+        seen['more'] = True
+        round_.save()

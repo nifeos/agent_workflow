@@ -437,9 +437,9 @@ def selftest():
         # Default entries and first models.
         defaults = settings(env={})
         routes = defaults['routes']
-        for role in ('repo-owner', 'senior-engineer', 'lane', 'pull-request-reviewer',
-                     'junior-engineer', 'research-gatherer', 'shepherd', 'technical-writer',
-                     'organization-steward'):
+        for role in ('repo-owner', 'issue-triager', 'senior-engineer', 'lane',
+                     'pull-request-reviewer', 'junior-engineer', 'research-gatherer', 'shepherd',
+                     'technical-writer', 'organization-steward'):
             found = entries(role, env={})
             check(f'default entry of {role}', [(e['model'], e['route_role']) for e in found],
                   [(routes[role], role)])
