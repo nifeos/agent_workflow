@@ -59,7 +59,7 @@ Rules:
   anyone else stops and reports it. Any other owner is live until the orchestrator or the shepherd
   releases it: stop and report the line. An owner that the brief of a pass names as ended
   (`idle-lane`, `plan-review`, `final-review` or `decision`) is released: take the line from it, with `--from`
-  that owner. When the line names anyone else by then, stop and report it.
+  that owner. If the line names anyone else, stop and report it.
 - **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
   <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
   owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
@@ -117,7 +117,9 @@ with no `WAITING watch` line. After an event that it handled and that left it th
 calls `watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
 line or end while it can make the next call. The hand-off, the `WAITING` lines and the chain are
 the safety net for a session without a helper server, and for one that is lost, is over the token
-ceiling or has to change its model.
+ceiling or has to change its model. A wait outside the factory (an answer from the architect, the
+bench, a date or another issue) is given up with `script/helper wait`, which frees the slot and ends
+the session; checks and the merge queue keep the slot.
 
 A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
 change its model. Until then the owner line names the owner and the owner's session runs on. An

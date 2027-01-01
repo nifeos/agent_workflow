@@ -192,21 +192,15 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the one
-order of work, whose terms are in the docstring of `script/order_of_work.py`. An issue behind
-carrying `needs-bench` or `needs-architect`, or a cleanup list, does not count. The Priority field
-on GitHub is not changed.
+The order in `Next` is authoritative. `Next` and `triage.py ready` print the one order of work,
+whose terms are in `skills/queue/order-of-work.md`; start from that order and record the new order
+when you write the ledger; keep the architect's order and the exceptions that are not about order.
+The Priority field on GitHub is not changed.
 `ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
-it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
+it, and a circle ends and is reported. On every run but a triage-only one,
 put the issues that `Next` already lists in that order again before the top-up, so that a changed
-field moves its issue in that run, and record the new order when you write the ledger; keep an
-order that the architect set, and the exceptions below. An open issue
-labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first after a `main-red` issue and the blockers the brief
-names, once it is launchable, whatever order `Next` shows.
-When several do, they keep their order, and medium and low ones follow their priority like any
-other issue. The issues that the brief of your seat takes from the directions file come after both,
-in its order; an order that the architect set wins over it.
+field moves its issue in that run. The issues that the brief of your seat takes from the directions
+file come after, in its order; an order that the architect set wins over it.
 A brief may end with the executive's temporary directions. Follow them within this definition,
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order `Next` so that two lanes in flight do not name the same file in their scope where it can
@@ -431,9 +425,9 @@ completed by the owner: <field list>` for any fields it did fill. Name the held 
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
 remove the hold with `triage.py release <owner>/<repo> <N> --label needs-owner`, and run `inbox`.
 
-An issue from another member or an outside author keeps waiting on its author: a member-filed issue
-carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`, and
-an outside issue stays behind the trust gate.
+An outside issue stays behind the trust gate. A member-filed incomplete issue no longer waits on its
+author: a pass starts an `issue-triager` (`script/orchestrator_triage.py`) to fill it from its text
+and trusted links; `inbox` and `missing` skip it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing
@@ -1009,9 +1003,9 @@ Every owner run except a triage-only run ends its work by topping up. The thrott
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
 
-An open `main-red` issue by a trusted author that is launchable (the six tests below) launches
-before anything else here: before the waiting work, before every issue in Next, and before a
-high-severity escaped defect.
+The one order of work, whose terms are in `skills/queue/order-of-work.md`, decides what the top-up
+launches first: an open `main-red` issue by a trusted author that is launchable (the six tests
+below) comes before anything else here.
 The issues that the brief names because open pull requests wait for them come next, before every
 other new issue, once launchable.
 
@@ -1134,12 +1128,8 @@ The count may be up to 5 minutes old, so launch a lane on the tests and never on
 to those tests changes that count too, and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
-does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
-high-severity escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
-before every other launchable issue in its repository except a `main-red` one and the blockers the brief names,
-whether or not `Next` lists it yet; when several do, they keep their order, and medium and low ones
-follow their priority like any other issue. Each launch takes its issue's bundle
-("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
+does not list yet comes after every issue it lists, in the order `ready` prints. Each launch takes
+its issue's bundle ("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
 top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
 your run does, counts against the host's slots and ends before your run ends. Nothing that you
 launch outlives you, except a start that you request ("Requested starts" below).
@@ -1177,8 +1167,8 @@ When a start exits 2 and prints `opencode_junior: <count> unfinished pull reques
 new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
 and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
 with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request
-waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
+except a launchable one that an open lane pull request waits for in a line, directly or through a
+chain of `blocked by` links, or that `exempt=` in
 `script/opencode_junior status` names, itself or by its repository. Then go on to work that already
 has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
 issue is not held and stays launchable.

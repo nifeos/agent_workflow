@@ -355,9 +355,11 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
-`script/orchestrator pass` still reads `for_owner` in this part, not `stale`, and starts a full
-owner run, never a triage-only run. Its triage step runs `inbox` with `comment=False`
-(`script/orchestrator_triage.py`).
+`for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
+for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
+issues included, and the pass starts one `issue-triager` for the issues its triage step read with
+`inbox` (`script/orchestrator_triage.py`). Its triage step runs `inbox` with `comment=False`, and
+starts an `issue-triager`, never a full owner run or a triage-only run.
 
 Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `set-priority`
 refuses, 2 on bad usage.
@@ -398,7 +400,7 @@ BUGS.
     told from an agent's.
 16. A body Priority line or `### Priority` section is ignored.
 17. An assignment that a person keeps, with no claim comment, reads as lapsed, so the pass seats an
-    owner for it `UNTRIAGED_SEATS` times in each `UNTRIAGED_HOURS` while it stands.
+    owner for it `CLAIM_SEATS` times in each `CLAIM_HOURS` while it stands.
 18. The waiting graph search reads at most 1000 open issues, since GitHub search returns no more.
 19. An edge to or from a pull request is ignored, so a chain through a pull request is not followed,
     and a `Blocks:` line in a pull request body is not read.
@@ -443,9 +445,9 @@ are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 `backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
-`_load_orchestrator` is private. `UNTRIAGED_QUERY`, `untriaged_search_text`, `untriaged_search`
-and the keywords `comment`, `trusted` and `result` of `inbox` are provisional, minted 2026-12-30
-(UTC) in nifeos/agent_workflow#1035. The command `pieces`, the constants `AFTER_MERGE`,
+`_load_orchestrator` is private. `UNTRIAGED_QUERY`, `untriaged_search_text`, `untriaged_search`,
+the keywords `comment`, `trusted` and `result` of `inbox`, and `needs_fields` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035. The command `pieces`, the constants `AFTER_MERGE`,
 `MEASUREMENT` and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`,
 and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#1028.
@@ -1651,6 +1653,20 @@ def for_owner(repo, items, labels, trusted, settings, current=None):
                 and not is_fleet_agent(issue, trusted, settings, repo=repo, current=current)):
             continue
         kept.append(issue)
+    return kept
+
+
+def needs_fields(repo, items, labels, trusted, settings=None, current=None):
+    """The accepted untriaged issues of `items` that lack a field, in the order of `items`, held
+    issues included and issues waiting on their author included. Malformed issues raise Failure
+    through `missing_fields` where the caller does not catch it."""
+    kept = []
+    for issue in untriaged(items, labels):
+        if not issue_accepted(repo, issue, trusted):
+            continue
+        if missing_fields(issue.get('body'), names(issue),
+                          created=issue.get('createdAt')):
+            kept.append(issue)
     return kept
 
 
@@ -3910,6 +3926,33 @@ def selftest():
                  rc_off, out_off.splitlines(), err_off),
                 (0, ['#71 issue 71 [low]'], '',
                  0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
+
+            with tempfile.TemporaryDirectory() as policy_dir:
+                policy_file = os.path.join(policy_dir, 'orchestrator.toml')
+                before_policy = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+                try:
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = false\n')
+                    os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy_file
+                    gate_file_on = backlog_gate()
+                    fake_on, _ = ready_fixture(backlog_fixture)
+                    rc_file_on, out_file_on, err_file_on = run_main(['ready', 'o/r'], fake_on)
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = true\n')
+                    gate_file_off = backlog_gate()
+                    fake_off, _ = ready_fixture(backlog_fixture)
+                    rc_file_off, out_file_off, err_file_off = run_main(['ready', 'o/r'], fake_off)
+                finally:
+                    if before_policy is None:
+                        os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+                    else:
+                        os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = before_policy
+            cases.append((
+                'ready policy file start_backlog gates a Backlog issue',
+                (gate_file_on, rc_file_on, out_file_on.splitlines(), err_file_on,
+                 gate_file_off, rc_file_off, out_file_off.splitlines(), err_file_off),
+                (True, 0, ['#71 issue 71 [low]'], '',
+                 False, 0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
 
             blocker_fixture = [
                 issue(10, '2026-12-18T00:00:00Z', '', priority='high'),

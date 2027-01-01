@@ -48,8 +48,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   probe-j2:
-    name: probe senior-engineer
+    name: probe issue-triager
     needs: probe-j1
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job issue-triager --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j3:
+    name: probe senior-engineer
+    needs: probe-j2
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -69,9 +88,9 @@ jobs:
       - run: python3 script/permission_probe run --job senior-engineer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j3:
+  probe-j4:
     name: probe lane
-    needs: probe-j2
+    needs: probe-j3
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -91,9 +110,9 @@ jobs:
       - run: python3 script/permission_probe run --job lane --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j4:
+  probe-j5:
     name: probe junior-engineer
-    needs: probe-j3
+    needs: probe-j4
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -113,9 +132,9 @@ jobs:
       - run: python3 script/permission_probe run --job junior-engineer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j5:
+  probe-j6:
     name: probe technical-writer
-    needs: probe-j4
+    needs: probe-j5
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -134,9 +153,9 @@ jobs:
       - run: python3 script/permission_probe run --job technical-writer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j6:
+  probe-j7:
     name: probe bench-operator
-    needs: probe-j5
+    needs: probe-j6
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -152,9 +171,9 @@ jobs:
       - run: python3 script/permission_probe run --job bench-operator --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j7:
+  probe-j8:
     name: probe pull-request-reviewer
-    needs: probe-j6
+    needs: probe-j7
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -174,9 +193,9 @@ jobs:
       - run: python3 script/permission_probe run --job pull-request-reviewer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j8:
+  probe-j9:
     name: probe shepherd
-    needs: probe-j7
+    needs: probe-j8
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -196,9 +215,9 @@ jobs:
       - run: python3 script/permission_probe run --job shepherd --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j9:
+  probe-j10:
     name: probe intake
-    needs: probe-j8
+    needs: probe-j9
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -214,9 +233,9 @@ jobs:
       - run: python3 script/permission_probe run --job intake --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j10:
+  probe-j11:
     name: probe github-reads
-    needs: probe-j9
+    needs: probe-j10
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -236,9 +255,9 @@ jobs:
       - run: python3 script/permission_probe run --job github-reads --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j11:
+  probe-j12:
     name: probe variant-shepherd-contents-write
-    needs: probe-j10
+    needs: probe-j11
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -258,9 +277,9 @@ jobs:
       - run: python3 script/permission_probe run --job variant-shepherd-contents-write --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j12:
+  probe-j13:
     name: probe variant-contents-write-only
-    needs: probe-j11
+    needs: probe-j12
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -275,9 +294,9 @@ jobs:
       - run: python3 script/permission_probe run --job variant-contents-write-only --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
-  probe-j13:
+  probe-j14:
     name: probe variant-pull-requests-write-only
-    needs: probe-j12
+    needs: probe-j13
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
