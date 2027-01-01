@@ -1868,6 +1868,21 @@ def selftest():
           ({'claude-code@anvil/a1': ('unknown', None, False, False),
             'opencode@anvil/ses_x': ('unknown', None, False, False)}, 1, True))
 
+    stderr = io.StringIO()
+    saved_loader = load_owner_state
+    load_owner_state = broken_loader
+    try:
+        with contextlib.redirect_stderr(stderr):
+            got = live_host()
+    except Exception as error:
+        got = f'raised {error!r}'
+    finally:
+        load_owner_state = saved_loader
+    lines = stderr.getvalue().splitlines()
+    check(19, 'host name unavailable',
+          (got, len(lines), bool(lines) and lines[0].startswith(
+              'stale_lanes: host name unavailable')), (None, 1, True))
+
     saved_env = {name: os.environ.get(name)
                  for name in ('AGENT_WORKFLOW_OWNERS', 'XDG_STATE_HOME')}
     had_env = {name: name in os.environ for name in saved_env}
@@ -2724,6 +2739,9 @@ def selftest():
         closingIssuesReferences={'nodes': [{'number': 1234,
                                              'repository': {'nameWithOwner': 'nifeos/other'}}]}),
         main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: malformed closing references do not exempt', listed(ready(
+        closingIssuesReferences={'nodes': [None, {'number': 1234, 'repository': None}]}),
+        main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
     check(64, f'{label}: body says Part of it', listed(ready(
         body=none_body + '\nPart of nifeos/nife#1234\n'),
         main_red=main_red_reader([red_issue])), to_arm)
@@ -2748,6 +2766,20 @@ def selftest():
     check(64, f'{label}: malformed main-red read', listed(
         ready(), main_red=main_red_reader(['bad'])),
         ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+    check(64, f'{label}: no main-red reader', listed(ready(), main_red=None),
+          ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+    check(64, f'{label}: main-red reader returns no list', listed(
+        ready(), main_red=lambda repository: {'nodes': []}),
+        ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+
+    def unread_main_red_author(author):
+        raise ReviewTrustUnread('the trusted reviewers could not be read')
+    with mock.patch.dict(globals(), main_red_author_trusted=unread_main_red_author):
+        try:
+            got = listed(ready(), main_red=main_red_reader([red_issue]))
+        except ReviewTrustUnread:
+            got = 'ReviewTrustUnread'
+    check(64, 'a main-red author trust read failure propagates', got, 'ReviewTrustUnread')
     check(64, f'{label}: a ready release candidate', listed(
         ready(remote_line, committedDate='2026-12-13T09:30:00Z'),
         main_red=main_red_reader([red_issue])),
@@ -2821,6 +2853,39 @@ def selftest():
               (got, len(calls), calls[0][:3], 'query=' + MAIN_RED_QUERY in calls[0],
                'owner=nifeos' in calls[0] and 'name=nife' in calls[0]),
               (want, 1, ['gh', 'api', 'graphql'], True, True))
+
+    def main_red_raw(stdout=None, returncode=0, raises=None, answer=None):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if raises is not None:
+                raise raises
+            if returncode != 0:
+                return subprocess.CompletedProcess(cmd, returncode, '', 'gh: refused')
+            text = json.dumps(answer) if answer is not None else stdout
+            return subprocess.CompletedProcess(cmd, 0, text, '')
+        return run, calls
+
+    for case, kw in (
+            ('an OSError', {'raises': OSError('no gh')}),
+            ('invalid JSON', {'stdout': 'not json'}),
+            ('an error answer', {'answer': {'errors': ['boom']}}),
+            ('a non-object answer', {'stdout': '[]'}),
+            ('a missing issues record', {'answer': {'data': {'repository': {}}}}),
+            ('non-list nodes', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': False}, 'nodes': 'not a list'}}}}}),
+            ('non-boolean hasNextPage', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': 'no'}, 'nodes': []}}}}}),
+            ('a non-object node', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': False}, 'nodes': [None]}}}}})):
+        run, calls = main_red_raw(**kw)
+        with mock.patch.object(subprocess, 'run', run):
+            try:
+                got = live_main_red('nifeos/nife')
+            except RuntimeError:
+                got = 'RuntimeError'
+        check(64, f'live_main_red: {case}', (got, len(calls)), ('RuntimeError', 1))
 
     plan = 'plan-review on nifeos/nife#1'
     stop = 'STOP sonnet-fallback'
