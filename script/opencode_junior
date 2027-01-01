@@ -9,7 +9,7 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)] [--waiting OWNER/REPO#N]
-                                 [--step STEP --reason WORD]
+                                 [--recover OWNER/REPO#N] [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -24,7 +24,7 @@
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
                                  [--slot SESSION --pull-request OWNER/REPO#N]
-                                 [--waiting OWNER/REPO#N]
+                                 [--waiting OWNER/REPO#N] [--recover OWNER/REPO#N]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
     script/opencode_junior agent
     script/opencode_junior check
@@ -450,7 +450,12 @@ helper=<helper> since=<started> held=<n>m` line for each row and one `waiting <i
 waits=<wait text> since=<since> session=<session>` line for each record of the host's `waiting`
 state, after the helper lines and before `continues`; neither reads GitHub. `--waiting`,
 `slot_line`, `waiting`, the `slot` and `waiting` lines and the resumed owner's helper server are
-provisional, minted 2026-12-31 (UTC) by lane/893-slot-record. The disk floor runs the policy's `prune_command`
+provisional, minted 2026-12-31 (UTC) by lane/893-slot-record. `--recover <owner>/<repo>#<N>` is
+accepted on a detached `start` or `continue` of a slot whose owner session was lost: it admits the
+issue as existing work, never queues, gives the resumed session its helper server, and keeps the
+session's issue and pull request. `status` also prints the `lost` lines of
+`script/orchestrator_lost.py`. The name `--recover` and the `lost` lines are provisional, minted
+2027-01-01 (UTC) by lane/894-lost-sessions. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -4723,7 +4728,17 @@ def hand_on(state, again):
 
 def start_helper_server(state):
     """Start the helper server beside this detached senior; swallow every failure and print it on
-    stderr. Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue."""
+    stderr. A server already alive for the session is left serving, so a resumed owner shares it.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue; the alive check is
+    provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    try:
+        pid_path = session_path(state['session'], '.helper.pid')
+        with open(pid_path, encoding='utf-8') as f:
+            recorded = int(f.read().strip())
+        if recorded > 0 and recorded != os.getpid() and alive(recorded):
+            return
+    except (OSError, ValueError):
+        pass
     try:
         result = subprocess.run(
             [sys.executable, '-I', HELPER_PATH, 'serve', state['session']],
@@ -5877,6 +5892,7 @@ def start_run(args, admitted, held):
     repository = getattr(args, 'repository', None)
     issue = getattr(args, 'issue', None)
     waiting_issue = getattr(args, 'waiting', None)
+    recover_issue = getattr(args, 'recover', None)
     seat_session = getattr(args, 'seat_session', None)
     reviewer_of = getattr(args, 'reviewer_of', None)
     swept_by = getattr(args, 'swept_by', None)
@@ -5964,7 +5980,8 @@ def start_run(args, admitted, held):
         owner = owner_of(ids, parent)
     fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
-                   and requested_by is None and swept_by is None and role in LANE_ROLES)
+                   and requested_by is None and swept_by is None and role in LANE_ROLES
+                   and recover_issue is None)
     if (swept_by is not None or requested_by is not None or seat_session is not None
             or proof_issue):
         refuse_second_senior(args.pull_request or issue, session)
@@ -5981,14 +5998,16 @@ def start_run(args, admitted, held):
         refuse_private_lane(args.pull_request or issue, issue=args.pull_request is None)
         if args.pull_request is None:
             held.append(share_issue(issue))
-            if proof_issue and waiting_issue is None:
+            if proof_issue and waiting_issue is None and recover_issue is None:
                 refuse_issue_start(issue)
     state_path = orchestrator.default_state_path()
-    if role in LANE_ROLES and args.pull_request is None and waiting_issue is None:
+    if (role in LANE_ROLES and args.pull_request is None and waiting_issue is None
+            and recover_issue is None):
         refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
-    if args.detach and issue is not None and role in LANE_ROLES and waiting_issue is None:
+    if (args.detach and issue is not None and role in LANE_ROLES and waiting_issue is None
+            and recover_issue is None):
         claim_start(issue)
     if admitted is None:
         try:
@@ -6005,13 +6024,15 @@ def start_run(args, admitted, held):
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository,
                        'line': bool(getattr(args, 'line', False)),
-                       'issue': None if waiting_issue else issue,
-                       'waiting': waiting_issue,
+                       'issue': None if (waiting_issue or recover_issue) else issue,
+                       'waiting': waiting_issue, 'recover': recover_issue,
                        'swept_by': swept_by, 'requested_by': requested_by,
                        'step': getattr(args, 'step', None),
                        'reason': getattr(args, 'reason', None)}
             if waiting_issue is not None:
                 lane = waiting_issue
+            elif recover_issue is not None:
+                lane = recover_issue
             elif issue is not None:
                 lane = issue
             elif repository:
@@ -6051,11 +6072,13 @@ def start_run(args, admitted, held):
                         (SEAT_OWNER.format(repository=repository)
                          if repository and role == SEAT_ROLE else owner),
                         lane, pid=os.getpid(),
-                        queue=(waiting_issue is None and seat_session is None
+                        queue=(waiting_issue is None and recover_issue is None
+                               and seat_session is None
                                and reviewer_of is None and not handed_off
                                and role != REVIEW_ROLE),
                         behind_queue=not (getattr(args, 'chosen', False)
-                                          or role == REVIEW_ROLE or waiting_issue is not None))
+                                          or role == REVIEW_ROLE or waiting_issue is not None
+                                          or recover_issue is not None))
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -6063,6 +6086,8 @@ def start_run(args, admitted, held):
         if not decision['admitted'] and waiting_issue is not None:
             raise Failure(f"not admitted ({decision['reason']}); a waiting issue takes the next "
                           f"free slot")
+        if not decision['admitted'] and recover_issue is not None:
+            raise Failure(f"not admitted ({decision['reason']}); a lost slot is never queued")
         if not decision['admitted'] and seat_session is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
         if not decision['admitted'] and slot is not None:
@@ -6090,7 +6115,8 @@ def start_run(args, admitted, held):
         except orchestrator.Error as err:
             raise Failure(str(err))
         raise
-    if issue is not None and args.pull_request is None and waiting_issue is None:
+    if (issue is not None and args.pull_request is None and waiting_issue is None
+            and recover_issue is None):
         note_issue_status(issue)
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
@@ -6150,12 +6176,16 @@ def start_run(args, admitted, held):
                 raise Failure(str(err))
     harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
     state_owner = owner if helper_junior else f'{harness}@{host}/{agent}'
+    state_issue = issue
+    if (recover_issue is not None and state_issue is None
+            and recover_issue.lower() != str(args.pull_request or '').lower()):
+        state_issue = recover_issue
     state = {'session': session, 'owner': state_owner,
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
              'repository': repository,
-             'issue': issue, 'seat_session': seat_session,
+             'issue': state_issue, 'seat_session': seat_session,
              'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
              'model': model, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
@@ -6204,6 +6234,7 @@ def queued_start(entry):
     args.repository = stored.get('repository')
     args.issue = stored.get('issue')
     args.waiting = stored.get('waiting')
+    args.recover = stored.get('recover')
     args.slot = stored.get('slot')
     args.seat_session = None
     args.reviewer_of = None
@@ -6802,6 +6833,9 @@ def run_status(args, count=None, now=None, refresh=True):
             raise Failure(str(err))
         print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
               f"since={record.get('since')} session={record.get('session')}")
+    for line in load_beside('orchestrator_lost',
+                            os.path.join(ROOT, 'script', 'orchestrator_lost.py')).lost_lines(state):
+        print(line)
     held = running_sessions()
     try:
         later = orchestrator.snapshot(orchestrator.default_state_path())
@@ -7026,6 +7060,7 @@ def run_continue(args):
     ids = load_agent_id()
     slot = getattr(args, 'slot', None)
     waiting_issue = getattr(args, 'waiting', None)
+    recover_issue = getattr(args, 'recover', None)
     role = session_role(ids, args.session)
     row_model = session_model(ids, args.session)
     state = read_state(session_path(args.session, '.json'))
@@ -7034,6 +7069,17 @@ def run_continue(args):
             raise Failure(f'no detached session {args.session}')
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
+    if recover_issue is not None:
+        if role not in LANE_ROLES or state is None:
+            raise Failure(f'no lost slot for {recover_issue} names session {args.session}')
+        stored_worktree = state.get('worktree')
+        if (not isinstance(stored_worktree, str)
+                or os.path.realpath(stored_worktree) != os.path.realpath(args.worktree)):
+            raise Failure(f'session {args.session} does not belong to {args.worktree}')
+        refs = {str(value).lower() for value in
+                (state.get('issue'), state.get('pull_request')) if value}
+        if recover_issue.lower() not in refs:
+            raise Failure(f'{recover_issue} is not the issue of session {args.session}')
     slot_record = None
     if slot is not None:
         try:
@@ -7091,7 +7137,7 @@ def run_continue(args):
         check_review_listed(capability, model, start_non_public(role, review_args, given), given)
     orchestrator = load_orchestrator()
     policy = None
-    if slot is not None:
+    if slot is not None or recover_issue is not None:
         try:
             policy = orchestrator.load_policy()
         except orchestrator.GateClosed as err:
@@ -7102,7 +7148,7 @@ def run_continue(args):
     ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
     seconds = call_seconds(orchestrator)
-    if slot is not None:
+    if slot is not None or recover_issue is not None:
         try:
             remaining, _measured = orchestrator.credit_state()
         except orchestrator.Error as err:
@@ -7167,7 +7213,7 @@ def run_continue(args):
                or ids.named_item(given) or 'none')
     wait_target = (stored.get('pull_request') or stored.get('issue')
                    or stored.get('repository') or args.session)
-    if waiting_issue is not None:
+    if waiting_issue is not None or recover_issue is not None:
         try:
             record = ledger_record(ids, args.session)
         except OSError as err:
@@ -7177,17 +7223,25 @@ def run_continue(args):
         request = {'worktree': os.path.realpath(args.worktree),
                    'pull_request': state.get('pull_request'), 'agent': role,
                    'parent': parent}
+        if recover_issue is not None:
+            try:
+                orchestrator.release(args.session, state_path)
+            except orchestrator.Error as err:
+                raise Failure(str(err))
+        target_issue = waiting_issue if waiting_issue is not None else recover_issue
         try:
             decision = orchestrator.admit(policy, state_path, request, args.session, row_owner,
-                                          waiting_issue, pid=os.getpid(), queue=False,
+                                          target_issue, pid=os.getpid(), queue=False,
                                           behind_queue=False)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted']:
-            raise Failure(f"not admitted ({decision['reason']}); a waiting issue keeps its "
-                          f"record")
+            if waiting_issue is not None:
+                raise Failure(f"not admitted ({decision['reason']}); a waiting issue keeps its "
+                              f"record")
+            raise Failure(f"not admitted ({decision['reason']}); a lost slot is never queued")
         try:
             writes = role in WRITING_ROLES and state.get('issue') is None
             claim_directory(state_path, args.session, args.worktree, writes,
@@ -7195,7 +7249,8 @@ def run_continue(args):
             agent = agent_of_session(args.session)
             if agent is not None:
                 write_run(ids, agent, (step, subject, reason))
-            state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
+            runs = (state.get('runs', 1) if recover_issue is not None else state['runs']) + 1
+            state.update(runs=runs, status='running', agent=role, model=model,
                          host=host, started=utc_now(), ended=None, exit=None, summary=None,
                          launcher_pid=None, step=step, subject=subject, reason=reason)
             state.pop('helper_of', None)
@@ -8525,6 +8580,7 @@ def parse(argv):
         line = False
         resume = None
         waiting = None
+        recover = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -8539,9 +8595,9 @@ def parse(argv):
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--chosen',
                        '--issue', '--slot', '--line', '--request', '--step', '--reason',
-                       '--resume', '--waiting'),
+                       '--resume', '--waiting', '--recover'),
              'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
-                          '--pull-request', '--waiting'),
+                          '--pull-request', '--waiting', '--recover'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
              'claude-probe': (), 'routes': (), 'session-config': (),
@@ -8647,6 +8703,18 @@ def parse(argv):
             raise Failure('--waiting must name the --issue it takes up')
         if command == 'start' and ns.issue is None and ns.pull_request is None:
             raise Failure('--waiting needs --issue or --pull-request on a start')
+    if ns.recover is not None:
+        if not ns.detach or not re.fullmatch(PULL_REQUEST_FORM, ns.recover):
+            raise Failure('--recover needs --detach and an issue')
+        if ns.waiting is not None:
+            raise Failure('--recover and --waiting go alone')
+        if command == 'start':
+            if ns.issue is not None and ns.issue.lower() != ns.recover.lower():
+                raise Failure('--recover must name the --issue it takes up')
+            if ns.issue is None and ns.pull_request is None:
+                raise Failure('--recover needs --issue or --pull-request on a start')
+        elif command != 'continue':
+            raise Failure('--recover needs start or continue')
     if command == 'continue' and ns.pull_request is not None and ns.slot is None:
         raise Failure('--pull-request on a continue needs --slot')
     if ns.slot is not None:

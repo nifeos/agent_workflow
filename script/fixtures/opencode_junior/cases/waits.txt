@@ -16,3 +16,5 @@ waiting status reports a bad wait record
 waiting status gives held=0m for a bad start time
 waiting continue --waiting reports an unreadable ledger
 waiting continue --waiting reports admit gate, admit and release errors
+recover --recover refusals
+recover continue --recover resumes the lost slot

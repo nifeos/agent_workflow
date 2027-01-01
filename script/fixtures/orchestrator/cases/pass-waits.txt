@@ -6,3 +6,4 @@ a refused waiting continue leaves the start count unchanged
 a waiting issue closed is dropped
 a kept slot does not refuse a waiting issue
 a waiting lane is held from idle and sonnet steps
+lost slot takes up the issue and resumes once

@@ -351,6 +351,9 @@ by lane/994-handover: `script/orchestrator_handover.py` with its `ACTIVITY_MINUT
 `selected`, `default_edit_fleet`, `handover`, `load_beside`, `load_fleet_owner`, `load_stale` and
 `selftest`; `HANDOVER_PATH` and `load_handover`; the `handover` subcommand; and `HANDOVER_OFFER` in
 `script/orchestrator_stop.py` beside `POWER_OFF`.
+Provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions: `LOST_PATH`, `load_lost`, the
+`lost` lines of `status`, and the marking of a person's lost slots as manual when `start` opens
+the gate.
 """
 
 import contextlib
@@ -398,6 +401,7 @@ STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
 HANDOVER_PATH = os.path.join(ROOT, 'script', 'orchestrator_handover.py')
+LOST_PATH = os.path.join(ROOT, 'script', 'orchestrator_lost.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
@@ -476,6 +480,14 @@ def load_handover():
     if 'handover' not in _MODULES:
         _MODULES['handover'] = load_file('orchestrator_handover', HANDOVER_PATH)
     return _MODULES['handover']
+
+
+def load_lost():
+    """`script/orchestrator_lost.py` as a module, read once. Name: provisional, minted
+    2027-01-01 (UTC) by lane/894-lost-sessions."""
+    if 'lost' not in _MODULES:
+        _MODULES['lost'] = load_file('orchestrator_lost', LOST_PATH)
+    return _MODULES['lost']
 
 
 def load_unstarted():
@@ -650,7 +662,19 @@ def command_pause(module):
 def command_start(module, confirm_second=False, fleet_read=None):
     """Write the started gate, say when it started, and name the queue it leaves alone and the runs
     that were cut short; refuse first when another fleet was active."""
-    _word, old_since = module.gate(module.snapshot())
+    before = module.snapshot()
+    _word, old_since = module.gate(before)
+    if (_word == module.PAUSED
+            and module.stopped_reason(before) != module.SHUTDOWN_REASON):
+        try:
+            junior, _orchestrator = modules()
+            lost = load_lost()
+            now = datetime.datetime.now(datetime.timezone.utc)
+            for slot in lost.lost_slots(junior, module, before, now):
+                lost.mark_manual(module, module.default_state_path(), slot,
+                                 'a person stopped or paused the fleet', now)
+        except Exception:
+            pass
     start = load_start()
     read = start.fleet_read if fleet_read is None else fleet_read
     try:
@@ -754,6 +778,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
         words = module.wait_text(record.get('wait'))
         print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
               f"since={record.get('since')} session={record.get('session')}")
+    for line in load_lost().lost_lines(state):
+        print(line)
     for entry in module.reviews(state):
         waiting = entry.get('waiting')
         if isinstance(waiting, str) and waiting:

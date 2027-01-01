@@ -217,6 +217,14 @@ is `pass-briefs/wait--<owner>--<repo>--<N>.md` and its first line is `The event 
 on <ref>: its wait for <words> is over.`, which the ledger records as `pick-up` with reason
 `wait-ended`.
 
+THE LOST SLOTS. Before the outside waits, the pass picks up the slots whose owner session was
+lost (`script/orchestrator_lost.py`): it resumes the same session when opencode can, else starts
+one senior from the record on the pull request or issue, counts the start, and leaves a third loss
+of one issue to the maintainer instead of a fourth start. It starts nothing while the fleet is
+paused, and a loss that `script/helper`'s server marked manual after a person's stop or pause is
+not started. Its words are `lost <session> <ref>`, `lost-held`, `lost-failed`, `lost-given-up` and
+`lost-timeout`.
+
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start whose owner is under `per_owner` has a place at or before the
 hand-off's in the one order of work, run `script/opencode_junior drain` once for each queued start
@@ -3594,6 +3602,10 @@ class Round:
         wait_cands, wait_stop, wait_finish = waits_step.candidates(
             self, self.passing_names(), free, limit, allowed)
         finishes.append(wait_finish)
+        lost_step = self.load_step('orchestrator_lost')
+        lost_cands, lost_stop, lost_finish = lost_step.candidates(
+            self, self.passing_names(), free, limit, allowed)
+        finishes.append(lost_finish)
         sonnet_cands, sonnet_stop, sonnet_finish = sonnets_step.candidates(
             self, self.passing_names(), free, limit, allowed)
         finishes.append(sonnet_finish)
@@ -3611,11 +3623,11 @@ class Round:
                     allowed)
         finishes.append(issue_finish)
         candidates = [*review_cands, *hand_cands, *queue_cands, *return_cands,
-                      *wait_cands, *sonnet_cands, *idle_cands, *issue_cands]
+                      *lost_cands, *wait_cands, *sonnet_cands, *idle_cands, *issue_cands]
         allowed_before = allowed
         places = self.order_places(candidates)
         free, allowed, stop = self.run_candidates(candidates, free, limit, allowed, places)
-        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, wait_stop,
+        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, lost_stop, wait_stop,
                             sonnet_stop, idle_stop, issue_stop))
         if allowed_before == 0:
             for finish in finishes:
@@ -28425,6 +28437,46 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             'sonnet-held 1 (nifeos/r#3 waiting outside)' in r.parts,
                             'issue-waiting 1 (nifeos/r#1)' in r.parts),
                            (0, [], True, True))
+
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', tree): lambda argv: (
+                            0, f'session {old_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    brief = read('pass-briefs/lost--o--a--1--resume.md') or ''
+                    second = Commands()
+                    r2 = once(commands=second, gh=Allowance(world=world))
+                    expect('lost slot takes up the issue and resumes once',
+                           (r.code, [part for part in r.parts if part.startswith('lost ')],
+                            [option(call, '--recover') for call in commands.calls
+                             if call[2] == 'continue'],
+                            brief.splitlines()[0] if brief else None,
+                            [call for call in r2.commands.calls if call[2] == 'continue'],
+                            module.snapshot().get('lost', {}).get('o/a#1', {}).get('keys', {})
+                            .get(f'{old_session}:1:{lost_started}:999999', {}).get('outcome')),
+                           (0, [f'lost {old_session} o/a#1'], ['o/a#1'],
+                            'The event is the loss of the session of o/a#1: your run was cut '
+                            'short, and this is the same session resumed. Read the state as it is '
+                            'now before changing anything: git status and git log in your '
+                            'worktree, and the body, head and newest comments of your pull '
+                            'request. Repeat no step that is already done. If your work was '
+                            'complete, change nothing and give your last message again, in the '
+                            'form that your definition asks for. Otherwise go on from the first '
+                            'step that is not done.',
+                            [], 'started'))
 
         finally:
             junior.resolve_models = resolve

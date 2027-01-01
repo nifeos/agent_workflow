@@ -18068,6 +18068,56 @@ def selftest_waits(expect):
                     else:
                         os.environ[key] = value
 
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        '[remediate]\nprune_command = ""\n')
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            recover_refused = [
+                run('continue', worktree, old, message, '--recover', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--recover', 'bad'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--issue', 'o/r#7', '--recover', 'o/r#8'),
+            ]
+            expect('recover --recover refusals',
+                   [(code, ('--recover needs --detach and an issue' in err,
+                            '--recover must name the --issue it takes up' in err))
+                    for code, _out, err in recover_refused],
+                   [(1, (True, False)), (1, (True, False)), (1, (False, True))])
+            fresh = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                        'none', '--detach', '--pull-request', 'o/r#7')
+            recover_session = session_of(fresh[1])
+            if recover_session:
+                wait_ended(recover_session)
+            fresh_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            release2 = os.path.join(tmp, 'release2')
+            recovered = run('continue', worktree, recover_session, message, '--detach',
+                            '--recover', 'o/r#7',
+                            extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release2} ]; do sleep '
+                                   f'0.05; done', 'FAKE_OPENCODE_RUN_DONE': release2})
+            row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == recover_session]
+                if rows:
+                    row = rows[0]
+                    break
+                time.sleep(0.05)
+            recovered_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            with open(release2, 'w', encoding='utf-8'):
+                pass
+            if recover_session:
+                wait_ended(recover_session)
+            expect('recover continue --recover resumes the lost slot',
+                   (recovered[0], session_of(recovered[1]) == recover_session,
+                    (row or {}).get('lane'), recovered_state.get('owner'),
+                    fresh_state.get('owner'), recovered_state.get('pull_request')),
+                   (0, True, 'o/r#7', fresh_state.get('owner'), fresh_state.get('owner'),
+                    'o/r#7'))
+
             write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
             status_malformed = run('status')
             expect('waiting status reports malformed waiting state',

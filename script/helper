@@ -56,7 +56,13 @@ collects the children that have ended and writes their exit to their record, rea
 of the slot whose launcher has gone, and removes the socket and exits when
 `launcher_running(session)` is false, no child runs and no record of kind `junior` or `fix` with
 a `junior` session lacks `exit`, so it stays while a junior of the slot runs after its senior has
-gone.
+gone. When the slot's owner session is lost, the server calls `script/orchestrator_lost.py` to
+start the issue again: it waits while the shutdown service's gate is closed, starts nothing while a
+person's gate is closed, and resumes the same session or starts a replacement from the record.
+The server writes its pid in `<session>.helper.pid`, so a resumed owner's launcher leaves a live
+server serving instead of starting a second one. The names `SLOT_LAUNCHER`, `helper_pid_path`,
+`run_slot_launcher`, `write_lost_brief` and `recover_lost_slot` are
+provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 
 A CALL, ON THE SERVER'S SIDE. It reads one line of JSON, at most `REQUEST_BYTES`, within 5
 seconds; takes the caller's process ID from `SO_PEERCRED`; and requires `launched_session`, else
@@ -221,6 +227,8 @@ REVIEW_WAIT = os.path.join(ROOT, 'script', 'review_wait')
 PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 JUNIOR_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
+# Name: provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
+SLOT_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 LAUNCH_SECONDS = 120
 # Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
@@ -1484,6 +1492,93 @@ def serve_refusal(junior, session):
     return None
 
 
+def helper_pid_path(session):
+    """The file that names the helper server of `session`, beside its socket. Name: provisional,
+    minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    return f'{session}.helper.pid'
+
+
+def run_slot_launcher(junior, words):
+    """Run `script/opencode_junior` with `words` for a lost slot; `(code, out, err, timed_out)`.
+    Name: provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    env = {name: value for name, value in os.environ.items()
+           if name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+    try:
+        result = subprocess.run([sys.executable, SLOT_LAUNCHER, *words],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=LAUNCH_SECONDS, env=env)
+        return result.returncode, result.stdout, result.stderr, False
+    except subprocess.TimeoutExpired as err:
+        out = err.stdout or ''
+        err_text = err.stderr or ''
+        if isinstance(out, bytes):
+            out = out.decode('utf-8', 'replace')
+        if isinstance(err_text, bytes):
+            err_text = err_text.decode('utf-8', 'replace')
+        return None, out, err_text, True
+    except OSError as err:
+        return 1, '', str(err), False
+
+
+def write_lost_brief(session, text, suffix):
+    """Write the brief of a lost slot beside the session states, mode 0600. Name: provisional,
+    minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    path = os.path.abspath(f'{session}.lost-{suffix}.md')
+    write_text(path, text, 0o600)
+    return path
+
+
+def recover_lost_slot(junior, session, attempted):
+    """Pick up the lost slot of `session` once, if its gate allows; return `(owner_running,
+    wait)`. Name: provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    if junior.launcher_running(session):
+        return True, False
+    try:
+        if 'orchestrator' not in _loaded:
+            _loaded['orchestrator'] = junior.load_orchestrator()
+        orchestrator = _loaded['orchestrator']
+        if 'lost' not in _loaded:
+            _loaded['lost'] = junior.load_beside(
+                'orchestrator_lost', os.path.join(ROOT, 'script', 'orchestrator_lost.py'))
+        lost = _loaded['lost']
+        state = orchestrator.snapshot(orchestrator.default_state_path())
+        now = datetime.datetime.now(datetime.timezone.utc)
+        slots = lost.lost_slots(junior, orchestrator, state, now)
+        slot = next((entry for entry in slots if entry.get('session') == session), None)
+        if slot is None:
+            return False, False
+        gate = lost.gate_word(orchestrator, state)
+        if gate == 'shutdown':
+            return False, True
+        if gate == 'person':
+            attempted.add(slot['loss'])
+            return False, False
+        if slot['loss'] in attempted:
+            return False, False
+        attempted.add(slot['loss'])
+        result = lost.recover_slot(
+            junior, orchestrator, slot, ROOT,
+            run=lambda words: run_slot_launcher(junior, words),
+            write_brief=lambda lost_slot, text, suffix: write_lost_brief(session, text, suffix),
+            notify=lambda lost_slot, count, text: lost.default_notify(
+                junior, lost_slot, count, text),
+            now=now, pid=os.getpid())
+        outcome = result.get('outcome')
+        if outcome == 'started':
+            print(f"helper: lost slot {slot['ref']} picked up as {result.get('session')}",
+                  file=sys.stderr)
+        elif outcome == 'given_up':
+            print(f"helper: lost slot {slot['ref']} given up: {result.get('reason')}",
+                  file=sys.stderr)
+        elif outcome in ('held', 'failed', 'timeout'):
+            print(f"helper: lost slot {slot['ref']} not picked up: "
+                  f"{result.get('reason') or result.get('detail')}", file=sys.stderr)
+        return junior.launcher_running(session), False
+    except Exception as err:
+        print(f'helper: lost slot check failed: {type(err).__name__}: {err}', file=sys.stderr)
+        return junior.launcher_running(session), False
+
+
 def serve(session):
     """Start the helper server for `session`; `(exit code)` of the first process."""
     junior = load_launcher()
@@ -1536,6 +1631,7 @@ def serve(session):
         server.bind(socket_name)
         os.chmod(socket_name, 0o600)
         server.listen(8)
+        write_text(helper_pid_path(session), f'{os.getpid()}\n', 0o600)
         os.write(writer, b'ok\n')
         os.close(writer)
         while os.getppid() == first:
@@ -1545,16 +1641,20 @@ def serve(session):
             print(f'helper: refusing to serve {session}: {why}', file=sys.stderr)
             with contextlib.suppress(OSError):
                 os.unlink(socket_name)
+                os.unlink(helper_pid_path(session))
             server.close()
             os._exit(1)
         children = {}
+        attempted = set()
         while True:
             reap_children(junior, children)
             reap_juniors(junior, session)
-            if (not junior.launcher_running(session) and not children
+            owner_running, wait_shutdown = recover_lost_slot(junior, session, attempted)
+            if (not owner_running and not wait_shutdown and not children
                     and not juniors_pending(junior, session)):
                 with contextlib.suppress(OSError):
                     os.unlink(socket_name)
+                    os.unlink(helper_pid_path(session))
                 server.close()
                 os._exit(0)
             try:
@@ -1627,6 +1727,8 @@ if os.environ.get('HELPER_TEST_PR_WAIT'):
     module.PR_WAIT = os.environ['HELPER_TEST_PR_WAIT']
 if os.environ.get('HELPER_TEST_LAUNCHER'):
     module.JUNIOR_LAUNCHER = os.environ['HELPER_TEST_LAUNCHER']
+if os.environ.get('HELPER_TEST_SLOT_LAUNCHER'):
+    module.SLOT_LAUNCHER = os.environ['HELPER_TEST_SLOT_LAUNCHER']
 if action == 'serve':
     finish(module.serve(sys.argv[1]))
 if action == 'review':
@@ -1950,6 +2052,47 @@ sys.exit(int(plan.get('code', 0)))
 '''
 
 
+FAKE_SLOT = r'''#!/usr/bin/env python3
+import json, os, sys, time
+args = sys.argv[1:]
+log_path = os.environ.get('HELPER_TEST_SLOT_LOG')
+try:
+    with open(log_path, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except (OSError, TypeError):
+    count = 0
+entry = {'args': args}
+try:
+    if args and args[0] == 'continue':
+        with open(args[3], encoding='utf-8') as f:
+            entry['brief'] = f.read()
+    elif args and args[0] == 'start':
+        with open(args[2], encoding='utf-8') as f:
+            entry['brief'] = f.read()
+except OSError:
+    pass
+if log_path:
+    with open(log_path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(entry) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_SLOT_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{'exit': 1}]
+plan = plans[min(count, len(plans) - 1)] if plans else {'exit': 1}
+if plan.get('sleep'):
+    time.sleep(float(plan['sleep']))
+if plan.get('stderr'):
+    sys.stderr.write(plan['stderr'])
+if plan.get('launcher_exit', plan.get('exit', 0)):
+    sys.exit(int(plan.get('launcher_exit', plan.get('exit', 0))))
+session = plan.get('session')
+if session is None and args and args[0] == 'continue' and len(args) > 2:
+    session = args[2]
+sys.stdout.write(f'session {session or ("ses_" + "1" * 26)}\n')
+'''
+
+
 FAKE_WATCH = r'''#!/usr/bin/env python3
 import json, os, sys, time
 log = os.environ['HELPER_TEST_WATCH_LOG']
@@ -1988,6 +2131,7 @@ def write_scripts(box):
     paths['harness'] = os.path.join(box, 'harness.py')
     paths['fake_review'] = os.path.join(box, 'fake_review.py')
     paths['fake_junior'] = os.path.join(box, 'fake_junior.py')
+    paths['fake_slot'] = os.path.join(box, 'fake_slot.py')
     paths['fake_watch'] = os.path.join(box, 'fake_watch.py')
     gh_bin = os.path.join(box, 'gh-bin')
     os.makedirs(gh_bin)
@@ -1996,7 +2140,7 @@ def write_scripts(box):
     for name, text in (('launcher', LAUNCHER), ('junior_launcher', FAKE_JUNIOR),
                        ('session_program', SESSION_PROGRAM), ('harness', HARNESS),
                        ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR),
-                       ('fake_watch', FAKE_WATCH), ('gh', GH)):
+                       ('fake_slot', FAKE_SLOT), ('fake_watch', FAKE_WATCH), ('gh', GH)):
         with open(paths[name], 'w', encoding='utf-8') as f:
             f.write(text)
         os.chmod(paths[name], 0o755)
@@ -2039,11 +2183,14 @@ class World:
         self.junior_plan = os.path.join(self.home, 'junior-plan.json')
         self.watch_log = os.path.join(self.home, 'watches.log')
         self.watch_plan = os.path.join(self.home, 'watch-plan.json')
+        self.slot_log = os.path.join(self.home, 'slots.log')
+        self.slot_plan = os.path.join(self.home, 'slot-plan.json')
         self.gh = {'state': 'OPEN', 'headRefOid': 'a' * 40, 'body': lane_body(self.owner)}
         self.set_gh()
         self.set_reviews([{}])
         self.set_juniors([{}])
         self.set_watches([{}])
+        self.set_slots([{'exit': 1}])
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('FAKE_', 'GIT_', 'HELPER_TEST_'))
                     and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -2066,6 +2213,9 @@ class World:
             'HELPER_TEST_WATCH_LOG': self.watch_log,
             'HELPER_TEST_WATCH_PLAN': self.watch_plan,
             'HELPER_TEST_PR_WAIT': scripts['fake_watch'],
+            'HELPER_TEST_SLOT_LAUNCHER': scripts['fake_slot'],
+            'HELPER_TEST_SLOT_LOG': self.slot_log,
+            'HELPER_TEST_SLOT_PLAN': self.slot_plan,
             'HELPER_TEST_GH': self.gh_path,
             'HELPER_TEST_GH_LOG': self.gh_log,
             'HELPER_TEST_HARNESS': scripts['harness'],
@@ -2109,6 +2259,17 @@ class World:
     def set_watches(self, plans):
         with open(self.watch_plan, 'w', encoding='utf-8') as f:
             json.dump(plans, f)
+
+    def set_slots(self, plans):
+        with open(self.slot_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def slots(self):
+        try:
+            with open(self.slot_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
 
     def watches(self):
         try:
@@ -3685,13 +3846,150 @@ def selftest():
                   (f'cannot tell which process runs session {session}; nothing signalled',
                    {'issue': 'o/r#1', 'launcher_pid': 123,
                     'rows': [{'session': session}]}))
+
+            # 34: an owner killed during a call is picked up once, and gets the helper's result.
+            world = World(box, scripts)
+            try:
+                started = '2027-01-01T00:00:00Z'
+                row = {'session': world.session, 'owner': world.owner, 'lane': 'o/r#1',
+                       'started': started, 'heartbeat': started, 'pid': 999999}
+                world.hold_lock()
+                world.write_state(worktree=world.worktree, issue='o/r#1',
+                                  pull_request='o/r#1', runs=1, started=started)
+                world.write_orchestrator({'rows': [row], 'queue': [], 'last_prune': None})
+                world.set_reviews([{'sleep': 1.5, 'out': 'review done\n', 'code': 0}])
+                world.set_slots([{'session': world.session}])
+                world.start_server()
+                first = world.call(call_seconds='0.4')
+                world.release_lock()
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and not world.slots():
+                    time.sleep(0.05)
+                picked = world.slots()
+                world.hold_lock()
+                world.wait_record_exit(1, 5)
+                second = world.call(call_seconds='3.0')
+                world.wait_delivered()
+                brief = picked[0].get('brief', '') if picked else ''
+                check(failures, 'helper 34 a killed owner is picked up once with its helper result',
+                      (first[0], len(picked), picked[0].get('args', [])[:4] if picked else [],
+                       'helper call' in brief, 'plan' in brief, second),
+                      (76, 1,
+                       ['continue', world.worktree, world.session,
+                        os.path.join(world.sessions, world.session + '.lost-resume.md')],
+                       True, True, (0, 'review done\n', '')))
+            finally:
+                world.close()
+
+            # 35: a paused fleet picks up nothing; a shutdown stop waits until it starts again.
+            world = World(box, scripts)
+            try:
+                started = '2027-01-01T00:00:00Z'
+                row = {'session': world.session, 'owner': world.owner, 'lane': 'o/r#1',
+                       'started': started, 'heartbeat': started, 'pid': 999999}
+                world.hold_lock()
+                world.write_state(worktree=world.worktree, issue='o/r#1',
+                                  pull_request='o/r#1', runs=1, started=started)
+                world.write_orchestrator({'rows': [row], 'queue': [], 'last_prune': None,
+                                          'gate': {'state': 'paused', 'since': started}})
+                world.set_slots([{'session': world.session}])
+                world.start_server()
+                world.release_lock()
+                time.sleep(1.3)
+                paused = list(world.slots())
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                started = '2027-01-01T00:00:00Z'
+                row = {'session': world.session, 'owner': world.owner, 'lane': 'o/r#1',
+                       'started': started, 'heartbeat': started, 'pid': 999999}
+                world.hold_lock()
+                world.write_state(worktree=world.worktree, issue='o/r#1',
+                                  pull_request='o/r#1', runs=1, started=started)
+                world.write_orchestrator({'rows': [row], 'queue': [], 'last_prune': None,
+                                          'gate': {'state': 'paused', 'since': started,
+                                                   'stopped': started, 'reason': 'shutdown'}})
+                world.set_slots([{'session': world.session}])
+                world.start_server()
+                world.release_lock()
+                time.sleep(1.3)
+                waiting = list(world.slots())
+                state = world.orchestrator()
+                state['gate'] = {'state': 'started', 'since': started}
+                world.write_orchestrator(state)
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and not world.slots():
+                    time.sleep(0.05)
+                after = world.slots()
+                check(failures, 'helper 35 a paused fleet picks up nothing and a shutdown waits',
+                      (paused, waiting, len(after)),
+                      ([], [], 1))
+            finally:
+                world.close()
+
+            # 36: two starters of one lost slot start one owner, and the third loss gives up.
+            old_state = os.environ.get('XDG_STATE_HOME')
+            old_cache = os.environ.get('XDG_CACHE_HOME')
+            scratch_home = tempfile.mkdtemp(dir=box)
+            try:
+                os.environ['XDG_STATE_HOME'] = os.path.join(scratch_home, 'state')
+                os.environ['XDG_CACHE_HOME'] = os.path.join(scratch_home, 'cache')
+                junior = load_launcher()
+                orchestrator = junior.load_orchestrator()
+                lost = junior.load_beside('orchestrator_lost',
+                                          os.path.join(ROOT, 'script', 'orchestrator_lost.py'))
+                state_path = orchestrator.default_state_path()
+                worktree = os.path.join(scratch_home, 'worktree')
+                os.makedirs(worktree)
+                calls = []
+                slot = {'session': 'ses_' + 'a' * 26, 'record': {}, 'loss': 'loss-1',
+                        'issue': 'o/r#1', 'pull_request': 'o/r#1', 'ref': 'o/r#1',
+                        'worktree': worktree, 'owner': 'opencode@h/a',
+                        'role': 'senior-engineer', 'started': '2027-01-01T00:00:00Z',
+                        'runs': 1, 'why': 'lost', 'lane': 'o/r#1'}
+
+                def run(words):
+                    calls.append(list(words))
+                    return 0, f'session {slot["session"]}\n', '', False
+
+                def brief(_slot, text, suffix):
+                    return os.path.join(scratch_home, f'{suffix}.md')
+
+                now = datetime.datetime(2027, 1, 1, 1, 0, tzinfo=datetime.timezone.utc)
+                first = lost.recover_slot(junior, orchestrator, slot, ROOT, run, brief, now=now,
+                                          pid=os.getpid())
+                second = lost.recover_slot(junior, orchestrator, slot, ROOT, run, brief, now=now,
+                                           pid=os.getpid())
+                after_two = len(calls)
+                losses = []
+                notes = []
+                for number in (2, 3):
+                    other = dict(slot, loss=f'loss-{number}', session='ses_' + chr(96 + number) * 26)
+                    losses.append(lost.recover_slot(
+                        junior, orchestrator, other, ROOT, run, brief, now=now,
+                        pid=os.getpid(),
+                        notify=lambda _slot, _count, text: notes.append(text)))
+                check(failures, 'helper 36 one starter per loss and a third loss gives up',
+                      (first.get('outcome'), second.get('outcome'), after_two, len(calls),
+                       losses[0].get('outcome'), losses[1].get('outcome'), len(notes),
+                       lost.lost_lines(orchestrator.snapshot(state_path))),
+                      ('started', 'skipped', 1, 2, 'started', 'given_up', 1,
+                       ['lost o/r#1 lost=3 given up: a person must start it again']))
+            finally:
+                for name, value in (('XDG_STATE_HOME', old_state), ('XDG_CACHE_HOME', old_cache)):
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 33 cases pass')
+    print('helper selftest: 36 cases pass')
     return 0
 
 

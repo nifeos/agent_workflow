@@ -162,8 +162,15 @@ wait outside the factory, one record each: `{"issue", "owner", "session", "workt
 first record that matches any of them, `add_waiting(path, record)` appends a record and removes the
 row of its session in the same write, freeing the slot, and `remove_waiting(path, issue, session)`
 takes a record away. None of them refuses a closed gate, since giving up a slot starts nothing.
+`lost` is absent until first written, and a map from the lower-case issue or pull request to
+`{"count", "keys", "notified", "claim"}`: the losses of a slot's owner, each loss keyed by its
+session, runs, start and launcher pid, its outcome in `keys`, and the claim of the starter that is
+picking it up. `script/orchestrator_lost.py` owns it; a third loss goes to the maintainer instead
+of a fourth start.
 Name: provisional, `ISSUE_FORM`, `WAIT_KINDS`, `WAIT_REFUSED`, `waiting`, `wait_text`,
 `waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record.
+The state key `lost`, `script/orchestrator_lost.py` and its names are provisional, minted
+2027-01-01 (UTC) by lane/894-lost-sessions.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
