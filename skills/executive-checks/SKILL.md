@@ -45,13 +45,11 @@ runs; the daily waits check leaves a line in `executive-message.md` instead.
 Read the last 5 lines of `dial-log.md` and the `## Holds` section of `directions.md`. Take the
 reading with one command: `exec-scripts/reading.sh <the merged-since time that the log names>`. Read
 the rest of `directions.md` only where a change needs it. Then decide on at most ONE dial change,
-and only if the last change has had time to show its effect. Limits: slots at most 24, cap
-(`unfinished_limit`) 16 to 32, owners at once at most 4. Slots full with work queued and steady
-merges: raise slots. Cap reached with slots empty: raise the cap if what is open is moving,
-otherwise leave it. Slots empty below the cap: fix how work starts, in `directions.md`. Slots full
-with few merges: do not raise anything.
+and only if the last change has had time to show its effect. Limits: slots at most 24, owners at
+once at most 4. Slots full with work queued and steady merges: raise slots. Slots empty: fix how
+work starts, in `directions.md`. Slots full with few merges: do not raise anything.
 
-Change only what this procedure names. Change either dial only with
+Change only what this procedure names. Change a dial only with
 `script/executive_checks set <dial> <value>`, which checks the dial's limit, refuses a dial that a
 hold names, validates the result, and keeps a copy `orchestrator.toml.bak-<UTC time>`; VALUE is a
 JSON number or list; when a hold's event has come, first remove or rewrite the hold line, then run

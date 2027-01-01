@@ -1025,9 +1025,9 @@ pass, unless the previous pass has not ended: then no pass starts, and the next 
 hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
 keeps no state of its own. There is no per-repository lane limit. The throttle is the
-organization's launcher slot pool and the launcher's cap on unfinished pull requests: an owner
-seat's top-up fills the free slots with its repository's launchable issues, so one busy repository
-can take all the free slots it has launchable issues for.
+organization's launcher slot pool: an owner seat's top-up fills the free slots with its
+repository's launchable issues, so one busy repository can take all the free slots it has
+launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
@@ -1088,10 +1088,8 @@ opens an issue there whose title begins "Unattended passes hold this repository"
 once that issue is closed. The orchestrator's session leaves such a repository alone too.
 
 `script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
-section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
-ready issue only when the launcher would start its lane
-(`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats. A pass seats by the one order of work, whose terms are in
+section of the host's policy (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's
+session keeps to the same values when it seats. A pass seats by the one order of work, whose terms are in
 `skills/queue/order-of-work.md` (`script/orchestrator_pass.py`, "THE SEATS").
 While the status `[pass] new_work_status` names says start no new work, a pass starts no issue
 and seats only for a red `main` ("NEW WORK" there).
@@ -1151,7 +1149,7 @@ bot in `[trust] bots` like `nife-smelter[bot]` included. Triage raises it where 
 for a label that a `[trust]` member or bot set, and nothing lowers it while it stands. Set it when
 filing: seats count from its opening, so one older than two ended seats lifts nothing; file a new
 one then. When due ("THE SEATS"), the next pass seats the repository's owner first, whatever rest
-or `nothing-new` stands; a hold, `seats_max`, the slots, the daily limit and the cap still apply.
+or `nothing-new` stands; a hold, `seats_max`, the slots and the daily limit still apply.
 `seat_skip` does not hide it: a skipped repository is seated to start that lane alone, with no
 top-up. The issue-start step ignores it. A seat's brief adds:
 
