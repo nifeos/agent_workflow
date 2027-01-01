@@ -1,9 +1,8 @@
 # The senior's page of the queue
 
-What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest, for those who run the
-queue, and points here without repeating it. A section that this page names in quotes and does not
-have is in that file, and a senior does not need to open it: where a text here says "Routing", a
-senior reads "Routing for a senior".
+What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest. A section that this
+page names in quotes and does not have is in that file, and a senior does not need to open it:
+where a text here says "Routing", a senior reads "Routing for a senior".
 
 ## The owner line
 
