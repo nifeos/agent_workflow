@@ -25084,6 +25084,53 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
                 with lanes(seniors=False):
                     world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=[], slots=16)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: moved issue is not seated again',
+                           (issue_refs(r),
+                            [part for part in r.parts if part.startswith('unblocks')]),
+                           (['nifeos/s#1'], ['unblocks nifeos/s#1 for nifeos/r#9']))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=[], slots=16)
+                    remember(opus_issues={'nifeos/s#1': {'at': stamp(now)}})
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: owner seat does not take a resting blocker',
+                           (issue_refs(r),
+                            any(part.startswith('issue-rests') for part in r.parts)),
+                           ([], True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, gh, None, None,
+                                   None, gh.world.scripts)
+                    real_replace = os.replace
+
+                    def fail_replace(*_args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_blockers(['nifeos/s#1'])
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    leftovers = [name for name in os.listdir(folder(module))
+                                 if name.startswith('.blockers-')]
+                    expect('blocker direct: write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
                     blocker_direct_policy(world)
                     gh = Board(blocker_draft(), world=world)
                     state_with()

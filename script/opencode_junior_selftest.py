@@ -1778,6 +1778,25 @@ def selftest_seat_lanes_2(expect):
                (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
                 'open pull requests wait for', True, None))
 
+        blockers_path = os.path.join(os.path.dirname(f.queue_state), 'blockers.json')
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(blockers_path)
+        before = f.state_files()
+        r = f.waited_start()
+        expect('launcher waited start: a missing list refuses',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', True, None))
+
+        with open(blockers_path, 'w', encoding='utf-8') as stream:
+            json.dump({'issues': 'o/r#7'}, stream)
+        r = f.waited_start()
+        expect('launcher waited start: a malformed list refuses',
+               (r.returncode, r.stderr.split('\n')[0], session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', None))
+
         f.put_blockers(['o/r#7'])
         r = f.waited_start()
         waited = session_of_text(r.stdout)
@@ -2030,10 +2049,17 @@ def selftest_seat_lanes_5(expect):
                (f.parse_message('--issue', 'o/r#7'),
                 f.parse_message_for('junior-engineer', '--issue', 'o/r#7', '--detach'),
                 f.parse_message('--issue', 'o/r#7', '--pull-request', 'o/r#1'),
-                f.parse_message('--issue', 'bad')),
+                f.parse_message('--issue', 'bad'),
+                f.parse_message('--waited'),
+                f.parse_message('--detach', '--issue', 'o/r#7', '--waited',
+                                '--waiting', 'o/r#8')),
                (None, '--issue needs --agent senior-engineer or --agent lane',
                 '--issue names a seat lane; drop --pull-request, --repository and '
-                '--session', "bad --issue 'bad'"))
+                '--session', "bad --issue 'bad'",
+                '--waited needs --detach, --agent senior-engineer or --agent lane, --issue, '
+                'and no --pull-request, --repository, --session, --model or --request',
+                '--waited needs --detach, --agent senior-engineer or --agent lane, --issue, '
+                'and no --pull-request, --repository, --session, --model or --request'))
 
         warm_done = os.path.join(f.tmp, 'warm.done')
         warm_seat = f.write_script('warm.sh', [
