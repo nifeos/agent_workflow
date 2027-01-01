@@ -69,6 +69,26 @@ pass dry run keeps nothing
 pass dry run keeps nothing
 pass moved leaves kept
 pass paused leaves kept
+pass triage drops triage_seen for a repository the search no longer returns
+pass triage dry run names changed and unchanged repositories
+pass triage forwards a native not written line
+pass triage forwards a no priority line
+pass triage forwards captured lines when inbox fails
+pass triage inbox failure counts triage-failed and goes on
+pass triage keeps triage_seen when fill leaves the repository out
+pass triage labels a complete untriaged issue and starts no seat
+pass triage labels a held complete issue
+pass triage leaves an untrusted issue unchanged
+pass triage notes one total for two repositories
+pass triage pops issues read by the issue-start step
+pass triage prints an incomplete issue with no comment and still seats
+pass triage reads a repository again when updatedAt changes
+pass triage reads again a repository whose inbox stopped at its budget
+pass triage reads again when an acceptance read failed
+pass triage search failure counts triage-unread and leaves the record
+pass triage skips an unchanged repository
+pass triage trust read failure counts triage-failed and calls no inbox
+pass triage with nothing untriaged searches both organizations
 seats back after the second oldest start
 seats come back at the named time
 seats stop at the share with a ready issue

@@ -5,7 +5,7 @@
                        -- <script/opencode_junior start arguments for a pull-request-reviewer,
                            with no --model: THE MODEL>
     script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>
-    script/review_wait next
+    script/review_wait next [<owner>/<repo>#<N>]
     script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
     script/review_wait kind <owner>/<repo>#<N>
     script/review_wait class <owner>/<repo>#<N>
@@ -281,11 +281,10 @@ user wrote is checked field by field before use: `model` must be a listed model 
 or Flash model, or null with a non-empty `capability` and `waiting`; `tried` when present is a
 list of strings.
 
-An entry may carry `rank`, the index of the level of its pull request in `triage.LEVELS`, written
-only by a pass before `next`. `add` writes no rank, and `return_review` keeps a stored rank when a
-new entry has none. `script/orchestrator.py` orders waiting reviews by rank, highest first, then
-by the oldest `queued` first, and reads a missing or damaged rank as medium
-(`REVIEW_RANK_DEFAULT`).
+An entry may carry the stored order fields `level`, `status`, `created`, `red` and `started`,
+written by a pass before `next`. `add` writes none of them, and `return_review` keeps a stored
+field when a new entry has none. `script/orchestrator.py` orders waiting reviews by the one order
+of work (`skills/queue/order-of-work.md`, `script/order_of_work.py`).
 
 The entry's `tried` gains its entry key as soon as the result line shows that a run has ended,
 before the pull request is read; a review that landed and counts removes the key and drops the
@@ -313,10 +312,10 @@ read; `run` does not look. `add` also refuses a worktree in the scratch folder o
 (`script/run_scratch.py`), with exit 1, and queues nothing.
 
 `next` removes what it must, starts the waiting reviews that fit, those without a `waiting` text
-first and those with one after, each group in the order that `script/orchestrator.py` gives (rank
-highest first, then oldest queued), and returns at once: `event <pr>
-review-dropped <cause>`, `event <pr> review-started`, then `reviews waiting <n>`, with
-`(<reason>)` when one did not start. It exits 1 when it could not start a process and 2 when the
+first and those with one after, each group in the one order of work that `script/orchestrator.py`
+gives, and returns at once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then
+`reviews waiting <n>`, with `(<reason>)` when one did not start. With an optional pull request,
+`next` starts only that entry when it is startable. It exits 1 when it could not start a process and 2 when the
 fleet is paused. Each process it starts is `carry`, which drops an entry that is bad, whose pull
 request is not open or that already has a review dated after the request (and then wakes the
 shepherd), and otherwise runs the reviewer as `run` does. An entry still on a low-risk model can
@@ -526,7 +525,7 @@ USAGE = (
     'usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>] -- '
     'start <dir> <brief> --agent pull-request-reviewer [--model <model>] ...\n'
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
-    '       script/review_wait next\n'
+    '       script/review_wait next [<owner>/<repo>#<N>]\n'
     '       script/review_wait kind <owner>/<repo>#<N>\n'
     '       script/review_wait class <owner>/<repo>#<N>\n'
     '       script/review_wait simple <owner>/<repo>#<N>')
@@ -2280,12 +2279,12 @@ def refuse_inside_session(command):
                       'launcher started cannot start another')
 
 
-def run_next():
+def run_next(only=None):
     refuse_inside_session('next')
     orchestrator = load_orchestrator()
     policy = orchestrator.load_policy()
     try:
-        started, dropped, waiting, reason = orchestrator.start_reviews(policy, spawn)
+        started, dropped, waiting, reason = orchestrator.start_reviews(policy, spawn, only=only)
     except orchestrator.GateClosed as err:
         print(f'review_wait: {err}', file=sys.stderr)
         return 2
@@ -2411,8 +2410,14 @@ def carry(pr):
 def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
-    if argv[1:] == ['next'] or (len(argv) == 3 and argv[1] == 'carry'):
-        return run_command(run_next if argv[1] == 'next' else lambda: carry(argv[2]))
+    if argv[1:2] == ['next']:
+        if len(argv) > 3 or (len(argv) == 3 and not PULL_REQUEST.fullmatch(argv[2])):
+            print(USAGE, file=sys.stderr)
+            return 1
+        only = argv[2] if len(argv) == 3 else None
+        return run_command(lambda: run_next(only))
+    if len(argv) == 3 and argv[1] == 'carry':
+        return run_command(lambda: carry(argv[2]))
     if argv[1:2] == ['add']:
         if len(argv) != 7 or argv[3] not in ('plan', 'final') or argv[5] != '--parent' \
                 or not PULL_REQUEST.fullmatch(argv[2]):
@@ -2575,10 +2580,10 @@ def selftest_queue(check, home):
                 'reviews': {'nodes': []}}
         return json.dumps({'data': {'repository': {'pullRequest': node}}})
 
-    def write_policy(slots, per_owner, order='oldest-waiting-first'):
+    def write_policy(slots, per_owner):
         with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
             f.write(f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
-                    f'reserve_usd = 1.0\n\n[queue]\norder = "{order}"\n')
+                    f'reserve_usd = 1.0\n')
 
     def fresh(slots=8, per_owner=8):
         os.environ['XDG_STATE_HOME'] = tempfile.mkdtemp(dir=home)
@@ -2760,18 +2765,23 @@ def selftest_queue(check, home):
         check('7: nothing more', call('next')[:2],
               (0, ['reviews waiting 1 (slots full 2/2)']))
 
-        # 8: an owner at its cap is passed over, under either order.
-        for order in ('oldest-waiting-first', 'earliest-deadline-first'):
-            fresh()
-            write_policy(8, 1, order)
-            queued = [{'requested': '1999-01-01T00:00:00Z', 'owner': 'q', 'lane': 'l',
-                       'args': {}}]
-            save(reviews=[entry(pr, 0), entry(pr2, 1, queued=between)], rows=[row(owners[0])],
-                 queue=queued)
-            check(f'8: the later one starts: {order}', call('next')[:2],
-                  (0, [f'event {pr2} review-started',
-                       f'reviews waiting 1 (per_owner cap 1/1 for {owners[0]})']))
-            check(f'8: the queue stays: {order}', state()['queue'], queued)
+        # 8: an owner at its cap is passed over.
+        fresh()
+        write_policy(8, 1)
+        queued = [{'requested': '1999-01-01T00:00:00Z', 'owner': 'q', 'lane': 'l',
+                   'args': {}}]
+        save(reviews=[entry(pr, 0), entry(pr2, 1, queued=between)], rows=[row(owners[0])],
+             queue=queued)
+        check('8: the later one starts', call('next')[:2],
+              (0, [f'event {pr2} review-started',
+                   f'reviews waiting 1 (per_owner cap 1/1 for {owners[0]})']))
+        check('8: the queue stays', state()['queue'], queued)
+        fresh(slots=1)
+        save(reviews=[entry(pr, 0, level='medium', queued=old),
+                      entry(pr2, 1, level='urgent', queued=between)])
+        check('8: an urgent stored level starts before an older medium one',
+              call('next')[:2],
+              (0, [f'event {pr2} review-started', 'reviews waiting 1 (slots full 1/1)']))
 
         # 9: a paused fleet, and a launched session.
         fresh()

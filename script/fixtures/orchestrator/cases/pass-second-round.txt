@@ -4,8 +4,8 @@ checkout not moved
 checkout not moved
 checkout not moved: the lines of a hold say nothing of it
 checkout on a branch since
-pass a day raises a low to medium
-pass a day raises a medium to high
+pass a day does not raise a low
+pass a day does not raise a medium to high
 pass a failed page of ready issues
 pass a kept place does not raise the rank
 pass a kept place moves only what its seat saw
@@ -13,14 +13,14 @@ pass a low blocker takes the Priority of the high issue behind it
 pass a repeated cursor of ready issues
 pass a second triage seat keeps the first place
 pass a text high with a medium field orders as medium
-pass a triage seat keeps the first place
+pass a triage seat keeps its entry
 pass an escaped defect with Severity high and no field counts as medium
 pass behind queue drains
 pass blocked and untriaged issues
 pass changed issue seats again
 pass changed lapsed claim seats again
 pass comment of an untrusted author
-pass daily limit starts no review
+pass daily limit starts the last review and stops
 pass damaged untriaged memory refuses
 pass digest without claims stays
 pass drain is never stopped
@@ -45,7 +45,7 @@ pass longest startable first
 pass longest startable first, an ask
 pass malformed claim read is counted
 pass masks a private issue in the note of a circle
-pass more issues behind break the tie before waiting time
+pass issues behind do not break the tie before age
 pass move already at
 pass move ends it on changes and failures
 pass move ends it when the checkout moved
@@ -70,7 +70,7 @@ pass old legacy entry gains its lines on an unread pass
 pass one slot goes to the review
 pass only the ledger open
 pass order
-pass queue blocked by a capped owner
+pass queue skips a capped owner and waits on it
 pass queue failed ends the queue and not the seats
 pass queue failed ends the queue and not the seats
 pass queue index ignores a dead row
@@ -102,6 +102,7 @@ pass real move restores a mode and starts work
 pass real scripts load
 pass resting review holds no slot
 pass review dropped is logged
+pass damaged review ref settles as dropped
 pass review next failed goes on
 pass review next failed goes on
 pass review time limit
@@ -115,7 +116,7 @@ pass started work is subtracted once
 pass the Priority is read from the field alone
 pass the best issue gives the place, the oldest is named
 pass the cap on at every second pass
-pass the days raise no further than high
+pass days do not raise a low above high
 pass triage seat keeps its place
 pass triage seat lifts one rest
 pass triage seat rests

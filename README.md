@@ -16,7 +16,8 @@ on those repositories is split between agents reads them as the job descriptions
 - `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
   and fixtures. `script/owners.json` registers every action to one script and one owner.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows. `skills/queue/senior.md` is
-  the page of the queue skill that a senior reads in its place.
+  the page of the queue skill that a senior reads in its place, and `skills/queue/order-of-work.md`
+  is the one home of the order of work.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
 - `opencode/`: the opencode configuration and the generated definitions every role runs under
   during quota mode, and that a bracketed lane's junior runs under detached
@@ -1365,10 +1366,8 @@ orchestrator and no timer, and within every limit of a pass. A step that it cann
 is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
 fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
-a shepherd or the session that launched it. A chain that starts a review also sets the waiting
-reviews' ranks and reads the waiting graph and the open board once, as a pass does, when two or
-more reviews wait. `script/orchestrator_pass.py`, "THE CHAIN", states the
-rules.
+a shepherd or the session that launched it. A chain that starts a review starts only that review.
+`script/orchestrator_pass.py`, "THE CHAIN", states the rules.
 
 ### Helpers in a slot
 
@@ -1561,10 +1560,10 @@ pause or stop by a person that was already there stays as it was.
 ### One pass
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
-on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot or that a
-sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait
-(highest level first, then oldest), the
+on the host. `script/orchestrator pass` does one round and exits. Every start that a pass makes by
+its own choice uses the one order of work, whose terms are in `skills/queue/order-of-work.md` and
+whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
+sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
@@ -1590,16 +1589,11 @@ fewer than two remain. A `WAITING junior` line whose session state is `ended` ho
 `running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
 `SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
-and the reviews that the idle step asks for, a pass puts the highest level first and then that
-step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
-with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
-pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
-graph and the open board once for their ranks when no other step has; with fewer than two waiting
-reviews it reads nothing for them. The level of a pull request is
+lane it left. A pass reads the waiting graph and the open board at most once each, cached across
+the pass, and writes the first ten items of the order to `order.json` in the pass folder for
+`script/orchestrator status` to print. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
-or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
+or cannot be read. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
 run is not a sweep. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
@@ -1607,8 +1601,7 @@ later passes too, and only new owners are held back by it. Reviews run on the Cl
 so they start whatever the credit word of the fleet's provider is, save the final review of a
 low-risk pull request, which runs on the first entry of `low-risk-review` that can answer
 (DeepSeek V4.1 Flash 1214 by default): while that provider holds its starts, `script/review_wait`
-skips that entry and runs the next one, or waits. Under `order =
-"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
+skips that entry and runs the next one, or waits. For
 an ended junior, a pass returns a senior only where a Flash or a Claude Opus engineer specified the
 lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It
 starts the Sonnet senior of a lane
@@ -1794,13 +1787,13 @@ one for each repository that holds one) and test 4 for the issues that states 1 
 repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
 for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
 more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
-else read them. When two or more reviews wait and do not rest, a pass reads the waiting graph for
-their ranks, one request for each 100 open issues plus 2 organization member reads, and the open
-board when no other step has; the issue-state step has normally read the graph and the board
-already when the reviews need them, and the waiting graph and the open board are each read once in
-a pass, whichever step needs them first. A pass with fewer than two waiting reviews reads nothing
-for their ranks, and a chain that starts a review sets the ranks and makes the same reads when two
-or more reviews wait. Before
+else read them. When a waiting review or a queued request names an issue or a pull request, a pass reads
+the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
+open board when no other step has, to store its order fields; the issue-state step has normally
+read the graph and the board already when they are needed, and the waiting graph and the open board
+are each read once in a pass, whichever step needs them first. A pass with fewer than two pull
+requests in its order and no stored field to write reads nothing for them, and a chain that starts
+a review starts only that review. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
@@ -1882,9 +1875,9 @@ engineer of the next launchable triaged open issue or issues, before new owners.
 of both organizations is included, there is no repository list and `seat_skip` is ignored, private
 repositories are included for ordinary work, and private security work is skipped as the launcher
 skips it. The search is the waiting graph, and a pass starts nothing unless every page was read.
-The order is urgent first; then started high, medium and low; then not-started high, medium and
-low; an issue that blocks higher work is raised through the chain of those it blocks; an issue with
-no level counts as medium; and within one place the oldest creation comes first. Each start runs
+The order is the one order of work, whose terms are in `skills/queue/order-of-work.md`. With
+`[pass] start_backlog` false, an issue in `Backlog` is not started, except a `main-red` one that the
+pass moves to `Todo` once its tests pass. Each start runs
 `start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
 proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
 without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
@@ -1894,7 +1887,8 @@ refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds
 passes start, and one admission stays free for the next sweep; a host that wants more sets it
 higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another
 fleet holds the issue, `issue-claimed <issue> <holder>`; `[pass] start_backlog` false keeps issues
-whose status is `Backlog` from starting. Before a real start the pass claims the issue on GitHub
+whose status is `Backlog` from starting, except a `main-red` issue that a pass moves to `Todo` once
+its tests pass. Before a real start the pass claims the issue on GitHub
 for its fleet (`script/fleet_claim.py`); a refused claim starts nothing, and a claim read failure
 counts `issue-failed`, rests the issue and goes on. A fleet claims the issue on GitHub before the
 start; a claim lasts 60 minutes and is not renewed or released, `handover` does not release the old
@@ -1939,7 +1933,8 @@ has this change, because an older one refuses an unknown key and then starts not
 provisional.
 
 `[pass]` may also hold `start_backlog`, true when absent. False keeps issues whose status is
-`Backlog` from starting. It is read by `script/orchestrator pass` and the launcher's issue proof,
+`Backlog` from starting, except a `main-red` issue that a pass moves to `Todo` once its tests pass.
+It is read by `script/orchestrator pass` and the launcher's issue proof,
 and it is provisional until the sorting of nifeos/agent_workflow#853 is done. A checkout from
 before the key refuses the whole file ("unknown key"), so add it only once every checkout on the
 host that starts runs has it.
