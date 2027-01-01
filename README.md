@@ -1942,10 +1942,10 @@ for its issues and asks and more for each blocker, ready issue and open pull req
 reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
-An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
+An open issue with the label `main-red` by a trusted author (`nifeos-agents[bot]` included), which says that main is red there, lifts
 both rests and puts its repository first, for up to two seats that end. Whoever sets `main-red` also
 sets Priority `urgent`; triage raises it where missing or lower for a label that a `[trust]` member or
-bot set, and nothing lowers it while the label stands.
+bot set, `nifeos-agents[bot]` included, and nothing lowers it while the label stands.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours. A pass also
 starts one senior directly on such an issue, before any new issue and before owner seats

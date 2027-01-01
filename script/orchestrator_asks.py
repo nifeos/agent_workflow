@@ -58,10 +58,7 @@ and no test compares it either. The count of refused starts and the cause of an 
 the kind of senior, so a
 Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
 no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
-then pick its color, and the owner's label repair corrects that. In nifeos/agent_workflow the
-`needs-architect` gate counts an ask only from an author who can write and, for a bot, is in
-`[trust] bots`, so on a host whose `gh` login is the agents' App the gate leaves `needs-architect`
-on and comments that the item lacks both lines, although the ask has them.
+then pick its color, and the owner's label repair corrects that.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,

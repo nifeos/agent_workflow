@@ -1140,7 +1140,7 @@ run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever fi
 `main-red` (creating a missing one with `agents/repo-owner/scripts/palette.py create
 <owner>/<repo> main-red`) and Priority `urgent` in the same step. It counts only from a trusted
 author (`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a
-bot in `[trust] bots` like `nife-smelter[bot]` included. Triage raises it where missing or lower,
+bot in `[trust] bots` like `nife-smelter[bot]` and `nifeos-agents[bot]` included. Triage raises it where missing or lower,
 for a label that a `[trust]` member or bot set, and nothing lowers it while it stands. Set it when
 filing: seats count from its opening, so one older than two ended seats lifts nothing; file a new
 one then. When due ("THE SEATS"), the next pass seats the repository's owner first, whatever rest

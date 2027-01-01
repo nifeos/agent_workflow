@@ -431,12 +431,10 @@ BUGS.
     `set-priority` reads it as set by hand; posting the comment on the issue restores the record.
 24. A `main-red` label whose timeline fills `TIMELINE_PAGES` pages reads as not trusted, and a
     timeline read failure ends `inbox` with exit 1.
-25. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
-    bots`; see nifeos/agent_workflow#1117.
-26. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
-27. A label changed between the search and `inbox` is still passed to `inbox`.
-28. `result['issues']` is the list before `inbox` labelled any of it.
-29. An acceptance read that keeps failing makes its repository be read at every pass, since
+25. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
+26. A label changed between the search and `inbox` is still passed to `inbox`.
+27. `result['issues']` is the list before `inbox` labelled any of it.
+28. An acceptance read that keeps failing makes its repository be read at every pass, since
     `result['unread']` keeps its `triage_seen` entry `more` true.
 30. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
     issue assigned with no standing claim; nothing retries it, so it raises the `claimed` alarm and
@@ -6247,6 +6245,25 @@ def selftest():
                  [call for call in got[4] if '/timeline?' in ' '.join(call)]),
                 ([], ['#157 triaged: triaged', '#157 no priority',
                       'inbox: triaged 1, missing 0, untriaged remaining 0'], [])))
+            got = triage(163, all_fields, label_names=('main-red',),
+                         timelines={163: [red_event(login='nifeos-agents[bot]', kind='Bot')]})
+            cases.append((
+                'a main-red label by the agents App makes an untriaged issue urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#163 Priority unset to urgent', '#163 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
+            got = triage(164, all_fields,
+                         author={'login': 'app/nifeos-agents', 'is_bot': True},
+                         label_names=('main-red',),
+                         timelines={164: [red_event(login='nifeos-agents[bot]', kind='Bot')]})
+            cases.append((
+                'an App-filed issue with a main-red label by the agents App is urgent without '
+                'a comment',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#164 Priority unset to urgent', '#164 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
 
             fake, recorded = fake_inbox(
                 [issue(158, '2026-12-19T00:00:00Z', all_fields, priority='low',

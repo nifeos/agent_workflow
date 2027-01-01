@@ -1230,7 +1230,7 @@ def selftest_body():
         'trust': {
             'organizations': ('nifeos', 'partsfoundry'),
             'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
-                     'partsfoundry-smelter[bot]'),
+                     'partsfoundry-smelter[bot]', 'nifeos-agents[bot]'),
             'review_bots': ('nifeos-reviewer[bot]',),
             'wait_bots': ('nifeos-agents[bot]',),
             'accepted_label': 'intake-accepted',
