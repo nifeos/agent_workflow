@@ -208,19 +208,38 @@ def red_main(node, graph, triage, deps, status):
 def security_work(node, pr, senior_model, fallback, files):
     """True when the pull request is security work by the test of `script/senior_model`. With
     `files` true the node has files and issue labels, and an unstated or malformed `Security: no`
-    line counts as security; without files the `security` label or a class line other than `no`
-    counts."""
+    line counts as security; without files the node's pull request labels and closing issue refs
+    are passed to `senior_model.security_reason`, and a class line other than `no` counts."""
     if files:
         if senior_model.security_reason(*fallback.class_arguments(node, pr)) is not None:
             return True
         return not senior_model.class_statements(
             list(fallback.lines(node.get('body') or '')))[1]
-    labels = (node.get('labels') or {}).get('nodes') or []
-    if any((label.get('name') if isinstance(label, dict) else label) == 'security'
-           for label in labels):
+    labels_field = node.get('labels')
+    raw_labels = labels_field.get('nodes') if isinstance(labels_field, dict) else []
+    labels = []
+    for label in raw_labels if isinstance(raw_labels, list) else []:
+        name = label.get('name') if isinstance(label, dict) else label
+        if isinstance(name, str):
+            labels.append(name)
+    closing = node.get('closingIssuesReferences')
+    raw_issues = closing.get('nodes') if isinstance(closing, dict) else []
+    issues = []
+    for issue in raw_issues if isinstance(raw_issues, list) else []:
+        if not isinstance(issue, dict):
+            continue
+        repository_field = issue.get('repository')
+        name = repository_field.get('nameWithOwner') \
+            if isinstance(repository_field, dict) else None
+        number = issue.get('number')
+        if isinstance(name, str) and isinstance(number, int) and not isinstance(number, bool):
+            issues.append((name, number))
+    repository = pr.partition('#')[0] if isinstance(pr, str) else ''
+    body = node.get('body')
+    body = body if isinstance(body, str) else ''
+    if senior_model.security_reason(repository, body, labels, issues, [], []) is not None:
         return True
-    return senior_model.class_line(
-        list(fallback.lines(node.get('body') or ''))) != 'no'
+    return senior_model.class_line(list(fallback.lines(body))) != 'no'
 
 
 def selftest():
@@ -377,7 +396,19 @@ def selftest():
 
     class SeniorModel:
         @staticmethod
-        def security_reason(*_args):
+        def security_reason(*args):
+            if len(args) != 6:
+                return None
+            _repository, body, labels, issues, issue_labels, _paths = args
+            if 'security' in labels or 'security' in issue_labels:
+                return 'it carries the security label'
+            if any(name.lower() == 'nifeos/agent_workflow' and number == 156
+                   for name, number in issues):
+                return 'its issue is nifeos/agent_workflow#156, a security lane'
+            if 'nifeos/agent_workflow#156' in body:
+                return 'its issue is nifeos/agent_workflow#156, a security lane'
+            if 'Security: yes' in body:
+                return 'its body says Security: yes'
             return None
 
         @staticmethod
@@ -414,6 +445,16 @@ def selftest():
     check('security_work: no files, Security: no',
           security_work({'body': 'Security: no', 'labels': {'nodes': []}},
                         'o/r#9', SeniorModel, Fallback, False), False)
+    check('security_work: no files, closing issue nifeos/agent_workflow#156',
+          security_work({'body': 'Security: no', 'labels': {'nodes': []},
+                         'closingIssuesReferences': {'nodes': [
+                             {'number': 156,
+                              'repository': {'nameWithOwner': 'nifeos/agent_workflow'}}]}},
+                        'o/r#9', SeniorModel, Fallback, False), True)
+    check('security_work: no files, body names nifeos/agent_workflow#156',
+          security_work({'body': 'Part of nifeos/agent_workflow#156\nSecurity: no',
+                         'labels': {'nodes': []}},
+                        'o/r#9', SeniorModel, Fallback, False), True)
 
     bad = 0
     for label, got, want in cases:

@@ -43,6 +43,7 @@ sonnet unproven leaves the allowance
 sonnet untrusted review does not answer
 sonnet usage limit does not count
 week sonnet 0.89 all four start
+week sonnet 0.90 high security closing issue label starts
 week sonnet 0.90 holds it next pass
 week sonnet 0.90 holds medium security
 week sonnet 0.90 holds the medium lane

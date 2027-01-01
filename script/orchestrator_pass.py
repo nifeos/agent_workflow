@@ -5413,19 +5413,29 @@ class Round:
 
     def week_allowed(self, node):
         """Whether the Claude week limit lets the pull request of the board node `node` start on
-        Claude; any failure gives False (it waits)."""
+        Claude. When the board node shows no security work, the level is high and `main` is not
+        red, the pull request is read in full with `fallback.read` and tested again with files
+        before `week_module.allowed` decides; any failure gives False (it waits)."""
         try:
             self.claude_week()
             week_module = self.week_module
             senior_model = self.junior.load_beside(
                 'senior_model', self.junior.SENIOR_MODEL_PATH)
             fallback = self.junior.load_sonnet_fallback()
-            security = week_module.security_work(node, node.get('pull_request'), senior_model,
-                                                 fallback, files=False)
+            pr = node.get('pull_request')
+            security = week_module.security_work(node, pr, senior_model, fallback, files=False)
             level = self.pull_level(node)
             scripts = self.scripts()
             red = week_module.red_main(node, self.waiting_graph(scripts), scripts.triage,
                                        scripts.deps, self.issue_status())
+            if not security and level == 'high' and not red and isinstance(pr, str):
+                try:
+                    full = fallback.read(pr, self.gh_read)
+                except Exception:
+                    pass
+                else:
+                    security = week_module.security_work(full, pr, senior_model, fallback,
+                                                         files=True)
             return week_module.allowed(level, security, red)
         except Exception:
             return False
@@ -16891,7 +16901,7 @@ def selftest(junior, module, chosen_part):
             def lane(number=3, owner='none', comments=None, reviews=(), labels=(), draft=True,
                      fork=False, author=member, branch='lane/x', security=True, edited=None,
                      stated=None, commits=None, merge_state='CLEAN', merge_queue=None,
-                     auto_merge=None, closes=(), timelineItems=(), fleet=None):
+                     auto_merge=None, closes=(), issue_labels=None, timelineItems=(), fleet=None):
                 if stated is None:
                     stated = 'Security: no' if security else None
                 body = body_of(owner, fleet=fleet) + ('' if stated is None else f'\n{stated}\n')
@@ -16904,7 +16914,11 @@ def selftest(junior, module, chosen_part):
                         'body': body, 'author': author, 'createdAt': created,
                         'lastEditedAt': edited,
                         'closingIssuesReferences': {'nodes': [
-                            {'number': closing, 'repository': {'nameWithOwner': 'nifeos/r'}}
+                            {'number': closing, 'repository': {'nameWithOwner': 'nifeos/r'},
+                             'labels': {
+                                 'totalCount': len((issue_labels or {}).get(closing, ())),
+                                 'nodes': [{'name': name}
+                                           for name in (issue_labels or {}).get(closing, ())]}}
                             for closing in closes]},
                         'labels': {'nodes': [{'name': name} for name in labels]},
                         'comments': {'nodes': [stop_comment] if comments is None else comments},
@@ -17171,6 +17185,7 @@ def selftest(junior, module, chosen_part):
                 13: {'priority': 'High'},
                 14: {'priority': 'Medium'},
                 15: {'priority': 'Low', 'labels': ('main-red',)},
+                16: {'priority': 'High', 'labels': ('security',)},
             }
 
             def week_gh(numbers):
@@ -17183,6 +17198,7 @@ def selftest(junior, module, chosen_part):
                     6: lane(6, closes=[14]),
                     7: lane(7, closes=[14], stated='Security: yes'),
                     8: lane(8, closes=[15]),
+                    9: lane(9, closes=[16], issue_labels={16: ('security',)}),
                 }
                 return Board(*(all_lanes[number] for number in numbers), world=world)
 
@@ -17240,6 +17256,15 @@ def selftest(junior, module, chosen_part):
                            ([call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)],
                             [part for part in r.parts if part.startswith('claude-week-wait')]),
                            (['nifeos/r#8'], []))
+
+                with week_lanes():
+                    write_usage(week=0.90)
+                    r = passing(week_gh([9]))
+                    expect('week sonnet 0.90 high security closing issue label starts',
+                           ([call[call.index('--pull-request') + 1]
+                             for call in sonnet_starts_in(r)],
+                            [part for part in r.parts if part.startswith('claude-week-wait')]),
+                           (['nifeos/r#9'], []))
 
                 with week_lanes(claude_week_reset=passed_reset):
                     write_usage(week=0.90, read=before_reset)
