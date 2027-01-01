@@ -102,9 +102,11 @@ the base. It sets no target percentage. The workflow measures the self-test unit
 parallel, each shard measuring its share of the units for the base and the head, and the final job
 `coverage`, the required check, merges the partial results and compares them.
 The `lint` workflow runs the checks of `script/lint` in 10 shards in parallel, each shard running the
-text checks and its share of the checks, and runs the other lint steps in a parallel job `others`,
-which runs `script/line_coverage --selftest`. The final job `lint`, the required check, needs the
-shards and `others`, runs even when one fails, and names the failed job.
+text checks, the palette copy check and its share of the checks, and runs the other lint steps in a
+parallel job `others`, which runs `script/line_coverage --selftest`. Text-check and palette problems
+therefore repeat in each shard; the verdict is unchanged, and within a shard its checks keep
+`checks` order. The final job `lint`, the required check, needs the shards and `others`, runs even
+when one fails, and names the failed job.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
