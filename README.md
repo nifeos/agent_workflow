@@ -1807,8 +1807,9 @@ to `executive-message.md` beside the policy file.
 A pass also runs `script/app_installations report` at most once a UTC day and records its result
 in `app-installations.json` in the pass folder with `at`, `code` and `action`. A mismatch opens or
 updates the report issue and a match closes it; the pass line notes `app-installations <action>`
-with the action the script printed, or `app-installations-unread` with the timeout or exit status.
-A dry run runs nothing. The run costs about 190 JWT requests and five `gh` reads once a day. The
+with the action the script printed, or `app-installations-unread` with the timeout, exit status or
+state write failure. A dry run runs nothing. The run costs about 190 JWT requests and five `gh`
+reads once a day. The
 names `app-installations.json`, `APP_INSTALLATIONS_SECONDS`, `APP_INSTALLATIONS_NAME`,
 `APP_INSTALLATIONS_PATH`, `Round.app_installations_due`, `Round.record_app_installations`,
 `Round.daily_app_installations` and the notes `app-installations` and `app-installations-unread`

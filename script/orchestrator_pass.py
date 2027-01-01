@@ -594,7 +594,8 @@ starts. Each new `calef` line is written once to `executive-message.md` beside t
 A pass also runs `script/app_installations report` at most once a UTC day and records its result
 in `app-installations.json` in its folder. A mismatch opens or updates the report issue and a
 match closes it; the line of the pass notes `app-installations <action>` with the action the script
-printed, or `app-installations-unread` with the timeout or exit status. A dry run runs nothing.
+printed, or `app-installations-unread` with the timeout, exit status or state write failure. A dry
+run runs nothing.
 
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
@@ -9877,8 +9878,11 @@ def selftest(junior, module, chosen_part):
                     state = json.loads(read('app-installations.json') or 'null')
                     expect('pass app-installations runs once a day',
                            (first.code, f'app-installations {action}' in first.parts,
-                            len(commands.app_installations), state),
-                           (0, True, 1, {'at': stamp(now), 'code': 1, 'action': action}))
+                            commands.app_installations,
+                            state),
+                           (0, True,
+                            [[sys.executable, APP_INSTALLATIONS_PATH, 'report']],
+                            {'at': stamp(now), 'code': 1, 'action': action}))
                     second = once(commands, Allowance(world=world), at=later(60))
                     expect('pass app-installations not twice a day',
                            (second.code, len(commands.app_installations)), (0, 1))
@@ -9894,8 +9898,9 @@ def selftest(junior, module, chosen_part):
                     state = json.loads(read('app-installations.json') or 'null')
                     expect('pass app-installations failure noted without stderr',
                            (r.code, 'app-installations-unread (exit 3)' in r.parts,
-                            '/private/key' in r.line, len(commands.app_installations), state),
-                           (0, True, False, 1,
+                            '/private/key' in r.line,
+                            commands.app_installations[0][-1] == 'report', state),
+                           (0, True, False, True,
                             {'at': stamp(now), 'code': 3, 'action': ''}))
 
                 with scratch():
@@ -9904,8 +9909,9 @@ def selftest(junior, module, chosen_part):
                         -9, '', '', True)})
                     r = once(commands, Allowance(world=world))
                     expect('pass app-installations timeout noted',
-                           (r.code, 'app-installations-unread (timeout)' in r.parts),
-                           (0, True))
+                           (r.code, 'app-installations-unread (timeout)' in r.parts,
+                            commands.app_installations[0][-1] == 'report'),
+                           (0, True, True))
 
                 with scratch():
                     world = World().add('o/r', ready=[])
