@@ -7,7 +7,9 @@ asked for and before the idle lanes start, over the board that `idle` read; ther
 of the board. An item that a lane names may be read here, once in a pass.
 
 WHICH LANES. Each pull request of `nodes` whose name matches `NAME` gets a reason and one of three
-words: `task`, `waits`, or `held` when something explains why it stands. Its age is the time since
+words: `task`, `waits`, or `held` when something explains why it stands. A pull request whose lane
+line names another fleet is skipped and counted `other-fleet <n>`, and `open_now` still holds every
+pull request of `nodes`. Its age is the time since
 its last progress, `last_progress`. Under `QUIET_MINUTES`, it is not listed, and nothing below is
 asked. Under `STANDING_HOURS`, it is listed with its reason when its word is `task` or `waits`, and
 not when it is `held`. From `STANDING_HOURS` on, it is listed whatever its word is, with its reason,
@@ -39,6 +41,13 @@ item read is made only for a pull request that the cheap tests left:
   task.
 - else the reasons below give the word.
 
+A ruling wait, a `WAITING` line with the word `ruling` beside its items, is listed as `it waits
+for a ruling on <items>`, held, until every watched item has a newer trusted ruling; after that the
+lane's next reason is listed. A body item beside it still ends only when it merged or closed as
+completed. A ruling wait is read through `fallback.wait_ruling_end` (the item's comments), not
+through `wait_state` (whether the item is closed), so an item closed as completed with no ruling
+still holds the lane.
+
 A STEP NO ISSUE RECORDS. `STEPS` is the fixed list of phrases and the fixed step each names:
 `stranger run`, `soak`, `weekly run`, `release tag`, `publication`, `a ruling` and
 `architect's ruling`. `step_of(text)` removes each `https://github.com/...` link and each
@@ -59,9 +68,13 @@ so is one whose read raises `passing.ReadFailed`; closed with the end None is de
 is over. The items are those of `fallback.body_items(body, repository, key, stale)`, for drafts and
 ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. A
 body for which `body_items` gives None, or over `fallback.WAIT_ITEMS` items, names no item. A reason
-names the first three open items and then `and <n> more`. A ready pull request then has the reason
-`a line of its body holds it`, as a plain draft has from `idle_lane`; a lane of a Claude senior
-goes on to its own reasons, since the step that starts that senior judges the line itself.
+names the first three open items and then `and <n> more`. A ruling wait names its items with
+`ruling_reason`: `it waits for a ruling on <items>`, held, while `ruling_landed` is false
+(`fallback.wait_ruling_end` gives None), and after that the lane's next reason is listed; its body
+items beside it still go through `wait_state`, ending only when merged or closed as completed. A
+ready pull request then has the reason `a line of its body holds it`, as a plain draft has from
+`idle_lane`; a lane of a Claude senior goes on to its own reasons, since the step that starts that
+senior judges the line itself.
 
 THE REASON OF A READY PULL REQUEST. `ready_reason` gives the first that fits; `failed` is a
 positive count in `checkRunCountsByState` or `statusContextCountsByState` for one of the states
@@ -90,11 +103,13 @@ None. For these, `claude_reason` takes the place of `opus_reason`:
 1. No owner line, or an owner other than `none`: the reasons of `opus_reason` today, with
    `Claude Opus` or `Claude Sonnet` by kind. Tasks.
 2. `sonnets.opus_refusal`, or for `sonnet` `fallback.stop_refusal`, gives a reason. When it begins
-   `it waits on `, the rest is the `WAITING` line: when `step_of` names a step, `step_reason`
-   (task) before `named_items` and `wait_state`; with `fallback.named_items` not None, `wait_state`
-   of them gives `it waits for ...` (held) or `... closed without ending its wait` (task); with
-   None from either, `step_reason` when `body_step` names a step (task), else `its WAITING line
-   still stands` (task). Any other reason is used as it is. Tasks.
+   `it waits on `, the rest is the `WAITING` line: when it is a ruling wait that names items,
+   `ruling_reason` (held) before `step_of` unless `ruling_landed` is true, when `step_of` and
+   `wait_state` are skipped for that line and the next reason is taken; when `step_of` names a
+   step, `step_reason` (task) before `named_items` and `wait_state`; with `fallback.named_items`
+   not None, `wait_state` of them gives `it waits for ...` (held) or `... closed without ending
+   its wait` (task); with None from either, `step_reason` when `body_step` names a step (task),
+   else `its WAITING line still stands` (task). Any other reason is used as it is. Tasks.
 3. No refusal, so the senior is due. When `body_step` names a step in a holding line of the body,
    the reason is `step_reason`, a task, before the tally checks. Look in `step.round.tally` for a
    detail that is the pull request or begins with it and a space: `<kind>-elsewhere` gives `this
@@ -112,18 +127,23 @@ says.
 
 Every other draft takes what `idle.idle_lane` returns. A text is the reason, a task, unless an open
 wait in a comment explains the lane: when `stale.edited_comment(node)` is false, take the line that
-`stale.waiting_state(stale.timed_events(node), '')` gives; when `step_of` names a step in that
-line, the reason is `step_reason`, a task, before `named_items` and `wait_state`; when there is
-one, `named_items` of it is not None and `wait_state` of those items is not None, the reason is
-`it waits for ...` (held) or `... closed without ending its wait` (task) in place of the text.
+`stale.waiting_state(stale.timed_events(node), '')` gives; when it is a ruling wait that names
+items, the reason is `ruling_reason`, held, before `step_of` unless `ruling_landed` is true, when
+`step_of` and `wait_state` are skipped for that line and the next reason is taken; when `step_of`
+names a step in that line, the reason is `step_reason`, a task, before `named_items` and
+`wait_state`; when there is one, `named_items` of it is not None and `wait_state` of those items
+is not None, the reason is `it waits for ...` (held) or `... closed without ending its wait`
+(task) in place of the text.
 After that, when `body_step` names a step in a holding line of the body, the reason is
 `step_reason`, a task, whatever string `idle_lane` gave; a None from `idle_lane` is `nothing says
 what is next`, held, and a `Due` keeps its reasons below. A `Due` tuple is a lane that this step
-may start, and the first of these that holds is its reason: `wait_state` of its `items` is not
-None; the hold of `passing.silent_twice` on its last run comes next, asked only when a last run
-exists, as a task with the reason `its runs printed no event twice, and only a person clears that
-hold`; the two reasons for the start limits, unchanged, as tasks; else `it waits for a senior that a
-pass starts`, `waits` for the no-run, answered-review, old-senior and ended-wait lanes.
+may start, and the first of these that holds is its reason: for a ruling wait, `ruling_reason` of
+its `watched` when `fallback.wait_ruling_end` gives None, else `wait_state` of its `held`; for
+another wait, `wait_state` of its `items` is not None; the hold of `passing.silent_twice` on its
+last run comes next, asked only when a last run exists, as a task with the reason `its runs
+printed no event twice, and only a person clears that hold`; the two reasons for the start limits,
+unchanged, as tasks; else `it waits for a senior that a pass starts`, `waits` for the no-run,
+answered-review, old-senior and ended-wait lanes.
 `no run of it is known on this host` and `its junior ended and no senior followed` remain when the
 owner line is not `none`.
 
@@ -150,7 +170,7 @@ gives. A step name in a reason comes only from `STEPS`: no other text of GitHub 
 enters a reason.
 
 BUGS. The list is as old as `at`, since a pass that ends early (`slots-full`, `seat-slots`, the
-credit) or has `idle-skipped` for `no-room` reads no board; a lane whose owner is on another host
+credit) or has `idle-skipped` for `no-room` writes no standing list; a lane whose owner is on another host
 is left out for three hours, and the sweep's `release` route takes it once stale; one whose owner
 line is `none` after work on another host is listed, until #802; a lane whose owner works outside
 the launcher is listed after a quiet hour; a live run with no output is
@@ -166,7 +186,9 @@ labeler event leaves the hold standing (#820); a step line stands until a later
 `WAITING` line; a ready, clean, unarmed pull request whose `WAITING` line names a step still gets a
 ready watch run, and is off the list while the pass moves it (`script/orchestrator_idle.py` does
 not change). A line naming several steps gives only the one that comes first in `STEPS`, whatever
-the order in the line.
+the order in the line. A ruling wait that no newer ruling will end, because its item closed with
+none or its ruling is older than the wait line, stays held and is no task (from three hours on
+every listed lane is a task, as "WHICH LANES" says).
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this module, `unstarted`,
 `NAME` and the word `unstarted`; `UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`,
@@ -178,6 +200,10 @@ nifeos/agent_workflow#689. Provisional, minted 2026-12-28 (UTC) in nifeos/agent_
 lane/842-standing-lanes (nifeos/agent_workflow#842). `STEPS`, `step_of`, `body_step`, `step_reason`
 and the fixed step names `a stranger run`, `a soak`, `a weekly run`, `a release tag`,
 `a publication` and `a ruling`: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#873.
+`ruling_reason`: provisional, minted 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in
+nifeos/agent_workflow#1072. `ruling_landed`: provisional, minted 2026-12-31 (UTC) by
+lane/1072-end-wait-ruling-and-self-pr in nifeos/agent_workflow#1072. `node_reason` is provisional,
+minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 """
 
 import contextlib
@@ -301,6 +327,26 @@ def wait_reason(waited):
     return f'`{what}` closed without ending its wait', 'task'
 
 
+def ruling_reason(items):
+    """`('it waits for a ruling on <items>', 'held')`, with at most three items named, as
+    `wait_reason` does."""
+    named = ', '.join(f'`{item}`' for item in items[:3])
+    if len(items) > 3:
+        named += f' and {len(items) - 3} more'
+    return f'it waits for a ruling on {named}', 'held'
+
+
+def ruling_landed(node, line, items, step, body='', body_time=None):
+    """Whether each of `items` has a trusted ruling newer than the ruling wait `line`."""
+    fallback, stale = step.fallback, step.stale
+    since = fallback.wait_time(stale.timed_events(node), line, body, body_time, stale)
+    try:
+        return fallback.wait_ruling_end(items, step.round.item_end,
+                                        stale.wait_author_trusted, since) is not None
+    except step.passing.ReadFailed:
+        return False
+
+
 def failed_checks(commit):
     """Whether a check of `commit` failed, by the rollup's counts."""
     rollup = commit['statusCheckRollup']
@@ -371,16 +417,21 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
         if not reason.startswith('it waits on '):
             return reason, 'task'
         line = reason[len('it waits on '):]
-        missing = step_of(line)
-        if missing is not None:
-            return step_reason(missing), 'task'
         repository = node['repository']['nameWithOwner'].lower()
         key = sonnets.pull_request_of(node).lower()
         items = fallback.named_items(line, repository, key, stale)
-        if items is not None:
-            waited = wait_state(items, step, open_now)
-            if waited is not None:
-                return wait_reason(waited)
+        if items is not None and fallback.is_ruling_wait(line, repository):
+            if not ruling_landed(node, line, items, step, node['body'],
+                                 node.get('lastEditedAt') or node['createdAt']):
+                return ruling_reason(items)
+        else:
+            missing = step_of(line)
+            if missing is not None:
+                return step_reason(missing), 'task'
+            if items is not None:
+                waited = wait_state(items, step, open_now)
+                if waited is not None:
+                    return wait_reason(waited)
         missing = body_step(node['body'], fallback, stale)
         if missing is not None:
             return step_reason(missing), 'task'
@@ -413,7 +464,17 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
     fallback, stale = step.fallback, step.stale
     result = idle.idle_lane(node, passing, sonnets, step, age_of, state)
     if isinstance(result, tuple):
-        items = result.items
+        if result.ruling:
+            try:
+                over = fallback.wait_ruling_end(result.watched, step.round.item_end,
+                                                stale.wait_author_trusted, result.wait_at)
+            except passing.ReadFailed:
+                over = None
+            if over is None:
+                return ruling_reason(result.watched)
+            items = result.held
+        else:
+            items = result.items
         waited = wait_state(items, step, open_now)
         if waited is not None:
             return wait_reason(waited)
@@ -434,25 +495,85 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
     if not stale.edited_comment(node):
         line, _answered = stale.waiting_state(stale.timed_events(node), '')
         if line is not None:
-            missing = step_of(line)
-            if missing is not None:
-                return step_reason(missing), 'task'
             items = fallback.named_items(line, repository, key, stale)
-            if items is not None:
-                waited = wait_state(items, step, open_now)
-                if waited is not None:
-                    return wait_reason(waited)
+            if items is not None and fallback.is_ruling_wait(line, repository):
+                if not ruling_landed(node, line, items, step):
+                    return ruling_reason(items)
+            else:
+                missing = step_of(line)
+                if missing is not None:
+                    return step_reason(missing), 'task'
+                if items is not None:
+                    waited = wait_state(items, step, open_now)
+                    if waited is not None:
+                        return wait_reason(waited)
     missing = body_step(node['body'], fallback, stale)
     if missing is not None:
         return step_reason(missing), 'task'
     return result, 'task'
 
 
-def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
-    """`(since, pull request, reason, task)` of each standing lane of `nodes`, the oldest first.
-    `listed` holds the pull requests with a review on the list, in lower case."""
+def node_reason(node, pull_request, passing, sonnets, idle, step, age_of, state, open_now,
+                listed):
+    """`(reason, word)` of the lane `node` of `pull_request`: the fork test through the
+    draft/ready/plain choice."""
     junior, stale = step.junior, step.stale
     fallback = step.fallback
+    owner = stale.parse_owner(node['body'])
+    labels = [label['name'] for label in node['labels']['nodes']]
+    label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
+                  if name in labels
+                  and not (name == 'needs-architect'
+                           and node['isDraft'] is True
+                           and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))),
+                 None)
+    matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
+    result = None
+    if node['isCrossRepository'] is not False:
+        result = 'it is from a fork', 'held'
+    elif label is not None:
+        result = f'it has the label `{label}`', 'held'
+    elif pull_request.lower() in listed:
+        result = 'its review is on the list', 'held'
+    elif not stale.wait_author_trusted(node['author']):
+        result = 'its author is not trusted', 'held'
+    elif matched is not None and matched.group(1).lower() != junior.local_host():
+        result = 'its owner line names another host', 'held'
+    elif (owner not in (None, 'none') and any(
+            one.get('owner') == owner and isinstance(one.get('session'), str)
+            and junior.launcher_running(one['session']) for one in step.states)):
+        result = 'a run on this host holds it', 'held'
+    elif passing.lane_runs(junior, step.round.module, state,
+                           {'session': '', 'pull_request': pull_request, 'worktree': None},
+                           step.states, step.ids, step.records):
+        result = 'a run on this host holds it', 'held'
+    repository = node['repository']['nameWithOwner'].lower()
+    key = pull_request.lower()
+    if result is None:
+        items = fallback.body_items(node['body'], repository, key, stale)
+        if items is not None and len(items) <= fallback.WAIT_ITEMS:
+            waited = wait_state(items, step, open_now)
+            if waited is not None:
+                result = wait_reason(waited)
+    if result is None:
+        if node['isDraft'] is not True:
+            result = ready_reason(node, pull_request, fallback, stale)
+        elif sonnets.opus_lane(node, fallback, step.classes):
+            result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
+                                   open_now)
+        elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+            result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
+                                   open_now)
+        else:
+            result = plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now,
+                                  repository, key)
+    return result
+
+
+def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
+    """`(since, pull request, reason, task)` of each standing lane of `nodes`, the oldest first.
+    `listed` holds the pull requests with a review on the list, in lower case. A pull request of
+    another fleet is skipped and counted `other-fleet`."""
     state = step.round.module.snapshot()
     now = step.round.clock()
     quiet = datetime.timedelta(minutes=QUIET_MINUTES)
@@ -463,61 +584,16 @@ def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
         pull_request = sonnets.pull_request_of(node)
         if not NAME.fullmatch(pull_request):
             continue
+        if step.round.fleet_skip(pull_request, node.get('body')):
+            continue
         progress = last_progress(node, now)
         age = now - progress
         if age < quiet:
             continue
         if age < standing and now - passing.parse_time(idle.last_touch(node)) < quiet:
             continue
-        owner = stale.parse_owner(node['body'])
-        labels = [label['name'] for label in node['labels']['nodes']]
-        label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
-                      if name in labels
-                      and not (name == 'needs-architect'
-                               and node['isDraft'] is True
-                               and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))),
-                     None)
-        matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
-        result = None
-        if node['isCrossRepository'] is not False:
-            result = 'it is from a fork', 'held'
-        elif label is not None:
-            result = f'it has the label `{label}`', 'held'
-        elif pull_request.lower() in listed:
-            result = 'its review is on the list', 'held'
-        elif not stale.wait_author_trusted(node['author']):
-            result = 'its author is not trusted', 'held'
-        elif matched is not None and matched.group(1).lower() != junior.local_host():
-            result = 'its owner line names another host', 'held'
-        elif (owner not in (None, 'none') and any(
-                one.get('owner') == owner and isinstance(one.get('session'), str)
-                and junior.launcher_running(one['session']) for one in step.states)):
-            result = 'a run on this host holds it', 'held'
-        elif passing.lane_runs(junior, step.round.module, state,
-                               {'session': '', 'pull_request': pull_request, 'worktree': None},
-                               step.states, step.ids, step.records):
-            result = 'a run on this host holds it', 'held'
-        repository = node['repository']['nameWithOwner'].lower()
-        key = pull_request.lower()
-        if result is None:
-            items = fallback.body_items(node['body'], repository, key, stale)
-            if items is not None and len(items) <= fallback.WAIT_ITEMS:
-                waited = wait_state(items, step, open_now)
-                if waited is not None:
-                    result = wait_reason(waited)
-        if result is None:
-            if node['isDraft'] is not True:
-                result = ready_reason(node, pull_request, fallback, stale)
-            elif sonnets.opus_lane(node, fallback, step.classes):
-                result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
-                                       open_now)
-            elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
-                result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
-                                       open_now)
-            else:
-                result = plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now,
-                                      repository, key)
-        reason, word = result
+        reason, word = node_reason(node, pull_request, passing, sonnets, idle, step, age_of,
+                                   state, open_now, listed)
         if age >= standing:
             found.append((progress, pull_request, reason, True))
         elif word != 'held':

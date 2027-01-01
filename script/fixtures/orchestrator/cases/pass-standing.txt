@@ -3,12 +3,39 @@ a ruled labeler hold: the ask is posted
 a ruled labeler hold: the final review is asked
 a ruled labeler hold: the returning senior starts
 a ruled labeler hold: the standing list does not hold it
+deadline after github-failed
+deadline bot pull request
+deadline direct board fail
+deadline direct members fail
+deadline dry run
+deadline edited comment
+deadline live run holds every row as task false
+deadline members fail
+deadline native date status line
+deadline native holds
+deadline newest ask decides
+deadline not native
+deadline oldest first rows
+deadline open board fails
+deadline other fleet
+deadline ready unarmed
+deadline ruled labeler hold
+deadline six-hour limit
+deadline status_lines invalid shapes
+deadline subagent senior
+deadline write fails
+deadline written when idle stops the starts
 needs-architect with no later ruling still holds
+reads own fleet board
+ready watch other fleet
 ready: 11 startable ready targets start the WATCH_LIMIT and count the rest over it
 ready: a live owner, a fresh shepherd, a hold label, a failed check, a running check or an open review thread gets no arming
 ready: a ready pull request quiet for an hour gets a watch run
 ready: a target named by an ended run, a hand-off, a queued entry or a running state is not started twice or beside that mover
 review threads: pages, open threads, errors and malformed answers
+shared board read: both orders of first read
+shared board read: levels then open_board
+standing a ruling
 standing claude
 standing comes back: same row and greater age, then empty after a comment
 standing comes back: two due lanes with one free slot
@@ -30,6 +57,15 @@ standing quiet: comment, review, edit of the body and head commit each
 standing quotes nothing
 standing reads
 standing ready
+standing ruling wait: body ruling on a sonnet lane
+standing ruling wait: body ruling three hours
+standing ruling wait: closed with no ruling
+standing ruling wait: four items
+standing ruling wait: no owner line
+standing ruling wait: no owner line three hours
+standing ruling wait: no owner line two hours
+standing ruling wait: read fails
+standing ruling wait: ruling landed
 standing steps: a draft whose body holds a step names it before idle_lane gives another reason
 standing steps: a line of an untrusted author names nothing
 standing steps: a line that matches none keeps its reason

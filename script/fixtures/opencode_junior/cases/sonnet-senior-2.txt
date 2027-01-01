@@ -6,4 +6,5 @@ sonnet 5 the pull request itself
 sonnet 5 a labeler relabel after a ruled Ask
 sonnet labeler logins match ruling.LABELERS
 sonnet 5 a labeler hold covers its guards
+sonnet 6 a ruling wait and a self wait
 sonnet 6 a stale or answered STOP

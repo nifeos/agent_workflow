@@ -12,7 +12,8 @@ board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or t
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
-of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
+of `pass.json` of every other pull request. A pull request whose lane line names another fleet is
+skipped and counted `other-fleet <n>`. A kept one labelled `needs-bench` is always skipped,
 and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
 of the newest trusted `Ask:`; a skipped one's entry stays.
 
@@ -41,7 +42,9 @@ An event is the STOP, the answering review or the junior's end, with ` ruled <ti
 trusted author's comment or review later than the STOP rules on an ask, by the test of
 `stop_refusal`; `<time>` is that of the newest. So a ruling is a new event. The event of the end of
 a named wait is `wait `, the items with one space between two, one space and the time at which the
-newest ended, then the ruling as above. The entry of a lane
+newest ended, then the ruling as above. A ruling wait's `what` kind is `ruling`, its detail
+`(watched, held)`, and its brief says the ruling landed and names any body item that ended. The
+entry of a lane
 holds `event`, `since`, the time it was first seen, and `at`, the time of the last outcome. A new
 event starts at once; the same one rests `HAND_OFF_MINUTES` after each try (`sonnet-rests`).
 
@@ -82,7 +85,8 @@ prints `would ask <pull request> <cause>`. The Opus lane's ask text, its causes 
 words stay with the left-over Opus senior for nifeos/agent_workflow#867.
 
 AN ITEM OF A WAIT. `read_board` puts a reader of items on each node, which reads an item once in a
-pass (`Round.item_end`). An item that cannot be read leaves its lane not due, and the pass counts
+pass (`Round.item_end`). A ruling wait reads one item's comments once in a pass through the same
+reader. An item that cannot be read leaves its lane not due, and the pass counts
 `claude-wait-unread <pull request>` once for each such lane. It does not hold ordinary work. The
 reader serves the list of `script/orchestrator_unstarted.py` too, at any `claude_seniors`, where a
 lane whose items ended is listed as `it waits for a Claude Sonnet senior`.
@@ -109,6 +113,11 @@ that, while such a failure is still the newest end of a Claude senior on this ho
 one Sonnet start and no second. Both are read from the session states, so a lost `pass.json` does
 not forget them.
 
+WHILE A CLAUDE CODE LOGIN HOLD STANDS. While the hold that `script/claude_login.py` records stands,
+the step starts and releases nothing, before it reads the board, and counts `claude-rests` with
+`Claude Code login is held`. The pass notes the hold and probes it ("THE CLAUDE LOGIN" of
+`script/orchestrator_pass.py`).
+
 BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
 senior waits for the sweep. A lane with no state on this host is started by no pass here. A lane
 whose senior was started with `--issue`, in a repository of which no session state on this host
@@ -118,8 +127,10 @@ A running Sonnet senior counts against `per_owner` as a run with the owner `none
 holds a Sonnet start too, although it runs on Claude. After an ask was ruled
 and its cause still holds, the lane is tried again every hour and only `pass.log` says so. A host
 on which Claude Code starts
-no senior at all, such as one that is logged out, asks nothing: `claude-rests` in `pass.log` says
-it. A wait that only the body states is not
+no senior at all asks nothing: `claude-rests` in `pass.log` says it. One that is logged out writes
+the Claude Code login hold (`script/claude_login.py`), which the step counts as `claude-rests` with
+`Claude Code login is held` while it stands, and which the pass notes and probes each pass. A wait
+that only the body states is not
 seen as answered once the body is edited after the review. The remaining bugs about an Opus lane
 or an Opus senior go with nifeos/agent_workflow#867. A wait that ends while the board is not read, because no slot, no
 start or no credit is left, is seen only by a later pass. A branch whose commits another branch
@@ -176,11 +187,12 @@ def pull_request_of(node):
     return f"{node['repository']['nameWithOwner']}#{node['number']}"
 
 
-def board_item_end(round_, passing, pull_request, item, wait_trusted):
-    """`Round.item_end` for the node of `pull_request` on the board. An item that cannot be read
-    gives None, so that the lane is not due, and the lane is counted once in a pass."""
+def board_item_end(round_, passing, pull_request, item, wait_trusted, ruling=False):
+    """`Round.item_end` for the node of `pull_request` on the board, or with `ruling` the newest
+    trusted ruling on `item`. An item that cannot be read gives None, so that the lane is not due,
+    and the lane is counted once in a pass."""
     try:
-        return round_.item_end(item, wait_trusted)
+        return round_.item_end(item, wait_trusted, ruling)
     except passing.ReadFailed:
         if ('claude-wait-unread', pull_request) not in round_.tally:
             round_.count('claude-wait-unread', pull_request)
@@ -496,9 +508,18 @@ class Step:
             junior = self.fallback.JUNIOR_WAIT.fullmatch(line)
             if junior is None:
                 key = pull_request_of(node).lower()
-                items, end = self.fallback.ended_wait(line, node, key.partition('#')[0], key,
-                                                      stale, stale.wait_author_trusted)
-                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", ('wait', items)
+                repository = key.partition('#')[0]
+                ruling = self.fallback.is_ruling_wait(line, repository)
+                line_time = (self.fallback.wait_time(later, line, body, body_time, stale)
+                             if ruling else None)
+                items, end = self.fallback.ended_wait(line, node, repository, key, stale,
+                                                      stale.wait_author_trusted, line_time)
+                what = ('wait', items)
+                if ruling:
+                    watched = self.fallback.named_items(line, repository, key, stale)
+                    held = self.fallback.body_items(node['body'], repository, key, stale)
+                    what = ('ruling', (watched, held))
+                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", what
             session = junior[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
             return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
@@ -516,6 +537,21 @@ class Step:
                                      [label['name'] for label in node['labels']['nodes']])
         if kind == 'review':
             lines = [f'{detail} {pull_request}']
+        elif kind == 'ruling':
+            watched, held = detail
+            first = (f'The event is the end of a wait on {pull_request}: each of '
+                     f"{', '.join(watched)} has a newer trusted ruling.")
+            if held:
+                first += f" Its body waited for {', '.join(held)}, and each has ended."
+            lines = [first, '']
+            if held:
+                lines += [f'Take each `Blocked on:` or `Blocked-by:` line that names only '
+                          f"{', '.join(held)} out of the body.", '']
+            lines += [
+                'Take the lane as `skills/queue/senior.md` says, read the specification, the '
+                'comments and the branch, and go on from where it stands. End with the lane '
+                'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
+                'waits on.']
         elif kind == 'wait':
             lines = [f'The event is the end of a wait on {pull_request}: each of '
                      f"{', '.join(detail)} has merged or closed.",
@@ -655,6 +691,10 @@ def sonnets(round_, passing, free, limit, allowed):
     if not round_.room(free, limit, allowed):
         return free, allowed, False
     junior = round_.junior
+    login = junior.load_claude_login()
+    if login.standing(login.path(round_.module.default_state_path())) is not None:
+        round_.count('claude-rests', 'Claude Code login is held')
+        return free, allowed, False
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
@@ -671,6 +711,8 @@ def sonnets(round_, passing, free, limit, allowed):
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
+    kept = {key: value for key, value in kept.items()
+            if not round_.fleet_skip(pull_request_of(value[1]), value[1].get('body'))}
     memory = round_.memory['sonnets'] = {
         name: entry for name, entry in round_.memory['sonnets'].items() if name in kept}
     step = Step(round_, passing, fallback, stale, classes, security, asks)

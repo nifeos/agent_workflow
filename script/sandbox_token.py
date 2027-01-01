@@ -28,7 +28,10 @@ ends a cached token for every session that shares it, and it is in no argument, 
 The broker renews on demand, when 600 seconds or less are left, and tries at most once in 30
 seconds. While a renewal fails it serves the token it holds for as long as that lives, and then an
 empty answer. `stop()` revokes each token that still lives, the replaced ones too, since a command
-may still be using one.
+may still be using one. For a writing role (a row whose `permissions` hold `contents: write`), a
+mint first reads the workflow files on every branch of the repository through a read-only token
+(`script/installation_tokens.py`, THE WORKFLOW CHECK), so it makes more requests and can take
+longer.
 
 THE LOG. `<YYYY-MM-DDTHH:MM:SSZ> <text>`, one line for each mint, failed renewal and revocation, in
 printable ASCII and cut to 500 characters of text. A read is not logged and a token never is. A
@@ -67,8 +70,12 @@ pipe to a child that outlives it keeps the token alive. The broker cannot know o
 lost its answer (`installation_tokens`, BUGS). A command that started
 with a token within ten minutes of its end can outlive it. A token that somebody else revokes is
 served until its renewal is due. One token is one repository, so a session that needs to write to
-two needs two brokers. `start()` waits for GitHub, up to about a minute, and the caller's signal
-handlers run but end that wait only when they raise. GitHub may then have made a token that nothing
+two needs two brokers. A writing role's mint includes the workflow check's requests, which read
+the workflow files on every branch; a slow GitHub or a repository with many branches can exceed
+`FETCH_TIMEOUT`, so the client gets no token, or `STOP_TIMEOUT`, so the broker does not start;
+both are safe refusals. `start()` waits for GitHub, up to about a minute, or longer for a writing
+role whose mint runs the workflow check, and the caller's signal handlers run but end that wait
+only when they raise. GitHub may then have made a token that nothing
 here knows, valid for up to an hour. A handler that raises while a failed `start()` revokes ends
 that clean-up: the token can live on for up to an hour, the socket stays, and `stop()` returns
 `False` and cannot try again. The broker takes the environment of the process that makes it, which
@@ -116,8 +123,8 @@ import time
 
 RENEWAL_MARGIN = 600
 MINT_INTERVAL = 30
-STOP_TIMEOUT = 150  # a mint of two requests and two revocations, at up to 30 s each, and a margin
-FETCH_TIMEOUT = 90  # a client may wait for one mint
+STOP_TIMEOUT = 150  # a mint of two requests and two revocations, at up to 30 s each, and a margin; a writing role's mint also includes the workflow check's requests
+FETCH_TIMEOUT = 90  # a client may wait for one mint; a writing role's mint includes the workflow check's requests
 ANSWER_LIMIT = 4096
 LOG_LIMIT = 500
 USAGE = """usage: script/sandbox_token.py --selftest

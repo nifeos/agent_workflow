@@ -50,9 +50,9 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # older than this key refuses the file ("unknown key"), so add it only once every checkout on the
 # host that starts runs has it, and take it out before one goes back.
 # run_memory = "16G"
-# How many helper reviews a detached senior may run in its slot at once, 0 when absent. A checkout
-# older than this key refuses the file ("unknown key"), so every checkout of the host needs this
-# code first.
+# How many helper reviews, juniors, fixes and watches a detached senior may run in its slot at
+# once, 2 when absent; set it to 0 to turn helper servers off. A checkout older than this key
+# refuses the file ("unknown key"), so every checkout of the host needs this code first.
 # helpers_per_slot = 2
 
 [remediate]
