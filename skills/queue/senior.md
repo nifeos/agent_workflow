@@ -78,7 +78,7 @@ Rules:
   bracketed lane, whoever runs the junior waiter releases the junior's owner when the junior ends
   and `script/orchestrator take` lets it go on ("The junior waiter"), or a pass, for an end that
   nobody took in ten minutes, or whose taker started no senior within five. A pull request parked
-  for the architect or the bench has its owner set to `none`, with the time, when it is parked.
+  for the architect or the bench sets its owner to `none`, with the time.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -88,16 +88,16 @@ Rules:
 
 ## The owner's session
 
-A senior that `script/opencode_junior` started detached with a helper server (`helpers_per_slot`
-over 0; README, "Helpers in a slot") keeps its session and its slot from the claim to the merge:
-plan, code, reviews, fixes, checks and the merge queue. It makes each step a `script/helper` call in
+A senior that `script/opencode_junior` started detached with a helper server
+(`helpers_per_slot` over 0; README, "Helpers in a slot") keeps its session and slot from the claim
+to the merge: plan, code, reviews, fixes, checks and the merge queue. It makes each step a `script/helper` call in
 that session: `review plan` and `review final` for the reviews, `junior` and `fix` for the code, and
 `watch` for the checks and the merge queue (`script/helper watch <owner>/<repo>#<N> <worktree>`),
 which runs `script/pr_wait` and prints and exits as it does: 0 merged, 2 an event, 1 a failure. It
-stays alive while a call runs and runs the same call again at exit 76. It routes each event of the
-watch itself by "Routing for a senior", with "Ready and arm" and "Review threads": on `unarmed` or
+stays alive while a call runs and runs the same call again at exit 76. It routes each watch event itself by "Routing for a senior", with "Ready and arm" and
+"Review threads": on `unarmed` or
 `auto-merge-off` it arms the pull request as "Ready and arm" says; on `threads-open` it answers and
-resolves the threads; on a `check-failed` flake it re-runs the failed jobs once; on `check-failed`,
+resolves the threads; on a flake it re-runs the failed jobs once; on `check-failed`,
 `queue-unmergeable` or `ejected` with a cause in the change, or `behind` or `dirty` with a
 mechanical cause, it makes the pull request a draft first ("A fix to a ready pull request"), then
 uses `script/helper fix` and a new final review through `script/helper review final`; on `timeout`
@@ -110,15 +110,16 @@ owner line and names the event in its report, and the hourly sweep routes it. On
 `helper: GitHub did not answer`, it calls `watch` again, and takes the next step only at the third
 such refusal in a row. At any other refusal, or at that third one, it releases the owner line if
 that still names it, reports the message, and, unless another owner has the line, ends with that
-same line. When something in "Ready and arm" withholds the arming, it does not call `watch`, or
-calls it no more: it releases the owner line, names the hold in its report and ends as step 9 says,
-with no `WAITING watch` line. After an event that it handled and that left it the owner line, it
-calls `watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
+same line. When something in "Ready and arm" withholds the arming, it does not call `watch`, or calls it no
+more: it releases the owner line, names the hold in its report and ends as step 9 says, with no
+`WAITING watch` line. After a handled event that left it the owner line, it calls
+`watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
 line or end while it can make the next call. The hand-off, the `WAITING` lines and the chain are
 the safety net for a session without a helper server, and for one that is lost, is over the token
 ceiling or has to change its model. A wait outside the factory (an answer from the architect, the
 bench, a date or another issue) is given up with `script/helper wait`, which frees the slot and ends
-the session; checks and the merge queue keep the slot.
+the session; checks and the merge queue keep it. Before giving up a slot on another item, the
+owner helps it with `script/helper help` when the policy allows.
 
 A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
 change its model. Until then the owner line names the owner and the owner's session runs on. An
@@ -203,7 +204,7 @@ report, and the hourly sweep routes it.
 A session may also hand off on any pull request that it or an agent under it opened with its owner
 line in backticks. A session a seat started on an issue stays in the issue's repository.
 
-A senior that finds its own brief wrong before it ends withdraws the hand-off with
+A senior that finds its brief wrong withdraws the hand-off with
 `script/opencode_junior withdraw <session>` and hands off again.
 
 On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
