@@ -91,9 +91,10 @@ each junior a pass returned a senior to, `sonnet--<owner>--<repo>--<N>.md` (0600
 senior, `opus-issue--<owner>--<repo>--<N>.md` (0600) for each ordinary engineer that the issue
 starts start; the files for the left-over Opus seniors of a lane go with nifeos/agent_workflow#867;
 and
-`idle--<owner>--<repo>--<N>.md` (0600) for each senior of an idle lane, and
-`triage--<owner>--<repo>.md` (0600) for each issue-triager that a pass started; each stays, because
-a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
+`idle--<owner>--<repo>--<N>.md` (0600) for each senior of an idle lane,
+`triage--<owner>--<repo>.md` (0600) for each issue-triager that a pass started, and
+`wait--<owner>--<repo>--<N>.md` (0600) for each waiting issue that a pass takes up; each stays,
+because a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
 
@@ -211,6 +212,22 @@ its refusals does to the pass. A refusal of the host or of a person (`STOPS`) en
 no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that begins
 `no start on ` is one of a session that began on Vercel: it stops only that hand-off, which waits
 and is asked again by each pass.
+
+THE OUTSIDE WAITS. The issue-state step says for each waiting record of the host's state whether
+its wait still stands, is over or its issue is gone (`script/orchestrator_issue_states.py`), from
+the graph, board and comments it already reads, and this step makes no GitHub read of its own. A
+record whose issue is gone is dropped in the finish and counted `wait-dropped <issue>`; a record
+whose wait stands is left alone; a record whose wait is over gives one candidate with `started`
+true, so that the one order of work puts it in the started place, ahead of every not-started
+issue that is not urgent (red main and urgent not-started work stay ahead). The candidate resumes the session with `continue --waiting <issue>`; when the launcher answers `no
+session`, the pass removes the record and starts one new senior from the record on the issue, with
+`--waiting <issue>` and `--pull-request` or `--issue` as the record gives. A refusal that begins
+`not admitted` keeps the record and stops the step (`wait-held`); a failed start or command is
+counted `wait-failed`, and a command still running after its limit is counted `wait-timeout`. A
+record that the step did not try is counted `wait-held <issue> <reason>` in the finish. The brief
+is `pass-briefs/wait--<owner>--<repo>--<N>.md` and its first line is `The event is the end of a wait
+on <ref>: its wait for <words> is over.`, which the ledger records as `pick-up` with reason
+`wait-ended`.
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start whose owner is under `per_owner` has a place at or before the
@@ -1034,6 +1051,8 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_
 `Round.name_red`, `red_runs`, `red_repositories`, `main-red-failed`, `main-red-unprioritized` and
 `main-red-unread`.
 
+Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher: `provider_waiting`.
+
 Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817: `silent_twice` and
 the reason `no event twice`.
 
@@ -1187,6 +1206,10 @@ are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
 `ASK_PAGES`, `ASK_QUERY`, `Round.architect_asks`, `Round.github_word`'s stored answer and the
 words `ask-labelled`, `ask-two-way`, `ask-incomplete`, `ask-ungated`, `ask-edited` and
 `ask-label-failed` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#995.
+`Round.waiting_results`, `script/orchestrator_waits.py` with its names, the words `wait`,
+`wait-held`, `wait-dropped`, `wait-failed`, `wait-timeout` and the brief
+`pass-briefs/wait--<owner>--<repo>--<N>.md` are provisional, minted 2026-12-31 (UTC) by
+lane/893-slot-record.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
 `READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
@@ -1877,9 +1900,18 @@ def launcher_message(err):
     return found[-1][len(PREFIX):] if found else None
 
 
+def provider_waiting(message):
+    """Whether `message` is a waiting message whose reasons include a provider hold. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    return bool(re.match(r'^no entry for \S+ can answer: ', message)
+                and re.search(r'provider \S+ held (?:month-used|no-credit|window-used|key-refused): '
+                              r'|the Claude subscription allowance is used up', message))
+
+
 def classify(message, record):
     """The pass's reason for a `junior-start` that did not start, from its whole message.
 
+    A waiting message whose reason is a provider hold (`provider_waiting`) is `host-refused`.
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued entry stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
@@ -1891,6 +1923,8 @@ def classify(message, record):
     """
     if message is None:
         return 'failed'
+    if provider_waiting(message):
+        return 'host-refused'
     session = re.escape(record['session'])
     pull_request = re.escape(record['pull_request'])
     waits = r'\); the hand-off waits'
@@ -3179,6 +3213,8 @@ class Round:
         # whether the early issue-state read failed, and the state it computed in a dry run
         self.issue_states_unread = False
         self.issue_states_computed = None
+        # whether each waiting record of the host state still waits, from the issue-state step
+        self.waiting_results = None
 
     # -- pass.json and pass.log --
 
@@ -3585,6 +3621,10 @@ class Round:
         finishes.append(queue_finish)
         return_cands, return_stop, return_finish = self.return_candidates(free, limit, allowed)
         finishes.append(return_finish)
+        waits_step = self.load_step('orchestrator_waits')
+        wait_cands, wait_stop, wait_finish = waits_step.candidates(
+            self, self.passing_names(), free, limit, allowed)
+        finishes.append(wait_finish)
         sonnet_cands, sonnet_stop, sonnet_finish = sonnets_step.candidates(
             self, self.passing_names(), free, limit, allowed)
         finishes.append(sonnet_finish)
@@ -3602,12 +3642,12 @@ class Round:
                     allowed)
         finishes.append(issue_finish)
         candidates = [*review_cands, *hand_cands, *queue_cands, *return_cands,
-                      *sonnet_cands, *idle_cands, *issue_cands]
+                      *wait_cands, *sonnet_cands, *idle_cands, *issue_cands]
         allowed_before = allowed
         places = self.order_places(candidates)
         free, allowed, stop = self.run_candidates(candidates, free, limit, allowed, places)
-        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, sonnet_stop,
-                            idle_stop, issue_stop))
+        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, wait_stop,
+                            sonnet_stop, idle_stop, issue_stop))
         if allowed_before == 0:
             for finish in finishes:
                 if finish is not hand_finish:
@@ -3765,7 +3805,8 @@ class Round:
                     return 'started'
                 skipped.add(id(cand))
                 self.skip(record, reason, detail)
-                if self.flash is None and detail.startswith('no start on '):
+                if self.flash is None and (detail.startswith('no start on ')
+                                           or provider_waiting(detail)):
                     return 'settled'
                 if reason in STOPS:
                     stop_reason[0] = (reason, detail)
@@ -7201,7 +7242,7 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
 # 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_PARTS = ('start', 'seats', 'second-round', 'sweep', 'returns', 'provider', 'sonnet',
                   'claude-login', 'idle', 'reviews', 'standing', 'blockers', 'asks',
-                  'security-steps', 'new-work')
+                  'security-steps', 'new-work', 'waits')
 
 
 def selftest(junior, module, chosen_part):
@@ -8787,7 +8828,11 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'start':
                 host_refused('pass a hold on the provider rests nothing', [
                     'no start on token-pass: the gateway has no prepaid credit left (since '
-                f'{ago(minutes=1)}); script/opencode_junior probe asks it again'] * 2)
+                    f'{ago(minutes=1)}); script/opencode_junior probe asks it again',
+                    'no entry for junior-engineer can answer: '
+                    'vercel/deepseek/deepseek-v4.1-flash-1214: provider token-pass-then-deepinfra '
+                    'held month-used: the Token Pass credits are used up until the next billing '
+                    'cycle'] * 2)
                 host_refused('pass disk floor rests nothing',
                              ('disk below floor', 'disk still below floor',
                               'remaining credit 0.50 USD is under reserve 1.00 USD',
@@ -16093,17 +16138,22 @@ def selftest(junior, module, chosen_part):
                     expect('provider the own drain of the launcher lets the pass reach its returns',
                            (module.snapshot()['queue'], len(seniors(r))), ([], 1))
 
-                refused = ('no start on token-pass: the Token Pass credits are used up (since '
-                       '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
-                with scratch() as home, routed(home, every):
-                    put_hold()
-                    hand_off(a, 20)
-                    hand_off(b)
-                    r = passed(Commands({('junior-start', a): refuse(refused)}))
-                    expect('provider a continued Vercel session stops only its own hand-off',
-                           (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
-                           ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
-                            True))
+                for refused in (
+                        'no start on token-pass: the Token Pass credits are used up (since '
+                        '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again',
+                        'no entry for junior-engineer can answer: '
+                        'vercel/deepseek/deepseek-v4.1-flash-1214: provider '
+                        'token-pass-then-deepinfra held month-used: the Token Pass credits are '
+                        'used up until the next billing cycle'):
+                    with scratch() as home, routed(home, every):
+                        put_hold()
+                        hand_off(a, 20)
+                        hand_off(b)
+                        r = passed(Commands({('junior-start', a): refuse(refused)}))
+                        expect('provider a continued Vercel session stops only its own hand-off',
+                               (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
+                               ([('junior-start', a), ('junior-start', b)],
+                                [f'skip {a} host-refused'], True))
 
             # -- take --
 
@@ -17072,7 +17122,9 @@ def selftest(junior, module, chosen_part):
 
             def sonnet_starts_in(result):
                 return [call for call in result.commands.calls
-                        if call[2] == 'start' and junior.CLAUDE_SONNET in call]
+                        if call[2] == 'start' and '--model' not in call
+                        and len(call) > 4
+                        and os.path.basename(call[4]).startswith('sonnet--')]
 
             def sonnet_parts(result):
                 return [part for part in result.parts
@@ -17084,9 +17136,24 @@ def selftest(junior, module, chosen_part):
 
             def sonnet_argv(worktree=tree, number=3):
                 return [sys.executable, script, 'start', worktree, sonnet_brief(number),
-                        '--agent', 'senior-engineer', '--parent', 'none', '--model',
-                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}',
-                        '--chosen']
+                        '--agent', 'senior-engineer', '--parent', 'none',
+                        '--detach', '--pull-request', f'nifeos/r#{number}', '--chosen']
+
+            @contextlib.contextmanager
+            def owner_config(text):
+                """A temporary `REPO_OWNER_CONFIG` for one case."""
+                home = os.path.dirname(os.environ['XDG_STATE_HOME'])
+                path = os.path.join(home, 'capabilities.toml')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                before = os.environ.pop('REPO_OWNER_CONFIG', None)
+                os.environ['REPO_OWNER_CONFIG'] = path
+                try:
+                    yield path
+                finally:
+                    os.environ.pop('REPO_OWNER_CONFIG', None)
+                    if before is not None:
+                        os.environ['REPO_OWNER_CONFIG'] = before
 
             def entries():
                 return memory().get('sonnets', {})
@@ -17284,6 +17351,86 @@ def selftest(junior, module, chosen_part):
                         got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
                                for minutes in (1, 61, 600)]
                     expect('sonnet again while its senior runs', got, [0, 0, 0])
+
+                with lanes():
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "claude-code/claude-opus-5.5"\n'
+                                      'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet configured senior-fallback model',
+                           [call for call in r.commands.calls if call[2] == 'start'],
+                           [sonnet_argv()])
+
+                with lanes():
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
+                                      'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet start on a non-Sonnet entry names no model',
+                           [call for call in r.commands.calls if call[2] == 'start'],
+                           [sonnet_argv()])
+
+                with lanes():
+                    gh = Board(lane())
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "claude-code/claude-opus-5.5"\n'
+                                      'non_public = false\n'):
+                        r = passing(gh)
+                    expect('sonnet waiting counted without a start',
+                           ([call for call in r.commands.calls if call[2] == 'start'],
+                            sonnet_parts(r)),
+                           ([], [f'sonnet-waits 1 ({sonnet_pr} no entry for senior-fallback can '
+                                 'answer: claude-code/claude-opus-5.5: it may see public text only)']))
+
+                with lanes():
+                    gh = Board(lane())
+                    senior_ran('flash-1',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    senior_ran('flash-2',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    with owner_config(
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "vercel/deepseek/deepseek-v4.1-flash-1214"\n'
+                            'non_public = false\n'
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "claude-code/claude-sonnet-5.6"\n'
+                            'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet runs of another model hold the lane',
+                           (sonnet_starts_in(r), sonnet_parts(r)),
+                           ([], [f'sonnet-held 1 ({sonnet_pr} 2 runs did not move it)',
+                                 f'asked 1 ({sonnet_pr} runs)']))
+
+                with lanes():
+                    gh = Board(lane())
+                    invalid = ('[[models.capabilities.senior-fallback]]\n'
+                               'unknown = true\n')
+                    bad_path = os.path.join(os.path.dirname(os.environ['XDG_STATE_HOME']),
+                                            'capabilities.toml')
+                    resolved[(bad_path, invalid.encode('utf-8'))] = resolve()
+                    real_load_repo_script = junior.load_repo_script
+
+                    def valid_triage_config(name, *args, **kwargs):
+                        loaded = real_load_repo_script(name, *args, **kwargs)
+                        if name == 'triage':
+                            loaded.config = types.SimpleNamespace(
+                                load=lambda env=None: shipped.settings)
+                        return loaded
+
+                    junior.load_repo_script = valid_triage_config
+                    try:
+                        with owner_config(invalid):
+                            r = passing(gh)
+                    finally:
+                        junior.load_repo_script = real_load_repo_script
+                    expect('sonnet settings failure counted without a start',
+                           ([call for call in r.commands.calls if call[2] == 'start'],
+                            sonnet_parts(r)),
+                           ([], [f"sonnet-failed 1 ({sonnet_pr} {bad_path}: unknown key 'unknown' "
+                                 "in entry 0 of capability 'senior-fallback' in "
+                                 "[models.capabilities])"]))
 
                 with lanes():
                     gh = Board(lane())
@@ -23622,8 +23769,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('ask causes of the real security test',
                        ([asks.cause_of(one) for one in found],
                         [asks.cause_of('sonnet senior refused: ' + one) for one in found],
-                        [asks.cause_of('opus senior refused: ' + one) for one in found]),
-                       (want, want, want))
+                        [asks.cause_of('opus senior refused: ' + one) for one in found],
+                        [asks.cause_of('senior-fallback senior refused: ' + one)
+                         for one in found]),
+                       (want, want, want, want))
 
                 with lanes():
                     gh = Board(lane())
@@ -27585,16 +27734,17 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 try:
                     review_wait.fetch_pull_request = lambda _pr: {'comments': [], 'reviews': []}
                     review_wait.load_stale_lanes = lambda: Trusted
-                    plan = review_wait.review_model(
-                        'plan https://github.com/nifeos/r/pull/3\n', run=read_review)
-                    final = review_wait.review_model(
+                    plan = review_wait.review_choice(
+                        'plan https://github.com/nifeos/r/pull/3\n', run=read_review, tried=[])
+                    final = review_wait.review_choice(
                         'final https://github.com/nifeos/r/pull/3\n', run=read_review,
-                        pr='nifeos/r#3')
+                        pr='nifeos/r#3', tried=[])
                 finally:
                     review_wait.fetch_pull_request = real_fetch
                     review_wait.load_stale_lanes = real_stale
                 expect('security: its reviews go to Opus',
-                       (review_list, plan, final),
+                       (review_list, (plan['model'], plan['why']),
+                        (final['model'], final['why'])),
                        (([review_ask], [f'review-asked 1 ({sonnet_pr} plan)']),
                         (junior.CLAUDE_OPUS, 'it carries the security label'),
                         (junior.CLAUDE_OPUS, 'it carries the security label')))
@@ -28624,6 +28774,163 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     expect('pass queue candidate stops when the drain emptied the queue',
                            (r.code, commands.made(), module.snapshot()['queue']),
                            (0, [('drain',)], []))
+
+            if chosen_part == 'waits':
+                def wait_record(issue_ref, session, wait, pull_request=None, worktree='/w'):
+                    return {'issue': issue_ref, 'owner': 'o', 'session': session,
+                            'worktree': worktree, 'pull_request': pull_request, 'wait': wait,
+                            'since': ago(minutes=20)}
+
+                def wait_world(issues=(1, 2), fields=None):
+                    ready = list(issues)
+                    given = {}
+                    for number in ready:
+                        given[number] = {'status': 'Todo', **((fields or {}).get(number) or {})}
+                    return World().add('o/a', ready=ready, fields=given)
+
+                old_session = sid('o')
+                new_session = sid('n')
+                wait_slot = wait_record('o/a#1', old_session,
+                                        {'kind': 'architect', 'target': None, 'date': None})
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    state_with(waiting=[wait_slot])
+                    world = wait_world()
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            0, f'session {new_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    brief_path = os.path.join(folder(module), 'pass-briefs',
+                                              'wait--o--a--1.md')
+                    brief = read('pass-briefs/wait--o--a--1.md') or ''
+                    expect('wait over takes up the issue ahead of new work',
+                           (r.code, [part for part in r.parts if part.startswith('wait ')], module.snapshot().get('waiting'),
+                            [option(call, '--waiting') for call in commands.calls
+                             if call[2] == 'continue'],
+                            brief.splitlines()[0] if brief else None,
+                            [call[2] for call in commands.calls if call[2] == 'start']),
+                           (0, [f'wait {new_session} o/a#1'], [], ['o/a#1'],
+                            'The event is the end of a wait on o/a#1: its wait for architect is '
+                            'over.', []))
+
+                with scratch():
+                    set_policy(slots=2, per_owner=3)
+                    state_with(waiting=[wait_slot])
+                    world = wait_world(issues=(1,), fields={1: {
+                        'labels': ('needs-architect',),
+                        'comments': [
+                            {'body': 'Ruling: old', 'createdAt': '2026-11-29T00:00:00Z',
+                             'author': {'__typename': 'User', 'login': 'm'}},
+                            {'body': 'Ask: new', 'createdAt': '2026-11-30T00:00:00Z',
+                             'author': {'__typename': 'User', 'login': 'm'}}]}})
+                    r = once(gh=Allowance(world=world))
+                    expect('a wait that stands starts nothing and keeps its record',
+                           (r.code, [part for part in r.parts if part.startswith('wait ')], module.snapshot().get('waiting'),
+                            [call for call in r.commands.calls if call[2] == 'continue']),
+                           (0, [], [wait_slot], []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    record = wait_record('o/a#1', old_session,
+                                         {'kind': 'architect', 'target': None, 'date': None},
+                                         pull_request='o/a#9')
+                    state_with(waiting=[record])
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            2, '', f'opencode_junior: no session {old_session} in /w; no row '
+                            f'exists for the session\n', False),
+                        ('start', detached): lambda argv: (
+                            0, f'session {new_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    start_call = next((call for call in commands.calls if call[2] == 'start'), [])
+                    second_commands = Commands()
+                    state = module.snapshot()
+                    state['rows'] = [{'session': sid('z'), 'owner': 'o', 'lane': 'l',
+                                      'started': ago(minutes=1), 'heartbeat': ago(minutes=1),
+                                      'pid': os.getpid()}]
+                    module.save_state(module.default_state_path(), state)
+                    r2 = once(commands=second_commands, gh=Allowance(world=world))
+                    expect('a session that cannot be resumed is replaced once',
+                           (r.code, [part for part in r.parts if part.startswith('wait ')], module.snapshot().get('waiting'),
+                            option(start_call, '--waiting'), option(start_call, '--pull-request'),
+                            option(start_call, '--parent'), r2.commands.calls),
+                           (0, [f'wait {new_session} o/a#1'], [], 'o/a#1', 'o/a#9', 'none', []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    record = wait_record('o/a#1', old_session,
+                                         {'kind': 'architect', 'target': None, 'date': None})
+                    state_with(waiting=[record])
+                    world = wait_world(issues=(1,), fields={1: {'labels': ('needs-architect',)}})
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            2, '', f'opencode_junior: no session {old_session} in /w; no row '
+                            f'exists for the session\n', False),
+                        ('start', detached): lambda argv: (
+                            0, f'session {new_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    start_call = next((call for call in commands.calls
+                                       if call[2] == 'start'), [])
+                    expect('a replacement waiting start passes --issue and --waiting',
+                           (r.code, option(start_call, '--issue'),
+                            option(start_call, '--waiting'), option(start_call, '--pull-request')),
+                           (0, 'o/a#1', 'o/a#1', ''))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    state_with(waiting=[wait_slot])
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            1, '', 'opencode_junior: not admitted (slots full 2/2); a waiting '
+                            'issue takes the next free slot\n', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    expect('a refused waiting continue leaves the start count unchanged',
+                           (r.code, module.snapshot().get('waiting'), memory()['starts'],
+                            any(part.startswith('wait-held 1 (o/a#1')
+                                for part in r.parts)),
+                           (0, [wait_slot], [], True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    state_with(waiting=[wait_slot])
+                    world = World()
+                    r = once(gh=Allowance(world=world))
+                    expect('a waiting issue closed is dropped',
+                           (r.code, module.snapshot().get('waiting'),
+                            'wait-dropped 1 (o/a#1)' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    state_with(waiting=[wait_slot], kept={'slots': 1, 'at': ago(minutes=1)})
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            0, f'session {new_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    expect('a kept slot does not refuse a waiting issue',
+                           (r.code, [option(call, '--waiting') for call in commands.calls
+                                     if call[2] == 'continue']),
+                           (0, ['o/a#1']))
+
+                with scratch():
+                    set_policy(slots=2, per_owner=3, claude_seniors=1)
+                    world = World().add('nifeos/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'body': 'Not before: 2026-12-31; later'}})
+                    record = wait_record('nifeos/r#1', old_session,
+                                         {'kind': 'date', 'target': None,
+                                          'date': '2026-12-31'},
+                                         pull_request='nifeos/r#3')
+                    state_with(waiting=[record])
+                    r = once(gh=Board(lane(3), world=world))
+                    expect('a waiting lane is held from idle and sonnet steps',
+                           (r.code, [call for call in r.commands.calls if call[2] == 'start'],
+                            'sonnet-held 1 (nifeos/r#3 waiting outside)' in r.parts,
+                            'issue-waiting 1 (nifeos/r#1)' in r.parts),
+                           (0, [], True, True))
 
         finally:
             junior.resolve_models = resolve

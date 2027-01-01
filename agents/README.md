@@ -92,9 +92,10 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 ordered list of entries with
 `model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
 `script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
-and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher,
-effort and panels
-are #876.
+and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher asks
+the settings for a start's, continue's and drain's model too, a reviewer starts only on a model
+listed for its review capability, and effort and panels are later parts of #876, with the defaults
+unchanged.
 
 ## Quota mode
 

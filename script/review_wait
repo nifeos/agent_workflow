@@ -31,9 +31,9 @@ Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`
 `BLOCKING`, `NOT_SECURITY`, `final_reviews`, `verdict`, `security_shown` and `review_kind`, minted
 2026-12-25 (UTC) by lane/692-second-review (#692).
 
-Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`,
-`ENDED_NOTE`, `option_value`, `seconds_left` and `GH_SECONDS` here, and `refuse_sonnet_review`,
-`SONNET_REVIEW_NOTE` and `REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
+Name: provisional, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`,
+`ENDED_NOTE`, `option_value`, `seconds_left` and `GH_SECONDS` here, and `SONNET_REVIEW_NOTE` and
+`REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
 lane/699-sonnet-first-plan-review (#699).
 
 Name: provisional, `with_model`, minted 2026-12-26 (UTC) by lane/699-choose-review-model (#699).
@@ -142,7 +142,7 @@ Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fl
    or a low-risk run does not start the next entry here, and the review goes on the queue. When no
    entry can answer
    (`Waiting`), a lasting result (`only_lasting`: at least one reason is a run limit and every
-   reason is a run limit, privacy, snapshot or the #876 Sonnet rule) is `review-missing` and drops
+   reason is a run limit, privacy or snapshot) is `review-missing` and drops
    the entry; otherwise the review waits on the queue with `waiting_rest()`. A start that has no
    entry there, because its form cannot be queued, is `review-missing`.
 4. It prints one line and exits:
@@ -214,8 +214,7 @@ not move between models. A `Waiting` propagates.
 
 `choose` takes the first entry that `availability` says can answer: its trailer is the low-risk
 snapshot for a `low-risk-review` entry whose route is `pull-request-reviewer`; no other tried key
-of the same trailer already ran for `low-risk-review`; `claude-code/claude-sonnet-5.6` is only the
-first entry of `plan-review` or of `security-plan-review-again`; `non_public` permits the work; the
+of the same trailer already ran for `low-risk-review`; `non_public` permits the work; the
 entry's `runs` are not used up;
 and its provider takes calls (`vercel/` is held when `script/provider_hold.py` holds the policy's
 `flash_host`; `claude-code/` is skipped when `claude-usage.json` beside the state file, under
@@ -223,15 +222,6 @@ and its provider takes calls (`vercel/` is held when `script/provider_hold.py` h
 each entry and reason and is `only_lasting` when at least one reason is a run limit and every
 reason is lasting; that is `review-missing` and drops the entry, otherwise the review waits.
 
-`review_model(brief, run=None, pr=None)` gives `(first_model, why)` for the first listed entry of
-the capability, ignoring availability, because the launcher asks it whether a model may serve the
-brief's class; it raises `Failure(str(Waiting))` when the capability lists no entry. For a plan
-brief it asks the security test first: a reason reads the history with `earlier_plan_review` and
-gives `security-plan-review-again` when one exists, else `security-review`; a failed security test
-gives `security-review` with `the review history or the security test cannot be read: <error>`, and
-a failed history read after a security reason gives `security-review` with `the review history
-cannot be read: <error>`; when the test gives None the non-security path is `plan-review-again` or
-`plan-review`, and a failed read is `code-review`.
 `with_model` returns `(launcher_args, choice)`: a named model that is not listed for the
 capability and work is refused (exit 1, no launcher run); a listed named model is kept; an
 unnamed one is chosen by `review_choice`, and a `Waiting` leaves the arguments alone and returns
@@ -439,9 +429,6 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
 - The class is read before and after a low-risk run, not while it is armed: a later push that
   leaves the class is caught by the senior, who runs `class` before the arming
   (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm").
-- Until #876 a `claude-code/claude-sonnet-5.6` entry works only as the first entry of
-  `plan-review` or of `security-plan-review-again`; `script/model_capabilities` skips it everywhere
-  else.
 - A lane that becomes security work after a plan review on Sonnet counts as reviewed, so its next
   plan review is a repeat and runs on Sonnet; its final review runs on Opus.
 - The agent ledger still has no effort and no panel (#876): `effort` is null and a capability
@@ -1138,70 +1125,6 @@ def review_capability(brief, run=None, pr=None):
     if url is not None:
         return 'plan-review-again', f'{url} reviewed it already'
     return 'plan-review', None
-
-
-def review_model(brief, run=None, pr=None):
-    """`(model, why)` for the first listed entry of the capability of `brief`, in the order the
-    launcher asks."""
-    launcher = load_launcher()
-    opus = launcher.CLAUDE_OPUS
-    final = pr is not None and FINAL_BRIEF.fullmatch(brief)
-    found = final or PLAN_BRIEF.fullmatch(brief)
-    if not found:
-        capability, why = 'code-review', 'the brief is not one plan line'
-    else:
-        named = '{}/{}#{}'.format(*found.groups())
-        if pr is not None and named.lower() != pr.lower():
-            capability, why = 'code-review', f'the brief names {named}'
-        elif final:
-            why = class_refusal(named, run)
-            if why is None:
-                capability, why = 'low-risk-review', 'it is low-risk'
-            else:
-                capability = 'code-review'
-        else:
-            try:
-                why = security_shown(named, run or trust_gh())
-            except Exception as error:
-                capability = 'security-review'
-                why = ('the review history or the security test cannot be read: '
-                       + one_line(str(error) or type(error).__name__))
-            else:
-                if why is not None:
-                    try:
-                        url = earlier_plan_review(fetch_pull_request(named))
-                    except Exception as error:
-                        capability = 'security-review'
-                        why = ('the review history cannot be read: '
-                               + one_line(str(error) or type(error).__name__))
-                    else:
-                        if url is not None:
-                            capability = 'security-plan-review-again'
-                            why = f'{url} reviewed it already'
-                        else:
-                            capability = 'security-review'
-                else:
-                    try:
-                        url = earlier_review(fetch_pull_request(named))
-                        if url is not None:
-                            capability, why = 'plan-review-again', f'{url} reviewed it already'
-                        else:
-                            capability, why = 'plan-review', None
-                    except Exception as error:
-                        capability = 'code-review'
-                        why = ('the review history or the security test cannot be read: '
-                               + one_line(str(error) or type(error).__name__))
-    mc = load_model_capabilities()
-    try:
-        entries = mc.entries(capability)
-        if not entries:
-            raise Failure(str(mc.Waiting(capability, [])))
-        for entry in entries:
-            if mc.listed(capability, entry['model']):
-                return entry['model'], why
-        return entries[0]['model'], why
-    except mc.Failure as error:
-        raise Failure(str(error))
 
 
 def waiting_copy(waiting):
@@ -3805,12 +3728,7 @@ def selftest_queue(check, home):
         check('31: a worktree in a scratch folder',
               (code, out, 'is in the scratch folder of a run' in err, entries()),
               (1, [], True, []))
-        real_review_model = review_model
-        globals()['review_model'] = lambda brief, pr=None: (launcher.CLAUDE_SONNET, None)
-        try:
-            selftest_sonnet(check, locals())
-        finally:
-            globals()['review_model'] = real_review_model
+        selftest_sonnet(check, locals())
         selftest_choice(check, locals())
         selftest_flash(check, locals())
     finally:
@@ -4860,35 +4778,6 @@ def selftest_choice(check, queue):
     finally:
         mc.work_non_public = real_non_public
 
-    # review_model: an empty capability list, no listed entry, and a settings Failure.
-    with config('[models.capabilities]\ncode-review = []\n'):
-        fresh()
-        try:
-            review_model('review it\n', pr=pr)
-            empty_got = 'no Failure'
-        except Failure as error:
-            empty_got = str(error)
-        check('review_model: an empty capability list', empty_got,
-              'no entry lists a model for code-review')
-    earlier = 'vercel/deepseek/deepseek-v4.1-flash-1017'
-    with config('[models.routes]\npull-request-reviewer = "' + earlier + '"\n'
-                '[[models.capabilities.low-risk-review]]\n'
-                'route = "pull-request-reviewer"\nnon_public = true\n'):
-        fresh()
-        check('review_model: a listing with no listed entry',
-              review_model(final, pr=pr), (earlier, 'it is low-risk'))
-    with config('[[models.capabilities.code-review]]\nmodel = "gateway/x"\n'
-                'unknown = true\n') as path:
-        fresh()
-        try:
-            review_model('review it\n', pr=pr)
-            settings_got = 'no Failure'
-        except Failure as error:
-            settings_got = str(error)
-        check('review_model: a Failure from settings', settings_got,
-              f"{path}: unknown key 'unknown' in entry 0 of capability 'code-review' in "
-              '[models.capabilities]')
-
     # review_choice: a snapshot Failure, listed for keep, and choose Failure.
     real_snapshot = orchestrator.snapshot
 
@@ -5342,9 +5231,7 @@ def selftest_choice(check, queue):
 
 
 def selftest_model(check, posted, member, stranger):
-    """The cases of `review_model` and `review_capability`, with the reads faked as for `kind`."""
-    launcher = load_launcher()
-    sonnet, opus = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
+    """The cases of `review_capability`, with the reads faked as for `kind`."""
     head = 'f' * 40
     state = {}
 
@@ -5373,17 +5260,6 @@ def selftest_model(check, posted, member, stranger):
                 'user': user}
 
     brief = 'plan https://github.com/o/r/pull/9'
-    plain = (opus, 'the brief is not one plan line')
-    unread = 'the review history or the security test cannot be read: '
-
-    def ask(label, want, text=brief, comments=(), reviews=(), read=None):
-        state['node'] = node() if read is None else read
-        posted['data'] = {'comments': list(comments), 'reviews': list(reviews)}
-        try:
-            got = review_model(text, run=run)
-        except Exception as error:  # noqa: BLE001
-            got = f'uncaught {type(error).__name__}'
-        check(f'review_model: {label}', got, want)
 
     def ask_capability(label, want, text=brief, comments=(), reviews=(), read=None):
         state['node'] = node() if read is None else read
@@ -5394,43 +5270,6 @@ def selftest_model(check, posted, member, stranger):
             got = f'uncaught {type(error).__name__}'
         check(f'review_capability: {label}', got, want)
 
-    ask('a first plan review', (sonnet, None))
-    ask('with a newline', (sonnet, None), brief + '\n')
-    ask('the label', (opus, 'it carries the security label'), read=node(labels=('security',)))
-    ask('Security: yes', (opus, 'its body says Security: yes'), read=node('Security: yes'))
-    ask('no Security: line', (opus, 'its body has no Security: no line'), read=node(''))
-    ask('a refused Security: no line',
-        (opus, 'its body has no Security: no line; the line "Security: no, I think" has text '
-               'after Security: no that is not a reason in parentheses'),
-        read=node('Security: no, I think'))
-    reviewed = (opus, 'c/1 reviewed it already')
-    for label, heading, want in (
-            ('a plan review', '# Plan review of o/r#9', (sonnet, None)),
-            ('a plan re-review', '# Plan re-review of o/r#9', (sonnet, None)),
-            ('a final review', '# Review of o/r#9', reviewed),
-            ('a final review headed on line 3', 'a\nb\n# Review of o/r#9', reviewed),
-            ('a final heading on line 4', 'a\nb\nc\n# Review of o/r#9', (sonnet, None))):
-        ask(f'{label} by a member', want, comments=[said(heading)])
-        ask(f'{label} as a pull request review', want, reviews=[said(heading)])
-    ask('a plan review of a security pull request',
-        (opus, 'it carries the security label'), read=node(labels=('security',)))
-    ask('a repeat plan review of a security pull request',
-        (sonnet, 'c/1 reviewed it already'),
-        comments=[said('# Plan review of o/r#9')], read=node(labels=('security',)))
-    ask('a plan review by a stranger of a security pull request',
-        (opus, 'it carries the security label'),
-        comments=[said('# Plan review of o/r#9', stranger)], read=node(labels=('security',)))
-    ask('an edited final review still counts', reviewed,
-        comments=[{**said('# Review of o/r#9'), 'altered': True}])
-    ask('a review by a stranger', (sonnet, None),
-        comments=[said('# Review of o/r#9', stranger)])
-    ask('a comment that is no review', (sonnet, None), comments=[said('Looks fine')])
-    for label, text in (('a final brief', brief.replace('plan', 'final')),
-                        ('a second line', brief + '\nand more'),
-                        ('two newlines', brief + '\n\n'),
-                        ('another host', brief.replace('github.com', 'example.com'))):
-        ask(label, plain, text)
-    ask('the security test raises', (opus, unread + 'no answer'), read=ValueError('no answer'))
     real_fetch = fetch_pull_request
 
     def refuse(_pr):
@@ -5438,14 +5277,9 @@ def selftest_model(check, posted, member, stranger):
 
     globals()['fetch_pull_request'] = refuse
     try:
-        ask('the comments cannot be read', (opus, unread + 'review_wait: gh could not read o/r#9'))
         ask_capability('the history cannot be read',
                        ('code-review', 'the review history cannot be read: '
                         'review_wait: gh could not read o/r#9'))
-        ask('the history cannot be read on a security pull request',
-            (opus, 'the review history cannot be read: '
-                   'review_wait: gh could not read o/r#9'),
-            read=node(labels=('security',)))
         ask_capability('the history cannot be read on a security pull request',
                        ('security-review', 'the review history cannot be read: '
                         'review_wait: gh could not read o/r#9'),
@@ -5498,9 +5332,6 @@ def selftest_model(check, posted, member, stranger):
     check('review_capability: brief names another pull request with pr',
           review_capability(brief, run=run, pr='o/r#10'),
           ('code-review', 'the brief names o/r#9'))
-    check('review_model: brief names another pull request with pr',
-          review_model(brief, run=run, pr='o/r#10'),
-          (opus, 'the brief names o/r#9'))
 
 
 def selftest_class(check):
@@ -5565,17 +5396,6 @@ def selftest_class(check):
     state.update(body='Security: no', path='src/lib.rs')
     check('class_refusal: source is not low-risk', class_refusal(pr, run),
           'it changes src/lib.rs, which is no document, form or pin')
-
-    brief = 'final https://github.com/nifeos/basalt/pull/9'
-    state.update(body='Security: no', path='README.md')
-    check('review_model: a low-risk final review', review_model(brief, run, pr),
-          (launcher.FLASH, 'it is low-risk'))
-    state.update(body='Security: no\nSenior made the change: yes', path='README.md')
-    check('review_model: a final brief refused by the class', review_model(brief, run, pr),
-          (launcher.CLAUDE_OPUS, 'its body says that the senior made the change'))
-    state.update(body='Security: no', path='README.md')
-    check('review_model: a final brief from a caller that names no pull request',
-          review_model(brief, run), (launcher.CLAUDE_OPUS, 'the brief is not one plan line'))
 
     real = class_refusal
     try:
