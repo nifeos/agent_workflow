@@ -19,7 +19,11 @@ of the newest trusted `Ask:`; a skipped one's entry stays.
 
 A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
 lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
-`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold.
+`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold. A lane whose pull
+request or any known session of it a waiting record of the host's state names is counted
+`{kind}-held <pull request> waiting outside` and skipped, since the outside-wait step takes it up;
+that hold uses `orchestrator.waiting_for` on the pass snapshot and adds no GitHub read. The hold and
+`waiting outside` are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
 
 A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
 an answered plan or final review, after its junior's end and after the end of a named wait. The
@@ -721,6 +725,10 @@ def candidates(round_, passing, free, limit, allowed):
             def start(free):
                 examined[0] += 1
                 pull_request = pull_request_of(node)
+                if round_.module.waiting_for(round_.module.snapshot(),
+                                             pull_request=pull_request):
+                    round_.count(f'{kind}-held', f'{pull_request} waiting outside')
+                    return 'settled'
                 labels = [label['name'] for label in node['labels']['nodes']]
                 if ('needs-bench' in labels or
                         ('needs-architect' in labels
@@ -753,6 +761,10 @@ def candidates(round_, passing, free, limit, allowed):
                 known = [state for state in step.states
                          if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                          and str(state.get('pull_request')).lower() == key]
+                if round_.module.waiting_for(round_.module.snapshot(),
+                                             sessions=[state.get('session') for state in known]):
+                    round_.count(f'{kind}-held', f'{pull_request} waiting outside')
+                    return 'settled'
                 last = max(known, key=lambda state: str(state.get('started') or ''),
                            default=None)
                 if (last is not None

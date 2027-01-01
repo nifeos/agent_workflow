@@ -8,7 +8,11 @@ lane line names another fleet is skipped and counted `other-fleet`: it is never 
 senior, a review ask or a ready watch run.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
-command. It runs after the Claude seniors and before the sweep.
+command. It runs after the Claude seniors and before the sweep. A lane whose pull request or any
+known session of it a waiting record of the host's state names is not due, so that the outside-wait
+step takes it up ahead of an idle start; that uses `orchestrator.waiting_for` on the pass snapshot
+and adds no GitHub read. Names: `orchestrator.waiting_for` and this hold are provisional, minted
+2026-12-31 (UTC) by lane/893-slot-record.
 
 THE RULE. A pull request is due when every line below holds.
 
@@ -409,6 +413,9 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     owner = stale.parse_owner(body)
     if owner is None:
         return 'its body has no owner line'
+    sessions = [one.get('session') for one in step.states if names(one, key, owner)]
+    if step.round.module.waiting_for(state, pull_request=pull_request, sessions=sessions):
+        return None
     last = last_senior(step.states, junior, key, owner, passing.helper_judged)
     if last is None:
         newest = newest_run(step.states, junior, key, owner, passing.helper_judged)
