@@ -9,7 +9,8 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)] [--waiting OWNER/REPO#N]
-                                 [--recover OWNER/REPO#N] [--step STEP --reason WORD]
+                                 [--recover OWNER/REPO#N [--replacesession SESSION]]
+                                 [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -455,9 +456,11 @@ provisional, minted 2026-12-31 (UTC) by lane/893-slot-record. `--recover <owner>
 accepted on a detached `start` or `continue` of a slot whose owner session was lost: it admits the
 issue as existing work, never queues, gives the resumed session its helper server, and keeps the
 session's issue and pull request. `status` also prints the `lost` lines of
-`script/orchestrator_lost.py`. The name `--recover` and the `lost` lines are provisional, minted
-2027-01-01 (UTC) by lane/894-lost-sessions. `helper_server_alive` checks the process table so a
-stale pid file does not stop a new helper server. The disk floor runs the policy's `prune_command`
+`script/orchestrator_lost.py`. `--replacesession <session>` on a recovering `start` replaces that
+old session's row in the same admission lock. The names `--recover`, `--replacesession` and the
+`lost` lines are provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
+`helper_server_alive` checks the process table so a stale pid file does not stop a new helper
+server. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -5940,6 +5943,7 @@ def start_run(args, admitted, held):
     issue = getattr(args, 'issue', None)
     waiting_issue = getattr(args, 'waiting', None)
     recover_issue = getattr(args, 'recover', None)
+    replace_session = getattr(args, 'replacesession', None)
     seat_session = getattr(args, 'seat_session', None)
     reviewer_of = getattr(args, 'reviewer_of', None)
     swept_by = getattr(args, 'swept_by', None)
@@ -6131,7 +6135,8 @@ def start_run(args, admitted, held):
                                and role != REVIEW_ROLE),
                         behind_queue=not (getattr(args, 'chosen', False)
                                           or role == REVIEW_ROLE or waiting_issue is not None
-                                          or recover_issue is not None))
+                                          or recover_issue is not None),
+                        replace_session=replace_session)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -6288,6 +6293,7 @@ def queued_start(entry):
     args.issue = stored.get('issue')
     args.waiting = stored.get('waiting')
     args.recover = stored.get('recover')
+    args.replacesession = stored.get('replacesession')
     args.slot = stored.get('slot')
     args.seat_session = None
     args.reviewer_of = None
@@ -8632,6 +8638,7 @@ def parse(argv):
         resume = None
         waiting = None
         recover = None
+        replacesession = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -8646,7 +8653,7 @@ def parse(argv):
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--chosen',
                        '--issue', '--slot', '--line', '--request', '--waited', '--step',
-                       '--reason', '--resume', '--waiting', '--recover'),
+                       '--reason', '--resume', '--waiting', '--recover', '--replacesession'),
              'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
                           '--pull-request', '--waiting', '--recover'),
              'wait': ('--timeout', '--line'),
@@ -8778,6 +8785,11 @@ def parse(argv):
                 raise Failure('--recover must name the --issue it takes up')
             if ns.issue is None and ns.pull_request is None:
                 raise Failure('--recover needs --issue or --pull-request on a start')
+    if ns.replacesession is not None:
+        if not re.fullmatch(SESSION_FORM, ns.replacesession):
+            raise Failure(f'bad --replacesession {ns.replacesession!r}')
+        if command != 'start' or ns.recover is None:
+            raise Failure('--replacesession needs a start with --recover')
     if command == 'continue' and ns.pull_request is not None and ns.slot is None:
         raise Failure('--pull-request on a continue needs --slot')
     if ns.slot is not None:

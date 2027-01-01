@@ -1557,8 +1557,11 @@ def recover_lost_slot(junior, session, attempted):
             attempted[slot['loss']] = float('inf')
             return False, False
         until = attempted.get(slot['loss'])
-        if until is not None and time.monotonic() < until:
-            return False, False
+        if until is not None:
+            if until == float('inf'):
+                return False, False
+            if time.monotonic() < until:
+                return False, True
         result = lost.recover_slot(
             junior, orchestrator, slot, ROOT,
             run=lambda words: run_slot_launcher(junior, words),
@@ -1576,10 +1579,10 @@ def recover_lost_slot(junior, session, attempted):
         elif outcome in ('held', 'failed', 'timeout'):
             print(f"helper: lost slot {slot['ref']} not picked up: "
                   f"{result.get('reason') or result.get('detail')}", file=sys.stderr)
-        if outcome in ('held', 'timeout'):
+        if outcome in ('held', 'timeout', 'shutdown'):
             attempted[slot['loss']] = time.monotonic() + RETRY_SECONDS
-        else:
-            attempted[slot['loss']] = float('inf')
+            return junior.launcher_running(session), True
+        attempted[slot['loss']] = float('inf')
         return junior.launcher_running(session), False
     except Exception as err:
         print(f'helper: lost slot check failed: {type(err).__name__}: {err}', file=sys.stderr)
@@ -1739,6 +1742,8 @@ if os.environ.get('HELPER_TEST_LAUNCHER'):
     module.JUNIOR_LAUNCHER = os.environ['HELPER_TEST_LAUNCHER']
 if os.environ.get('HELPER_TEST_SLOT_LAUNCHER'):
     module.SLOT_LAUNCHER = os.environ['HELPER_TEST_SLOT_LAUNCHER']
+if os.environ.get('HELPER_TEST_RETRY_SECONDS'):
+    module.RETRY_SECONDS = float(os.environ['HELPER_TEST_RETRY_SECONDS'])
 if action == 'serve':
     finish(module.serve(sys.argv[1]))
 if action == 'review':
@@ -4058,6 +4063,38 @@ def selftest():
                     {f'{wait_session}:1:{wait_started}:999999': float('inf')})
                 check(failures, 'helper 36 a held loss waits for its retry time',
                       early, (False, False))
+                notify_calls = []
+                fail_label = [True]
+
+                def fake_gh(args):
+                    notify_calls.append(list(args))
+                    if '--add-label' in args and fail_label[0]:
+                        return 'label missing'
+                    return None
+
+                notify_slot = dict(slot, ref='o/r#6', pull_request='o/r#6',
+                                   issue='o/r#6')
+                failed_note = lost.default_notify(
+                    junior, notify_slot, 3, 'body', gh=fake_gh)
+                failed_calls = list(notify_calls)
+                fail_label[0] = False
+                notify_calls.clear()
+                ok_note = lost.default_notify(junior, notify_slot, 3, 'body', gh=fake_gh)
+                check(failures, 'helper 36 the maintainer notice labels first with needs-owner',
+                      (failed_note, len(failed_calls), '--add-label' in failed_calls[0],
+                       'needs-owner' in failed_calls[0], ok_note,
+                       [call[1] for call in notify_calls]),
+                      ('label missing', 1, True, True, None, ['edit', 'comment']))
+                manual_slot = dict(slot, ref='o/r#7', loss='manual-1',
+                                   session='ses_' + '7' * 26)
+                lost.mark_manual(orchestrator, state_path, manual_slot,
+                                 'a person stopped or paused the fleet', now=now)
+                manual_state = orchestrator.snapshot(state_path)
+                check(failures, 'helper 36 a manual loss counts and is shown in status',
+                      (manual_state.get('lost', {}).get('o/r#7', {}).get('count'),
+                       any(line.startswith('lost o/r#7 lost=1')
+                           for line in lost.lost_lines(manual_state))),
+                      (1, True))
             finally:
                 for name, value in (('XDG_STATE_HOME', old_state), ('XDG_CACHE_HOME', old_cache)):
                     if value is None:
@@ -4104,9 +4141,12 @@ def selftest():
                 world.write_state(worktree=world.worktree, issue='o/r#1',
                                   pull_request='o/r#1', runs=1, started=started)
                 world.write_orchestrator({'rows': [row], 'queue': [], 'last_prune': None})
-                world.set_slots([{'launcher_exit': 1,
-                                  'stderr': ('opencode_junior: not admitted (slots full 1/1); '
-                                             'a lost slot is never queued\n')}])
+                world.env['HELPER_TEST_RETRY_SECONDS'] = '0.5'
+                world.set_slots([
+                    {'launcher_exit': 1,
+                     'stderr': ('opencode_junior: not admitted (slots full 1/1); '
+                                'a lost slot is never queued\n')},
+                    {'session': world.session}])
                 world.start_server()
                 world.release_lock()
                 deadline = time.monotonic() + 8
@@ -4117,8 +4157,20 @@ def selftest():
                     if held:
                         break
                     time.sleep(0.05)
-                check(failures, 'helper 37 the server records a held recovery',
-                      (held, len(world.slots())), (True, 1))
+                alive_after_held = os.path.exists(world.socket)
+                deadline = time.monotonic() + 8
+                retried = False
+                while time.monotonic() < deadline:
+                    keys = (world.orchestrator().get('lost', {}).get('o/r#1', {})
+                            .get('keys', {}))
+                    retried = any(entry.get('outcome') == 'started'
+                                  for entry in keys.values())
+                    if len(world.slots()) >= 2 and retried:
+                        break
+                    time.sleep(0.05)
+                check(failures, 'helper 37 the server retries a held recovery',
+                      (held, alive_after_held, len(world.slots()), retried),
+                      (True, True, 2, True))
             finally:
                 world.close()
 

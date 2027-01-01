@@ -18336,6 +18336,28 @@ def selftest_waits(expect):
                    (recover_start[0], bool(started_session), (start_row or {}).get('lane'),
                     start_state.get('issue'), start_state.get('pull_request')),
                    (0, True, 'o/r#9', 'o/r#9', 'o/r#7'))
+            old_row_session = 'ses_' + 'f' * 26
+            write_state({'rows': [{'session': old_row_session, 'owner': 'o',
+                                   'lane': 'o/r#7', 'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z', 'pid': os.getpid()}],
+                         'queue': [], 'last_prune': None})
+            release_old = os.path.join(tmp, 'release_old')
+            replaced = run('start', worktree, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                           '--recover', 'o/r#7', '--replacesession', old_row_session,
+                           extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release_old} ]; do '
+                                  f'sleep 0.05; done',
+                                  'FAKE_OPENCODE_RUN_DONE': release_old})
+            replaced_session = session_of(replaced[1])
+            rows_replaced = load_state().get('rows', [])
+            with open(release_old, 'w', encoding='utf-8'):
+                pass
+            if replaced_session:
+                wait_ended(replaced_session)
+            expect('recover start --recover replaces the lost row in one lock',
+                   (replaced[0], replaced[2], len(rows_replaced),
+                    [one.get('session') for one in rows_replaced]),
+                   (0, '', 1, [replaced_session]))
             real_alive, real_process = globals()['alive'], globals()['process_arguments']
             try:
                 session_id = 'ses_' + 'a' * 26

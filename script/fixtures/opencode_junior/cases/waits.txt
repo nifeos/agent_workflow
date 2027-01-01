@@ -25,3 +25,4 @@ recover start_helper_server leaves a live server
 recover start --recover accepts an issue slot
 recover a lost slot is never queued
 recover status prints a lost line
+recover start --recover replaces the lost row in one lock

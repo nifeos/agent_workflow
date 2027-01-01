@@ -34,11 +34,12 @@ after a person's stop or pause does not start a loss marked manual.
 
 THREE LOSSES. The host state keeps `lost`: a map from the lower-case issue or pull request to
 `{"count", "keys", "notified", "claim"}`. `keys` holds each loss with its outcome (`started`,
-`notified`, `manual`, `held` or `claimed`). The third loss of one issue increments the count to
-`LOSS_LIMIT` (3) and goes to the maintainer instead of a fourth start: no owner starts, a comment
-and the label `needs-owner` (or `blocked` on a pull request) are written when GitHub answers, and
-the reason is kept in the state and printed by `status`. A loss whose start is refused by a limit
-is `held` and may be tried again by a later pass without counting a second loss.
+`notified`, `manual`, `failed`, `held` or `claimed`). The third loss of one issue increments the
+count to `LOSS_LIMIT` (3) and goes to the maintainer instead of a fourth start: no owner starts,
+the label `needs-owner` is added and then a comment is written when GitHub answers, and the reason
+is kept in the state and printed by `status`. A loss whose start is refused by a limit or a busy
+run is `held` and may be tried again by a later pass or helper server without counting a second
+loss; a permanent refusal is `failed` and not retried.
 
 THE WORDS. `lost <session> <ref>`, `lost-held <ref> <reason>`, `lost-failed <ref> <reason>`,
 `lost-given-up <ref> <reason>`, `lost-timeout <ref>`, and the briefs
@@ -208,7 +209,8 @@ def lost_lines(state):
             continue
         keys = record.get('keys') if isinstance(record.get('keys'), dict) else {}
         active = [entry for entry in keys.values()
-                  if isinstance(entry, dict) and entry.get('outcome') in ('held', 'failed')]
+                  if isinstance(entry, dict)
+                  and entry.get('outcome') in ('held', 'failed', 'manual')]
         if active:
             detail = active[-1].get('detail')
             suffix = f' ({detail})' if detail else ''
@@ -278,6 +280,9 @@ def mark_manual(module, path, slot, detail, now=None):
         keys = record.get('keys')
         if not isinstance(keys, dict):
             keys = record['keys'] = {}
+        if slot['loss'] not in keys:
+            record['count'] = (record.get('count')
+                               if isinstance(record.get('count'), int) else 0) + 1
         keys[slot['loss']] = {'at': utc_now(now), 'session': slot['session'],
                               'outcome': 'manual', 'detail': str(detail),
                               'finished': utc_now(now)}
@@ -397,8 +402,9 @@ def replacement_brief(slot, helpers):
     lines.append(f"Worktree: {slot['worktree']}")
     lines.extend(_helper_lines(slot['session'], helpers, False))
     ref = slot.get('pull_request') or slot['ref']
+    where = 'pull request' if slot.get('pull_request') else 'issue'
     lines.append(
-        f"Read the record on the pull request with agents/repo-owner/scripts/inbox.py item "
+        f"Read the record on the {where} with agents/repo-owner/scripts/inbox.py item "
         f"{ref} from a checkout of nifeos/agent_workflow, take the lane, and carry on from it.")
     return '\n'.join(lines) + '\n'
 
@@ -432,14 +438,10 @@ def default_notify(junior, slot, count, text, gh=_gh):
     if matched is None:
         return None
     repository, number = matched.groups()
-    label = 'blocked' if slot.get('pull_request') else 'needs-owner'
-    problems = []
-    for args in (['issue', 'comment', number, '-R', repository, '--body', text],
-                 ['issue', 'edit', number, '-R', repository, '--add-label', label]):
-        problem = gh(args)
-        if problem is not None:
-            problems.append(problem)
-    return '; '.join(problems) if problems else None
+    problem = gh(['issue', 'edit', number, '-R', repository, '--add-label', 'needs-owner'])
+    if problem is not None:
+        return problem
+    return gh(['issue', 'comment', number, '-R', repository, '--body', text])
 
 
 TRANSIENT = ('not admitted', 'no start on ', 'remaining credit ',
@@ -448,7 +450,8 @@ TRANSIENT = ('not admitted', 'no start on ', 'remaining credit ',
 
 def _transient(message):
     """Whether a launcher refusal is one that a later try can pass."""
-    return any(message.startswith(prefix) for prefix in TRANSIENT)
+    return (any(message.startswith(prefix) for prefix in TRANSIENT)
+            or 'still runs' in message)
 
 
 def recover_slot(junior, module, slot, root, run, write_brief, notify=None, now=None, pid=None,
@@ -508,7 +511,8 @@ def recover_slot(junior, module, slot, root, run, write_brief, notify=None, now=
         target = (['--pull-request', slot['pull_request']] if slot.get('pull_request')
                   else ['--issue', slot.get('issue') or slot['ref']])
         words = ['start', slot['worktree'], brief, '--agent', 'senior-engineer', '--parent',
-                 parent or 'none', '--detach', *target, '--recover', slot['ref']]
+                 parent or 'none', '--detach', *target, '--recover', slot['ref'],
+                 '--replacesession', slot['session']]
         at2 = count_start() if count_start is not None else None
         code2, out2, err2, timed_out2 = run(words)
         if timed_out2:
