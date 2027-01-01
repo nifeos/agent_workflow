@@ -16,6 +16,11 @@
 [roles.repo-owner]
 permissions = { issues = "write", contents = "read", pull_requests = "read", actions = "read", checks = "read", statuses = "read" }
 
+# issues write: it fills fields, comments and labels. contents read: it reads the repository's
+# forms and files. pull_requests read: it reads a pull request that an issue links.
+[roles.issue-triager]
+permissions = { issues = "write", contents = "read", pull_requests = "read" }
+
 # checks, statuses and actions read: a lane reads check results and run logs.
 [roles.senior-engineer]
 permissions = { contents = "write", pull_requests = "write", issues = "write", actions = "read", checks = "read", statuses = "read" }

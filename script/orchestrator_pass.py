@@ -12,9 +12,10 @@ seniors for the juniors that ended and that nobody took, the Claude Sonnet senio
 due, the seniors for each idle lane that is due, writes the six-hour
 list to `deadline.json`, the sweep that is due,
 the watch runs that ended runs ask for, the ordinary engineers of the next launchable issues
-("THE ISSUE STARTS"), then, once it has asked whether new work waits ("NEW WORK"), a repository
-owner in each repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating
-owners"), within the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
+("THE ISSUE STARTS"), the mechanical triage and its issue-triager starts ("THE TRIAGE"), then,
+once it has asked whether new work waits ("NEW WORK"), a repository owner in each repository that
+passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A
+person runs it, or the timer that `script/orchestrator timer on` installs;
 nothing here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
@@ -36,17 +37,19 @@ pass last tried to seat it or failed to read it, and, for a seat of the second r
 time of the repository's place before that seat; `capped_seats`, per session of a seat, the time a
 pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
 written when the full check found no work, with `cap`, true, when the cap dropped a ready or an
-untriaged issue there; `untriaged`, per repository `issues`, the digest of the untriaged issues and
-the lapsed claims of its last seat, `seats`, how many it has had for that digest, `at`, the time of
-the newest, and `claims`, the lines of lapsed claims kept for that digest: the last complete read's,
+untriaged issue there; `claims`, per repository, `digest`, the digest of the lapsed claims its
+second-round seats are for, `seats`, how many it has had for that digest, `at`, the time of the
+newest, and `lines`, the lines of lapsed claims kept for that digest: the last complete read's,
 with each fresh line a partial read sees replacing the stored line of its number and the other
 stored lines staying; `triage_seen`, per repository, `digest`, the `sha256` of the sorted
 `(number, updatedAt)` pairs of its untriaged issues from the triage search, and `more`, true when
-the last `inbox` stopped at its budget or had an unread acceptance (`script/orchestrator_triage.py`);
-and `holds`, `since`,
+the last `inbox` stopped at its budget or had an unread acceptance, or an issue-triager still needs
+to be started (`script/orchestrator_triage.py`); `triage_agents`, per repository, `at`, the time an
+`issue-triager` was last started, `issues`, the `updatedAt` of each issue that start was for, and,
+after a failed start, `failed`, the time it failed; and `holds`, `since`,
 the time from which failed seats count, and
 `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time the
-issue last could not be written, or null). `seats`, `checked` and `untriaged` drop every name that
+issue last could not be written, or null). `seats`, `checked` and `claims` drop every name that
 is not in a list that has names; the names under `holds` stay. `idle`, there only while one is under
 24 hours old, holds per pull request, in lower case, the times of the starts of the idle lanes.
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
@@ -87,7 +90,9 @@ pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps
 each junior a pass returned a senior to, `sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet
 senior, `opus-issue--<owner>--<repo>--<N>.md` (0600) for each ordinary engineer that the issue
 starts start; the files for the left-over Opus seniors of a lane go with nifeos/agent_workflow#867;
-`idle--<owner>--<repo>--<N>.md` (0600) for each senior of an idle lane; and
+and
+`idle--<owner>--<repo>--<N>.md` (0600) for each senior of an idle lane,
+`triage--<owner>--<repo>.md` (0600) for each issue-triager that a pass started, and
 `wait--<owner>--<repo>--<N>.md` (0600) for each waiting issue that a pass takes up; each stays,
 because a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
@@ -516,14 +521,13 @@ does not rest its repository when it was the newest to end, exited 0, and an iss
 startable only since after the pass started it. For
 each seat of a repository with a startable issue, the line of the pass has
 `waited <repository>#<number> <minutes>m` for the oldest one. A repository qualifies for a ready
-issue that passes tests 1 to 4 of the launchable test, for an ask that waits on the owner or, when
-it has neither, for an untriaged issue that an owner can act on (`triage.for_owner`). A repository
-also qualifies for a lapsed claim: an accepted assigned issue whose standing claim has lapsed
-(`triage.lapsed_claims`), read from the issues that the second round or the issue-start step
-already read, in one GraphQL read when one of them has an assignee and no read when none has;
-on a refused read the pass counts `lapsed-unread` with the repository or per unread number and loses
-no other seating of that repository; a lapsed claim joins the `untriaged` digest and the
-`UNTRIAGED_SEATS` rest, and the seat's brief names no lapsed claim.
+issue that passes tests 1 to 4 of the launchable test or for an ask that waits on the owner. A
+repository also qualifies for a lapsed claim: an accepted assigned issue whose standing claim has
+lapsed (`triage.lapsed_claims`), read from the issues that the second round or the issue-start
+step already read, in one GraphQL read when one of them has an assignee and no read when none has;
+on a refused read the pass counts `lapsed-unread` with the repository or per unread number and
+loses no other seating of that repository; a lapsed claim joins the `claims` digest and the
+`CLAIM_SEATS` rest (`claims-rests`), and the seat's brief names no lapsed claim.
 
 A repository also qualifies for a remainder: a ready issue that the probe finds startable, whose
 lane the cap admits, that is not the cleanup issue, that no edge of the graph blocks, and that only
@@ -538,17 +542,16 @@ accepted remainders give the repository one seat, before its asks, and the brief
 
 So there are two rounds over the candidates
 in the same order: the first for ready issues and asks, the second, over those it found nothing in,
-for untriaged issues and lapsed claims. A seat of the second round also drops the repository's entry
-of `checked`. The same untriaged issues, with the same bodies and labels, and the same lapsed claims
-get `UNTRIAGED_SEATS` seats together and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since
-a seat that starts no lane would otherwise be started again at every rest. A read of a claim that
-fails does not change the digest of a line that the entry already keeps: the pass keeps the lines of
-the last complete read with the entry and merges in those that a partial read sees for the first
-time, a fresh line replacing the stored line of its number and the other stored lines staying. An
-entry without `claims` keeps its digest on an incomplete pass until its next complete read, for at
-most `UNTRIAGED_HOURS` from its `at`. Just before a start the slots are read again. Each seat starts
-with the launcher of the checkout that `run_root` gives, in it. A start that does not answer with a
-session ends the step.
+for lapsed claims. A seat of the second round also drops the repository's entry of `checked`. The
+same lapsed claims get `CLAIM_SEATS` seats together and then none for `CLAIM_HOURS`
+(`claims-rests`), since a seat that starts no lane would otherwise be started again at every rest.
+A read of a claim that fails does not change the digest of a line that the entry already keeps: the
+pass keeps the lines of the last complete read with the entry and merges in those that a partial
+read sees for the first time, a fresh line replacing the stored line of its number and the other
+stored lines staying. An entry without `lines` keeps its digest on an incomplete pass until its
+next complete read, for at most `CLAIM_HOURS` from its `at`. Just before a start the slots are read
+again. Each seat starts with the launcher of the checkout that `run_root` gives, in it. A start
+that does not answer with a session ends the step.
 
 A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC day
 and records its findings in `findings.json` in its folder; the line of the pass notes
@@ -615,9 +618,15 @@ for untriaged issues of unarchived repositories, records `untriaged.json`, runs 
 `untrusted intake` or ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo>
 <line>`, notes one `triaged <total>` when it labelled any issue, counts `triage-unread <message>` on
 a failed search and `triage-failed <repository> <message>` on a failed `inbox`, and keeps
-`triage_seen` per repository in `pass.json`. A dry run makes the search and prints `would triage
-<repository>` or `skip triage <repository> unchanged`, and runs no `inbox` and writes no file of
-the pass. The module's docstring states the step, the record and its status lines.
+`triage_seen` per repository in `pass.json`. For each repository whose accepted untriaged issues
+still lack a field (`triage.needs_fields`, held issues included), it starts one `issue-triager`
+with `--agent issue-triager --repository <repository>` unless a live row or queue entry has the
+repository as its lane (`triage-busy <repository>`). It writes `triage_agents` before the start; a
+timeout keeps it, a failed start rests the repository `HAND_OFF_MINUTES`, and an issue rests until
+its `updatedAt` differs from the one its last agent started with, with at least
+`TRIAGE_AGENT_HOURS` between agents. A dry run makes the search and prints `would triage
+<repository>` or `skip triage <repository> unchanged`, and runs no `inbox`, starts no agent and
+writes no file of the pass. The module's docstring states the step, the record and its status lines.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -976,13 +985,13 @@ can name the issue), and only the five newest `main-red` issues of a repository 
 counted from when the issue was opened and not from when it got the label, so the label does nothing
 on an issue older than `MAIN_RED_SEATS` ended seats of its repository. A lapsed claim that could not
 be read is read again only when the repository is next checked in full, up to `RECHECK_MINUTES`
-later. The entry of `untriaged` keeps one digest. It keeps only lines that a read has given, so when
+later. The entry of `claims` keeps one digest. It keeps only lines that a read has given, so when
 a lapsed claim could not be read before, the first read that gives its line changes the digest, and
 the count of seats starts again. A trust read that fails for an accepted issue of an untrusted
 author is not counted: `triage.issue_accepted` answers no, so its lapsed claim leaves the digest as
 if the read were complete, and a seat can start during a rest. The issue starts do not follow the line of the
 directions file. The two rounds of seats stand, so a
-repository with ready work comes before a listed one that has only untriaged issues. The pass puts
+repository with ready work comes before a listed one that has only lapsed claims. The pass puts
 `needs-architect` back on a whole ask that has no ruling and is not withdrawn, also when a person
 took the label off, and when the ruling was posted by an App login (`agents/repo-owner/scripts/ruling.py`,
 BUGS); to take the label off for good, rule the ask or withdraw it. GitHub search reads at most
@@ -1092,7 +1101,11 @@ provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `pass_lines`, `on_bra
 argument `moves` of `checkout_word` and the line `checkout on a branch since`, provisional, minted
 2026-12-25 (UTC) by lane/691-detach-clean-main; `Round.untriaged`, `Round.tried_enough`,
 `UNTRIAGED_SEATS`, `UNTRIAGED_HOURS`, the key `untriaged` of `pass.json` and the word
-`untriaged-rests`, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat; `Round.sonnets`,
+`untriaged-rests` were removed, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat;
+`CLAIM_SEATS`, `CLAIM_HOURS`, the key `claims` of `pass.json`, the key `lines` of an entry of
+`claims`, the word `claims-rests`, the key `triage_agents` of `pass.json`, `triage-busy` and
+`triage-timeout` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1043;
+`Round.sonnets`,
 provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names
 `script/orchestrator_sonnets.py` lists; `Round.keep`, `Round.kept`, `Round.unfit`, `Round.waiting`
 and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots; `Round.passing_names`,
@@ -1137,8 +1150,8 @@ nifeos/agent_workflow#724; `SEAT_TEXT_BRIEF` and the parts `seat-text` and `seat
 provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388; `Round.waiting_graph`,
 `Round.waiting_map`, the word `waiting-unread` and the note `circle`, provisional, minted
 2026-12-26 (UTC) by lane/706-waiting-issues; `Round.lapsed_claims` and the word `lapsed-unread` are
-provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `claims`, the keys of
-an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
+provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `claims`, the keys
+of an entry of `untriaged`, were provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
 `Round.review_trust`, `Round.item_state` and `standing.json` are provisional, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#689; `Round.note_silent` and the word `no-output` are provisional,
 minted 2026-12-28 (UTC) in nifeos/agent_workflow#819; `Round.note_wake`, `wake_step`, `wake.json`,
@@ -1206,6 +1219,8 @@ import urllib.request
 # how long a hand-off that failed waits before it is tried again: a cause that lasts is not retried
 # at every pass
 HAND_OFF_MINUTES = 60
+# how long between two issue-triager starts for the same repository
+TRIAGE_AGENT_HOURS = 24
 # how old an ended run may be and still show that the provider answers: the launcher's default time
 # limit
 EVIDENCE_HOURS = 2
@@ -1312,11 +1327,11 @@ READ_SECONDS = 120
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
-# seats that the same untriaged issues and lapsed claims get before a pass stops, so
-# that an issue that no owner can finish does not cost a start at every rest
-UNTRIAGED_SEATS = 2
+# seats that the same lapsed claims get before a pass stops, so
+# that a claim that no owner can finish does not cost a start at every rest
+CLAIM_SEATS = 2
 # how long it then stops, unless they change
-UNTRIAGED_HOURS = 24
+CLAIM_HOURS = 24
 # repositories in one probe query. It is 20 because GitHub answered 50 with `Resource limits for
 # this query exceeded` once each repository brought its startable issues, and 20 leaves a margin
 PROBE_SIZE = 20
@@ -2202,7 +2217,7 @@ def session_states(junior):
 
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
-    runs', the returns', the Sonnet seniors', the holds', `untriaged`, `triage_seen`,
+    runs', the returns', the Sonnet seniors', the holds', `claims`, `triage_seen`, `triage_agents`,
     `opus_issues`, `idle`, `review_asks`, `other_fleet`, `sweep_counted`, `new_work_held_since`,
     `new_work_held_at`, `remainders`, `blockers`, `red_runs` and `red_repositories` have their
     shapes. `other_fleet` is a dict whose keys are strings and whose values `parse_time` accepts."""
@@ -2262,14 +2277,23 @@ def well_formed(memory):
         return False
     if not all(parse_time(at) for at in capped.values()):
         return False
-    untriaged = memory['untriaged']
-    if not (isinstance(untriaged, dict) and all(
-            isinstance(entry, dict) and isinstance(entry.get('issues'), str)
+    claims = memory['claims']
+    if not (isinstance(claims, dict) and all(
+            isinstance(entry, dict) and isinstance(entry.get('digest'), str)
             and type(entry.get('seats')) is int and parse_time(entry.get('at'))
             and all(isinstance(entry[key], list)
                     and all(isinstance(line, str) for line in entry[key])
-                    for key in ('claims',) if key in entry)
-            for entry in untriaged.values())):
+                    for key in ('lines',) if key in entry)
+            for entry in claims.values())):
+        return False
+    triage_agents = memory['triage_agents']
+    if not (isinstance(triage_agents, dict) and all(
+            isinstance(entry, dict) and parse_time(entry.get('at'))
+            and (entry.get('failed') is None or parse_time(entry.get('failed')))
+            and isinstance(entry.get('issues', {}), dict)
+            and all(isinstance(number, str) and isinstance(updated, str)
+                    for number, updated in entry.get('issues', {}).items())
+            for entry in triage_agents.values())):
         return False
     if sweep and not parse_time(sweep.get('at')):
         return False
@@ -3098,15 +3122,15 @@ class Round:
         self.lists = None
         self.capped = None
         self.cap_module = None
-        # per repository, the issues that `work`, `untriaged` or the issue-start step
+        # per repository, the issues that `work`, `upkeep` or the issue-start step
         # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
         # per repository, the edges and withheld items that `edges` read in this pass
         self.edges_map = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
         self.places = {}
-        # per repository, the digest of its untriaged issues and lapsed claims that `tried_enough`
-        # made in this pass, and the `claims` lines to write with it
+        # per repository, the digest of its lapsed claims that `tried_enough` made in this pass,
+        # and the `lines` to write with it
         self.digests = {}
         self.lines = {}
         # what `scripts` loads, once in a pass
@@ -3171,9 +3195,10 @@ class Round:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
             for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
-                        'capped_seats', 'sonnets', 'untriaged', 'remainders', 'triage_seen',
-                        'red_runs', 'other_fleet'):
+                        'capped_seats', 'sonnets', 'claims', 'remainders', 'triage_seen',
+                        'triage_agents', 'red_runs', 'other_fleet'):
                 memory.setdefault(key, {})
+            memory.pop('untriaged', None)
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
                 and all(parse_time(at) for at in memory['starts'])
@@ -5074,7 +5099,8 @@ class Round:
     def passing_names(self):
         """What the steps for the Claude seniors and the idle lanes take from this module."""
         return types.SimpleNamespace(
-            HAND_OFF_MINUTES=HAND_OFF_MINUTES, RETURN_MAY_ARM=RETURN_MAY_ARM,
+            HAND_OFF_MINUTES=HAND_OFF_MINUTES, TRIAGE_AGENT_HOURS=TRIAGE_AGENT_HOURS,
+            RETURN_MAY_ARM=RETURN_MAY_ARM,
             RETURN_MAY_NOT_ARM=RETURN_MAY_NOT_ARM,
             START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, LINE_LIMIT=LINE_LIMIT,
             ReadFailed=ReadFailed,
@@ -5089,7 +5115,8 @@ class Round:
     # -- the issue starts --
 
     def triage_step(self):
-        """Run the mechanical triage of every repository (`script/orchestrator_triage.py`)."""
+        """Run the mechanical triage of every repository and start one `issue-triager` for each
+        repository whose incomplete untriaged issues need fields (`script/orchestrator_triage.py`)."""
         self.load_step('orchestrator_triage').triage(self, self.passing_names())
 
     def opus_issues(self, free, limit, allowed):
@@ -5714,7 +5741,7 @@ class Round:
         names = self.repositories(scripts.settings)
         if not names:
             return None
-        for key in ('seats', 'checked', 'untriaged'):
+        for key in ('seats', 'checked', 'claims'):
             self.memory[key] = {name: entry for name, entry in self.memory[key].items()
                                 if name in names}
         self.memory['remainders'] = {
@@ -5784,7 +5811,7 @@ class Round:
                     if capped:
                         entry['cap'] = True
                         self.leave_out(repository, 'cap')
-                    elif repository not in self.left_out.get('untriaged-rests', ()):
+                    elif repository not in self.left_out.get('claims-rests', ()):
                         self.drop(repository, 'no-work')
                     continue
                 # the reads can take minutes, and a start that finds no slot would stay queued
@@ -5820,16 +5847,16 @@ class Round:
                     seated['triage'] = seated['at'] if place is None else stamp(place)
                     self.memory['checked'].pop(repository, None)
                     # a new digest, or an entry that is old enough, starts again at 1
-                    entry = self.memory['untriaged'].get(repository)
-                    same = (entry is not None and entry['issues'] == self.digests[repository]
+                    entry = self.memory['claims'].get(repository)
+                    same = (entry is not None and entry['digest'] == self.digests[repository]
                             and self.clock() - parse_time(entry['at'])
-                            < datetime.timedelta(hours=UNTRIAGED_HOURS))
+                            < datetime.timedelta(hours=CLAIM_HOURS))
                     written = {
-                        'issues': self.digests[repository],
+                        'digest': self.digests[repository],
                         'seats': entry['seats'] + 1 if same else 1,
                         'at': stamp(self.clock())}
                     written.update(self.lines[repository])
-                    self.memory['untriaged'][repository] = written
+                    self.memory['claims'][repository] = written
                     self.save()
                 owners += 1
                 free -= SEAT_SLOTS
@@ -6693,21 +6720,19 @@ class Round:
         return None, capped
 
     def upkeep(self, scripts, repository, counts):
-        """`(reference, capped)` as `work` gives it, for the second round."""
-        found, kept = self.untriaged(scripts, repository, counts)
+        """`(reference, capped)` as `work` gives it, for the second round: lapsed claims only."""
+        if self.issues.get(repository) is None:
+            if counts[3] == 0:
+                return None, False
+            self.issues[repository] = self.read(scripts.triage.issues, repository)
         claims, claims_unread = self.lapsed_claims(scripts, repository)
-        if not kept and not claims:
-            if claims_unread:
-                if self.tried_enough(repository, found, claims, claims_unread):
-                    self.leave_out(repository, 'untriaged-rests')
-                    return None, False
-            return None, len(kept) < len(found)
-        # over `found`: an owner triages every one of them, whatever the cap is
-        if self.tried_enough(repository, found, claims, claims_unread):
-            self.leave_out(repository, 'untriaged-rests')
+        if not claims:
+            if claims_unread and self.tried_enough(repository, claims, claims_unread):
+                self.leave_out(repository, 'claims-rests')
             return None, False
-        if kept:
-            return f'untriaged {len(kept)}', False
+        if self.tried_enough(repository, claims, claims_unread):
+            self.leave_out(repository, 'claims-rests')
+            return None, False
         return claims[0].split()[0], False
 
     def lapsed_claims(self, scripts, repository):
@@ -6730,32 +6755,14 @@ class Round:
         return ([f'{repository}#{number} claim lapsed: {detail}'
                  for number, detail in sorted(found)], bool(unread))
 
-    def untriaged(self, scripts, repository, counts):
-        """`(found, kept)`: the untriaged issues that an owner can act on, and those of them whose
-        lane the launcher would start."""
-        if counts[3] == 0:
-            return [], []
-        issues = self.issues.get(repository)
-        if issues is None:
-            issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
-        labels = scripts.settings['labels']
-        if not scripts.triage.untriaged(issues, labels):
-            return [], []
-        found = self.read(scripts.triage.for_owner, repository, issues, labels,
-                          self.trust(scripts), scripts.settings)
-        # at the cap an owner could start no lane for the others, so they wait
-        kept = [issue for issue in found if self.lane_starts(
-            scripts, f"{repository}#{issue['number']}", issue)]
-        return found, kept
-
-    def tried_enough(self, repository, found, claims, claims_unread):
-        """Whether the issues `found` and the lapsed claims `claims` have
-        had their seats. It keeps their digest in `digests` and the lines to write in `lines`,
-        merging the lines a partial read saw into those stored with the entry."""
-        entry = self.memory['untriaged'].get(repository)
+    def tried_enough(self, repository, claims, claims_unread):
+        """Whether the lapsed claims `claims` have had their seats. It keeps their digest in
+        `digests` and the lines to write in `lines`, merging the lines a partial read saw into
+        those stored with the entry."""
+        entry = self.memory['claims'].get(repository)
         within = (entry is not None
                   and self.clock() - parse_time(entry['at'])
-                  < datetime.timedelta(hours=UNTRIAGED_HOURS))
+                  < datetime.timedelta(hours=CLAIM_HOURS))
 
         def merge(stored, fresh):
             by_number = {}
@@ -6765,30 +6772,26 @@ class Round:
 
         lines, old = {}, False
         if not claims_unread:
-            lines['claims'] = claims
+            lines['lines'] = claims
             claim_lines = claims
-        elif entry is not None and 'claims' in entry:
-            lines['claims'] = merge(entry['claims'], claims)
-            claim_lines = lines['claims']
+        elif entry is not None and 'lines' in entry:
+            lines['lines'] = merge(entry['lines'], claims)
+            claim_lines = lines['lines']
         elif within:
             old = True
             claim_lines = claims
         else:
-            lines['claims'] = claims
+            lines['lines'] = claims
             claim_lines = claims
-        listed = sorted([issue['number'], issue.get('body') or '',
-                         sorted(label['name'] for label in issue.get('labels', []))]
-                        for issue in found)
-        listed += claim_lines
-        digest = hashlib.sha256(json.dumps(listed).encode('utf-8')).hexdigest()
+        digest = hashlib.sha256(json.dumps(sorted(claim_lines)).encode('utf-8')).hexdigest()
         if old:
-            digest = entry['issues']
+            digest = entry['digest']
         self.digests[repository] = digest
         self.lines[repository] = lines
-        if not claims_unread and entry is not None and digest == entry['issues']:
-            entry['claims'] = claims
-        return (entry is not None and entry['issues'] == digest
-                and entry['seats'] >= UNTRIAGED_SEATS and within)
+        if not claims_unread and entry is not None and digest == entry['digest']:
+            entry['lines'] = claims
+        return (entry is not None and entry['digest'] == digest
+                and entry['seats'] >= CLAIM_SEATS and within)
 
     def write_brief(self, name, text):
         directory = os.path.join(folder(self.module), 'pass-briefs')
@@ -7899,6 +7902,8 @@ def selftest(junior, module, chosen_part):
             self.inbox_calls = []
             self.inbox_fails = {}
             self.inbox_fail_after = {}
+            # a message `needs_fields` raises instead of answering
+            self.needs_fields_fails = False
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
@@ -8216,6 +8221,11 @@ def selftest(junior, module, chosen_part):
                 result['unread'] = list(unread)
             return 0
 
+        def needs_fields(self, *args):
+            if self.needs_fields_fails:
+                raise shipped.triage.Failure(self.needs_fields_fails)
+            return shipped.triage.needs_fields(*args)
+
         def scripts(self):
             return types.SimpleNamespace(
                 settings=shipped.settings,
@@ -8225,6 +8235,7 @@ def selftest(junior, module, chosen_part):
                 triage=types.SimpleNamespace(
                     issues=self.issues, ready=shipped.triage.ready,
                     untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
+                    needs_fields=self.needs_fields,
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
                     names=shipped.triage.names,
@@ -9671,10 +9682,11 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=Allowance(world=World(*one)))
                     expect('pass part 1 memory still reads',
                            (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
-                           (0, one, ['capped_seats', 'checked', 'hand_offs', 'holds', 'opus_issues',
-                                     'other_fleet', 'red_repositories', 'red_runs', 'remainders',
-                                     'repositories', 'returns', 'seats', 'sonnets', 'starts',
-                                     'sweep', 'triage_seen', 'untriaged', 'watches'], 2))
+                           (0, one, ['capped_seats', 'checked', 'claims', 'hand_offs', 'holds',
+                                     'opus_issues', 'other_fleet', 'red_repositories', 'red_runs',
+                                     'remainders', 'repositories', 'returns', 'seats', 'sonnets',
+                                     'starts', 'sweep', 'triage_agents', 'triage_seen',
+                                     'watches'], 2))
 
                 got = []
                 damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -10014,7 +10026,14 @@ def selftest(junior, module, chosen_part):
             def seated_in(result):
                 """The repositories that an owner was started for, among the other starts."""
                 return [call[call.index('--repository') + 1]
-                        for call in result.commands.calls if '--repository' in call]
+                        for call in result.commands.calls
+                        if '--repository' in call and 'repo-owner' in call]
+
+            def triaged_agents_in(result):
+                """The repositories that an issue-triager was started for."""
+                return [call[call.index('--repository') + 1]
+                        for call in result.commands.calls
+                        if '--repository' in call and 'issue-triager' in call]
 
             def said(result, *words):
                 """The parts of the pass's line that begin with one of `words`."""
@@ -11630,8 +11649,6 @@ def selftest(junior, module, chosen_part):
                            (r.skips(), r.commands.calls, read('pass.json')),
                            (['skip issue o/r#1 it is in Backlog', 'skip o/r cap'], [], None))
 
-            # -- the second round: untriaged issues --
-
             complete = ('Customer: a\nDriver: b\nScope: c\nAcceptance: d\n'
                         'Dependencies: none\nPriority: low')
 
@@ -11639,70 +11656,11 @@ def selftest(junior, module, chosen_part):
                 """A world in which `name` has the untriaged `issues` and no ready one."""
                 return World().add(name, ready=[], untriaged=issues, **fields)
 
-            def asked_of(author):
-                return [{'author': {'login': author}, 'body': 'Triage: missing Driver.'}]
-
             def second_round(world, **policy):
                 """One pass over `world`: the seats, and the words for the repositories."""
                 with scratch():
                     r = seat_pass(world, **policy)
                     return seated_in(r), said(r, 'no-work', *seating)
-
-            if chosen_part == 'second-round':
-                expect('pass untriaged issues seat',
-                       [second_round(inbox({1: {}}))[0],
-                        second_round(inbox({1: {'body': complete}, 2: {}}))[0]], [['o/a']] * 2)
-                expect('pass held issues alone seat nobody',
-                       second_round(World().add('o/a', ready=[], held=1)), ([], ['no-work 1']))
-                world = World().add('o/a', ready=[])
-                expect('pass only the ledger open', (second_round(world), world.read_issues),
-                       (([], ['no-work 1']), []))
-                expect('pass issue waiting on its author',
-                       second_round(inbox({1: {'comments': asked_of('m')}})), ([], ['no-work 1']))
-                expect('pass comment of an untrusted author',
-                       second_round(inbox({1: {'comments': asked_of('outsider')}}))[0], ['o/a'])
-                expect('pass waiting issue once complete',
-                       second_round(inbox({1: {'body': complete, 'comments': asked_of('m')}}))[0],
-                       ['o/a'])
-                expect('pass held incomplete issue',
-                       second_round(inbox({1: {'labels': ['needs-bench']}})), ([], ['no-work 1']))
-
-            def inbox_and_ready():
-                """`o/a` untriaged and never tried, `o/b` ready and tried longest ago."""
-                remember(seats={'o/b': {'at': ago(hours=5)}})
-                return inbox({1: {}}).add('o/b')
-
-            if chosen_part == 'second-round':
-                with scratch():
-                    set_policy(slots=2)
-                    r = once(gh=Allowance(world=inbox_and_ready()))
-                    expect('pass ready work first, slots for one', seated_in(r), ['o/b'])
-                with scratch():
-                    r = seat_pass(inbox_and_ready())
-                    expect('pass ready work first, slots for both', seated_in(r), ['o/b', 'o/a'])
-                expect('pass ready work first, seat_first',
-                       second_round(inbox({1: {}}).add('o/b'), seat_first=['o/a'])[0],
-                       ['o/b', 'o/a'])
-
-                world = World().add('o/a', edges=[('o/x#9', 'o/a#1')], untriaged={2: {}})
-                expect('pass blocked and untriaged issues',
-                       (second_round(world)[0], world.read_issues), (['o/a'], ['o/a']))
-
-            def full_inbox(issues):
-                world = full()
-                world.add('o/a', ready=[], untriaged=issues)
-                return world
-
-            if chosen_part == 'second-round':
-                with scratch():
-                    r = seat_pass(full_inbox({1: {}}), unfinished_limit=1)
-                    expect('pass untriaged at the cap',
-                           (seated_in(r), said(r, *seating), memory()['checked']),
-                           ([], ['unfinished 1/1', 'cap 1 (o/a)'],
-                            {'o/a': {'at': stamp(now), 'activity': '2026-11-30T00:00:00Z -',
-                                     'cap': True}}))
-                expect('pass untriaged escaped defect at the cap',
-                       second_round(full_inbox({1: defect('m')}), unfinished_limit=1)[0], ['o/a'])
 
             def pass_at(world, minute, commands=None, **policy):
                 """A pass `minute` minutes after `now` in the state of `scratch`, the provider
@@ -11715,10 +11673,10 @@ def selftest(junior, module, chosen_part):
                 return once(commands, Allowance(world=world), at=later(minute))
 
             def outcome(result):
-                return seated_in(result), said(result, 'untriaged-rests')
+                return seated_in(result), said(result, 'claims-rests')
 
             if chosen_part == 'second-round':
-                seated, rests_now = (['o/a'], []), ([], ['untriaged-rests 1 (o/a)'])
+                seated, rests_now = (['o/a'], []), ([], ['claims-rests 1 (o/a)'])
             # past the rest of a repository that was tried
             turn = REST_MINUTES + 1
 
@@ -11726,72 +11684,20 @@ def selftest(junior, module, chosen_part):
                 """The two passes that seat `o/a`."""
                 return [outcome(pass_at(world, minute)) for minute in (0, turn)]
 
-            if chosen_part == 'second-round':
-                with scratch():
-                    world = inbox({1: {}})
-                    first = two_seats(world)
-                    third = pass_at(world, 2 * turn)
-                    expect('pass two seats then rests',
-                           (first, outcome(third), said(third, 'no-work'),
-                            memory()['untriaged']['o/a']['seats'],
-                            memory()['untriaged']['o/a']['at'], 'o/a' in memory()['checked']),
-                           ([seated] * 2, rests_now, [], 2, stamp(later(turn)), True))
-
-                with scratch():
-                    world = inbox({1: {}, 2: {}})
-                    two_seats(world)
-                    world.repos['o/a']['untriaged'][2] = {'body': 'more'}
-                    r = pass_at(world, 2 * turn)
-                    expect('pass changed issue seats again',
-                           (outcome(r), memory()['untriaged']['o/a']['seats']), (seated, 1))
-
-                with scratch():
-                    world = inbox({1: {}})
-                    two_seats(world)
-                    day = turn + UNTRIAGED_HOURS * 60
-                    early = pass_at(world, day - 1)
-                    # past the hour for which the check that found no work stands
-                    r = pass_at(world, day + RECHECK_MINUTES)
-                    expect('pass seats again a day later',
-                           (outcome(early), outcome(r), memory()['untriaged']['o/a']['seats']),
-                           (rests_now, seated, 1))
-
-                with scratch():
-                    # a high-severity escaped defect, which the cap lets through, and another issue;
-                    # the cap is on at every second pass
-                    world = full()
-                    world.add('o/a', ready=[], untriaged={1: defect('m'), 2: {}})
-                    pulls, got = world.pulls, []
-                    for number in range(3):
-                        world.pulls = pulls if number % 2 else []
-                        got.append(outcome(pass_at(world, number * turn, unfinished_limit=1)))
-                    expect('pass the cap on at every second pass', got, [seated, seated, rests_now])
-
-                with scratch():
-                    queued = Commands({('start', detached): lambda _argv: (
-                        0, 'orchestrator: queued 1 (slots full 16/16)\n', '', False)})
-                    r = pass_at(inbox({1: {}}), 0, queued)
-                    expect('pass queued start is not counted',
-                           ('seat-queued 1 (o/a 1 (slots full 16/16))' in r.parts,
-                            memory()['untriaged']), (True, {}))
-
-                with scratch():
-                    set_policy(slots=16)
-                    r = once(gh=Allowance(world=inbox({number: {} for number in range(1, 6)})),
-                             dry=True)
-                    expect('pass untriaged dry run', (r.lines[:-1], read('pass.json')),
-                           ([*(f'skip issue o/a#{number} it is in Backlog'
-                              for number in range(1, 6)), 'would seat o/a (untriaged 5)'], None))
-
             # -- the second round: lapsed claims --
 
-            def assigned_world(claim_state, **fields):
-                marker = '<!-- issue-claim: claim holder=m lane=lane/a pull=o/a#24 -->'
-                issue = {'comments': [{'author': {'login': 'm'}, 'body': marker,
-                                       'createdAt': '2026-11-30T00:00:00Z'}],
-                         'assignees': ('m',), **fields}
-                return World().add('o/a', ready=[], assigned={7: issue},
-                                   claim_pulls={'o/a#24': claim_state})
+            def claim_marker(pull):
+                return f'<!-- issue-claim: claim holder=m lane=lane/a pull={pull} -->'
+
+            def claim_issue(number=7, pull='o/a#24', **fields):
+                return {'comments': [{'author': {'login': 'm'}, 'body': claim_marker(pull),
+                                      'createdAt': '2026-11-30T00:00:00Z'}],
+                        'assignees': ('m',), **fields}
+
+            def assigned_world(claim_state, number=7, name='o/a', pull=None, **fields):
+                ref = pull or f'{name}#24'
+                return World().add(name, ready=[], assigned={number: claim_issue(number, ref)},
+                                   claim_pulls={ref: claim_state}, **fields)
 
             if chosen_part == 'second-round':
                 with scratch():
@@ -11826,7 +11732,7 @@ def selftest(junior, module, chosen_part):
                        second_round(world), ([], ['no-work 1']))
 
                 with scratch():
-                    world = inbox({1: {}})
+                    world = World().add('o/a')
                     r = seat_pass(world)
                     expect('pass no assigned issue reads no claim',
                            (seated_in(r),
@@ -11836,9 +11742,7 @@ def selftest(junior, module, chosen_part):
                            (['o/a'], 0, ['o/a']))
 
             def failing_claim_world(mode):
-                world = inbox({1: {}})
-                world.repos['o/a']['assigned'] = assigned_world(
-                    ('MERGED', '2026-11-30T00:00:00Z')).repos['o/a']['assigned']
+                world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
                 world.claims_fail = mode
                 world.repos['o/a']['claim_pulls'] = {}
                 return world
@@ -11846,14 +11750,14 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'second-round':
                 with scratch():
                     r = seat_pass(failing_claim_world(True))
-                    expect('pass lapsed claim read fails untriaged still seats',
+                    expect('pass lapsed claim read fails and starts no seat',
                            (seated_in(r), said(r, 'lapsed-unread')),
-                           (['o/a'], ['lapsed-unread 1 (o/a#7)']))
+                           ([], ['lapsed-unread 1 (o/a#7)']))
                 with scratch():
                     r = seat_pass(failing_claim_world('malformed'))
                     expect('pass malformed claim read is counted',
                            (seated_in(r), said(r, 'lapsed-unread')),
-                           (['o/a'], ['lapsed-unread 1 (o/a the claim read is malformed)']))
+                           ([], ['lapsed-unread 1 (o/a the claim read is malformed)']))
 
                 with scratch():
                     world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
@@ -11871,26 +11775,19 @@ def selftest(junior, module, chosen_part):
                            outcome(pass_at(world, 2 * turn)), seated)
 
             def seats_kept():
-                return memory()['untriaged'].get('o/a', {}).get('seats')
+                return memory()['claims'].get('o/a', {}).get('seats')
 
             if chosen_part == 'second-round':
                 with scratch():
-                    remember(untriaged={'o/a': {
-                        'issues': hashlib.sha256(json.dumps([[1, 'b', []]]).encode()).hexdigest(),
-                        'seats': 2, 'at': ago(hours=1)}})
-                    r = seat_pass(inbox({1: {'body': 'b'}}))
-                    entry = memory()['untriaged']['o/a']
-                    expect('pass digest without claims stays',
-                           (seated_in(r), said(r, 'untriaged-rests'),
-                            entry.get('claims')),
-                           (*rests_now, []))
+                    world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
+                    world.repos['o/a']['assigned'] = {}
+                    r = seat_pass(world)
+                    expect('pass claims rest ignores an untriaged issue',
+                           (seated_in(r), said(r, 'no-work'), memory().get('claims')),
+                           ([], ['no-work 1'], {}))
 
                 with scratch():
-                    world = inbox({1: {}})
-                    world.repos['o/a']['assigned'] = assigned_world(
-                        ('MERGED', '2026-11-30T00:00:00Z')).repos['o/a']['assigned']
-                    world.repos['o/a']['claim_pulls'] = {
-                        'o/a#24': ('MERGED', '2026-11-30T00:00:00Z')}
+                    world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
                     first = two_seats(world)
                     world.claims_fail = 'malformed'
                     failed = outcome(pass_at(world, 2 * turn))
@@ -11915,16 +11812,14 @@ def selftest(junior, module, chosen_part):
                            (failed, good), (rests_now, rests_now))
 
                 with scratch():
-                    remember(untriaged={'o/a': {
-                        'issues': hashlib.sha256(json.dumps([[1, '', []]]).encode()).hexdigest(),
-                        'seats': 2, 'at': ago(hours=1)}})
+                    remember(claims={'o/a': {
+                        'digest': 'x', 'seats': 2, 'at': ago(hours=1)}})
                     world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
-                    world.repos['o/a']['untriaged'] = {1: {}}
                     world.claims_fail = 'malformed'
                     r = seat_pass(world)
-                    expect('pass legacy entry with unread claims keeps the rest',
-                           (seated_in(r), said(r, 'untriaged-rests'),
-                            memory()['untriaged']['o/a']['seats']),
+                    expect('pass claims entry with unread claims keeps the rest',
+                           (seated_in(r), said(r, 'claims-rests'),
+                            memory()['claims']['o/a']['seats']),
                            (*rests_now, 2))
 
                 with scratch():
@@ -11934,7 +11829,7 @@ def selftest(junior, module, chosen_part):
                     seat_pass(world)
                     expect('pass lapsed claim lines are in number order',
                            [line.split()[0] for line in
-                            memory()['untriaged']['o/a']['claims']],
+                            memory()['claims']['o/a']['lines']],
                            ['o/a#7', 'o/a#9'])
 
                 with scratch():
@@ -11952,29 +11847,47 @@ def selftest(junior, module, chosen_part):
                            (first, got), ([seated] * 2, [seated, seated, rests_now]))
 
                 with scratch():
-                    remember(untriaged={'o/a': {
-                        'issues': 'x', 'seats': 1, 'at': ago(hours=25)}})
+                    remember(claims={'o/a': {'digest': 'x', 'seats': 1, 'at': ago(hours=25)}})
                     world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
-                    world.repos['o/a']['untriaged'] = {1: {}}
                     world.claims_fail = 'malformed'
                     r = seat_pass(world)
-                    expect('pass old legacy entry gains its lines on an unread pass',
-                           (seated_in(r), memory()['untriaged']['o/a'].get('claims')),
-                           (['o/a'], []))
+                    expect('pass an old claims entry with an unread claim does not rest',
+                           (seated_in(r), said(r, 'no-work'), 'o/a' in memory()['claims']),
+                           ([], ['no-work 1'], True))
 
                 got = []
-                entry = {'issues': 'x', 'seats': 1, 'at': ago(minutes=1)}
-                damaged = ([], {'o/a': []}, {'o/a': dict(entry, issues=1)},
+                entry = {'digest': 'x', 'seats': 1, 'at': ago(minutes=1)}
+                damaged = ([], {'o/a': []}, {'o/a': dict(entry, digest=1)},
                            {'o/a': dict(entry, seats='1')}, {'o/a': dict(entry, seats=True)},
                            {'o/a': dict(entry, at='x')},
-                           {'o/a': dict(entry, claims=[1])})
+                           {'o/a': dict(entry, lines=[1])})
                 for value in damaged:
                     with scratch():
-                        remember(untriaged=value)
+                        remember(claims=value)
                         r = once(gh=Allowance(world=World(*one)))
                         got.append((r.code, r.commands.calls,
                                     'cannot parse: not the record of a pass' in r.err))
-                expect('pass damaged untriaged memory refuses', got, [(1, [], True)] * len(damaged))
+                expect('pass damaged claims memory refuses', got, [(1, [], True)] * len(damaged))
+
+                got = []
+                good_entry = {'at': ago(minutes=1), 'issues': {'1': '2026-11-30T00:00:00Z'}}
+                bad_entry = [entry and entry for entry in (
+                    {'at': 'x'}, {'at': ago(minutes=1), 'issues': []},
+                    {'at': ago(minutes=1), 'issues': {'1': 1}},
+                    {'at': ago(minutes=1), 'failed': 'x'})]
+                for value in ([], {'o/a': []}, {'o/a': bad_entry[0]}, {'o/a': bad_entry[1]},
+                              {'o/a': bad_entry[2]}, {'o/a': bad_entry[3]}):
+                    with scratch():
+                        remember(triage_agents=value)
+                        r = once(gh=Allowance(world=World(*one)))
+                        got.append((r.code, r.commands.calls,
+                                    'cannot parse: not the record of a pass' in r.err))
+                expect('pass damaged triage_agents memory refuses', got,
+                       [(1, [], True)] * 6)
+                with scratch():
+                    remember(triage_agents={'o/a': good_entry})
+                    r = once(gh=Allowance(world=World(*one)))
+                    expect('pass triage_agents memory reads', r.code, 0)
 
             # -- the order by the wait of the startable work --
 
@@ -12161,19 +12074,24 @@ def selftest(junior, module, chosen_part):
                            ['o/e', 'o/d', 'o/c', 'o/b'])
 
             def triage_seats(rounds):
-                """`o/a` and `o/b`, seated 10 and 5 hours ago, get `rounds` triage-only seats each.
-                Then each has a medium issue startable, `o/a` after `o/b`. Returns the `triage` of
-                their entries, the order of the pass that finds those, their entries after it and
-                the order of the pass after that."""
+                """`o/a` and `o/b`, seated 10 and 5 hours ago, get `rounds` second-round seats
+                each for lapsed claims. Then each has a medium issue startable, `o/a` after `o/b`.
+                Returns the `triage` of their entries, the order of the pass that finds those,
+                their entries after it and the order of the pass after that."""
                 with scratch():
                     remember(seats={'o/a': {'at': ago(hours=10)}, 'o/b': {'at': ago(hours=5)}})
                     world = World()
                     for name in ('o/a', 'o/b'):
-                        world.add(name, ready=[], untriaged={1: {}})
+                        world.add(name, ready=[], assigned={}, claim_pulls={})
                     for turn_number in range(rounds):
                         minute = 40 * turn_number
-                        for repo in world.repos.values():
-                            repo['untriaged'] = {turn_number + 1: {}}
+                        for offset, name in enumerate(('o/a', 'o/b')):
+                            number = turn_number + 1 + 10 * offset
+                            pull = f'{name}#24'
+                            world.repos[name]['assigned'] = {
+                                number: claim_issue(number, pull)}
+                            world.repos[name]['claim_pulls'] = {
+                                pull: ('MERGED', '2026-11-30T00:00:00Z')}
                         pass_at(world, minute)
                         for session, name in zip((str(turn_number), str(turn_number + 4)),
                                                  ('o/a', 'o/b')):
@@ -12181,9 +12099,10 @@ def selftest(junior, module, chosen_part):
                     kept = [memory()['seats'][name].get('triage') for name in ('o/a', 'o/b')]
                     last = 40 * rounds - 40
                     for name, at in (('o/a', last + 2), ('o/b', last + 1)):
-                        world.repos[name].update(ready=[9], untriaged={}, fields={9: {
-                            'priority': 'Medium', 'status': 'Todo',
-                            'events': [('LabeledEvent', stamp(later(at)), 'triaged')]}})
+                        world.repos[name].update(
+                            ready=[9], assigned={}, claim_pulls={}, fields={9: {
+                                'priority': 'Medium', 'status': 'Todo',
+                                'events': [('LabeledEvent', stamp(later(at)), 'triaged')]}})
                     first = seated_in(pass_at(world, last + 5))
                     entries = [sorted(memory()['seats'][name]) for name in ('o/a', 'o/b')]
                     for session, name in (('2', 'o/a'), ('3', 'o/b')):
@@ -12233,7 +12152,7 @@ def selftest(junior, module, chosen_part):
                            (seated_in(r), world.waiting_reads), (['o/a', 'o/b', 'o/c'], 1))
 
                 with scratch():
-                    world = World().add('o/a', ready=[], untriaged={1: {}})
+                    world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
                     r = seat_pass(world)
                     # The issue-state step reads the waiting graph once in every pass that passes the
                     # GitHub floor.
@@ -12303,11 +12222,11 @@ def selftest(junior, module, chosen_part):
 
                 with scratch():
                     remember(checked={'o/a': {'at': ago(days=1), 'activity': '-'}})
-                    world = inbox({1: {}})
+                    world = assigned_world(('MERGED', '2026-11-30T00:00:00Z'))
                     first = seated_in(pass_at(world, 0))
                     marked = (memory()['seats']['o/a'].get('triage'), 'o/a' in memory()['checked'])
                     seat_ran('1', 'o/a', -3, lane=False, started=-1)
-                    world.repos['o/a'].update(ready=[1], untriaged={}, fields={1: {
+                    world.repos['o/a'].update(ready=[1], assigned={}, claim_pulls={}, fields={1: {
                         'events': [('LabeledEvent', stamp(later(2)), 'triaged')]}})
                     second = seated_in(pass_at(world, 5))
                     entry = memory()['seats']['o/a']
@@ -14401,7 +14320,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     remember(holds=held_since({'o/a': hold_of(4)}))
                     gh = Tracker('o/a')
-                    gh.world = inbox({1: {}})
+                    gh.world = World().add('o/a', ready=[1])
                     gh.add(4, 'o/a', state='closed', closed_at=ago(minutes=5))
                     r = once(gh=gh)
                     expect('pass untriaged after a closed hold',
@@ -27205,6 +27124,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 def triage_part(result, word):
                     return [part for part in result.parts if part.split(' ')[0] == word]
 
+                def triage_start_calls(result):
+                    return [call for call in result.commands.calls
+                            if '--agent' in call and 'issue-triager' in call]
+
                 incomplete_body = ('Customer: a\nDriver: b\nScope: c\nAcceptance: d\n')
 
                 with scratch():
@@ -27240,10 +27163,177 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         8: {'title': 'incomplete', 'body': incomplete_body}})
                     r = once(gh=Allowance(world=world))
                     fields = world.repos['nifeos/r']['untriaged'][8]
-                    expect('pass triage prints an incomplete issue with no comment and still seats',
+                    starts = triage_start_calls(r)
+                    start = starts[0] if starts else []
+                    expect('pass triage prints an incomplete issue and starts one issue-triager',
                            ('triage nifeos/r #8 missing: Dependencies' in r.lines,
-                            world.inbox_calls, fields.get('comments', []), seated_in(r)),
-                           (True, [('nifeos/r', False)], [], ['nifeos/r']))
+                            world.inbox_calls, fields.get('comments', []), seated_in(r),
+                            len(starts), '--repository' in start
+                            and start[start.index('--repository') + 1] == 'nifeos/r',
+                            '--agent' in start
+                            and start[start.index('--agent') + 1] == 'issue-triager'),
+                           (True, [('nifeos/r', False)], [], [], 1, True, True))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    first = once(gh=Allowance(world=world))
+                    second = once(gh=Allowance(world=world))
+                    expect('pass triage starts one agent and a second pass starts none',
+                           (len(triage_start_calls(first)), len(triage_start_calls(second)),
+                            'nifeos/r' in memory().get('triage_agents', {})),
+                           (1, 0, True))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'comments': [{'author': {'login': 'm'},
+                                          'body': 'Triage: missing Dependencies.'}],
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    once(gh=Allowance(world=world))
+                    reads = list(world.read_issues)
+                    inboxes = list(world.inbox_calls)
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, at=later(minutes=25 * 60))
+                    expect('pass triage unchanged waiting issue costs only the searches',
+                           (len(gh.triage_calls), world.read_issues == reads,
+                            world.inbox_calls == inboxes, len(triage_start_calls(r))),
+                           (2, True, True, 0))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    once(gh=Allowance(world=world))
+                    world.repos['nifeos/r']['untriaged'][5]['updatedAt'] = (
+                        '2026-12-02T00:00:00Z')
+                    world.repos['nifeos/r']['untriaged'][5]['body'] = (
+                        incomplete_body + '\n')
+                    early = once(gh=Allowance(world=world), at=later(minutes=1))
+                    r = once(gh=Allowance(world=world), at=later(minutes=25 * 60))
+                    expect('pass triage starts one agent when the body is edited after its rest',
+                           (len(triage_start_calls(early)), len(triage_start_calls(r))), (0, 1))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'},
+                        6: {'title': 'second', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    state_with()
+                    state = module.snapshot()
+                    state['rows'] = [{'session': sid('7'), 'owner': 'none',
+                                      'lane': 'nifeos/r', 'pid': os.getpid()}]
+                    module.save_state(module.default_state_path(), state)
+                    r = once(gh=Allowance(world=world))
+                    expect('pass triage second incomplete issue while an agent is live starts none',
+                           (triage_part(r, 'triage-busy'), triage_start_calls(r)),
+                           (['triage-busy 1 (nifeos/r)'], []))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    state_with()
+                    state = module.snapshot()
+                    state['queue'] = [queued_entry(owner='none', lane='nifeos/r')]
+                    module.save_state(module.default_state_path(), state)
+                    queue_stays = Commands({('drain',): lambda _argv: (
+                        0, 'orchestrator: queue empty\n')})
+                    r = once(gh=Allowance(world=world), commands=queue_stays)
+                    expect('pass triage queued issue-triager counts busy and starts none',
+                           (triage_part(r, 'triage-busy'), triage_start_calls(r)),
+                           (['triage-busy 1 (nifeos/r)'], []))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    world.needs_fields_fails = 'needs fields down'
+                    failed = once(gh=Allowance(world=world))
+                    seen = memory().get('triage_seen', {}).get('nifeos/r', {})
+                    world.needs_fields_fails = False
+                    retried = once(gh=Allowance(world=world))
+                    expect('pass triage needs_fields failure counts and retries',
+                           (triage_part(failed, 'triage-failed'), len(triage_start_calls(failed)),
+                            seen.get('more'), len(triage_start_calls(retried))),
+                           (['triage-failed 1 (nifeos/r needs fields down)'], 0, True, 1))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    first = once(gh=Allowance(world=world))
+                    world.repos['nifeos/r']['untriaged'][6] = {
+                        'title': 'new incomplete', 'body': incomplete_body,
+                        'updatedAt': '2026-12-02T00:00:00Z'}
+                    early = once(gh=Allowance(world=world), at=later(minutes=5))
+                    seen = memory().get('triage_seen', {}).get('nifeos/r', {})
+                    day = once(gh=Allowance(world=world), at=later(minutes=25 * 60))
+                    starts = triage_start_calls(day)
+                    brief = contents(starts[0][4]) if starts else ''
+                    expect('pass triage unchanged issue rests while another waits its day',
+                           (len(triage_start_calls(first)), len(triage_start_calls(early)),
+                            seen.get('more'), len(starts), 'nifeos/r#5' in brief,
+                            'nifeos/r#6' in brief,
+                            memory().get('triage_agents', {}).get('nifeos/r', {})
+                            .get('issues')),
+                           (1, 0, True, 1, False, True,
+                            {'5': '2026-12-01T00:00:00Z', '6': '2026-12-02T00:00:00Z'}))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    no_root = Commands({('make',): lambda _argv: (
+                        1, '', 'stable_worktree: boom\n', False)})
+                    r = once(gh=Allowance(world=world), commands=no_root)
+                    expect('pass triage starts no agent without a checkout',
+                           (triage_start_calls(r), 'worktree-failed (boom)' in r.parts,
+                            'nifeos/r' in memory().get('triage_agents', {})),
+                           ([], True, False))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    timed_out = Commands({('start', detached): lambda _argv: (
+                        0, '', '', True)})
+                    first = once(gh=Allowance(world=world), commands=timed_out)
+                    r = once(gh=Allowance(world=world))
+                    expect('pass triage timeout keeps the entry and starts none next',
+                           (len(triage_start_calls(first)), triage_start_calls(r),
+                            'nifeos/r' in memory().get('triage_agents', {}),
+                            'triage-timeout 1 (nifeos/r)' in first.parts),
+                           (1, [], True, True))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    failed = Commands({('start', detached): lambda _argv: (
+                        1, '', 'opencode_junior: nope\n', False)})
+                    first = once(gh=Allowance(world=world), commands=failed)
+                    within = once(gh=Allowance(world=world),
+                                  at=later(minutes=HAND_OFF_MINUTES - 1))
+                    after = once(gh=Allowance(world=world),
+                                 at=later(minutes=HAND_OFF_MINUTES + 1))
+                    expect('pass triage failed start rests the repository HAND_OFF_MINUTES',
+                           (len(triage_start_calls(first)), len(triage_start_calls(within)),
+                            len(triage_start_calls(after)),
+                            memory().get('triage_agents', {}).get('nifeos/r', {})
+                            .get('failed') is not None),
+                           (1, 0, 1, False))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete held', 'body': incomplete_body,
+                            'labels': ['needs-bench'],
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    r = once(gh=Allowance(world=world))
+                    expect('pass triage starts an agent for an incomplete held issue',
+                           len(triage_start_calls(r)), 1)
 
                 with scratch():
                     world = World('o/r')

@@ -524,11 +524,14 @@ line (`skills/queue/SKILL.md`, "The report line").
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
 lane is the repository, so `per_owner` counts seats per repository and a dispatcher can tell a
-queued or running seat from its row. A
-seat may detach without `--pull-request`; its `wait` brief opens
-`repo-owner <session> <succeeded|failed> <owner>/<repo>` and wakes no senior. `--repository` is
-refused with any other `--agent`, with `--pull-request`, and in a malformed form. The session state
-names the repository under `repository`. A
+queued or running seat from its row. `start --agent issue-triager --repository <owner>/<repo>`
+starts one issue-triager for a repository; its admission owner stays the launcher's owner string,
+which is `none` for `--parent none`, and its lane is the repository too. A seat or issue-triager
+may detach without `--pull-request`; its `wait` brief opens
+`repo-owner <session> <succeeded|failed> <owner>/<repo>` or
+`issue-triager <session> <succeeded|failed> <owner>/<repo>` and wakes no senior. `--repository`
+is refused with any other `--agent`, with `--pull-request`, and in a malformed form. The session
+state names the repository under `repository`. A
 state file written before the rename carries `"seat"` (null, or the repository) and no
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
@@ -858,7 +861,8 @@ its last line says that no stop waits for an answer, that the role's row of "Rou
 skills/queue/SKILL.md routes the end, and when the run started. For a seat lane on a pull request,
 that line names its seat instead. A state with no `agent`, or with one
 that `ROLES` lacks, is a junior's. A seat's is
-`repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
+`repo-owner <session> <outcome> <owner>/<repo>`, an issue-triager's is
+`issue-triager <session> <outcome> <owner>/<repo>`, and their outcome is `succeeded` when opencode
 exited 0, `refused` by the rule above, and `failed` otherwise. A seat lane's for an issue is
 `lane <session>
 <outcome> <owner>/<repo>#<N>`, with the seat's outcomes, and so is that of a senior that no seat
@@ -872,9 +876,9 @@ the worktree, the branch, the junior's session, owner, model, run and exit, the 
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
 with the role in place of `junior` for another role that names a pull request, or
-`repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
-<owner>/<repo>#<N>` for a seat lane on an issue, or `sweep <session> running` for a sweep, and exits
-2. `wait` changes nothing.
+`repo-owner <session> running <owner>/<repo>` for a seat, `issue-triager <session> running
+<owner>/<repo>` for an issue-triager, `lane <session> running <owner>/<repo>#<N>` for a seat lane
+on an issue, or `sweep <session> running` for a sweep, and exits 2. `wait` changes nothing.
 
 `--line` on `start`, `continue` (both foreground) and `wait` prints one result line instead of the
 whole return brief or summary: `role session word target exit=<code> · <text>`. The role is the
@@ -909,9 +913,10 @@ row there is refused, never given another role's model.
 (`vercel/deepseek/deepseek-v4.1-flash-1214`, nifeos/agent_workflow#621): `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward` for implementation,
 gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gathering, routing, prose
-and the organization steward for partsfoundry and nifeos, and `senior-engineer`, `lane`,
-`pull-request-reviewer` and `repo-owner` for design, specification, judging finished work, a review
-that is neither a plan nor a final review, and the ownership of a repository. A senior lane is
+and the organization steward for partsfoundry and nifeos, `issue-triager` for filling the missing
+fields of untriaged issues, and `senior-engineer`, `lane`, `pull-request-reviewer` and `repo-owner`
+for design, specification, judging finished work, a review that is neither a plan nor a final
+review, and the ownership of a repository. A senior lane is
 bracketed: a senior writes the specification, a junior carries it out and a fresh senior judges the
 result. The exception is a small change that a DeepSeek senior makes itself in the trial of
 nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
@@ -936,6 +941,9 @@ command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed 
 `check`, `agent`, `routes` and `session-config` are the exceptions: they use the shipped routes,
 whatever the environment says; `routes` then reads the host's files itself, and `session-config`
 reads the route file.
+
+`issue-triager`, `REPOSITORY_ROLES` and `TRIAGE_INSTRUCTION` are provisional, minted 2026-12-30
+(UTC) in nifeos/agent_workflow#1043.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1214 (nifeos/agent_workflow#54): it
 reads documents, code
@@ -1836,6 +1844,8 @@ STEP_LINE = re.compile(r'WAITING (plan-review|final-review|junior-start(?= ses_)
 SEAT_ROLE = 'repo-owner'
 SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
+# The roles a `--repository` start names; only a repo-owner seat uses SEAT_OWNER.
+REPOSITORY_ROLES = (SEAT_ROLE, 'issue-triager')
 LANE_ROLES = ('senior-engineer', 'lane')
 REVIEW_ROLE = 'pull-request-reviewer'
 # The roles whose run writes in the directory it starts in, unless it names an issue, and how long
@@ -1860,6 +1870,8 @@ ISSUE_SENIOR_INSTRUCTION = ('A senior that no seat launched for {issue} ended. R
                             'on from there.')
 SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns to it; its '
                     'report is the last message above.')
+TRIAGE_INSTRUCTION = ('An issue-triager for {repository} ended. No senior returns to it; its '
+                      'report is the last message above.')
 
 # Every role this repository runs under opencode, and the parts of its generated definition that
 # differ. `mode` is opencode's: `primary` is a session that `opencode run --agent <name>` starts,
@@ -1877,6 +1889,7 @@ ROLES = {
     'pull-request-reviewer': {'mode': 'all', 'deny': ('edit',)},
     'organization-steward': {'mode': 'primary'},
     'repo-owner': {'mode': 'all', 'extra': ('subagent',), 'deny': ('edit',)},
+    'issue-triager': {'mode': 'primary'},
 }
 
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. Every role runs on
@@ -1893,6 +1906,7 @@ BUILTIN_ROUTES = {
     'pull-request-reviewer': FLASH,
     'organization-steward': FLASH,
     'repo-owner': FLASH,
+    'issue-triager': FLASH,
 }
 # The repo-owner configuration (`REPO_OWNER_CONFIG`, or the shipped
 # `agents/repo-owner/config.toml`) overlays `[models.routes]` and `[models.trailers]` onto these
@@ -5694,7 +5708,8 @@ def start_run(args, admitted, held):
                 else:
                     decision = orchestrator.admit(
                         policy, state_path, request, session,
-                        SEAT_OWNER.format(repository=repository) if repository else owner,
+                        (SEAT_OWNER.format(repository=repository)
+                         if repository and role == SEAT_ROLE else owner),
                         lane, pid=os.getpid(),
                         queue=(waiting_issue is None and seat_session is None
                                and reviewer_of is None and not handed_off
@@ -7589,7 +7604,10 @@ def outcome(state):
 def running_line(state):
     """What `wait` prints at its timeout."""
     if state.get('repository'):
-        return f"repo-owner {state['session']} running {state['repository']}"
+        role = state_role(state)
+        if role == AGENT:
+            role = SEAT_ROLE
+        return f"{role} {state['session']} running {state['repository']}"
     if state.get('issue'):
         return f"lane {state['session']} running {state['issue']}"
     if state.get('pull_request'):
@@ -7621,9 +7639,11 @@ def return_brief(state, head):
     name = 'Junior' if junior else role
     if repository:
         word = exit_outcome(state)
-        first = f"repo-owner {state['session']} {word} {repository}"
+        role_word = role if role in REPOSITORY_ROLES else SEAT_ROLE
+        first = f"{role_word} {state['session']} {word} {repository}"
         target = f'Repository: https://github.com/{repository}'
-        instruction = SEAT_INSTRUCTION.format(repository=repository)
+        instruction = (TRIAGE_INSTRUCTION if role_word == 'issue-triager'
+                       else SEAT_INSTRUCTION).format(repository=repository)
     elif state.get('issue'):
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['issue']).groups()
         word = exit_outcome(state)
@@ -7673,7 +7693,8 @@ def return_brief(state, head):
         lines.append('Launcher summary: none')
     else:
         lines += ['Launcher summary:'] + head_lines
-    header = ("The seat's last message:" if repository
+    header = ("The seat's last message:" if repository and role_word == SEAT_ROLE
+              else f"The {role_word}'s last message:" if repository
               else "The lane's last message:" if state.get('issue')
               else "The sweep's last message:" if sweep
               else "The junior's last message:" if junior
@@ -8125,8 +8146,8 @@ def parse(argv):
             raise Failure(f'bad --reason {ns.reason!r}: one lower-case word, with hyphens')
     if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
         raise Failure(f'bad --repository {ns.repository!r}')
-    if ns.repository is not None and ns.agent != SEAT_ROLE:
-        raise Failure(f'--repository needs --agent {SEAT_ROLE}')
+    if ns.repository is not None and ns.agent not in REPOSITORY_ROLES:
+        raise Failure('--repository needs --agent repo-owner or issue-triager')
     if ns.repository is not None and ns.pull_request is not None:
         raise Failure('--repository names the repository; drop --pull-request')
     if (command == 'start' and ns.model == CLAUDE_SONNET and ns.agent != REVIEW_ROLE
