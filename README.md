@@ -1947,9 +1947,7 @@ know one of those pull requests, it costs one more for each. The full check of a
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
 pass did not reach before it ended, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue and open pull request it
-reads. An assigned issue by an author who is not trusted costs the reads of its acceptance; one
-with no assigned issue costs none. An untriaged issue by an author who is not trusted costs the reads
-of its acceptance. A
+reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts

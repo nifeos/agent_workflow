@@ -1450,7 +1450,7 @@ def pull_state(ref, run=None):
     return state, answer.get('closedAt'), answer.get('body')
 
 
-def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=None):
+def claim_lapsed(repo, issue, trusted, current, run=None):
     """The detail of a lapsed claim on `issue`, None when it is live, or a `Failure` from a read."""
     if 'OPEN' in (issue.get('closed_by') or []):
         return None
@@ -1458,12 +1458,7 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
     detail = None
     if claim is not None and claim.get('pull'):
         ref = claim['pull']
-        if pull is not None:
-            if isinstance(pull, Failure):
-                raise pull
-            state, closed_at, _body = pull
-        else:
-            state, closed_at, _body = pull_state(ref, run)
+        state, closed_at, _body = pull_state(ref, run)
         if state == 'OPEN':
             return None
         closed = comment_time(closed_at)
@@ -1493,13 +1488,8 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
         holders = ', '.join('@' + assignee['login']
                             for assignee in issue.get('assignees') or [])
         detail = f"assigned to {holders}, no claim comment"
-    if refusals is not None:
-        if isinstance(refusals, Failure):
-            raise refusals
-        found = refusals
-    else:
-        import deps  # here, since deps imports this module
-        found = deps.read_refusals(repo, issue['number'], run=run or gh, trusted=trusted)
+    import deps  # here, since deps imports this module
+    found = deps.read_refusals(repo, issue['number'], run=run or gh, trusted=trusted)
     for line, merged_at in found:
         words = line.split()
         if len(words) >= 2 and words[1] == 'OPEN':
