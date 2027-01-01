@@ -118,20 +118,20 @@ if args[:2] == ['api', 'graphql']:
         print(json.dumps({'data': {'repository': repository}}))
     elif 'issues(first: 100' in query:
         write_state()
-        node = {'number': 7, 'title': 't',
-                'labels': {'nodes': [{'name': name} for name in labels]},
-                'assignees': {'nodes': [{'login': login} for login in assignees]},
-                'createdAt': '2026-11-30T10:00:00Z',
-                'updatedAt': '2026-11-30T10:00:00Z',
-                'status': {'name': status},
-                'subIssues': {'totalCount': len(sub_issues),
-                              'nodes': [{'state': state} for state in sub_issues]},
-                'body': body, 'comments': {'nodes': []},
-                'closedByPullRequestsReferences': {'nodes': []},
-                'timelineItems': {'nodes': []},
-                'issueFieldValues': {'nodes': []},
-                'author': {'__typename': 'User', 'login': author}}
-        nodes = [node] if proof.get('listed', True) else []
+        nodes = [{'number': number, 'title': 't',
+                  'labels': {'nodes': [{'name': name} for name in labels]},
+                  'assignees': {'nodes': [{'login': login} for login in assignees]},
+                  'createdAt': '2026-11-30T10:00:00Z',
+                  'updatedAt': '2026-11-30T10:00:00Z',
+                  'status': {'name': status},
+                  'subIssues': {'totalCount': len(sub_issues),
+                                'nodes': [{'state': state} for state in sub_issues]},
+                  'body': body, 'comments': {'nodes': []},
+                  'closedByPullRequestsReferences': {'nodes': []},
+                  'timelineItems': {'nodes': []},
+                  'issueFieldValues': {'nodes': []},
+                  'author': {'__typename': 'User', 'login': author}}
+                 for number in range(1, 30)] if proof.get('listed', True) else []
         print(json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]))
     elif 'issue(number:$number)' in query and 'closedByPullRequestsReferences' in query:
         print(json.dumps({'data': {'repository': {'issue': {
@@ -1312,8 +1312,7 @@ def selftest_seat_lanes_fixtures():
             policy = os.path.join(tmp, 'seat-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
-                        'reserve_usd = 1.0\nunfinished_exempt = ["o/r", "o/s", "o/t"]\n\n'
-                        '[remediate]\nprune_command = ""\n')
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             env = {key: value for key, value in os.environ.items()
@@ -1427,11 +1426,16 @@ def selftest_seat_lanes_fixtures():
             session7 = (f"S7=$(awk '$1==\"session\"{{print $2}}' {mark('s7.out')})")
             wait_call = nested(unset, 'wait', '"$S7"', '--timeout', '0', pid_name='w.pid')
             wait7 = f'{wait_call} > {mark("w7.out")} 2>&1; echo $? > {mark("w7.code")}'
+            waited = nested(unset, 'start', q(tmp), q(brief), '--agent', 'senior-engineer',
+                            '--parent', '"$SEAT"', '--detach', '--issue', 'o/r#7', '--waited',
+                            pid_name='waited.pid')
             seat = write_script('seat.sh', [
                 seat_line,
                 f'echo "$SEAT" > {mark("seat")}',
                 status('status0'),
                 lane_start('o/r#7', '"$SEAT"', 's7', own_run),
+                f'{waited} > {mark("waited.out")} 2> {mark("waited.err")}; '
+                f'echo $? > {mark("waited.code")}',
                 lane_start('o/r#8', '"$SEAT"', 's8'),
                 session7,
                 wait7,
@@ -1466,21 +1470,36 @@ def selftest_seat_lanes_fixtures():
                            '--parent', 'none', '--detach', '--issue', 'o/r#7',
                            FAKE_OPENCODE_SAY='done', **extra)
 
+            def waited_start(**extra):
+                return run('start', tmp, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--issue', 'o/r#7', '--waited',
+                           FAKE_OPENCODE_SAY='done', **extra)
+
             orchestrator = load_orchestrator()
             queue_state = orchestrator.default_state_path()
 
-            def issue_request(session):
-                return {'worktree': os.path.abspath(tmp),
-                        'brief': os.path.abspath(brief),
-                        'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
-                        'session': session, 'detach': True, 'pull_request': None,
-                        'parent': 'none', 'agent': 'senior-engineer',
-                        'repository': None, 'line': False,
-                        'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+            def put_blockers(issues):
+                directory = os.path.dirname(queue_state)
+                os.makedirs(directory, exist_ok=True)
+                with open(os.path.join(directory, 'blockers.json'), 'w',
+                          encoding='utf-8') as stream:
+                    json.dump({'at': '2026-12-01T12:00:00Z', 'issues': list(issues)}, stream)
 
-            def enqueue_issue(session):
-                orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
-                                     'test')
+            def issue_request(session, waited=False):
+                request = {'worktree': os.path.abspath(tmp),
+                           'brief': os.path.abspath(brief),
+                           'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                           'session': session, 'detach': True, 'pull_request': None,
+                           'parent': 'none', 'agent': 'senior-engineer',
+                           'repository': None, 'line': False,
+                           'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+                if waited:
+                    request['waited'] = True
+                return request
+
+            def enqueue_issue(session, waited=False):
+                orchestrator.enqueue(queue_state, issue_request(session, waited), 'none',
+                                     'o/r#7', 'test')
 
             def start_issue():
                 r = ordinary_start()
@@ -1531,6 +1550,7 @@ def selftest_seat_lanes_fixtures():
                     wait_call=wait_call, wait7=wait7, seat=seat, refusal=refusal,
                     proof_path=proof_path, set_proof=set_proof, clear_proof=clear_proof,
                     state_files=state_files, ordinary_start=ordinary_start,
+                    waited_start=waited_start, put_blockers=put_blockers,
                     orchestrator=orchestrator, queue_state=queue_state,
                     issue_request=issue_request, enqueue_issue=enqueue_issue,
                     start_issue=start_issue, parse_message=parse_message,
@@ -1625,6 +1645,10 @@ def selftest_seat_lanes_1(expect):
                 [False, False]))
         expect('seat lane 12 a seat lane cannot start a lane',
                (f.first('nested.code'), f.first('nested.err')), ('1', f.refusal))
+        expect('launcher waited start: refused inside a lane session',
+               (f.first('waited.code'), f.first('waited.err')),
+               ('1', 'opencode_junior: a waited-for issue start is refused inside a lane '
+                     'session: only a caller outside every lane session may start it'))
 
         triage_done = os.path.join(f.tmp, 'triager.done')
         triage_script = f.write_script('triager.sh', [
@@ -1744,6 +1768,82 @@ def selftest_seat_lanes_2(expect):
                (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
                 True, None))
 
+        def seat_lane(body, name):
+            f.set_proof(body=body)
+            done = os.path.join(f.tmp, name + '.done')
+            script = f.write_script(name + '-seat.sh', [
+                f.seat_line, f.lane_start('o/r#7', '"$SEAT"', name), f'touch {f.q(done)}'])
+            r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/r',
+                      '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                      FAKE_OPENCODE_RUN=f'sh {f.q(script)}', FAKE_OPENCODE_RUN_DONE=done)
+            seat_session = session_of_text(r.stdout)
+            f.watched.append(seat_session)
+            if seat_session:
+                f.run('wait', seat_session, '--timeout', '60')
+            lane_session = session_of_text(f.text(name + '.out'))
+            if lane_session:
+                f.watched.append(lane_session)
+            f.clear_proof()
+            return f.first(name + '.code'), f.first(name + '.err'), lane_session
+
+        expect('seat lane 21 an engineer ruling refuses a seat lane',
+               seat_lane('### The engineer\n\nClaude Opus\n', 'ruling'),
+               ('2', 'opencode_junior: senior refused: its engineer ruling does not allow the '
+                     'ordinary engineer', None))
+        expect('seat lane 22 an engineer ruling of any starts a seat lane',
+               (lambda code, err, session: (code, bool(session)))(
+                   *seat_lane('### The engineer\n\nany\n', 'any')),
+               ('0', True))
+        expect('seat lane 23 a Not before day ahead refuses a seat lane',
+               seat_lane('Not before: 2099-01-01; x\n', 'notbefore'),
+               ('2', 'opencode_junior: senior refused: o/r#7 is not ready: a Not before line '
+                     'holds it', None))
+
+        f.put_blockers(['o/r#8'])
+        before = f.state_files()
+        r = f.waited_start()
+        expect('launcher waited start: refused for an issue not on the list',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', True, None))
+
+        blockers_path = os.path.join(os.path.dirname(f.queue_state), 'blockers.json')
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(blockers_path)
+        before = f.state_files()
+        r = f.waited_start()
+        expect('launcher waited start: a missing list refuses',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', True, None))
+
+        with open(blockers_path, 'w', encoding='utf-8') as stream:
+            json.dump({'issues': 'o/r#7'}, stream)
+        r = f.waited_start()
+        expect('launcher waited start: a malformed list refuses',
+               (r.returncode, r.stderr.split('\n')[0], session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', None))
+
+        f.put_blockers(['o/r#7'])
+        r = f.waited_start()
+        waited = session_of_text(r.stdout)
+        f.watched.append(waited)
+        if waited:
+            f.run('wait', waited, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(waited) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        waited_state = (read_state(session_path(waited, '.json'))
+                        if waited else None)
+        expect('launcher waited start: allowed on the list',
+               (r.returncode, bool(waited), waited_state is not None
+                and waited_state.get('issue') == 'o/r#7'
+                and waited_state.get('seat_session') is None),
+               (0, True, True))
+
 
 def selftest_seat_lanes_3(expect):
     """A second start refused, a state appearing during the proof, and drain."""
@@ -1860,6 +1960,20 @@ def selftest_seat_lanes_3(expect):
                 and sound_state.get('seat_session') is None),
                ((0, True, True, True, None), 0, True, True))
 
+        waited_drain_session = 'ses_' + 'e' * 26
+        f.put_blockers(['o/r#7'])
+        f.enqueue_issue(waited_drain_session, waited=True)
+        f.put_blockers([])
+        r_waited = f.run('drain', FAKE_OPENCODE_SAY='done')
+        expect('launcher waited start: drain asks the list again',
+               (r_waited.returncode,
+                'opencode_junior: dropped the queued start of o/r#7: senior refused: o/r#7 '
+                'is not on the list of issues that open pull requests wait for'
+                in r_waited.stderr,
+                f.orchestrator.snapshot(f.queue_state)['queue'] == [],
+                session_of_text(r_waited.stdout)),
+               (0, True, True, None))
+
 
 def selftest_seat_lanes_4(expect):
     """Fleet claims at the start of an issue lane, and a forged seat state."""
@@ -1965,10 +2079,17 @@ def selftest_seat_lanes_5(expect):
                (f.parse_message('--issue', 'o/r#7'),
                 f.parse_message_for('junior-engineer', '--issue', 'o/r#7', '--detach'),
                 f.parse_message('--issue', 'o/r#7', '--pull-request', 'o/r#1'),
-                f.parse_message('--issue', 'bad')),
+                f.parse_message('--issue', 'bad'),
+                f.parse_message('--waited'),
+                f.parse_message('--detach', '--issue', 'o/r#7', '--waited',
+                                '--waiting', 'o/r#8')),
                (None, '--issue needs --agent senior-engineer or --agent lane',
                 '--issue names a seat lane; drop --pull-request, --repository and '
-                '--session', "bad --issue 'bad'"))
+                '--session', "bad --issue 'bad'",
+                '--waited needs --detach, --agent senior-engineer or --agent lane, --issue, '
+                'and no --pull-request, --repository, --session, --model or --request',
+                '--waited needs --detach, --agent senior-engineer or --agent lane, --issue, '
+                'and no --pull-request, --repository, --session, --model or --request'))
 
         warm_done = os.path.join(f.tmp, 'warm.done')
         warm_seat = f.write_script('warm.sh', [
@@ -4119,8 +4240,7 @@ def selftest_seat_requests_fixtures():
         for n in names[3:]:
             os.environ.pop(n, None)
         with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
-            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
-                    'unfinished_exempt = ["o/r"]\n\n[remediate]\nprune_command = ""\n')
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
         tree, brief, bindir = mark('tree'), mark('brief.md'), mark('bin')
         os.mkdir(tree)
         os.mkdir(bindir)
@@ -4226,8 +4346,9 @@ sys.exit(1)
         env.update(OPENCODE_BIN=STAND_IN, PATH=bindir + os.pathsep + env['PATH'],
                    FAKE_OPENCODE_PID_FILE=mark('pid'), GIT_CEILING_DIRECTORIES=tmp)
 
-        def put_issues(*numbers, labels=('triaged',)):
-            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]}}
+        def put_issues(*numbers, labels=('triaged',), body=''):
+            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]},
+                      'body': body}
                      for n in numbers]
             with open(mark('issues.json'), 'w') as f:
                 json.dump([{'data': {'repository': {'issues': {'nodes': nodes}}}}], f)
@@ -4473,6 +4594,17 @@ def selftest_seat_requests_9(expect):
                 len(f.orchestrator.snapshot(scratch)['queue'])),
                ([(None, 'per_owner cap 1/1 for o, queued starts included'), (1, 'why'),
                  (None, 'per_owner cap 2/2 for o, queued starts included'), (2, 'why')], 2))
+        f.put_test4()
+        f.put_issues(7, body='### The engineer\n\nClaude Opus\n')
+        f.inside(SEAT_ROLE, 'ruling', [f.call('ruling', *f.ask('--issue', 'o/r#7'))])
+        expect('seat request 10 an engineer ruling refuses a requested start',
+               (f.result('ruling'), f.queue()),
+               (('2', 'opencode_junior: senior refused: its engineer ruling does not allow the '
+                      'ordinary engineer'), []))
+        f.put_issues(7, body='### The engineer\n\nany\n')
+        f.inside(SEAT_ROLE, 'any', [f.call('any', *f.ask('--issue', 'o/r#7'))])
+        expect('seat request 11 an engineer ruling of any queues a requested start',
+               f.result('any'), f.queued(1))
 
 
 def selftest_seat_requests_10(expect):
@@ -4867,8 +4999,7 @@ def selftest_busy(expect):
             os.environ.pop('FAKE_OPENCODE_EXPORT_DIRECTORY', None)
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
-                        'unfinished_exempt = ["o/r#9"]\n\n[remediate]\nprune_command = ""\n')
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             work, elsewhere, link = (os.path.join(tmp, name) for name in ('work', 'else', 'link'))
             os.mkdir(work)
@@ -7683,9 +7814,9 @@ def selftest_reasoning(expect):
 
             build(store_a)
             code, lines = status()
-            unfinished = next(line for line in lines if line.startswith('unfinished '))
+            scratch_line = next(line for line in lines if line.startswith('scratch '))
             budget = next(line for line in lines if line.startswith('budget '))
-            between = lines[lines.index(unfinished) + 1:lines.index(budget)]
+            between = lines[lines.index(scratch_line) + 1:lines.index(budget)]
             expect('reasoning status prints a line for each role and model',
                    (code, between),
                    (0, [
@@ -8900,10 +9031,15 @@ if args[:2] == ['search', 'issues']:
     print('\\n'.join(REPOSITORIES))
     sys.exit(0)
 if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
-    if STALL:
-        time.sleep(30)
-    print('calef')
-    sys.exit(0)
+    if '/members?' in args[2]:
+        if STALL:
+            time.sleep(30)
+        print('calef')
+        sys.exit(0)
+    if '/repos?' in args[2]:
+        for name in sorted(REPOSITORIES):
+            print(name + '\\tfalse\\ttrue\\tfalse')
+        sys.exit(0)
 if args[:2] == ['api', 'graphql']:
     repository = fields.get('owner', '') + '/' + fields.get('name', '')
     if 'issues(first:' in query:
@@ -9040,6 +9176,14 @@ def selftest_orchestrator(expect):
             if command[:1] == ['gh']:
                 if command[:3] == ['gh', 'api', '--paginate']:
                     return subprocess.CompletedProcess(command, 0, 'member\n', '')
+                if (command[:4] == ['gh', 'api', 'graphql', '--paginate']
+                        and 'issues(first: 100' in ' '.join(command)):
+                    nodes = [{'number': number, 'body': '', 'labels': {'nodes': []}}
+                             for number in range(1, 30)]
+                    return subprocess.CompletedProcess(
+                        command, 0,
+                        json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]),
+                        '')
                 if (len(command) == 3 and command[1] == 'api'
                         and re.fullmatch(r'repos/[^/]+/[^/]+', command[2])):
                     return subprocess.CompletedProcess(command, 0, '{"private": false}\n', '')
@@ -9142,8 +9286,6 @@ def selftest_orchestrator(expect):
                                      'python3 helpers/prune_build_output.py --remove'})
             expect('orchestrator example leaves flash_host at token-pass', got['flash_host'],
                    'token-pass')
-            expect('orchestrator example cap keys',
-                   (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             expect('orchestrator example leaves claude_seniors off', got['claude_seniors'], 0)
             expect('orchestrator example leaves claude_standard_until off',
                    got['claude_standard_until'], None)
@@ -9155,9 +9297,7 @@ def selftest_orchestrator(expect):
             expect('orchestrator defaults values',
                    {key: got[key] for key in orchestrator.DEFAULTS},
                    dict(orchestrator.DEFAULTS))
-            expect('cap 14 the cap keys default',
-                   (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
-            expect('cap 14 claude_seniors defaults to 0', got['claude_seniors'], 0)
+            expect('claude_seniors defaults to 0', got['claude_seniors'], 0)
             expect('claude_standard_until defaults to None', got['claude_standard_until'], None)
             expect('flash_host defaults to token-pass', got['flash_host'], 'token-pass')
             expect('orchestrator defaults line', buffer.getvalue(),
@@ -9185,17 +9325,10 @@ def selftest_orchestrator(expect):
                     ('floor negative', '[host]\ndisk_floor_gb = -1\n'),
                     ('reserve text', '[host]\nreserve_usd = "1"\n'),
                     ('prune a number', '[remediate]\nprune_command = 1\n'),
-                    ('cap 14 limit negative', '[host]\nunfinished_limit = -1\n'),
-                    ('cap 14 limit a bool', '[host]\nunfinished_limit = true\n'),
-                    ('cap 14 limit text', '[host]\nunfinished_limit = "3"\n'),
-                    ('cap 14 exempt a string', '[host]\nunfinished_exempt = "o/r"\n'),
-                    ('cap 14 exempt a number', '[host]\nunfinished_exempt = ["o/r", 1]\n'),
-                    ('cap 14 exempt no owner', '[host]\nunfinished_exempt = ["r"]\n'),
-                    ('cap 14 exempt number zero', '[host]\nunfinished_exempt = ["o/r#0"]\n'),
-                    ('cap 14 claude_seniors a bool', '[host]\nclaude_seniors = true\n'),
-                    ('cap 14 claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
-                    ('cap 14 claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
-                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n'),
+                    ('claude_seniors a bool', '[host]\nclaude_seniors = true\n'),
+                    ('claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
+                    ('claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
+                    ('claude_seniors a float', '[host]\nclaude_seniors = 1.0\n'),
                     ('claude_standard_until a date only',
                      '[host]\nclaude_standard_until = "2027-01-03"\n'),
                     ('claude_standard_until an offset',
@@ -9220,14 +9353,9 @@ def selftest_orchestrator(expect):
                            env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
                        True)
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nhelpers_per_slot = 0\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
-            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
-            expect('cap 14 the cap keys are read',
-                   (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
-            with open(bad, 'w', encoding='utf-8') as f:
                 f.write('[host]\nhelpers_per_slot = 0\nclaude_seniors = 2\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
-            expect('cap 14 claude_seniors is read', got['claude_seniors'], 2)
+            expect('claude_seniors is read', got['claude_seniors'], 2)
             with open(bad, 'w', encoding='utf-8') as f:
                 f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
@@ -9854,21 +9982,32 @@ def selftest_orchestrator(expect):
                                             trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
-            ledger_calls = []
+            org_calls = []
 
-            def ledger_run(*a):
-                ledger_calls.append(a)
-                return 'o/b\no/a\no/b\n\n'
+            def org_run(*args):
+                org_calls.append(args)
+                if 'nifeos' in args[2]:
+                    return ('nifeos/a\tfalse\ttrue\tfalse\n'
+                            'nifeos/archived\ttrue\ttrue\tfalse\n'
+                            'nifeos/no-issues\tfalse\tfalse\tfalse\n'
+                            'nifeos/disabled\tfalse\ttrue\ttrue\n')
+                return ('partsfoundry/b\tfalse\ttrue\tfalse\n'
+                        'nifeos/a\tfalse\ttrue\tfalse\n')
 
-            def pair_in(first, second):
-                args = ledger_calls[0]
-                return any(args[k] == first and args[k + 1] == second
-                           for k in range(len(args) - 1))
-
-            names = ledger_repositories('repo-ledger', run=ledger_run)
-            expect('orchestrator ledger repositories',
-                   (names, pair_in('--owner', 'nifeos'), pair_in('--owner', 'partsfoundry'),
-                    pair_in('--label', 'repo-ledger')), (['o/a', 'o/b'], True, True, True))
+            expect('orchestrator organization repositories',
+                   (organization_repositories(org_run),
+                    len(org_calls),
+                    all('--paginate' in call and call[2].startswith('orgs/')
+                        and call[-2:] == ('--jq', '.[] | [.full_name, .archived, '
+                                                  '.has_issues, .disabled] | @tsv')
+                        for call in org_calls)),
+                   (['nifeos/a', 'partsfoundry/b'], 2, True))
+            expect('orchestrator organization repositories malformed',
+                   (failure_of(lambda: organization_repositories(
+                        lambda *a: 'o/r\tfalse\n')) is not None,
+                    failure_of(lambda: organization_repositories(
+                        lambda *a: 'bad\tfalse\ttrue\tfalse\n')) is not None),
+                   (True, True))
 
             saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
             try:
@@ -9917,7 +10056,12 @@ def selftest_orchestrator(expect):
 
             stalled = with_stand_in_gh(
                 'stalled-read',
-                '#!/bin/sh\n[ "$1" = search ] && { echo o/r; exit 0; }\nexec sleep 5\n',
+                '#!/bin/sh\n'
+                'if [ "$1" = api ] && [ "$2" = --paginate ]; then\n'
+                "  printf 'o/r\\tfalse\\ttrue\\tfalse\\n'\n"
+                '  exit 0\n'
+                'fi\n'
+                'exec sleep 5\n',
                 lambda: with_repo_timeout(
                     0.2, lambda: line_run(None, folder='status-stalled')))
             expect('orchestrator status line with a stalled read',
@@ -9971,7 +10115,7 @@ def selftest_orchestrator(expect):
 
             def member_reads(calls):
                 return sum(1 for args in calls if args[1:2] == ['--paginate']
-                           and args[2].startswith('orgs/'))
+                           and args[2].startswith('orgs/') and '/members?' in args[2])
 
             value, calls = counted(
                 'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
@@ -10745,16 +10889,11 @@ def selftest_orchestrator(expect):
                     'slots 0/10 \u00b7 launchable 2 \u00b7 queued 0\n',
                     0, True, True, True, 1))
 
-            # The cap on unfinished pull requests.
-            gh_calls = []
-
-            def unfinished(count, fail=None, reason='gh: no', author=('User', 'm'), body='',
-                           issue=''):
-                """Answer `gh_read` with one member and `count` lane pull requests by `author`
-                whose body ends `body`, and an issue of body `issue` by the member, labelled an
-                escaped defect; fail a call that holds `fail`."""
+            # A new lane starts with more unfinished pull requests than the old limit.
+            def unfinished(count):
+                """Answer `gh_read` with one member, `count` lane pull requests and an open pull
+                request for a proof, and a private repository read."""
                 def gh(*words):
-                    gh_calls.append(words)
                     if (len(words) == 2 and words[0] == 'api' and words[1].startswith('repos/')
                             and len(words[1].split('/')) == 3):
                         return json.dumps({'private': False})
@@ -10777,8 +10916,6 @@ def selftest_orchestrator(expect):
                             'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
                             'comments': {'nodes': []}, 'reviews': {'nodes': []},
                             'headRefOid': '0' * 40, 'changedFiles': 0}}}})
-                    if fail is not None and fail in ' '.join(words):
-                        raise Failure(reason)
                     if (len(words) == 4 and words[:3] == ('api', '--paginate', '--slurp')
                             and words[3].startswith('repos/')):
                         match = re.fullmatch(
@@ -10794,38 +10931,17 @@ def selftest_orchestrator(expect):
                                 'user': {'login': 'm', 'type': 'User'}}]])
                     if words[1] == '--paginate':
                         return 'm\n'
-                    nodes = [{'number': n, 'body': '**Lane:** x\n' + body,
-                              'author': {'__typename': author[0], 'login': author[1]},
-                              'repository': {'nameWithOwner': 'o/r'}, 'labels': {'nodes': []},
-                              'closingIssuesReferences': {'nodes': []}} for n in range(count)]
-                    data = {'search': {'issueCount': count, 'nodes': nodes,
-                                       'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
-                    if any(word.startswith('number=') for word in words):
-                        data['repository'] = {'issue': {
-                            'body': issue, 'author': {'__typename': 'User', 'login': 'm'},
-                            'labels': {'nodes': [{'name': 'escaped-defect'}]}}}
-                    return json.dumps({'data': data})
+                    nodes = [{'number': n, 'body': '**Lane:** x\n',
+                              'author': {'__typename': 'User', 'login': 'm'},
+                              'repository': {'nameWithOwner': 'o/r'},
+                              'labels': {'nodes': []},
+                              'closingIssuesReferences': {'nodes': []}}
+                             for n in range(count)]
+                    return json.dumps({'data': {'search': {
+                        'issueCount': count, 'nodes': nodes,
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
 
-                gh_calls.clear()
                 globals()['gh_read'] = gh
-
-            def brief_calls(calls):
-                """`calls` in short form: a repo read, a pull request query or a comment post."""
-                out = []
-                for call in calls:
-                    if call[:2] == ('api', 'graphql'):
-                        number = next((word for word in call if word.startswith('number=')), '')
-                        out.append(('graphql', number))
-                    elif call[:2] == ('api', '-X'):
-                        out.append(('post', call[3], call[5]))
-                    else:
-                        out.append(call)
-                return out
-
-            def capped(name, limit, exempt=(), slots=10):
-                return use(name, slots=slots, per_owner=10,
-                           cap='unfinished_limit = %d\nunfinished_exempt = %s\n'
-                               % (limit, json.dumps(list(exempt))))
 
             def lane_args(**fields):
                 return gate_args(**{'agent': 'senior-engineer', **fields})
@@ -10847,189 +10963,53 @@ def selftest_orchestrator(expect):
                 state = orchestrator.load_state(path)
                 return len(state['rows']), len(state['queue'])
 
-            def over(count, issue, limit=1):
-                return (f'{count} unfinished pull requests, limit {limit}: no new lane for '
-                        f'{issue}')
-
-            def line_of(*said):
-                return 'opencode_junior: ' + over(*said) + '\n'
-
             def drained():
                 code, refusal, recorded, out, err = called(lambda: run_drain(None))
                 return code, refusal, len(recorded), out, err
 
             real_gh_read, real_detach, real_git_out = gh_read, detach, git_out
             try:
-                path = capped('cap-full', 1)
-                unfinished(1)
+                path = use('old-policy', slots=10, per_owner=10,
+                           cap='unfinished_limit = 1\nunfinished_exempt = ["o/r"]\n')
+                unfinished(25)
                 before = len(ids.read_rows(ledger))
-                code, refusal, recorded, out, err = called(lambda: main(
-                    ['opencode_junior', 'start', work, paused_brief, '--agent', 'senior-engineer',
-                     '--parent', 'none', '--issue', 'o/r#7']))
-                expect('cap 1 at the limit a new issue is refused and nothing is left',
-                       (code, err, out, recorded, left(path),
-                        len(ids.read_rows(ledger)) - before),
-                       (2, line_of(1, 'o/r#7'), '', [], (0, 0), 0))
-                capped('cap-under', 2)
-                unfinished(1)
                 code, refusal, recorded, out, err = called(
                     lambda: run_start(lane_args(issue='o/r#7')))
-                expect('cap 2 one under the limit it starts', (refusal, len(recorded)), (None, 1))
+                expect('a new lane starts with more unfinished pull requests than the old limit',
+                       (refusal, len(recorded), len(ids.read_rows(ledger)) - before,
+                        'ignoring retired [host] keys unfinished_limit, unfinished_exempt; '
+                        'the slots bound the work' in err),
+                       (None, 1, 1, True))
+                path = use('old-key-only', slots=10, per_owner=10,
+                           cap='unfinished_exempt = []\n')
+                unfinished(25)
+                code, refusal, recorded, out, err = called(
+                    lambda: run_start(lane_args(issue='o/r#7')))
+                expect('an old policy with one retired key names it and starts',
+                       (refusal, len(recorded),
+                        'ignoring retired [host] keys unfinished_exempt; the slots bound the work'
+                        in err),
+                       (None, 1, True))
 
-                path = capped('cap-unchecked', 0)
-                unfinished(0, fail='api')
-                globals()['detach'] = lambda *a, **_again: 0
-                globals()['git_out'] = lambda *a: 'x'
-                lane_tree = os.path.join(work, 'lane-tree')
-                os.mkdir(lane_tree)
-                said = [called(lambda: run_start(gate_args(**fields)))[1] for fields in (
-                    {'agent': REVIEW_ROLE},
-                    {'handed_off': True, 'pull_request': 'o/r#3'},
-                    {'agent': 'senior-engineer', 'pull_request': 'o/r#3', 'detach': True},
-                    {'agent': 'lane', 'pull_request': 'o/r#3', 'worktree': lane_tree},
-                    {'agent': SEAT_ROLE, 'repository': 'o/r'},
-                    {'agent': SWEEP_ROLE, 'detach': True})]
-                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
-                queue_of(path, entry(1, pull_request='o/r#3'))
-                said.append(drained()[1])
-                expect('cap 3 only a new lane is checked', (said, brief_calls(gh_calls)),
-                       ([None] * 7,
-                        [('api', 'repos/o/r'),
-                         ('post', 'repos/o/r/issues/3/comments',
-                          f'body=Model choice for junior-engineer: {FLASH} ran.'),
-                         ('graphql', 'number=3'),
-                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('post', 'repos/o/r/issues/3/comments',
-                          f'body=Model choice for senior-engineer: {FLASH} ran.'),
-                         ('graphql', 'number=3'),
-                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('post', 'repos/o/r/issues/3/comments',
-                          f'body=Model choice for lane: {FLASH} ran.'),
-                         ('api', 'repos/o/r'),
-                         ('graphql', 'number=3'),
-                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('post', 'repos/o/r/issues/3/comments',
-                          f'body=Model choice for senior-engineer: {FLASH} ran.')]))
-
-                capped('cap-exempt', 0, exempt=('O/r#7', 'o/Whole'))
-                unfinished(0, fail='api')
-                said = [called(lambda: run_start(lane_args(issue=issue)))[1]
-                        for issue in ('o/r#7', 'o/whole#1')]
-                calls = list(gh_calls)
-                unfinished(0)
-                said.append(called(lambda: run_start(lane_args(issue='o/r#8')))[1])
-                expect('cap 4 an exempt issue starts and reads nothing', (said, calls),
-                       ([None, None, over(0, 'o/r#8', limit=0)],
-                        [('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('api', 'repos/o/whole'), ('api', 'repos/o/whole')]))
-
-                capped('cap-unreadable', 1)
-                said = []
-                for fail, reason in (('graphql', 'gh:\n  no ' + 'x' * 300), ('orgs/', 'gh: no')):
-                    unfinished(0, fail=fail, reason=reason)
-                    said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
-                cannot = 'cannot count the unfinished pull requests (%s), limit 1: no new lane for '
-                expect('cap 9 an unreadable count refuses a new lane', said,
-                       [cannot % ('gh: no ' + 'x' * 193) + 'o/r#7', cannot % 'gh: no' + 'o/r#7'])
-                expect('cap 9 a start that names no issue',
-                       called(lambda: run_start(lane_args()))[1],
-                       cannot % 'gh: no' + 'a start that names no issue')
-
-                capped('cap-author', 1)
-                said = []
-                for fields in ({'author': ('Bot', 'nifeos-agents')},
-                               {'author': ('User', 'nifeos-agents')},
-                               {'body': 'Blocked-by: #7'}, {'issue': 'Severity: high'}):
-                    unfinished(1, **fields)
-                    said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
-                expect('cap 8 the App is trusted and a user of its login is not; the real '
-                       'blocker and severity readers', said, [over(1, 'o/r#7'), None, None, None])
-
-                path = capped('cap-head', 1)
-                unfinished(1)
-                first = entry(1, issue='o/r#7')
-                first['status'] = 'In progress'
-                queue_of(path, first, entry(2, pull_request='o/r#3', detach=True))
-                started = []
-                globals()['detach'] = lambda path, state, work, **_again: (
-                    started.append(state) or 0)
-                globals()['git_out'] = lambda *a: 'x'
-                code, refusal, _processes, out, err = drained()
-                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
-                dropped = 'opencode_junior: dropped the queued start of o/r#7: ' + over(1, 'o/r#7')
-                expect('cap 11 a capped entry is dropped and the next one starts',
-                       (code, refusal, [one['pull_request'] for one in started], err,
-                        orchestrator.load_state(path)['queue'],
-                        [r['session'] for r in orchestrator.load_state(path)['rows']]
-                        == [one['session'] for one in started]),
-                       (0, None, ['o/r#3'], dropped + '\n', [], True))
-                queue_of(path, entry(1, issue='o/r#7'))
-                code, refusal, started, out, err = drained()
-                expect('cap 12 a capped entry alone leaves the queue empty',
-                       (code, out, started, left(path)),
-                       (0, 'orchestrator: queue empty\n', 0, (0, 0)))
-                broken = entry(1, pull_request='o/r#3')
-                broken['args']['brief'] = os.path.join(work, 'no-such-brief')
-                queue_of(path, broken)
-                code, refusal, started, out, err = drained()
-                expect('cap 12 another failure still ends the drain',
-                       (code, 'brief' in str(refusal), out, left(path)), (None, True, '', (0, 0)))
-
-                path = capped('cap-queued', 1, slots=1)
+                path = use('queue-seat', slots=1, per_owner=10)
                 seeded = {'rows': [row(os.getpid(), 'ses_seed')], 'queue': [], 'last_prune': None}
                 orchestrator.save_state(path, seeded)
                 unfinished(0)
                 queued = called(lambda: run_start(lane_args(issue='o/r#7')))
                 refused = called(lambda: run_start(lane_args(
                     issue='o/r#8', detach=True, seat_session='ses_' + '7' * 26)))
-                expect('cap 18 only a seat lane is never queued',
+                expect('only a seat lane is never queued',
                        (queued[1], queued[3], refused[1], left(path)),
                        (None, 'orchestrator: queued 1 (slots full 1/1)\n',
                         'not admitted (slots full 1/1); a seat lane is never queued', (1, 1)))
-                state = orchestrator.load_state(path)
-                state['rows'] = []
-                orchestrator.save_state(path, state)
-                unfinished(1)
+
+                path = use('drain-broken', slots=10, per_owner=10)
+                broken = entry(1, pull_request='o/r#3')
+                broken['args']['brief'] = os.path.join(work, 'no-such-brief')
+                queue_of(path, broken)
                 code, refusal, started, out, err = drained()
-                expect('cap 13 a queued start is checked again when drain lets it go',
-                       (code, started, over(1, 'o/r#7') in err, left(path)),
-                       (0, 0, True, (0, 0)))
-
-                path = capped('cap-queued-named', 0, slots=1)
-                orchestrator.save_state(path, seeded)
-                unfinished(0, fail='api')
-                globals()['detach'] = lambda path, state, work, **_again: (
-                    started.append(state) or 0)
-                globals()['git_out'] = lambda *a: 'x'
-                queued = called(lambda: run_start(lane_args(pull_request='o/r#3', detach=True)))
-                state = orchestrator.load_state(path)
-                state['rows'] = []
-                orchestrator.save_state(path, state)
-                started = []
-                code, refusal, _processes, out, err = drained()
-                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
-                expect('cap 19 a senior queued for a pull request keeps its exemption',
-                       (queued[1], queued[3], code, refusal,
-                        [one['pull_request'] for one in started], err, brief_calls(gh_calls),
-                        orchestrator.load_state(path)['queue']),
-                       (None, 'orchestrator: queued 1 (slots full 1/1)\n', 0, None, ['o/r#3'], '',
-                        [('graphql', 'number=3'),
-                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('graphql', 'number=3'),
-                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('post', 'repos/o/r/issues/3/comments',
-                          f'body=Model choice for senior-engineer: {FLASH} ran.')], []))
-
-                path = capped('cap-named', 1, exempt=('o/r#7',))
-                unfinished(1)
-                direct = [called(lambda: run_start(lane_args(issue=issue)))[1]
-                          for issue in ('o/r#7', 'o/r#8')]
-                queue_of(path, entry(1, issue='o/r#7'))
-                first_drain = drained()
-                queue_of(path, entry(2, issue='o/r#8'))
-                expect('cap 17 the named issue is the one checked, direct and drained',
-                       (direct, first_drain[1:3], over(1, 'o/r#8') in drained()[4]),
-                       ([None, over(1, 'o/r#8')], (None, 1), True))
+                expect('another failure still ends the drain',
+                       (code, 'brief' in str(refusal), out, left(path)), (None, True, '', (0, 0)))
 
                 def parsed(agent, *words):
                     try:
@@ -11044,50 +11024,9 @@ def selftest_orchestrator(expect):
                            for agent in ('senior-engineer', 'lane', AGENT, SEAT_ROLE)}
                 refusals = ('--pull-request needs --detach',
                             '--issue needs --agent senior-engineer or --agent lane')
-                expect('cap 16 a lane role may name its target in the foreground', by_role,
+                expect('a lane role may name its target in the foreground', by_role,
                        {'senior-engineer': (None, None), 'lane': (None, None),
                         AGENT: refusals, SEAT_ROLE: refusals})
-
-                path = capped('cap-kept', 24, exempt=('o/r',))
-                kept = os.path.join(os.path.dirname(path), 'unfinished.json')
-                unfinished(0, fail='api')
-
-                def shown():
-                    return [line for line in status_of(path)[1]
-                            if line.startswith('unfinished ')]
-
-                absent = shown()
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(kept, 'w', encoding='utf-8') as f:
-                    f.write('{"count": true, "read": "2026-12-22T20:00:00Z"}')
-                unread = 'unfinished unread/24 read=none exempt=["o/r"]'
-                expect('cap 15 status with no kept count reads nothing',
-                       (absent, shown(), gh_calls), ([unread], [unread], []))
-                capped('cap-kept', 24)
-                unfinished(2)
-                called(lambda: run_start(lane_args(issue='o/r#7')))
-                with open(kept, 'rb') as f:
-                    before_bytes = f.read()
-                unfinished(0, fail='api')
-                called(lambda: run_start(lane_args(issue='o/r#7')))
-                with open(kept, 'rb') as f:
-                    after_bytes = f.read()
-                line = shown()[0]
-                expect('cap 15 the count that was read is kept and an unreadable one is not',
-                       (line.startswith('unfinished 2/24 read=2'), line.endswith(' exempt=[]'),
-                        after_bytes == before_bytes, gh_calls),
-                       (True, True, True,
-                        [('api', 'repos/o/r'), ('api', 'repos/o/r'),
-                         ('api', '--paginate', 'orgs/nifeos/members?per_page=100',
-                          '--jq', '.[].login')]))
-                os.remove(kept)
-                os.mkdir(kept)
-                unfinished(0)
-                code, refusal, recorded, out, err = called(
-                    lambda: run_start(lane_args(issue='o/r#7')))
-                expect('cap 15 a count that cannot be kept does not stop the start',
-                       (refusal, len(recorded), 'unfinished count not kept:' in err),
-                       (None, 1, True))
             finally:
                 globals().update({'gh_read': real_gh_read, 'detach': real_detach,
                                   'git_out': real_git_out})
@@ -14297,7 +14236,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             def time_at(seconds):
                 return utc_stamp(utc_clock() + datetime.timedelta(seconds=seconds))
             def key_in_host(until=None):
-                text = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+                text = ''
                 if until is not None:
                     text += f'claude_standard_until = "{until}"\n'
                 host_lines[0] = text
@@ -14544,6 +14483,7 @@ def selftest_sonnet_senior_2(expect):
                 f.proof(f.pull(state='CLOSED')), f.proof(f.pull(isDraft=False)),
                 f.proof(f.pull(isCrossRepository=True)), f.proof(f.pull(author=f.outsider)),
                 f.proof(f.pull(labels=f.listed('name', ['needs-architect']))),
+                f.proof(f.pull(labels=f.listed('name', ['needs-owner']))),
                 f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')])),
                 f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'), f.said(2, f.stop)])),
                 f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'),
@@ -14551,7 +14491,8 @@ def selftest_sonnet_senior_2(expect):
                 f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')],
                            reviews=[f.reviewed(3, '## Rulings read')]))],
                ['its owner line names claude-code@h/x', f.draft, f.draft, f.ours, f.ours,
-                'it waits on needs-architect', f.asked, f.asked, None, f.asked])
+                'it waits on needs-architect', 'it waits on needs-owner', f.asked, f.asked, None,
+                f.asked])
 
         def label_event(hour, actor):
             return {'createdAt': f.when(hour), 'actor': actor,
@@ -15113,6 +15054,7 @@ def selftest_sonnet_senior_6(expect):
         expect('opus 5 the pull request itself',
                [f.opus_proof(f.secured(body=f.secure.replace('`none`', '`claude-code@h/x`'))),
                 f.opus_proof(f.secured(labels=f.listed('name', ['needs-architect']))),
+                f.opus_proof(f.secured(labels=f.listed('name', ['needs-owner']))),
                 f.opus_proof(f.secured(isDraft=False)),
                 f.opus_proof(f.secured(files=f.listed('path', ['README.md'], total=2))),
                 running_one, unread,
@@ -15120,7 +15062,8 @@ def selftest_sonnet_senior_6(expect):
                 f.opus_proof(f.secured(body=waits_in_body)),
                 f.opus_proof(f.secured(body=waits_in_body, reviews=[
                     f.reviewed(3, '# Plan review of o/r#41\n\nfine')]))],
-               ['its owner line names claude-code@h/x', 'it waits on needs-architect', f.draft,
+               ['its owner line names claude-code@h/x', 'it waits on needs-architect',
+                'it waits on needs-owner', f.draft,
                 'it has more files than one read shows', f'it waits on junior {busy_junior}',
                 'gh: no', None, on_review, None])
 
@@ -15156,9 +15099,8 @@ def selftest_sonnet_senior_6(expect):
             return (places, *f.said_by(r), state.get('pull_request'), state.get('model'),
                     f.read('runs'), f.rows())
 
-        # THE SECURITY ISSUE (#495). The repositories are exempt from the cap on unfinished
-        # pull requests, so that it reads nothing.
-        f.host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+        # THE SECURITY ISSUE (#495). The policy reads nothing before the start.
+        f.host_lines[0] = ''
         f.bound(1)
 
 
@@ -15216,7 +15158,7 @@ def selftest_sonnet_senior_6(expect):
 
         # ONE SENIOR, NOT TWO. An opencode senior on an issue does not start beside a Claude
         # senior of the same issue.
-        f.host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+        f.host_lines[0] = ''
         f.bound(1)
 
         # one senior 1: an opencode start while a Claude senior runs on the issue
@@ -15460,7 +15402,7 @@ def selftest_sonnet_senior_6(expect):
                [('Failure', 'bad policy'), None, None,
                 'the use of the week was not read in the last 6 hours'])
 
-        f.host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+        f.host_lines[0] = ''
         f.bound(1)
         f.forget('proof.json')
 
@@ -15483,7 +15425,7 @@ def selftest_sonnet_senior_7(expect):
 
         # security 2: the same with --issue
         f.put_issue('o/r#302', labels=f.labelled)
-        f.host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+        f.host_lines[0] = ''
         f.slots(9)
         starts = []
         for count in (0, 0, 1, 1):
@@ -15592,8 +15534,7 @@ def selftest_sonnet_senior_9(expect):
         f.put_repo('o/private', {'private': True})
         f.put_repo(f.fork, {'private': True})
         f.bound(1)
-        f.host_lines[0] = ('unfinished_exempt = ["o/r", "nifeos/agent_workflow", '
-                         '"o/private"]\n')
+        f.host_lines[0] = ''
         f.slots(9)
         f.put_issue('o/private#331', labels=f.labelled)
         label_issue = f.private('it carries the security label')
@@ -15728,7 +15669,7 @@ def selftest_sonnet_senior_10(expect):
 
         # security 11: no second senior beside an Opus one, at claude_seniors 0
         f.bound(0)
-        f.host_lines[0] = ('unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n')
+        f.host_lines[0] = ''
         f.slots(9)
         f.put_issue('o/r#391')
         held = senior_lock('o/r#391', 'Opus')
@@ -15743,7 +15684,7 @@ def selftest_sonnet_senior_10(expect):
                (f.refused_by('senior refused: a Claude senior runs or waits on o/r#391'),
                 True))
         f.bound(1)
-        f.host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+        f.host_lines[0] = ''
         f.slots(9)
 
         # a link that leads out of the worktree, met by a senior that the proof lets through
@@ -17826,11 +17767,8 @@ def selftest_waits(expect):
             write_state({'rows': [], 'queue': [], 'last_prune': None})
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
-                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        'disk_floor_gb = 0\n\n'
                         '[remediate]\nprune_command = ""\n')
-            plain_start = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
-                              'none', '--detach', '--issue', 'o/r#7')
-            write_state({'rows': [], 'queue': [], 'last_prune': None})
             issue_start = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
                               'none', '--detach', '--issue', 'o/r#7', '--waiting', 'o/r#7')
             issue_session = session_of(issue_start[1])
@@ -17841,10 +17779,6 @@ def selftest_waits(expect):
             expect('waiting start --waiting with --issue makes no claim write',
                    (issue_start[0], bool(issue_session), os.path.exists(claims_path)),
                    (0, True, False))
-            expect('waiting start --waiting is not refused by the unfinished cap',
-                   (plain_start[0], 'unfinished' in plain_start[2] or 'limit 0' in plain_start[2],
-                    issue_start[0]),
-                   (2, True, 0))
             proof_path = os.path.join(env['PATH'].split(os.pathsep)[0], 'proof.json')
             with open(proof_path, 'w', encoding='utf-8') as f:
                 json.dump({'labels': ['needs-architect']}, f)
@@ -17915,7 +17849,7 @@ def selftest_waits(expect):
                    (1, True, [busy]))
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
-                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        'disk_floor_gb = 0\n\n'
                         '[remediate]\nprune_command = ""\n')
             write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': [record]})
 
@@ -18068,6 +18002,230 @@ def selftest_waits(expect):
                     else:
                         os.environ[key] = value
 
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        '[remediate]\nprune_command = ""\n')
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            recover_refused = [
+                run('continue', worktree, old, message, '--recover', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--recover', 'bad'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--issue', 'o/r#7', '--recover', 'o/r#8'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--pull-request', 'o/r#7', '--waiting', 'o/r#7',
+                    '--recover', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--recover', 'o/r#7'),
+            ]
+            expect('recover --recover refusals',
+                   [(code, ('--recover needs --detach and an issue' in err,
+                            '--recover must name the --issue it takes up' in err,
+                            '--recover and --waiting go alone' in err,
+                            '--recover needs --issue or --pull-request on a start' in err))
+                    for code, _out, err in recover_refused],
+                   [(1, (True, False, False, False)), (1, (True, False, False, False)),
+                    (1, (False, True, False, False)), (1, (False, False, True, False)),
+                    (1, (False, False, False, True))])
+            fresh = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                        'none', '--detach', '--pull-request', 'o/r#7')
+            recover_session = session_of(fresh[1])
+            if recover_session:
+                wait_ended(recover_session)
+            fresh_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            write_state({'rows': [{'session': recover_session, 'owner': 'o',
+                                   'lane': 'o/r#7', 'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z', 'pid': 999999}],
+                         'queue': [], 'last_prune': None})
+            release2 = os.path.join(tmp, 'release2')
+            recovered = run('continue', worktree, recover_session, message, '--detach',
+                            '--recover', 'o/r#7',
+                            extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release2} ]; do sleep '
+                                   f'0.05; done', 'FAKE_OPENCODE_RUN_DONE': release2})
+            row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == recover_session]
+                if rows:
+                    row = rows[0]
+                    break
+                time.sleep(0.05)
+            recovered_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            rows_after = [one for one in load_state().get('rows', [])
+                          if one.get('session') == recover_session]
+            with open(release2, 'w', encoding='utf-8'):
+                pass
+            if recover_session:
+                wait_ended(recover_session)
+            expect('recover continue --recover resumes the lost slot',
+                   (recovered[0], session_of(recovered[1]) == recover_session,
+                    (row or {}).get('lane'), len(rows_after), recovered_state.get('owner'),
+                    fresh_state.get('owner'), recovered_state.get('pull_request')),
+                   (0, True, 'o/r#7', 1, fresh_state.get('owner'), fresh_state.get('owner'),
+                    'o/r#7'))
+            wrong_tree = run('continue', other, recover_session, message, '--detach',
+                             '--recover', 'o/r#7')
+            wrong_ref = run('continue', worktree, recover_session, message, '--detach',
+                            '--recover', 'o/r#8')
+            nonlane_recover = run('continue', worktree, nonlane, message, '--detach',
+                                  '--recover', 'o/r#7')
+            expect('recover continue --recover refusals',
+                   (wrong_tree[0], 'does not belong' in wrong_tree[2],
+                    wrong_ref[0], 'is not the issue' in wrong_ref[2],
+                    nonlane_recover[0], 'no lost slot for o/r#7' in nonlane_recover[2]),
+                   (1, True, 1, True, 1, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            pid_path = os.path.join(sessions, recover_session + '.helper.pid')
+            with open(pid_path, 'w', encoding='utf-8') as f:
+                f.write('111\n')
+            real_helper_alive = globals()['helper_server_alive']
+            saved_cache = os.environ.get('XDG_CACHE_HOME')
+            os.environ['XDG_CACHE_HOME'] = env['XDG_CACHE_HOME']
+            globals()['helper_server_alive'] = lambda _session, _pid: True
+            try:
+                start_helper_server({'session': recover_session})
+                skipped_live = True
+            finally:
+                globals()['helper_server_alive'] = real_helper_alive
+                if saved_cache is None:
+                    os.environ.pop('XDG_CACHE_HOME', None)
+                else:
+                    os.environ['XDG_CACHE_HOME'] = saved_cache
+                os.unlink(pid_path)
+            expect('recover start_helper_server leaves a live server', skipped_live, True)
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            release4 = os.path.join(tmp, 'release4')
+            issue_recover = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--issue', 'o/r#7',
+                                '--recover', 'o/r#7',
+                                extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release4} ]; do '
+                                       f'sleep 0.05; done',
+                                       'FAKE_OPENCODE_RUN_DONE': release4})
+            issue_session = session_of(issue_recover[1])
+            issue_row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == issue_session]
+                if rows:
+                    issue_row = rows[0]
+                    break
+                time.sleep(0.05)
+            with open(release4, 'w', encoding='utf-8'):
+                pass
+            if issue_session:
+                wait_ended(issue_session)
+            expect('recover start --recover accepts an issue slot',
+                   (issue_recover[0], bool(issue_session), (issue_row or {}).get('lane')),
+                   (0, True, 'o/r#7'))
+            write_state({'rows': [
+                {'session': 'ses_' + 'u' * 26, 'owner': 'o', 'lane': 'o/r#1',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()},
+                {'session': 'ses_' + 'v' * 26, 'owner': 'o', 'lane': 'o/r#2',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()}], 'queue': [], 'last_prune': None})
+            refused_start = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                                '--recover', 'o/r#7')
+            refused_continue = run('continue', worktree, recover_session, message, '--detach',
+                                   '--recover', 'o/r#7')
+            expect('recover a lost slot is never queued',
+                   (refused_start[0],
+                    'not admitted (slots full' in refused_start[2]
+                    and 'a lost slot is never queued' in refused_start[2],
+                    refused_continue[0],
+                    'not admitted (slots full' in refused_continue[2]
+                    and 'a lost slot is never queued' in refused_continue[2]),
+                   (1, True, 1, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None,
+                         'lost': {'o/r#7': {'count': 3, 'keys': {}, 'notified': True}}})
+            lost_status = run('status')
+            expect('recover status prints a lost line',
+                   (lost_status[0],
+                    'lost o/r#7 lost=3 given up: a person must start it again'
+                    in lost_status[1]),
+                   (0, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            release3 = os.path.join(tmp, 'release3')
+            recover_start = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                                '--recover', 'o/r#9',
+                                extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release3} ]; do '
+                                       f'sleep 0.05; done',
+                                       'FAKE_OPENCODE_RUN_DONE': release3})
+            started_session = session_of(recover_start[1])
+            start_row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == started_session]
+                if rows:
+                    start_row = rows[0]
+                    break
+                time.sleep(0.05)
+            start_state = read_state(os.path.join(sessions, f'{started_session}.json')) or {}
+            with open(release3, 'w', encoding='utf-8'):
+                pass
+            if started_session:
+                wait_ended(started_session)
+            expect('recover start --recover starts the slot in its worktree and keeps its issue',
+                   (recover_start[0], bool(started_session), (start_row or {}).get('lane'),
+                    start_state.get('issue'), start_state.get('pull_request')),
+                   (0, True, 'o/r#9', 'o/r#9', 'o/r#7'))
+            old_row_session = 'ses_' + 'f' * 26
+            write_state({'rows': [{'session': old_row_session, 'owner': 'o',
+                                   'lane': 'o/r#7', 'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z', 'pid': os.getpid()}],
+                         'queue': [], 'last_prune': None})
+            release_old = os.path.join(tmp, 'release_old')
+            replaced = run('start', worktree, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                           '--recover', 'o/r#7', '--replacesession', old_row_session,
+                           extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release_old} ]; do '
+                                  f'sleep 0.05; done',
+                                  'FAKE_OPENCODE_RUN_DONE': release_old})
+            replaced_session = session_of(replaced[1])
+            rows_replaced = load_state().get('rows', [])
+            with open(release_old, 'w', encoding='utf-8'):
+                pass
+            if replaced_session:
+                wait_ended(replaced_session)
+            expect('recover start --recover replaces the lost row in one lock',
+                   (replaced[0], len(rows_replaced),
+                    [one.get('session') for one in rows_replaced]),
+                   (0, 1, [replaced_session]))
+            real_alive, real_process = globals()['alive'], globals()['process_arguments']
+            try:
+                session_id = 'ses_' + 'a' * 26
+                globals()['alive'] = lambda pid: pid == 111
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', '/x/script/helper', 'serve', session_id])}
+                matching = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', 'sleep', '5'])}
+                unrelated = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', '/x/script/helper', 'serve', 'ses_' + 'b' * 26])}
+                other = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {}
+                missing = helper_server_alive(session_id, 111)
+
+                def broken():
+                    raise OSError('no ps')
+
+                globals()['process_arguments'] = broken
+                fallback = helper_server_alive(session_id, 111)
+                globals()['alive'] = lambda _pid: False
+                not_alive = helper_server_alive(session_id, 222)
+            finally:
+                globals()['alive'], globals()['process_arguments'] = real_alive, real_process
+            expect('recover helper server identity',
+                   (matching, unrelated, other, missing, fallback, not_alive),
+                   (True, False, False, False, True, False))
+
             write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
             status_malformed = run('status')
             expect('waiting status reports malformed waiting state',
@@ -18118,20 +18276,30 @@ def selftest_waits(expect):
                 'waiting': [{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
                              'worktree': worktree, 'pull_request': None,
                              'wait': {'kind': 'architect', 'target': None, 'date': None},
-                             'since': '2026-12-31T11:30:00Z'}]})
+                             'since': '2026-12-31T11:30:00Z'}],
+                'taken': [{'item': 'o/r#3', 'owner': 'o', 'session': slot, 'kind': 'issue',
+                           'since': '2026-12-31T11:30:00Z'}]})
             code, out, _err = run('status')
             lines = out.split('\n')
             slot_lines = [line for line in lines if line.startswith(f'slot {slot} ')]
             waiting_lines = [line for line in lines if line.startswith('waiting ')]
-            expect('waiting status prints one slot line and one waiting line',
+            taken_lines = [line for line in lines if line.startswith('taken ')]
+            expect('waiting status prints one slot line, one waiting line and one taken line',
                    (code, len(slot_lines),
                     slot_lines[0].startswith(
                         f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
                         f'since=2026-12-31T11:30:00Z held='),
-                    waiting_lines),
+                    waiting_lines, taken_lines),
                    (0, 1, True,
                     [f'waiting o/r#2 owner=o waits=architect since=2026-12-31T11:30:00Z '
-                     f'session={slot}']))
+                     f'session={slot}'],
+                    [f'taken o/r#3 owner=o since=2026-12-31T11:30:00Z session={slot}']))
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'taken': 'x'})
+            status_bad_taken = run('status')
+            expect('waiting status reports malformed taken state',
+                   (status_bad_taken[0],
+                    "the state's taken records are not a list of objects" in status_bad_taken[2]),
+                   (1, True))
     finally:
         for name, value in previous.items():
             if value is None:
@@ -18148,12 +18316,12 @@ def selftest_helpers(expect):
     script = os.path.abspath(__file__)
     q = shlex.quote
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN', 'CLAUDE_BIN', 'HOME',
-             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'REPO_OWNER_CONFIG',
-             'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_RUN_DONE',
-             'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT', 'FAKE_OPENCODE_EXPORT',
-             'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_RUN',
-             'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN',
+             'CLAUDE_BIN', 'HOME', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'REPO_OWNER_CONFIG', 'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN',
+             'FAKE_OPENCODE_RUN_DONE', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT',
+             'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS',
+             'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
     previous = {name: os.environ.get(name) for name in names}
     original_path = os.environ.get('PATH') or os.defpath
     procs, handles, watched = [], [], []
@@ -18227,6 +18395,11 @@ def selftest_helpers(expect):
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
                         '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
+                        '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')
             os.chmod(gh_plain, 0o755)
@@ -18262,6 +18435,11 @@ def selftest_helpers(expect):
                         '        sys.stdout.write(f.read())\n'
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
                         '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')
@@ -19595,7 +19773,6 @@ SELFTEST_PARTS = (
     ('recovered', selftest_recovered),
     ('signals', selftest_signals),
     ('orchestrator', selftest_orchestrator),
-    ('unfinished-cap', lambda expect: load_unfinished_cap().selftest(expect)),
     ('models', selftest_models),
     ('stable', selftest_stable),
 )

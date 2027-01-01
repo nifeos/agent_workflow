@@ -132,10 +132,12 @@ the first row that matches wins. `<head>` is the head's SHA and `<url>` the arm 
     otherwise                                         stuck <target> <head> <url>             0
 
 A pull request is held when it is a draft, has a label in `HOLDS`, or has a body line that
-`HOLD_LINE` of `script/stale_lanes` matches. `<holds>` is `draft`, each hold label that is on and
-`body` for a body line, in alphabetical order, joined by `,`. `<names>` is the failed checks, joined
-by `, `. `<allowed>` is `methods=<those of merge,squash,rebase allowed, or none>` and
-`auto-merge=<on|off>`.
+`HOLD_LINE` of `script/stale_lanes` matches. A pull request held by a `Blocked-by:` line is not
+held once every item the line names has ended (a merged pull request, or a completed issue closed
+by a trusted account), and a failed item read holds the pull request (the line is printed on stderr
+by `is_held`). `<holds>` is `draft`, each hold label that is on and `body` for a body line, in
+alphabetical order, joined by `,`. `<names>` is the failed checks, joined by `, `. `<allowed>` is
+`methods=<those of merge,squash,rebase allowed, or none>` and `auto-merge=<on|off>`.
 
 An arm run is a run of the event `pull_request_target` at the head, one of whose referenced
 workflows is that `arm.yml`; the newest is the one. The workflow file of such a run comes from the
@@ -206,7 +208,7 @@ RELEASE_CALLER = '.github/workflows/release.yml'
 RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'
 ARM_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/arm.yml@'
 # The labels that hold a pull request: `HOLD_LABELS` of `script/stale_lanes`, as selftest checks.
-HOLDS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
+HOLDS = {'needs-architect', 'needs-bench', 'needs-owner', 'held-by-lane', 'held-for-red-trunk'}
 # The three lines of the judge job's log that are its judgment.
 JUDGMENT = {'verdict': re.compile(r'verdict: (arm|review|leave)'),
             'head': re.compile(r'head: ([0-9a-f]{40})'),
@@ -571,14 +573,23 @@ def load_beside(name):
     return module
 
 
-def holds(pull_request, draft):
+def holds(pull_request, draft, target=None, item_end=None, stale=None):
     """Return what holds the pull request, in alphabetical order; empty when nothing does."""
+    if stale is None:
+        stale = load_beside('stale_lanes')
     found = {label['name'] for label in pull_request['labels']} & HOLDS
     if draft:
         found.add('draft')
-    hold_line = load_beside('stale_lanes').HOLD_LINE
-    if any(hold_line.match(line) for line in (pull_request['body'] or '').split('\n')):
-        found.add('body')
+    body = pull_request['body'] or ''
+    if target is None:
+        if any(stale.HOLD_LINE.match(line) for line in body.split('\n')):
+            found.add('body')
+    else:
+        node = {'labels': {'nodes': []}, 'body': body,
+                'repository': {'nameWithOwner': target.partition('#')[0]},
+                'number': int(target.partition('#')[2])}
+        if stale.is_held(node, item_end):
+            found.add('body')
     return sorted(found)
 
 
@@ -612,10 +623,10 @@ def judged_ours(log, head):
     return found['verdict'] == ['arm'] and found['action'] != ['review']
 
 
-def what_stops(pull_request, state, settings, arm_run, jobs, target):
+def what_stops(pull_request, state, settings, arm_run, jobs, target, stale=None, item_end=None):
     """Return (line, code) for what stops the arming of an update that is ours."""
     head, url = pull_request['head']['sha'], arm_run['html_url']
-    held = holds(pull_request, state['draft'])
+    held = holds(pull_request, state['draft'], target, item_end, stale)
     if held:
         return f'held {target} {head} {url} {",".join(held)}', 0
     if state['merge_state'] in ('BEHIND', 'DIRTY'):
@@ -642,6 +653,16 @@ def arm_run(target, run=run_gh, snapshot=None):
     """Read the arm workflow's run at the head of `target` and return (line, code)."""
     owner, repo, number = TARGET.fullmatch(target).groups()
     root = f'repos/{owner}/{repo}'
+    stale = load_beside('stale_lanes')
+
+    def gh_api(*args):
+        answer = run(list(args))
+        if answer.returncode != 0:
+            raise RuntimeError(answer.stderr.strip() or f'gh exited {answer.returncode}')
+        return answer.stdout
+
+    def item_end(item, wait_trusted):
+        return load_beside('sonnet_fallback.py').item_end(gh_api, item, wait_trusted)
     pull_request = api(f'{root}/pulls/{number}', run)
     unsuited = unfit(pull_request, target)
     if unsuited:
@@ -661,7 +682,8 @@ def arm_run(target, run=run_gh, snapshot=None):
     if len(judges) != 1:
         raise RuntimeError(f'run {newest["id"]} has {len(judges)} judge jobs')
     if judges[0]['conclusion'] != 'success':
-        if newest['run_attempt'] == 1 and not holds(pull_request, pull_request['draft']):
+        if newest['run_attempt'] == 1 and not holds(pull_request, pull_request['draft'], target,
+                                                     item_end, stale):
             return f'rerun {target} {head} {newest["id"]}', 0
         return f'none {target} {head} unjudged {url}', 4
     log = run(['run', 'view', '-R', f'{owner}/{repo}', '--job', str(judges[0]['id']), '--log'])
@@ -674,7 +696,8 @@ def arm_run(target, run=run_gh, snapshot=None):
         raise RuntimeError(f'{target}: GitHub gave no state and checks')
     settings = gh_json(['api', 'graphql', '-f', f'owner={owner}', '-f', f'name={repo}',
                         '-f', f'query={SETTINGS_QUERY}'], 'gh api graphql', run)
-    return what_stops(pull_request, state, settings['data']['repository'], newest, jobs, target)
+    return what_stops(pull_request, state, settings['data']['repository'], newest, jobs, target,
+                      stale, item_end)
 
 
 def main(argv, run=run_gh, fetch=fetch_url, snapshot=None):
@@ -1099,6 +1122,7 @@ def arm_facts():
                   'failed': []},
         'settings': {'mergeCommitAllowed': False, 'squashMergeAllowed': True,
                      'rebaseMergeAllowed': False, 'autoMergeAllowed': True},
+        'items': {},
     }
 
 
@@ -1119,6 +1143,10 @@ def arm_of(facts, command=('arm-run', TARGET_NAME)):
         if args[:5] == ['run', 'view', '-R', 'o/r', '--job'] and args[6:] == ['--log']:
             reads.append('log')
             return said(facts['log_code'], facts['logs'][int(args[5])], 'HTTP 502: Bad Gateway')
+        if len(args) == 2 and args[0] == 'api' and args[1].startswith('repos/nifeos/nife/issues/'):
+            reads.append(args[1])
+            code, out = facts['items'].get(args[1], (1, ''))
+            return said(code, out, 'HTTP 502: Bad Gateway' if code else '')
         reads.append('jobs' if '/jobs?' in args[-1] else args[1])
         return said(0, json.dumps(answers[tuple(args)]))
 
@@ -1180,10 +1208,10 @@ def arm_run_cases(add):
     for status in ('in_progress', 'queued'):
         case(f'the run is {status}', f'wait {t} {H} u7', run_of(status=status),
              unread=('jobs', 'log'))
-    case('held', f'held {t} {H} u7 blocked,draft,needs-architect',
+    case('held', f'held {t} {H} u7 draft,needs-architect,needs-owner',
          both(state(draft=True, failed=['lint']),
               lambda f: f['pull'].update(draft=True,
-                                         labels=labelled('needs-architect', 'blocked'))))
+                                         labels=labelled('needs-architect', 'needs-owner'))))
     for merge_state in ('BEHIND', 'DIRTY'):
         case(merge_state, f'rebase {t} {H} u7', state(merge_state=merge_state))
     case('armed', f'armed {t} {H} u7', state(armed=True))
@@ -1210,6 +1238,19 @@ def arm_run_cases(add):
     body = 'Bumps x.\n\nHeld on nifeos/nife#9'
     case('held by its body', f'held {t} {H} u7 body', lambda f: f['pull'].update(body=body))
     case('judge failed, held by its body', unjudged, judge_failed(body=body), 4)
+    blocked_body = 'Bumps x.\n\nBlocked-by: nifeos/nife#9'
+    item_path = 'repos/nifeos/nife/issues/9'
+    case('a Blocked-by line whose item merged is not held', rerun,
+         both(lambda f: f['pull'].update(body=blocked_body),
+              lambda f: f['items'].update({item_path: (0, json.dumps({
+                  'state': 'closed',
+                  'pull_request': {'merged_at': '2026-12-24T21:00:00Z'}}))})))
+    case('a Blocked-by line whose item is open is held', f'held {t} {H} u7 body',
+         both(lambda f: f['pull'].update(body=blocked_body),
+              lambda f: f['items'].update({item_path: (0, json.dumps({'state': 'open'}))})))
+    case('a Blocked-by line whose item read fails is held', f'held {t} {H} u7 body',
+         both(lambda f: f['pull'].update(body=blocked_body),
+              lambda f: f['items'].update({item_path: (1, '')})))
     for verdict, action in (('review', 'review'), ('arm', 'review'), ('leave', 'none')):
         case(f'verdict {verdict}, action {action}', not_ours,
              logged(verdict=verdict, action=action), 4, unread=('snapshot',))

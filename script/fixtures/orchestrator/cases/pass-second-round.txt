@@ -8,26 +8,9 @@ an unread security source is noted once
 a later pass does not note the same unread source
 a failing security check is noted
 a security check that sees a pause ends the pass before writing
-pass lapsed claim seats
-pass lapsed claim open pull does not seat
-pass lapsed claim open lane pull does not seat
-pass no assigned issue reads no claim
-pass lapsed claim read fails and starts no seat
-pass malformed claim read is counted
-pass lapsed claim two seats then rests
-pass changed lapsed claim seats again
-pass claims rest ignores an untriaged issue
-pass unread lapsed claim keeps the rest: the failed read
-pass unread lapsed claim keeps the rest: the good read
-pass unread lapsed claim keeps the rest
-pass unread read alone keeps the rest
-pass claims entry with unread claims keeps the rest
-pass lapsed claim lines are in number order
-pass new lapsed claim beside an unread one seats
-pass an old claims entry with an unread claim does not rest
-pass damaged claims memory refuses
 pass damaged triage_agents memory refuses
 pass triage_agents memory reads
+pass old claims memory reads
 startable since
 startable since none
 startable since Not before
@@ -35,6 +18,8 @@ pass longest startable first
 pass high before an older medium
 pass seats no owner before a Not before day
 pass seats an owner on a Not before day
+pass seats no owner before an engineer ruling
+pass seats an owner on an engineer ruling of any
 pass a day does not raise a medium to high
 pass a day does not raise a low
 pass days do not raise a low above high
@@ -50,8 +35,6 @@ pass a failed page of ready issues
 pass a repeated cursor of ready issues
 pass longest startable first, an ask
 pass nothing startable comes last
-pass a triage seat keeps its entry
-pass a second triage seat keeps the first place
 pass a kept place moves only what its seat saw
 pass a kept place does not raise the rank
 pass a low blocker takes the Priority of the high issue behind it
@@ -64,7 +47,6 @@ pass failed waiting graph still seats a due main-red issue once
 pass kept place ends at the first ended seat after the entry at
 pass triage seat keeps its place
 pass triage seat rests
-pass triage seat lifts one rest
 pass names the wait
 pass order
 pass queued seat starts when a run ends

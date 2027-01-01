@@ -92,6 +92,16 @@ issue start proof: withheld Dependencies field
 issue start proof: an open pull request
 issue start proof: a label removed then set again at one time
 issue start proof: an outsider labelled last at one time
+issue start proof: a Not before day ahead refuses
+issue start proof: a Not before day past starts
+issue start proof: a bold any starts
+issue start proof: an empty engineer field starts
+issue start proof: an empty engineer field with an Agent ID line starts
+issue start proof: an engineer ruling for another engineer refuses
+issue start proof: an engineer ruling is quoted shortened
+issue start proof: an engineer ruling of any starts
+issue start proof: an engineer ruling of any with an Agent ID line starts
+issue start proof: an engineer ruling of none starts
 silent pass line
 silent pass line opencode
 wake step note on the pass line

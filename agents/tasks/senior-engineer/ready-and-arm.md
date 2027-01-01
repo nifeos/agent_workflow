@@ -76,8 +76,8 @@ whose finding is not answered, and the pull request is not armed while one is op
 event `threads-open`, take the lane, then answer each open thread and resolve each one whose
 finding is answered. The pull request is armed, so resolving its last open thread can merge it at
 once. When a finding needs a change to a file, first disarm it and make it a draft, as "A fix to a
-ready pull request" says, send the change to a junior, or, on a lane you make yourself, make it
-yourself, and cite its pushed commit in the reply; arm it again by step 9.
+ready pull request" says, send the change to a junior, and cite its pushed commit in the reply;
+arm it again by step 9.
 
 ## Ready and arm
 
@@ -88,18 +88,17 @@ comments again. Do neither while one of these holds, and say in your report whic
 
 - the brief withholds it, or a line of the body or a comment by a trusted author
   (`skills/queue/senior.md`, "Trusted authors") keeps the arming for someone;
-- it carries `needs-architect` or `needs-bench`, or another hold that `skills/queue/senior.md`
-  lists ("Arming, per repository"). A draft is not one here, nor the `lint` nifeos/nife fails on a
-  draft, nor `stuck`. Where the stale sweep puts `blocked`, as in a crate repository naming no
-  label and pinning crate-workflows v36 or earlier, that label alone is not one either: remove it
-  when you mark the pull request ready. Elsewhere, nifeos/agent_workflow and nifeos/nife included,
-  `blocked` holds until its reason is over. When the final review lists a ruling for every change
-  needing the architect, first release a labeler's `needs-architect` as
+- it carries `needs-architect`, `needs-bench` or `needs-owner`, or another hold that
+  `skills/queue/senior.md` lists ("Arming, per repository"). Being a draft is not one here, and
+  neither is the `lint` that nifeos/nife fails on a draft. `stuck` is not one, and `blocked` is
+  retired on issues and pull requests and is not a hold anywhere. When the final review lists a
+  ruling for every change that needs the architect, first release a labeler's `needs-architect` as
   `skills/writing/SKILL.md`, "Release a hold under a ruling", says; when `ruling.py release`
   refuses, the hold stands;
 - its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
-  author adds `blocked`, so here it is a hold: leave it on;
-- its body names a wait not met, in whatever words;
+  author adds `needs-owner`, or `script/orchestrator_asks.py` adds `needs-architect` when the ask
+  fails the two-way test, so that label is a hold while the ask has no later ruling: leave it on;
+- its body names a wait that is not met, in whatever words;
 - a review thread on it is unresolved. First answer and resolve the threads, as "Review threads"
   says, which names the threads that stay open;
 - it had no final review (`Code review: not required (<why>)`), unless all hold: the line

@@ -3,7 +3,9 @@ or issues.
 
 `script/orchestrator_pass.py` imports this module in `Round.opus_issues` and calls `opus_issues`; it
 is not a command. The launcher's proof (`issue_start_refusal` of `script/security_senior.py`, asked
-again at the start) stays the only judge of a start: every test here only withholds one.
+again at the start) stays the only judge of a start: every test here only withholds one. The proof
+also refuses an issue whose `### The engineer` field names another engineer or model, and a dry
+run shows the ruling it read.
 
 WHAT IT DOES. It reads the waiting graph (every page, or starts nothing) and sorts its open issues
 by `script/order_of_work.py`: urgent first; then started work high to low; then not-started work
@@ -16,17 +18,25 @@ Backlog`, unless it carries `main-red`; such an issue runs the tests below on a 
 `Todo` and, when they all pass, is moved to `Todo` just before the start proof. No Claude model is
 read. Before a real start it claims the issue for this
 fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`). One issue rests
-`HAND_OFF_MINUTES` after it was tried or refused by the proof, is left while a senior runs or waits
-on it, and is left while the cap on unfinished pull requests would refuse its lane. An issue with
+`HAND_OFF_MINUTES` after it was tried or refused by the proof, and is left while a senior runs or
+waits on it. An issue with
 `ISSUE_RUNS` runs since its ready label was set, none of them `launcher error`, or with
 `START_TRIES` refused starts, is held, and the pass asks on the issue and adds `needs-owner`
 (`script/orchestrator_asks.py`). Setting the ready label anew frees it.
 
+An issue that an open pull request waits for, as `Round.waited_for` gives it, goes before every
+other new issue, after a `main-red` issue. Its start names `--waited`, uses a brief that applies the
+security test in `script/senior_model` first and ends after labelling security work with
+`triage.py security`, rests an hour after a try, and gets at most two such seniors in 24 hours in
+`blockers` of `pass.json` (`blocker-held`). The pass writes the list it allows to `blockers.json`
+beside `pass.json`; a repository of `seat_skip` is left out unless
+`[pass] start_blockers_in_seat_skip` is true.
+
 It starts the ordinary engineer (`start <worktree> <brief> --agent senior-engineer --parent none
 --detach --issue <issue>`, with no `--model`) from the checkout that `run_root` gives, in it, and
 writes the brief `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` holding no text of GitHub. It
-starts as many as free slots, the cap on unfinished pull requests, the seats' share of the day's
-starts and credit allow after the lanes under way, reviews and kept slots. Five proofs in one pass
+starts as many as free slots, the seats' share of the day's starts and credit allow after the lanes
+under way, reviews and kept slots. Five proofs in one pass
 that end in a refusal or a failed read bound it (`proof-limit`). The proofs of one pass read the
 issues of a repository, its edges and test 4 of the issues they will come to once (`Reads`), so an
 answer can be as old as the pass; the launcher reads all of it again.
@@ -43,7 +53,7 @@ provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
 
 ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-claimed`,
 `issue-owner-cap`, `issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`,
-`asked`, `ask-failed`, `ask-cap`, `issue-started`, `issue-free` and
+`asked`, `ask-failed`, `ask-cap`, `issue-started`, `issue-free`, `blocker-held` and
 `proof-limit`. A dry run prints `would start issue <issue>`, `skip issue <issue> <reason>`, `would
 ask <issue> <cause>` or `would hold back issue <issue>`.
 
@@ -60,10 +70,10 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this mo
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `COMMENTS_QUERY`, `brief_text`,
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`. Those
 names and the Opus spelling are provisional and keep it after nifeos/agent_workflow#943;
-nifeos/agent_workflow#867 must keep or rename them. `blocking_nodes` is a provisional name minted
-by this change (nifeos/agent_workflow#943). `issue-claimed` and `Round.claim_issue` are provisional
+nifeos/agent_workflow#867 must keep or rename them. `issue-claimed` and `Round.claim_issue` are provisional
 names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920. `Reads`: provisional, minted
-2026-12-28 (UTC) by lane/774-app-reads.
+2026-12-28 (UTC) by lane/774-app-reads. `blocker-held`, `waited`, `blockers.json` and
+`start_blockers_in_seat_skip`: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
 """
 
 import contextlib
@@ -87,52 +97,25 @@ COMMENTS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){'
                   'comments(last:100){nodes{body author{__typename login}}}}}}')
 
 
-def blocking_nodes(reference, edges):
-    """The `'nodes'` list of the `blocking` key of `reference` that `cap.waiting_behind` reads
-    (`script/unfinished_cap.py`): the issues that `reference` blocks through native edges, up to
-    three links deep, each with its own `blocking`. It does not repeat an issue in a call."""
-    claimed = {}
-    for blocker, blocked, native in edges:
-        if native:
-            claimed.setdefault(blocker.lower(), []).append(blocked)
-    seen = {reference.lower()}
-
-    def parts(ref):
-        repository, _sep, digits = ref.rpartition('#')
-        return repository, int(digits)
-
-    def build(ref, depth):
-        if depth <= 0:
-            return []
-        found = []
-        for blocked in claimed.get(ref.lower(), ()):
-            key = blocked.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            repository, number = parts(blocked)
-            found.append({
-                'number': number, 'state': 'OPEN',
-                'repository': {'nameWithOwner': repository},
-                'blocking': {'nodes': build(blocked, depth - 1)},
-            })
-        return found
-
-    return build(reference, 3)
-
-
-def brief_text(issue, may_arm):
-    """The brief of the engineer of `issue`; `may_arm` is `RETURN_MAY_ARM` of the pass. No text of
-    GitHub goes into it."""
+def brief_text(issue, may_arm, waited=False):
+    """The brief of the engineer of `issue`; `may_arm` is `RETURN_MAY_ARM` of the pass, and with
+    `waited` the issue is one that an open pull request waits for. No text of GitHub goes into
+    it."""
     repository, _, number = issue.partition('#')
     reference = f'{repository} {number}'
+    security_line = (
+        f'- Apply the security test in script/senior_model first. If {issue} is security work, run '
+        f'`agents/repo-owner/scripts/triage.py security {repository} {number}`, say so in a '
+        'comment on the issue, and end without claiming or starting a lane.'
+        if waited else
+        '- If it is security work by the test in script/senior_model, the body of your pull '
+        'request says Security: yes, with the reason, on a line of its own.')
     return '\n'.join((
         f'Take {issue}, an open issue with no pull request, from the claim to an armed pull '
         'request.',
         f'- Read it with `agents/repo-owner/scripts/inbox.py item {issue}` from a checkout of '
         'nifeos/agent_workflow.',
-        '- If it is security work by the test in script/senior_model, the body of your pull '
-        'request says Security: yes, with the reason, on a line of its own.',
+        security_line,
         '- When your session has a helper server (`script/opencode_junior` gives one under '
         '`helpers_per_slot`), keep your session and the lane from the claim to the merge: call '
         '`script/helper review plan`, `script/helper junior`, `script/helper fix` and '
@@ -211,8 +194,8 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
     finish)`."""
     junior = round_.junior
     noop = lambda free, allowed: None
-    counters = {'started': 0, 'own_starts': 0, 'proofs': 0, 'closed': False,
-                'start_failed': False, 'free_reason': None, 'reason': None}
+    counters = {'started': 0, 'proofs': 0, 'closed': False,
+                'start_failed': False, 'reason': None}
 
     def make_finish(fixed_reason=None):
         def finish(free, allowed):
@@ -223,8 +206,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     why = fixed_reason
                 elif counters['reason'] is not None:
                     why = counters['reason']
-                elif counters['free_reason'] is not None:
-                    why = counters['free_reason']
                 elif counters['start_failed']:
                     why = 'start-failed'
                 elif counters['closed']:
@@ -276,14 +257,44 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
     triples = waiting.get('edges') or ()
     edges = [(blocker, blocked) for blocker, blocked, _native in triples]
     issues = list(waiting['issues'].values())
+    if not issues:
+        round_.write_blockers({})
+        return [], False, make_finish('no-launchable-issue')
+    waited = round_.waited_for(scripts, round_.module.snapshot()) or {}
+    blocker_entries = {}
+    for entries in waited.values():
+        for found, pull_request, between in entries:
+            blocker_entries.setdefault(found['ref'].lower(), (found, pull_request, between))
+    skipped_repos = {name.lower() for name in round_.policy.get('seat_skip', ())}
+    seat_skip_allowed = bool(round_.policy.get('start_blockers_in_seat_skip', False))
+    blocker_allowed = {
+        key: entry for key, entry in blocker_entries.items()
+        if entry[0]['repository'].lower() not in skipped_repos or seat_skip_allowed}
+    round_.write_blockers(blocker_allowed)
+
+    def waited_item(issue):
+        item = order_of_work.issue_item(issue, issue.get('repository'))
+        if issue['ref'].lower() in blocker_allowed:
+            item['waited'] = True
+        return item
+
     issues.sort(key=lambda issue: order_of_work.place(
-        order_of_work.issue_item(issue), waiting.get('order') or {}))
+        waited_item(issue), waiting.get('order') or {}))
     names = {issue['ref'].lower() for issue in issues}
     memory = round_.memory['opus_issues'] = {
         key: entry for key, entry in round_.memory.get('opus_issues', {}).items() if key in names}
-    if not issues:
-        return [], False, make_finish('no-launchable-issue')
     rest = datetime.timedelta(minutes=passing.HAND_OFF_MINUTES)
+    blocker_rest = datetime.timedelta(hours=passing.BLOCKER_HOURS)
+
+    def blocker_seats(key):
+        """The blocker seniors started on `key` in `BLOCKER_HOURS`, and the time of the last."""
+        entry = round_.memory.get('blockers', {}).get(key)
+        if entry is None:
+            return 0, None
+        at = passing.parse_time(entry['at'])
+        if at is None or round_.clock() - at >= blocker_rest:
+            return 0, None
+        return entry['seats'], at
 
     def resting(pair):
         """Whether the issue `pair`, `(repository, number)`, was tried or refused a moment ago."""
@@ -356,7 +367,9 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
     start_backlog = bool(round_.policy.get('start_backlog', True))
     candidates = []
     for issue in issues:
-        def make_start(issue=issue):
+        blocker_info = blocker_allowed.get(issue['ref'].lower())
+
+        def make_start(issue=issue, blocker_info=blocker_info):
             def start(free):
                 issue_ref = issue['ref']
                 repository = issue['repository']
@@ -374,6 +387,7 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                 backlog_move = (not start_backlog and issue.get('status') == 'Backlog')
                 labels = {label.get('name') if isinstance(label, dict) else label
                           for label in issue.get('labels') or ()}
+                special = (blocker_info is not None and 'security' not in labels)
                 if backlog_move and 'main-red' not in labels:
                     skip(issue_ref, 'it is in Backlog')
                     return 'settled'
@@ -381,6 +395,18 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     round_.count('issue-rests')
                     skip(issue_ref, 'it rests')
                     return 'settled'
+                if special:
+                    started_seats, last_start = blocker_seats(key)
+                    if last_start is not None and round_.clock() - last_start < rest:
+                        round_.count('issue-rests')
+                        skip(issue_ref, 'it rests')
+                        return 'settled'
+                    if started_seats >= passing.BLOCKER_SEATS:
+                        round_.count('blocker-held',
+                                     f'{issue_ref} {passing.BLOCKER_SEATS} starts in '
+                                     f'{passing.BLOCKER_HOURS} hours')
+                        skip(issue_ref, '2 blocker seniors in 24 hours')
+                        return 'settled'
                 work_issue = {**issue, 'status': 'Todo'} if backlog_move else issue
                 if work_issue.get('open_sub_issues', 0) > 0:
                     skip(issue_ref, 'it has open sub-issues')
@@ -397,13 +423,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     return 'settled'
                 if junior.senior_present(issue_ref, ''):
                     skip(issue_ref, 'a senior runs or waits there')
-                    return 'settled'
-                for_cap = {**work_issue, 'blocking': {'nodes': blocking_nodes(issue_ref, triples)}}
-                if not round_.lane_starts(scripts, issue_ref, for_cap,
-                                          extra=counters['own_starts']):
-                    round_.count('issue-unfinished')
-                    skip(issue_ref, 'the cap on unfinished pull requests')
-                    counters['free_reason'] = 'unfinished-cap'
                     return 'settled'
                 if issue.get('private'):
                     reason = junior.private_reason(issue_ref, issue=True, read=round_.gh_read)
@@ -453,30 +472,32 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     return 'settled'
                 if entry is None or entry.get('since') != since:
                     entry = {**({'at': entry['at']} if entry else {}), 'since': since}
-                labelled = passing.parse_time(since)
-                runs = sum(1 for state in states
-                           if state.get('agent') in junior.LANE_ROLES
-                           and str(state.get('issue')).lower() == key
-                           and state.get('exit') != 'launcher error'
-                           and (started_at := passing.parse_time(state.get('started')))
-                           is not None
-                           and labelled is not None and started_at >= labelled)
-                if runs >= ISSUE_RUNS:
-                    round_.count('issue-held',
-                                 f'{issue_ref} {ISSUE_RUNS} runs left no pull request')
-                    settle(key, entry)
-                    skip(issue_ref, '2 runs left no pull request')
-                    ask(issue_ref, entry, 'runs')
-                    return 'settled'
                 failed = entry.get('failed')
                 if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
                     failed = 0
-                if failed >= START_TRIES:
-                    round_.count('issue-held', f'{issue_ref} {START_TRIES} starts were refused')
-                    settle(key, entry)
-                    skip(issue_ref, '3 starts were refused')
-                    ask(issue_ref, entry, 'starts')
-                    return 'settled'
+                if not special:
+                    labelled = passing.parse_time(since)
+                    runs = sum(1 for state in states
+                               if state.get('agent') in junior.LANE_ROLES
+                               and str(state.get('issue')).lower() == key
+                               and state.get('exit') != 'launcher error'
+                               and (started_at := passing.parse_time(state.get('started')))
+                               is not None
+                               and labelled is not None and started_at >= labelled)
+                    if runs >= ISSUE_RUNS:
+                        round_.count('issue-held',
+                                     f'{issue_ref} {ISSUE_RUNS} runs left no pull request')
+                        settle(key, entry)
+                        skip(issue_ref, '2 runs left no pull request')
+                        ask(issue_ref, entry, 'runs')
+                        return 'settled'
+                    if failed >= START_TRIES:
+                        round_.count('issue-held',
+                                     f'{issue_ref} {START_TRIES} starts were refused')
+                        settle(key, entry)
+                        skip(issue_ref, '3 starts were refused')
+                        ask(issue_ref, entry, 'starts')
+                        return 'settled'
                 if round_.policy['per_owner'] - unowned - counters['started'] < 2:
                     round_.count('issue-owner-cap')
                     counters['reason'] = 'owner-cap'
@@ -517,21 +538,27 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                         return 'settled'
                     round_.count_start()
                     round_.say(f'issue {issue_ref}')
+                    if special:
+                        round_.notes.append(
+                            f'unblocks {issue_ref} for {blocker_info[1]}')
                     counters['started'] += 1
-                    if not round_.cap().exempt(issue_ref,
-                                               round_.policy['unfinished_exempt']):
-                        counters['own_starts'] += 1
                     return 'started'
                 name = 'opus-issue--' + issue_ref.replace('/', '--').replace('#', '--') + '.md'
-                brief = round_.write_brief(name, brief_text(issue_ref, passing.RETURN_MAY_ARM))
-                said = round_.begin(['start', root, brief, '--agent', 'senior-engineer',
-                                     '--parent', 'none', '--detach', '--issue', issue_ref],
-                                    round_.count_start(), 'issue', issue_ref, root)
+                brief = round_.write_brief(
+                    name, brief_text(issue_ref, passing.RETURN_MAY_ARM, waited=special))
+                arguments = ['start', root, brief, '--agent', 'senior-engineer',
+                             '--parent', 'none', '--detach', '--issue', issue_ref]
+                if special:
+                    arguments.append('--waited')
+                said = round_.begin(arguments, round_.count_start(), 'issue', issue_ref, root)
+                if said in ('started', 'queued') and special:
+                    seats_before, _last = blocker_seats(key)
+                    round_.memory.setdefault('blockers', {})[key] = {
+                        'at': passing.stamp(round_.clock()), 'seats': seats_before + 1}
+                    round_.notes.append(f'unblocks {issue_ref} for {blocker_info[1]}')
+                    round_.save()
                 if said == 'started':
                     counters['started'] += 1
-                    if not round_.cap().exempt(issue_ref,
-                                               round_.policy['unfinished_exempt']):
-                        counters['own_starts'] += 1
                     return 'started'
                 if said == 'queued':
                     counters['reason'] = 'queued'
@@ -545,7 +572,7 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                 if not asks.passes_by(message):
                     entry['failed'] = failed + 1
                     round_.save()
-                    if entry['failed'] >= START_TRIES:
+                    if not special and entry['failed'] >= START_TRIES:
                         ask(issue_ref, entry, 'starts')
                 counters['start_failed'] = True
                 return 'settled'
@@ -557,8 +584,7 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
             return free > round_.held_without_lane(round_.module.snapshot())
 
         candidates.append(passing.candidate(
-            order_of_work.issue_item(issue, issue['repository']), make_start(), can_start,
-            kind='issue'))
+            waited_item(issue), make_start(), can_start, kind='issue'))
     return candidates, False, finish
 
 

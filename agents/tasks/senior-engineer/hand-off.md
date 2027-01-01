@@ -1,6 +1,4 @@
-6. **Hand off, or make the change itself.** When the conditions in "Making the
-   change itself" hold, or the body says `Senior made the change: yes`, make the change yourself as
-   that section says, and start no junior. Otherwise hand off to `junior-engineer`.
+6. **Hand off.** Hand off to `junior-engineer`.
    An owner with a helper server (`skills/queue/senior.md`, "The owner's session") does not hand
    off. It writes the brief as the bullets below say, with the lane's owner (its own owner string,
    which the lane line names), the worktree, the branch, the junior's attribution trailer, the whole
@@ -78,49 +76,3 @@
    message is a list of findings with a citation for each. Run it before you specify, so the
    specification carries what the sources say. A senior that the launcher started cannot start one,
    since the launcher refuses a `start` inside a session of its own: it reads the sources itself.
-
-## Making the change itself
-
-A trial on 30 pull requests (nifeos/agent_workflow#768) lets a senior that runs on DeepSeek V4.1
-Flash 1214 make a small change itself, without a junior.
-The specification and its plan review stay as they are. Once
-the plan is approved (its review says `hand off as is`, step 5 lets you hand off after a third or
-later send-back, or step 5 asks for no plan review), you make the change yourself when all of these
-hold:
-
-- you run on DeepSeek V4.1 Flash 1214;
-- the specification says `Security: no`;
-- the specification says how many changed lines of source it expects, added and removed (without
-  tests, documents and lock files), and that number is at most 100. State it when you specify; a
-  specification that states none does not meet this;
-- no file of nife's kernel or components changes;
-- no junior has carried out any part of the specification, and the pull request's body has no line
-  that begins `Senior made the change: no`;
-- nifeos/agent_workflow#768 is open, no comment by a trusted author on it says that the trial has
-  stopped or ended, and the command below prints a number under 30:
-
-      gh search prs 'Senior made the change' --owner nifeos --owner partsfoundry --match body --limit 200 --json body --jq '[.[] | select(.body | test("(?m)^Senior made the change: yes"))] | length'
-
-Before the first edit, add this line to the pull request's body, on a line of its own right after
-the `Plan review:` line:
-`Senior made the change: yes, without a junior (nifeos/agent_workflow#768).` It marks the lane
-and lets the trial be counted. A lane is one you make yourself while its body carries that line, and
-a senior that returns later reads it there. A lane whose work a junior has is bracketed, however
-small it is.
-
-Then edit the files, commit, run each gate the specification names, push, start the final review as
-step 8 says, and mark the pull request ready and arm it as step 9 says once the final review is
-clean on the current head. Prove a falsification with the part of `script/orchestrator --selftest`
-or `script/opencode_junior --selftest` that holds its case, and run every part once, at the end.
-Start no junior. When the branch already holds part of the change, because
-an earlier session ended, go on from there. The final review is always due, also when step 5 calls
-the work mechanical, and it stays with Claude in a session of its own. Make the fix for a finding of
-the final review, or of a review thread, yourself.
-
-If the change grows past 100 changed lines of source, turns `Security: yes`, needs a change to a
-file of nife's kernel or components, or needs a new decision, stop making it yourself: commit and
-push what you have, replace the line in the body with
-`Senior made the change: no, handed off (nifeos/agent_workflow#768).`, and
-bring the specification up to date with what
-is left. The lane is then a bracketed one to its end. Hand off what is left as step 6 says; a new
-decision first goes on the pull request as "Stop" says.

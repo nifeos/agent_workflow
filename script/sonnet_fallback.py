@@ -14,9 +14,9 @@ The first rule that holds decides:
    `its branch or its author is not ours`;
 4. a list of it is longer than the nodes read: `it has more <field> than one read shows`;
 5. (the launcher refuses private security work first);
-6. it carries `needs-bench`, which always refuses, or it carries `needs-architect` unless a labeler
-   put that on after the trusted ruling of the newest trusted `Ask:` and no other account edited a
-   comment: `it waits on <label>`;
+6. it carries `needs-bench` or `needs-owner`, which always refuse like `needs-bench`, or it carries
+   `needs-architect` unless a labeler put that on after the trusted ruling of the newest trusted
+   `Ask:` and no other account edited a comment: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
 8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
@@ -635,6 +635,8 @@ def owner_refusal(node, stale, wait_trusted):
     names = [label['name'] for label in node['labels']['nodes']]
     if 'needs-bench' in names:
         return 'it waits on needs-bench'
+    if 'needs-owner' in names:
+        return 'it waits on needs-owner'
     if 'needs-architect' in names and not (
             ruled_labeler_hold(node, wait_trusted) and not stale.edited_comment(node)):
         return 'it waits on needs-architect'

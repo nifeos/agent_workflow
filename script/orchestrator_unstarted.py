@@ -27,9 +27,10 @@ THE REASON AND THE WORD. The first of these that holds, in this order, so that a
 item read is made only for a pull request that the cheap tests left:
 
 - `isCrossRepository` is not False: `it is from a fork`, held.
-- a label of `needs-architect`, `needs-bench`, `parked`, in this order, save `needs-architect` on a
-  draft when `fallback.ruled_labeler_hold(node, stale.wait_author_trusted)` is true: it has the
-  label `<label>`, held. `needs-bench` and `parked` still hold.
+- a label of `needs-architect`, `needs-bench`, `needs-owner`, `parked`, in this order, save
+  `needs-architect` on a draft when `fallback.ruled_labeler_hold(node,
+  stale.wait_author_trusted)` is true: it has the label `<label>`, held. `needs-bench`,
+  `needs-owner` and `parked` still hold.
 - a review of it is in `listed`: `its review is on the list`, held.
 - `stale.wait_author_trusted` refuses its author: `its author is not trusted`, held.
 - `stale.OWNER_HOST` matches its owner, and the host in lower case is not `junior.local_host()`:
@@ -521,7 +522,8 @@ def node_reason(node, pull_request, passing, sonnets, idle, step, age_of, state,
     fallback = step.fallback
     owner = stale.parse_owner(node['body'])
     labels = [label['name'] for label in node['labels']['nodes']]
-    label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
+    label = next((name for name in ('needs-architect', 'needs-bench', 'needs-owner',
+                                    'parked')
                   if name in labels
                   and not (name == 'needs-architect'
                            and node['isDraft'] is True

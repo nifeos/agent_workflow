@@ -8,24 +8,19 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `claude_week_limit`, `claude_week_reset`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `claude_seniors`,
+`claude_standard_until`, `claude_week_limit`, `claude_week_reset`,
 `claude_seniors_at_limit`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
-`start_backlog` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`start_backlog`, `start_blockers_in_seat_skip`, `help_waits` and `session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
 ignored whatever their value, and named in one line on stderr when `announce` is true:
 `orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
 (skills/queue/order-of-work.md)`. They are not in the flat policy.
 
-`[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
-pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
-when absent. `unfinished_exempt` is a list of `<owner>/<repo>` or `<owner>/<repo>#<N>` strings,
-compared without case, and is `[]` when absent; an entry covers itself only, not its sub-issues or
-the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout older than the one
-that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
-them only after the checkout that the fleet runs from has this code. Both names are provisional,
-minted by lane/unfinished-cap.
+The retired `[host]` keys `unfinished_limit` and `unfinished_exempt` are accepted, ignored
+whatever their value, and named in one line on stderr when `announce` is true: the slots bound
+the work.
 
 `[host]` `claude_seniors` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`. Over
 0 it bounds the live Claude seniors (Sonnet and Opus together) on the host, and a pass rests its
@@ -100,8 +95,9 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
 which comes after it, and seats none of `seat_skip`, which wins over
-`seat_first`. `seat_skip` keeps passes from seating there, but does not apply to the issue-start
-step (it covers every repository of both organizations; nifeos/agent_workflow#943).
+`seat_first`, save for a due `main-red` issue, which gets a seat that starts that lane alone.
+`seat_skip` keeps passes from seating there otherwise, and the issue-start step does not read it
+(it covers every repository of both organizations; nifeos/agent_workflow#943).
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
 count.
@@ -125,6 +121,18 @@ starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open is
 checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
 The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
+`[pass]` `start_blockers_in_seat_skip` is read by `script/orchestrator pass` alone. It is false
+when absent, from `PASS_DEFAULTS`, and true lets a pass start directly, as a blocker of open work,
+an issue in a repository that `seat_skip` lists. The ruling on nifeos/agent_workflow#872 chose it
+over ignoring `seat_skip` on every host or keeping the list always. A checkout from before the key
+refuses the whole file (`unknown key`) as with the other pass keys. The name is provisional, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872.
+
+`[host]` `help_waits` is read by `script/helper help` alone. It is false when absent, from
+`CAP_DEFAULTS`, and true lets the owner of a slot help the item its issue waits for, by the rules of
+nifeos/agent_workflow#896. A checkout older than the key refuses a whole policy file that holds it
+(`unknown key`). The name is provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
 `[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
 and every session below it may use before the launcher ends the run and refuses to continue it,
 over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
@@ -146,7 +154,9 @@ way back if seniors end their turn instead of calling again.
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943; `[budget]` and
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `start_blockers_in_seat_skip`, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872; `help_waits`, minted 2027-01-01 (UTC) in
+nifeos/agent_workflow#896; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
@@ -179,8 +189,22 @@ wait outside the factory, one record each: `{"issue", "owner", "session", "workt
 first record that matches any of them, `add_waiting(path, record)` appends a record and removes the
 row of its session in the same write, freeing the slot, and `remove_waiting(path, issue, session)`
 takes a record away. None of them refuses a closed gate, since giving up a slot starts nothing.
+`lost` is absent until first written, and a map from the lower-case issue or pull request to
+`{"count", "keys", "notified", "claim"}`: the losses of a slot's owner, each loss keyed by its
+session, runs, start and launcher pid, its outcome in `keys`, and the claim of the starter that is
+picking it up. `script/orchestrator_lost.py` owns it; a third loss goes to the maintainer instead
+of a fourth start.
 Name: provisional, `ISSUE_FORM`, `WAIT_KINDS`, `WAIT_REFUSED`, `waiting`, `wait_text`,
-`waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record.
+`waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record. `taken` is absent until it is first written, and a list after that of
+the items that a slot holds while it helps its issue: `{"item", "session", "owner", "kind",
+"since"}`, where `kind` is `issue` or `pull_request`. `taken(state)` gives the list, `taken_for`
+the first record matching an item or a session, `add_taken(path, record)` appends one under the
+lock and refuses a malformed one, and `remove_taken(path, item, session)` removes a matching
+record. Name: provisional, `taken`, `taken_for`, `add_taken` and `remove_taken`, minted 2027-01-01
+(UTC) in nifeos/agent_workflow#896.
+The state key `lost`, `script/orchestrator_lost.py` and its names are provisional, minted
+2027-01-01 (UTC) by lane/894-lost-sessions. The `replace_session` option of `admit` is provisional,
+minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
@@ -371,26 +395,29 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
-                 'new_work_status': None, 'start_backlog': True}
+                 'new_work_status': None, 'start_backlog': True,
+                 'start_blockers_in_seat_skip': False}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
+CAP_DEFAULTS = {'claude_seniors': 0,
                 'claude_standard_until': None, 'claude_week_limit': 0.90,
                 'claude_week_reset': None, 'claude_seniors_at_limit': 1,
-                'flash_host': 'token-pass', 'run_memory': '16G', 'helpers_per_slot': 2}
+                'flash_host': 'token-pass', 'run_memory': '16G',
+                'helpers_per_slot': 2, 'help_waits': False}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.
 BUDGET_DEFAULTS = {'session_tokens': 150000000, 'call_seconds': 110}
-UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
+REPOSITORY_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
+RETIRED_HOST_KEYS = ('unfinished_limit', 'unfinished_exempt')
 SECTIONS = {
-    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'claude_week_limit',
-             'claude_week_reset', 'claude_seniors_at_limit', 'flash_host', 'run_memory',
-             'helpers_per_slot'),
+    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'claude_seniors',
+             'claude_standard_until', 'claude_week_limit', 'claude_week_reset',
+             'claude_seniors_at_limit', 'flash_host', 'run_memory', 'helpers_per_slot',
+             'help_waits'),
     'remediate': ('prune_command',),
     'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
-             'start_backlog'),
+             'start_backlog', 'start_blockers_in_seat_skip'),
     'budget': ('session_tokens', 'call_seconds'),
 }
 RETIRED_QUEUE_KEYS = ('order', 'minutes_per_rank')
@@ -497,7 +524,7 @@ def _check_value(path, key, value):
             raise Error(f'{path}: call_seconds must be an integer at least 0')
     elif key in ('seat_first', 'seat_skip'):
         if not isinstance(value, list) or not all(
-                isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
+                isinstance(entry, str) and '#' not in entry and REPOSITORY_ENTRY.fullmatch(entry)
                 for entry in value):
             raise Error(f"{path}: {key} must be a list of '<owner>/<repo>' strings")
     elif key == 'seats_max':
@@ -510,6 +537,12 @@ def _check_value(path, key, value):
     elif key == 'start_backlog':
         if not isinstance(value, bool):
             raise Error(f'{path}: start_backlog must be true or false')
+    elif key == 'start_blockers_in_seat_skip':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: start_blockers_in_seat_skip must be true or false')
+    elif key == 'help_waits':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: help_waits must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
@@ -551,17 +584,9 @@ def _check_value(path, key, value):
     elif key == 'run_memory':
         if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,5}[MG]', value):
             raise Error(f'{path}: run_memory must be a size such as "16G" or "512M"')
-    elif key == 'unfinished_limit':
-        if not _is_int(value) or value < 0:
-            raise Error(f'{path}: unfinished_limit must be an integer at least 0')
-    elif key == 'unfinished_exempt':
-        if not isinstance(value, list) or not all(
-                isinstance(entry, str) and UNFINISHED_ENTRY.fullmatch(entry) for entry in value):
-            raise Error(f"{path}: unfinished_exempt must be a list of '<owner>/<repo>' or "
-                        f"'<owner>/<repo>#<N>' strings")
 
 
-def _overlay(path, document, values, retired=None):
+def _overlay(path, document, values, retired=None, retired_host=None):
     for section, body in document.items():
         if section not in SECTIONS:
             raise Error(f'{path}: unknown section [{section}]')
@@ -571,6 +596,10 @@ def _overlay(path, document, values, retired=None):
             if section == 'queue' and key in RETIRED_QUEUE_KEYS:
                 if retired is not None:
                     retired.append(key)
+                continue
+            if section == 'host' and key in RETIRED_HOST_KEYS:
+                if retired_host is not None:
+                    retired_host.append(key)
                 continue
             if key not in SECTIONS[section]:
                 raise Error(f'{path}: unknown key {key!r} in [{section}]')
@@ -602,10 +631,14 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot parse: {err}')
     values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS, **BUDGET_DEFAULTS}
     retired = []
-    _overlay(path, document, values, retired)
+    retired_host = []
+    _overlay(path, document, values, retired, retired_host)
     if retired and announce:
         print('orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is '
               'fixed (skills/queue/order-of-work.md)', file=sys.stderr)
+    if retired_host and announce:
+        print('orchestrator: ignoring retired [host] keys '
+              + ', '.join(retired_host) + '; the slots bound the work', file=sys.stderr)
     values['source'] = path
     return values
 
@@ -784,6 +817,81 @@ def remove_waiting(path, issue, session=None):
             kept.append(record)
         if removed is not None:
             state['waiting'] = kept
+            save_state(path, state)
+        return removed
+
+
+def taken(state):
+    """The state's list of items that slots hold while they help, [] when it has none. Name:
+    provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    value = state.get('taken', [])
+    if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
+        raise Error("the state's taken records are not a list of objects")
+    return value
+
+
+def taken_for(state, item=None, session=None):
+    """The first taken record matching `item` or `session`, compared without case for the item,
+    else None. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    wanted = str(item).lower() if item is not None else None
+    for record in taken(state):
+        if wanted is not None and str(record.get('item') or '').lower() == wanted:
+            return record
+        if session is not None and record.get('session') == session:
+            return record
+    return None
+
+
+def _valid_taken(record):
+    keys = ('item', 'session', 'owner', 'kind', 'since')
+    if not isinstance(record, dict) or any(key not in record for key in keys):
+        return f'a taken record needs the keys {", ".join(keys)}'
+    item = record.get('item')
+    if not isinstance(item, str) or not ISSUE_FORM.fullmatch(item):
+        return f'a taken record names no item: {item!r}'
+    if not isinstance(record.get('session'), str) or not record['session']:
+        return 'a taken record names no session'
+    if not isinstance(record.get('owner'), str) or not record['owner']:
+        return 'a taken record names no owner'
+    if record.get('kind') not in ('issue', 'pull_request'):
+        return f"a taken record names a bad kind: {record.get('kind')!r}"
+    if not isinstance(record.get('since'), str) or not record['since']:
+        return 'a taken record names no time'
+    return None
+
+
+def add_taken(path, record):
+    """Record that a slot holds `record['item']` under the lock; replace a record of the same item
+    and refuse a malformed one. Name: provisional, minted 2027-01-01 (UTC) in
+    nifeos/agent_workflow#896."""
+    problem = _valid_taken(record)
+    if problem is not None:
+        raise Error(problem)
+    with locked(path):
+        state = load_state(path)
+        item = record['item'].lower()
+        state['taken'] = [old for old in taken(state)
+                          if str(old.get('item') or '').lower() != item]
+        state['taken'].append(record)
+        save_state(path, state)
+    return record
+
+
+def remove_taken(path, item, session=None):
+    """Remove the taken record of `item`, and of `session` when given; return it or None. Name:
+    provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    wanted = str(item).lower()
+    with locked(path):
+        state = load_state(path)
+        kept, removed = [], None
+        for record in taken(state):
+            if (removed is None and str(record.get('item') or '').lower() == wanted
+                    and (session is None or record.get('session') == session)):
+                removed = record
+                continue
+            kept.append(record)
+        if removed is not None:
+            state['taken'] = kept
             save_state(path, state)
         return removed
 
@@ -1164,27 +1272,33 @@ def kept_slots(state, now=None):
 
 
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
-          run_shell=run_shell, out=sys.stderr, queue=True, behind_queue=True):
+          run_shell=run_shell, out=sys.stderr, queue=True, behind_queue=True,
+          replace_session=None):
     """Admit a start, or queue it and name its position.
 
     Admit a start when a slot and the owner cap allow, the slot is not one kept from new work and,
     with `behind_queue`, no queued request whose owner is under `per_owner` has a place at or
-    before the new request's in the one order of work; else queue it and name its position.
+    before the new request's in the one order of work; else queue it and name its position. With
+    `replace_session`, the row of that session is replaced in the same lock, so a lost slot's
+    resume does not free its slot for another start in between.
     """
     return _with_disk(policy, path,
                       lambda check_disk: _admit(policy, path, request, session, owner, lane, pid,
-                                                out, queue, behind_queue, check_disk),
+                                                out, queue, behind_queue, check_disk,
+                                                replace_session),
                       measure, run_shell, out)
 
 
 def _admit(policy, path, request, session, owner, lane, pid, out, queue, behind_queue,
-           check_disk):
+           check_disk, replace_session=None):
     """One attempt of `admit` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
         reclaim_stale(state, out=out)
         rows = state['rows']
+        if replace_session is not None:
+            rows = [row for row in rows if row.get('session') != replace_session]
         slots = policy['slots']
         if len(rows) >= slots:
             reason = f'slots full {len(rows)}/{slots}'
@@ -1222,7 +1336,7 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, behind_
         except Error:
             save_state(path, state)
             raise
-        state['rows'].append(_row(session, owner, lane, pid))
+        state['rows'] = rows + [_row(session, owner, lane, pid)]
         save_state(path, state)
         return {'admitted': True}
 

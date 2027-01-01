@@ -85,13 +85,12 @@ pass starts you again for the review that is already answered.
   release the owner line (`none`, with the time) and then, unless you are a Claude senior that the
   launcher started, run `script/review_wait add <owner>/<repo>#<N> plan <worktree> --parent <your
   uuid>` as your last step, and end your turn. On `hand off as is`, hand off to
-  a junior or make the change yourself, as step 6 says. On `needs the architect`, put the review's question on the pull request
+  a junior, as step 6 says. On `needs the architect`, put the review's question on the pull request
   as an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
   the time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
-  "Return" says, or by editing the specification. On a lane you make yourself, make each code fix
-  yourself as "Making the change itself" says. Reply on and resolve each review thread whose
+  "Return" says, or by editing the specification. Reply on and resolve each review thread whose
   finding is answered, as "Review threads" says, and post the `Finding answers: <review URL>`
   comment for a finding without an inline thread; each answer begins with the commit or the
   specification edit, or `Declined:`. When the review finds that an applied text does

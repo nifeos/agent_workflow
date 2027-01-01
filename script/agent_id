@@ -61,7 +61,8 @@ hyphens, for the event that started the run. `launch_step` reads the step and th
 role and the first line of the brief, by `BRIEF_STEPS` and then `ROLE_STEPS`. A senior's brief on an
 open pull request begins with one of these: `plan-review <review URL>`, `final-review <review URL>`,
 `junior <session> done|stopped|failed|refused`, `The event is STOP sonnet-fallback on`, `The event
-is idle-lane on`, `The event is the end of a wait on`, `new-lane`, or an event of "Routing" in
+is idle-lane on`, `The event is the end of a wait on`, `The event is the loss of the session of `,
+`new-lane`, or an event of "Routing" in
 `skills/queue/SKILL.md`: `check-failed`, `behind`, `dirty`, `queue-unmergeable`, `ejected` or
 `threads-open`. A shepherd brief that begins `Alarm ` gives step `sweep` and reason `alarm` (an
 alarm engineer). A reviewer's begins with `plan`, `final`, `dependency` or `ask` and a
@@ -121,9 +122,6 @@ BUGS.
 - An agent that `new` mints, and one whose Agent call names no step, has no run row, and neither has
   a top-level session. A continued junior counts as `repair`, also when it only finishes its build,
   and a continued reviewer as `code-review`, also when it read a plan or an ask.
-- A senior that makes the change itself (nifeos/agent_workflow#768) has no `build` row: its build
-  counts under the step its session started for, most often `plan-answer`. The line `Senior made
-  the change: yes` in the pull request's body marks such a lane.
 - `named_item` takes the first item a brief names. It is asked only where the start names none.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger file name and
@@ -174,6 +172,7 @@ BRIEF_STEPS = (
     (SENIORS, r"The event is idle-lane on ", "pick-up", "idle-lane"),
     (SENIORS, r"new-lane\b", "pick-up", "new-lane"),
     (SENIORS, r"The event is the end of a wait on ", "pick-up", "wait-ended"),
+    (SENIORS, r"The event is the loss of the session of ", "pick-up", "lost-session"),
     (SENIORS, r"(check-failed|behind|dirty|queue-unmergeable|ejected|threads-open)\b", "repair",
      "{}"),
     (REVIEWER, r"plan(-review)?(?:\s|$)", "plan-review", "plan"),
@@ -789,6 +788,8 @@ def selftest():
                      ("repair", "junior-stopped")),
                     ("senior-engineer", "check-failed: lint on o/r#1", {},
                      ("repair", "check-failed")),
+                    ("senior-engineer", "The event is the loss of the session of o/r#1: "
+                     "resumed.", {}, ("pick-up", "lost-session")),
                     ("senior-engineer", "Go on with o/r#1.\nplan-review u", {}, None),
                     ("junior-engineer", "Carry it out.", {}, ("build", "hand-off")),
                     ("junior-engineer", "Merge main in.", {"continued": True},

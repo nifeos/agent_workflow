@@ -38,7 +38,8 @@ has reclaimed its row. A `continue` of a reviewer in the worktree gives a reason
 Only the owner line tells of a foreground `start` that names the pull request in another worktree,
 of a start in another worktree on an issue that the pull request does not close, and of a session
 that no launcher started. `status` does not see a lane of a seat on an issue that the pull request
-closes; `remote_reason` does.
+closes; `remote_reason` does. A launcher that starts after slot has removed the old row and before
+the run is admitted gets no row, so it is not counted.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/387-status-reasons, with its functions; `waits`,
 `programs`, `issue_run`, `remote_reason`, `slot` and `pass_lock` are of 2026-12-24 (UTC), by
@@ -282,16 +283,19 @@ def slot(record, junior, module, passes, policy):
                              if (row.get('session'), row.get('pid')) != (session, os.getpid())]
             module.save_state(path, state)
 
-    if junior.launcher_running(session):
-        yield 'a launcher runs it'
-        return
     try:
         ids, records = passes.ledger_agents(junior)
         own = ids.by_handle(records, session)
         owner = (record['owner'] if own is None or own['parent'] not in records
                  else junior.owner_of(ids, own['parent']))
-        # the row of the run that was cut short: another process may have its pid after a boot
-        module.release(session)
+        # a launcher takes its session's lock before it writes its pid on the row, so in this hold
+        # of the state's lock a row with no launcher is an old one
+        with module.locked(path):
+            if junior.launcher_running(session):
+                raise junior.Failure('a launcher runs it')
+            state = module.load_state(path)
+            state['rows'] = [row for row in state['rows'] if row.get('session') != session]
+            module.save_state(path, state)
         # the policy's order is one of new starts, and an interrupted run comes before those
         answer = module.admit(policy, path, {}, session, owner,
                               os.path.basename(record['worktree']), os.getpid(), queue=False,
@@ -775,6 +779,31 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             pass
         expect('resume slot: an unforeseen error leaves the row of a launcher that took it over',
                [row['pid'] for row in module.snapshot()['rows']], [os.getppid()])
+
+    with host() as made:
+        made.run('a', 1)
+        module.set_gate(module.STARTED)
+        real_agents = passes.ledger_agents
+        real_locked = module.locked
+
+        def before_the_hold(path):
+            """A launcher starts just before the next hold of the state's lock."""
+            module.locked = real_locked
+            made.hold(name('a'))
+            module.register_pid(name('a'), os.getppid())
+            return real_locked(path)
+
+        def launcher_starts(*words):
+            made.patch(module, 'locked', before_the_hold)
+            return real_agents(*words)
+        row_of('a', None, pid=2 ** 22 + 1)(made)
+        made.patch(passes, 'ledger_agents', launcher_starts)
+        with slot(made.record(), junior, module, passes,
+                  module.load_policy(announce=False)) as why:
+            pass
+        expect('resume slot: a launcher that starts while the ledger is read keeps its row',
+               (why, [row['pid'] for row in module.snapshot()['rows']]),
+               ('a launcher runs it', [os.getppid()]))
 
     def with_row(letter, owner='o', **fields):
         def change(made):

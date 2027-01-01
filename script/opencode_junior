@@ -9,6 +9,7 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)] [--waiting OWNER/REPO#N]
+                                 [--recover OWNER/REPO#N [--replacesession SESSION]]
                                  [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
@@ -24,7 +25,7 @@
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
                                  [--slot SESSION --pull-request OWNER/REPO#N]
-                                 [--waiting OWNER/REPO#N]
+                                 [--waiting OWNER/REPO#N] [--recover OWNER/REPO#N]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
     script/opencode_junior agent
     script/opencode_junior check
@@ -366,7 +367,9 @@ issue on which no lane may start any more (`refuse_taken_issue`): both when it i
 `per_owner`, its state has no `seat_session`, and the end of the seat does not stop it. Names
 `--request`, `requested_by`, `REQUESTED_REASON` and `refuse_taken_issue` are provisional, minted
 2026-12-27 (UTC) in nifeos/agent_workflow#788; `refuse_issue_start` is provisional, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943.
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `--waited`, `refuse_waited_issue` and
+`blockers.json` are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
+`refuse_engineer_ruling` is provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1127.
 
 `stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
 prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
@@ -434,7 +437,7 @@ nifeos/agent_workflow#817), the queue, then
 `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
-failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count, the
+failures=<n>`, without the brief; then the hand-offs, the policy source, the
 reasoning lines and the budget, reading the state under the lock without reclaiming or writing it.
 An admitted row records that directory in `dir`; a row without one reads its session's state
 file, else opencode's export, else `unknown`. `continue` takes no slot, except a helper junior's
@@ -446,11 +449,21 @@ admitted as existing work, so a kept slot does not refuse it and it never queues
 needs a waiting record of that issue whose session is the one named, and a resumable session; when
 opencode cannot resume it the launcher exits 2 with `no session <session> in <worktree>` and takes
 no slot. `status` prints one `slot <session> issue=<issue> owner=<owner> step=<step>
-helper=<helper> since=<started> held=<n>m` line for each row and one `waiting <issue> owner=<owner>
+helper=<helper> since=<started> held=<n>m` line for each row, one `waiting <issue> owner=<owner>
 waits=<wait text> since=<since> session=<session>` line for each record of the host's `waiting`
-state, after the helper lines and before `continues`; neither reads GitHub. `--waiting`,
-`slot_line`, `waiting`, the `slot` and `waiting` lines and the resumed owner's helper server are
-provisional, minted 2026-12-31 (UTC) by lane/893-slot-record. The disk floor runs the policy's `prune_command`
+state and one `taken <item> owner=<owner> since=<since> session=<session>` line for each record of
+its `taken` state, after the helper lines and before `continues`; none reads GitHub. `--waiting`,
+`slot_line`, `waiting`, the `slot`, `waiting` and `taken` lines and the resumed owner's helper
+server are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record; the `taken` line and
+state are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896. `--recover <owner>/<repo>#<N>` is
+accepted on a detached `start` or `continue` of a slot whose owner session was lost: it admits the
+issue as existing work, never queues, gives the resumed session its helper server, and keeps the
+session's issue and pull request. `status` also prints the `lost` lines of
+`script/orchestrator_lost.py`. `--replacesession <session>` on a recovering `start` replaces that
+old session's row in the same admission lock. The names `--recover`, `--replacesession` and the
+`lost` lines are provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
+`helper_server_alive` checks the process table so a stale pid file does not stop a new helper
+server. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -476,35 +489,15 @@ state file, queue entry or lease. A start that finds no free slot is queued with
 of` line, and `drain` goes on to the next entry. The names `writes`, `BUSY_SECONDS` and
 `WRITING_ROLES` are provisional, minted 2026-12-23 (UTC).
 
-`start` refuses a new lane while the unfinished pull requests are at the policy's `unfinished_limit`
-(default 24). A new lane is a start whose role is `senior-engineer` or `lane` and that names no
-`--pull-request`; a reviewer, a hand-off, `junior-start`, `continue`, a sweep, a repo-owner seat, a
-junior and a senior for a pull request are never checked. `script/unfinished_cap.py` says what
-counts and when a new lane starts anyway: the exempt issues and repositories of
-`unfinished_exempt`, an issue that an open lane pull request closes, a high-severity escaped defect
-and an issue that unfinished work is blocked by. A foreground `start` of a lane role names its issue
-with `--issue <owner>/<repo>#<N>` for this check, or an open pull request with `--pull-request`;
-with neither, no exception can apply. The refusal is exit 2 and one line,
-`opencode_junior: <count> unfinished pull requests, limit <n>: no new lane for <issue>`, or
-`opencode_junior: cannot count the unfinished pull requests (<reason>), limit <n>: no new lane for
-<issue>` (`a start that names no issue` for one that names none), and leaves no session, row, queue
-entry or lease. A queued start is checked again when `drain` lets it go: a refused one is dropped,
-with `opencode_junior: dropped the queued start of <lane>: <the refusal>` on stderr, and `drain`
-goes on to the next entry in the same call, so that the entry does not hold the ones behind it. The
-issue stays open for a later start. Each count that is read is kept in `unfinished.json` beside the
-orchestrator's state file, and `status` prints it after the `policy` line, with no read of its own:
-`unfinished <count>/<limit> read=<time> exempt=<list>`, or `unfinished unread/<limit> read=none`
-when no count is kept.
-
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
-of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
-and partsfoundry with an open `repo-ledger` issue, except those in `seat_skip` of the host's policy,
-where a pass seats no owner and starts no lane from an issue. The tests are read by calling
-`triage.py`,
-`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
-issue-list read per repository with a ledger; one member-list read per trust organization and at
-most `pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
+of the launchable test in `agents/repo-owner.md` ("The top-up"), across the active repositories of
+both organizations, except those in `seat_skip` of the host's policy, where a pass seats no owner
+and starts no lane from an issue. The tests are read by calling `triage.py`,
+`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is two repository-list
+reads (one per organization); one issue-list read per active repository; one member-list read per
+trust organization and at most `pull_request_reads_per_run` reads of outside pull requests, for the
+whole run; two more
 reads (open issues and open pull requests) per repository with a ready issue, and there one read
 per distinct blocker; one read of test 4 for up to 20 of the ready issues of a repository that
 pass test 3 (more when a read fails, `deps.read_refusals_of`); and one read per issue that passes
@@ -536,13 +529,22 @@ state file written before the rename carries `"seat"` (null, or the repository) 
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
 
-Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests and for the
-refusal of an ordinary engineer on private security work (`private_reason`, "THE OPUS SENIOR"),
-and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
+Without `--detach`, `--issue` names the issue for the refusal of an ordinary engineer on private
+security work (`private_reason`, "THE OPUS SENIOR"), and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
 ordinary lane: no seat is asked for, its owner is that of `--parent`, `none` for a root, it may be
 queued, and it has a proof at the start (`refuse_issue_start`) and a guard against a second start
-(`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
-`seat_of_caller`.
+(`refuse_second_senior`). A seat lane and a requested start ask `refuse_engineer_ruling`, which
+refuses an issue whose `### The engineer` field names another engineer or model, or whose
+`Not before:` line holds it, without quoting the ruling. Inside a launcher session a caller that
+is no seat is still refused by `seat_of_caller`.
+
+`--waited` on a detached `--issue` start asks for a direct start of an issue that an open pull
+request waits for: only a caller outside every lane session may, `--issue` must be on the list that
+`script/orchestrator pass` writes to `blockers.json` beside the orchestrator state
+(`refuse_waited_issue`), and the start asks `refuse_second_senior` and `refuse_taken_issue` at
+once, again after the cap test and again when `drain` starts a queued one. A caller inside a lane
+session is refused. The names `--waited`, `refuse_waited_issue` and `blockers.json` are provisional,
+minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
 
 Inside a launcher session, `start <dir> <brief> --agent senior-engineer|lane --parent <uuid>
 --detach --issue <owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts
@@ -576,8 +578,7 @@ When the seat's run ends, however it ends, its launcher stops every seat lane st
 seat's repository (nifeos/agent_workflow#497), under the same tests (`seat_of_caller`). It is never
 queued and stops with the seat, as above. Its state names the pull request under `pull_request`, no
 issue, and the seat under `seat_session`. `status` lists it with the base name of its directory as
-`lane=` and the pull request as `target=`. The cap on unfinished pull requests is not asked, and the
-slots kept for waiting work do not refuse it, since it is such work. It writes in its directory, so
+`lane=` and the pull request as `target=`. The slots kept for waiting work do not refuse it, since it is such work. It writes in its directory, so
 a worktree where another run works refuses it, and so does another senior that runs or waits on the
 pull request on this host (`refuse_second_senior`). Its `wait` brief opens `<role> <session>
 <ended|failed|refused> <owner>/<repo>#<N>`. The senior is a launched session of its own, so its
@@ -1009,8 +1010,7 @@ fields of untriaged issues, and `senior-engineer`, `lane`, `pull-request-reviewe
 for design, specification, judging finished work, a review that is neither a plan nor a final
 review, and the ownership of a repository. A senior lane is
 bracketed: a senior writes the specification, a junior carries it out and a fresh senior judges the
-result. The exception is a small change that a DeepSeek senior makes itself in the trial of
-nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
+result.
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start
 names the model with `--model` or the capability choice names it. The class of a lane
@@ -1501,20 +1501,6 @@ session id is `claude_session_id(session)`, so `start --resume` can resume it; C
 hook mints a second ledger row for a reviewer's session, beside the launcher's, so the two disagree
 about its identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code
 2.1.354 writes them.
-The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
-exist: that would need a read on the road that must work when GitHub cannot be read. It does not
-check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
-opencode `subagent` call starts without the launcher (nifeos/agent_workflow#306). The count does not
-see a lane that has started and has not opened its draft, so starts close together can pass the
-limit by at most the number of slots. Any process of the same user can edit the policy. A count that
-cannot be read drops a queued new lane as the limit does, so one `drain` during a GitHub outage can
-drop every queued new lane; their issues stay open. A capped entry that `drain` drops affects
-`script/orchestrator pass` twice. The pass predicts the entry it is about to start and deletes the
-log of a `drain` that returned, so the `dropped` line is lost there, and its record gives the
-dropped entry's lane with the session of the entry that started. And it gives the drain of a
-foreground entry 30 seconds: when the check (2.8 seconds when measured), or the detached start
-behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
-for that round, while the drain itself goes on.
 For a Claude Sonnet senior: on another host, only the owner line and the STOP line guard against a
 second start, and a `release` by `script/stale_lanes` clears that owner line after two idle hours. A
 host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet start waits behind
@@ -1632,7 +1618,6 @@ SELFTEST_PATH = os.path.join(ROOT, 'script', 'opencode_junior_selftest.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
-UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
@@ -1685,6 +1670,7 @@ CHECKOUT_ROLES = ('repo-owner', 'shepherd')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
+REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+\Z')
 LAUNCHABLE_WORKERS = 8
 # The launchable count is information for a person: no start is decided on it, and its reads grow
 # with the ready issues (nifeos/agent_workflow#448). One reader keeps it for
@@ -2044,10 +2030,6 @@ class Failure(Exception):
 
 class Refusal(Failure):
     """A refusal that exits 2, as `wait`'s timeout does."""
-
-
-class Capped(Refusal):
-    """A new lane refused at the limit on unfinished pull requests, or with the count unreadable."""
 
 
 class SeniorRefused(Refusal):
@@ -4721,9 +4703,36 @@ def hand_on(state, again):
         'requested': utc_now(), 'by': session, 'role': AGENT}, again['text'])
 
 
+def helper_server_alive(session, pid):
+    """Whether `pid` is this session's helper server, from the process table. Name: provisional,
+    minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    if not alive(pid):
+        return False
+    try:
+        entry = process_arguments().get(pid)
+        if entry is None:
+            return False
+        words = entry[1]
+        return (any(os.path.basename(word) == 'helper' for word in words)
+                and 'serve' in words and session in words)
+    except Exception:
+        return alive(pid)
+
+
 def start_helper_server(state):
     """Start the helper server beside this detached senior; swallow every failure and print it on
-    stderr. Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue."""
+    stderr. A server already alive for the session is left serving, so a resumed owner shares it.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue; the alive check is
+    provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    try:
+        pid_path = session_path(state['session'], '.helper.pid')
+        with open(pid_path, encoding='utf-8') as f:
+            recorded = int(f.read().strip())
+        if recorded > 0 and recorded != os.getpid() \
+                and helper_server_alive(state['session'], recorded):
+            return
+    except (OSError, ValueError):
+        pass
     try:
         result = subprocess.run(
             [sys.executable, '-I', HELPER_PATH, 'serve', state['session']],
@@ -4945,22 +4954,6 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     try:
         loader = importlib.machinery.SourceFileLoader('orchestrator', path)
         spec = importlib.util.spec_from_loader('orchestrator', loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-    except Exception as err:
-        raise Failure(f'cannot load {path}: {err}')
-    finally:
-        sys.dont_write_bytecode = saved
-    return module
-
-
-def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
-    """script/unfinished_cap.py as a module, without a `__pycache__` in the checkout."""
-    saved = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader = importlib.machinery.SourceFileLoader('unfinished_cap', path)
-        spec = importlib.util.spec_from_loader('unfinished_cap', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     except Exception as err:
@@ -5220,59 +5213,6 @@ def owner_of(ids, parent):
     return f"{record['harness']}@{record['host']}/{parent}"
 
 
-def unfinished_path(orchestrator):
-    """`unfinished.json`, beside the orchestrator's state file."""
-    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'unfinished.json')
-
-
-def read_unfinished(path):
-    """The kept count of unfinished pull requests, `{"count", "read"}`, or None when the file is
-    absent or malformed."""
-    try:
-        with open(path, encoding='utf-8') as f:
-            record = json.load(f)
-        parse_utc(record['read'])
-        count = record['count']
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-        return None
-    return record
-
-
-def refuse_new_lane(orchestrator, issue):
-    """Refuse a new lane for `issue` (or one that names none) with `Capped` at the limit on
-    unfinished pull requests, or when they cannot be counted. An exempt issue reads nothing.
-    `script/unfinished_cap.py` holds the rules."""
-    try:
-        policy = orchestrator.load_policy(announce=False)
-    except orchestrator.Error as err:
-        raise Failure(str(err))
-    cap = load_unfinished_cap()
-    if cap.exempt(issue, policy['unfinished_exempt']):
-        return
-    limit = policy['unfinished_limit']
-    refused = f'limit {limit}: no new lane for {issue or "a start that names no issue"}'
-    try:
-        triage = load_repo_script('triage')
-        deps = load_repo_script('deps')
-        trust = load_repo_script('trust')
-        lists = trust.load_trust(triage.config.load(), run=gh_read)
-        trusted = cap.trusted_by(lists, trust, triage.author_login)
-        node, pulls = cap.read(issue, gh_read)
-        count, start = cap.starts(issue, node, pulls, limit, trusted, triage.severity_word,
-                                  deps.refs)
-    except Exception as err:
-        reason = ' '.join(str(err).split())[:200]
-        raise Capped(f'cannot count the unfinished pull requests ({reason}), {refused}')
-    try:
-        write_launchable(unfinished_path(orchestrator), {'count': count, 'read': utc_now()})
-    except OSError as err:
-        print(f'opencode_junior: unfinished count not kept: {err}', file=sys.stderr)
-    if not start:
-        raise Capped(f'{count} unfinished pull requests, {refused}')
-
-
 def senior_lock(lane, name):
     """The descriptor of an exclusive `flock` on the Claude senior of `lane`, a pull request or an
     issue, beside the session states; `name` is `Sonnet` or `Opus`, and both take the one file.
@@ -5443,6 +5383,26 @@ def refuse_taken_issue(issue):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def refuse_waited_issue(issue):
+    """Raise SeniorRefused when `issue` is not on the list of issues that an open pull request
+    waits for, as `script/orchestrator pass` writes it to `blockers.json` beside the orchestrator
+    state. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872."""
+    try:
+        orchestrator = load_orchestrator()
+        path = os.path.join(os.path.dirname(orchestrator.default_state_path()), 'blockers.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        listed = data['issues']
+        if not isinstance(listed, list) or not all(isinstance(ref, str) for ref in listed):
+            raise ValueError
+    except Exception:
+        raise SeniorRefused(f'senior refused: {issue} is not on the list of issues that open '
+                            'pull requests wait for')
+    if issue.lower() not in {ref.lower() for ref in listed}:
+        raise SeniorRefused(f'senior refused: {issue} is not on the list of issues that open '
+                            'pull requests wait for')
+
+
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
     `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
@@ -5461,6 +5421,32 @@ def refuse_issue_start(issue):
         reason, _time, _found = security.issue_start_refusal(
             repository, number, triage, deps, trust, settings, lists, gh_read,
             start_backlog=start_backlog)
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+    if reason is not None:
+        raise SeniorRefused(f'senior refused: {reason}')
+
+
+def refuse_engineer_ruling(issue):
+    """Raise SeniorRefused when the ordinary engineer must not start on `issue`: its `### The
+    engineer` field names another engineer or model (`security.engineer_refusal`), or a
+    `Not before:` line holds it (`triage.not_before`). Reads the issues of the repository once,
+    quotes no ruling and checks no author, so its message says only that the ruling refuses. Name:
+    provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
+    try:
+        repository, _, digits = issue.rpartition('#')
+        number = int(digits)
+        triage = load_repo_script('triage')
+        security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        found = next((one for one in triage.issues(repository) if one['number'] == number), None)
+        if found is None:
+            reason = f'{issue} is not an open issue'
+        elif security.engineer_refusal(found, triage) is not None:
+            reason = 'its engineer ruling does not allow the ordinary engineer'
+        elif triage.not_before(found.get('body') or '', utc_clock())[0]:
+            reason = f'{issue} is not ready: a Not before line holds it'
+        else:
+            reason = None
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
     if reason is not None:
@@ -5877,10 +5863,13 @@ def start_run(args, admitted, held):
     repository = getattr(args, 'repository', None)
     issue = getattr(args, 'issue', None)
     waiting_issue = getattr(args, 'waiting', None)
+    recover_issue = getattr(args, 'recover', None)
+    replace_session = getattr(args, 'replacesession', None)
     seat_session = getattr(args, 'seat_session', None)
     reviewer_of = getattr(args, 'reviewer_of', None)
     swept_by = getattr(args, 'swept_by', None)
     requested_by = getattr(args, 'requested_by', None)
+    waited = bool(getattr(args, 'waited', False))
     handed_off = getattr(args, 'handed_off', False)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
@@ -5964,11 +5953,14 @@ def start_run(args, admitted, held):
         owner = owner_of(ids, parent)
     fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
-                   and requested_by is None and swept_by is None and role in LANE_ROLES)
+                   and requested_by is None and swept_by is None and role in LANE_ROLES
+                   and recover_issue is None)
+    if waited:
+        refuse_waited_issue(issue)
     if (swept_by is not None or requested_by is not None or seat_session is not None
             or proof_issue):
         refuse_second_senior(args.pull_request or issue, session)
-    if requested_by is not None and issue is not None:
+    if (requested_by is not None or waited) and issue is not None:
         refuse_taken_issue(issue)
     lane_class = None
     if capability == 'senior-fallback':
@@ -5981,14 +5973,18 @@ def start_run(args, admitted, held):
         refuse_private_lane(args.pull_request or issue, issue=args.pull_request is None)
         if args.pull_request is None:
             held.append(share_issue(issue))
-            if proof_issue and waiting_issue is None:
+            if proof_issue and waiting_issue is None and recover_issue is None:
                 refuse_issue_start(issue)
+            if seat_session is not None or requested_by is not None:
+                refuse_engineer_ruling(issue)
     state_path = orchestrator.default_state_path()
-    if role in LANE_ROLES and args.pull_request is None and waiting_issue is None:
-        refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
-    if args.detach and issue is not None and role in LANE_ROLES and waiting_issue is None:
+    if waited:
+        refuse_waited_issue(issue)
+        refuse_taken_issue(issue)
+    if (args.detach and issue is not None and role in LANE_ROLES and waiting_issue is None
+            and recover_issue is None):
         claim_start(issue)
     if admitted is None:
         try:
@@ -6005,13 +6001,15 @@ def start_run(args, admitted, held):
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository,
                        'line': bool(getattr(args, 'line', False)),
-                       'issue': None if waiting_issue else issue,
-                       'waiting': waiting_issue,
+                       'issue': None if (waiting_issue or recover_issue) else issue,
+                       'waiting': waiting_issue, 'recover': recover_issue,
                        'swept_by': swept_by, 'requested_by': requested_by,
-                       'step': getattr(args, 'step', None),
+                       'waited': waited, 'step': getattr(args, 'step', None),
                        'reason': getattr(args, 'reason', None)}
             if waiting_issue is not None:
                 lane = waiting_issue
+            elif recover_issue is not None:
+                lane = recover_issue
             elif issue is not None:
                 lane = issue
             elif repository:
@@ -6051,11 +6049,14 @@ def start_run(args, admitted, held):
                         (SEAT_OWNER.format(repository=repository)
                          if repository and role == SEAT_ROLE else owner),
                         lane, pid=os.getpid(),
-                        queue=(waiting_issue is None and seat_session is None
+                        queue=(waiting_issue is None and recover_issue is None
+                               and seat_session is None
                                and reviewer_of is None and not handed_off
                                and role != REVIEW_ROLE),
                         behind_queue=not (getattr(args, 'chosen', False)
-                                          or role == REVIEW_ROLE or waiting_issue is not None))
+                                          or role == REVIEW_ROLE or waiting_issue is not None
+                                          or recover_issue is not None),
+                        replace_session=replace_session)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -6063,6 +6064,8 @@ def start_run(args, admitted, held):
         if not decision['admitted'] and waiting_issue is not None:
             raise Failure(f"not admitted ({decision['reason']}); a waiting issue takes the next "
                           f"free slot")
+        if not decision['admitted'] and recover_issue is not None:
+            raise Failure(f"not admitted ({decision['reason']}); a lost slot is never queued")
         if not decision['admitted'] and seat_session is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
         if not decision['admitted'] and slot is not None:
@@ -6090,7 +6093,8 @@ def start_run(args, admitted, held):
         except orchestrator.Error as err:
             raise Failure(str(err))
         raise
-    if issue is not None and args.pull_request is None and waiting_issue is None:
+    if (issue is not None and args.pull_request is None and waiting_issue is None
+            and recover_issue is None):
         note_issue_status(issue)
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
@@ -6150,12 +6154,16 @@ def start_run(args, admitted, held):
                 raise Failure(str(err))
     harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
     state_owner = owner if helper_junior else f'{harness}@{host}/{agent}'
+    state_issue = issue
+    if (recover_issue is not None and state_issue is None
+            and recover_issue.lower() != str(args.pull_request or '').lower()):
+        state_issue = recover_issue
     state = {'session': session, 'owner': state_owner,
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
              'repository': repository,
-             'issue': issue, 'seat_session': seat_session,
+             'issue': state_issue, 'seat_session': seat_session,
              'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
              'model': model, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
@@ -6204,11 +6212,14 @@ def queued_start(entry):
     args.repository = stored.get('repository')
     args.issue = stored.get('issue')
     args.waiting = stored.get('waiting')
+    args.recover = stored.get('recover')
+    args.replacesession = stored.get('replacesession')
     args.slot = stored.get('slot')
     args.seat_session = None
     args.reviewer_of = None
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
+    args.waited = bool(stored.get('waited'))
     args.chosen = stored.get('chosen', False)
     args.step = stored.get('step')
     args.reason = stored.get('reason')
@@ -6297,7 +6308,7 @@ def run_drain(args):
                 continue
             # A capped or busy entry, or one of a refused senior, is dropped, so that it does not
             # hold the ones behind it.
-            if not isinstance(err, (Capped, SeniorRefused, Busy, ClaudeLoginHeld)):
+            if not isinstance(err, (SeniorRefused, Busy, ClaudeLoginHeld)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -6415,15 +6426,27 @@ def gh_read(*args):
     return result.stdout
 
 
-def ledger_repositories(label, run=None):
-    """The sorted `<owner>/<repo>` names of the repositories with an open issue labelled `label`."""
+def organization_repositories(run=None):
+    """The sorted active repositories of both organizations, private ones included: not archived
+    or disabled, with issues enabled, from `orgs/<org>/repos?type=all&per_page=100`."""
     run = run or gh_read
-    owners = []
-    for owner in LEDGER_OWNERS:
-        owners += ['--owner', owner]
-    out = run('search', 'issues', *owners, '--label', label, '--state', 'open', '--limit', '200',
-              '--json', 'repository', '--jq', '.[].repository.nameWithOwner')
-    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+    names = []
+    for organization in LEDGER_OWNERS:
+        out = run('api', '--paginate', f'orgs/{organization}/repos?type=all&per_page=100',
+                  '--jq', '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv')
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            parts = line.split('\t')
+            if len(parts) != 4:
+                raise Failure(f'not a repository line: {line!r}'[:200])
+            name, archived, has_issues, disabled = parts
+            if not REPOSITORY_NAME.fullmatch(name):
+                raise Failure(f'not a repository name: {name!r}'[:200])
+            if archived == 'true' or has_issues != 'true' or disabled == 'true':
+                continue
+            names.append(name)
+    return sorted(set(names))
 
 
 def github_clear(repository, number, run=None, trusted=None, deps=None):
@@ -6506,7 +6529,7 @@ def launchable_count(root=ROOT, skip=()):
             repo, numbers, trusted=shared()[0]).items() if not found}
 
     skipped = {name.lower() for name in skip}
-    repositories = [name for name in ledger_repositories(settings['labels']['ledger'])
+    repositories = [name for name in organization_repositories()
                     if name.lower() not in skipped]
     return len(launchable_issues(repositories, ready_of, edges_of, trusted, clear,
                                  workers=LAUNCHABLE_WORKERS))
@@ -6802,6 +6825,16 @@ def run_status(args, count=None, now=None, refresh=True):
             raise Failure(str(err))
         print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
               f"since={record.get('since')} session={record.get('session')}")
+    for line in load_beside('orchestrator_lost',
+                            os.path.join(ROOT, 'script', 'orchestrator_lost.py')).lost_lines(state):
+        print(line)
+    try:
+        taken_records = orchestrator.taken(state)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    for record in taken_records:
+        print(f"taken {record.get('item')} owner={record.get('owner')} "
+              f"since={record.get('since')} session={record.get('session')}")
     held = running_sessions()
     try:
         later = orchestrator.snapshot(orchestrator.default_state_path())
@@ -6865,9 +6898,6 @@ def run_status(args, count=None, now=None, refresh=True):
         print(f'refused {len(refusals)} in the last hour: {message}')
     for mark in recent_start_waits((now or utc_clock)()):
         print(f"start wait {mark['target']} {mark['waiting']}")
-    kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
-    print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
-          f"exempt={json.dumps(policy['unfinished_exempt'])}")
     since = int((now or utc_clock)().timestamp() * 1000) - REASONING_SECONDS * 1000
     found = load_session_tokens().reasoning_steps(load_provider_hold().store_path(os.environ),
                                                   since)
@@ -7026,6 +7056,7 @@ def run_continue(args):
     ids = load_agent_id()
     slot = getattr(args, 'slot', None)
     waiting_issue = getattr(args, 'waiting', None)
+    recover_issue = getattr(args, 'recover', None)
     role = session_role(ids, args.session)
     row_model = session_model(ids, args.session)
     state = read_state(session_path(args.session, '.json'))
@@ -7034,6 +7065,17 @@ def run_continue(args):
             raise Failure(f'no detached session {args.session}')
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
+    if recover_issue is not None:
+        if role not in LANE_ROLES or state is None:
+            raise Failure(f'no lost slot for {recover_issue} names session {args.session}')
+        stored_worktree = state.get('worktree')
+        if (not isinstance(stored_worktree, str)
+                or os.path.realpath(stored_worktree) != os.path.realpath(args.worktree)):
+            raise Failure(f'session {args.session} does not belong to {args.worktree}')
+        refs = {str(value).lower() for value in
+                (state.get('issue'), state.get('pull_request')) if value}
+        if recover_issue.lower() not in refs:
+            raise Failure(f'{recover_issue} is not the issue of session {args.session}')
     slot_record = None
     if slot is not None:
         try:
@@ -7091,7 +7133,7 @@ def run_continue(args):
         check_review_listed(capability, model, start_non_public(role, review_args, given), given)
     orchestrator = load_orchestrator()
     policy = None
-    if slot is not None:
+    if slot is not None or recover_issue is not None:
         try:
             policy = orchestrator.load_policy()
         except orchestrator.GateClosed as err:
@@ -7102,7 +7144,7 @@ def run_continue(args):
     ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
     seconds = call_seconds(orchestrator)
-    if slot is not None:
+    if slot is not None or recover_issue is not None:
         try:
             remaining, _measured = orchestrator.credit_state()
         except orchestrator.Error as err:
@@ -7167,7 +7209,7 @@ def run_continue(args):
                or ids.named_item(given) or 'none')
     wait_target = (stored.get('pull_request') or stored.get('issue')
                    or stored.get('repository') or args.session)
-    if waiting_issue is not None:
+    if waiting_issue is not None or recover_issue is not None:
         try:
             record = ledger_record(ids, args.session)
         except OSError as err:
@@ -7177,17 +7219,21 @@ def run_continue(args):
         request = {'worktree': os.path.realpath(args.worktree),
                    'pull_request': state.get('pull_request'), 'agent': role,
                    'parent': parent}
+        target_issue = waiting_issue if waiting_issue is not None else recover_issue
         try:
-            decision = orchestrator.admit(policy, state_path, request, args.session, row_owner,
-                                          waiting_issue, pid=os.getpid(), queue=False,
-                                          behind_queue=False)
+            decision = orchestrator.admit(
+                policy, state_path, request, args.session, row_owner, target_issue,
+                pid=os.getpid(), queue=False, behind_queue=False,
+                replace_session=args.session if recover_issue is not None else None)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted']:
-            raise Failure(f"not admitted ({decision['reason']}); a waiting issue keeps its "
-                          f"record")
+            if waiting_issue is not None:
+                raise Failure(f"not admitted ({decision['reason']}); a waiting issue keeps its "
+                              f"record")
+            raise Failure(f"not admitted ({decision['reason']}); a lost slot is never queued")
         try:
             writes = role in WRITING_ROLES and state.get('issue') is None
             claim_directory(state_path, args.session, args.worktree, writes,
@@ -7195,7 +7241,8 @@ def run_continue(args):
             agent = agent_of_session(args.session)
             if agent is not None:
                 write_run(ids, agent, (step, subject, reason))
-            state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
+            runs = (state.get('runs', 1) if recover_issue is not None else state['runs']) + 1
+            state.update(runs=runs, status='running', agent=role, model=model,
                          host=host, started=utc_now(), ended=None, exit=None, summary=None,
                          launcher_pid=None, step=step, subject=subject, reason=reason)
             state.pop('helper_of', None)
@@ -8520,11 +8567,14 @@ def parse(argv):
         swept_by = None
         request = False
         requested_by = None
+        waited = False
         step = None
         reason = None
         line = False
         resume = None
         waiting = None
+        recover = None
+        replacesession = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -8538,10 +8588,10 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--chosen',
-                       '--issue', '--slot', '--line', '--request', '--step', '--reason',
-                       '--resume', '--waiting'),
+                       '--issue', '--slot', '--line', '--request', '--waited', '--step',
+                       '--reason', '--resume', '--waiting', '--recover', '--replacesession'),
              'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
-                          '--pull-request', '--waiting'),
+                          '--pull-request', '--waiting', '--recover'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
              'claude-probe': (), 'routes': (), 'session-config': (),
@@ -8565,6 +8615,9 @@ def parse(argv):
             i += 1
         elif arg == '--chosen' and arg in flags:
             ns.chosen = True
+            i += 1
+        elif arg == '--waited' and arg in flags:
+            ns.waited = True
             i += 1
         elif arg == '--slot' and arg not in flags:
             raise Failure('--slot needs a foreground start of a pull-request-reviewer')
@@ -8630,6 +8683,17 @@ def parse(argv):
         if not (inside_lane_session() and inside_seat()):
             raise Failure('--request queues a start for a repo-owner seat that the launcher '
                           'started, and only from inside it')
+    if ns.waited:
+        if (not ns.detach or ns.issue is None or ns.pull_request is not None
+                or ns.repository is not None or ns.session is not None
+                or ns.agent not in LANE_ROLES or ns.model is not None or ns.request
+                or ns.waiting is not None):
+            raise Failure('--waited needs --detach, --agent senior-engineer or --agent lane, '
+                          '--issue, and no --pull-request, --repository, --session, --model or '
+                          '--request')
+        if inside_lane_session():
+            raise Failure('a waited-for issue start is refused inside a lane session: only a '
+                          'caller outside every lane session may start it')
     if ns.issue is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.issue):
             raise Failure(f'bad --issue {ns.issue!r}')
@@ -8647,6 +8711,21 @@ def parse(argv):
             raise Failure('--waiting must name the --issue it takes up')
         if command == 'start' and ns.issue is None and ns.pull_request is None:
             raise Failure('--waiting needs --issue or --pull-request on a start')
+    if ns.recover is not None:
+        if not ns.detach or not re.fullmatch(PULL_REQUEST_FORM, ns.recover):
+            raise Failure('--recover needs --detach and an issue')
+        if ns.waiting is not None:
+            raise Failure('--recover and --waiting go alone')
+        if command == 'start':
+            if ns.issue is not None and ns.issue.lower() != ns.recover.lower():
+                raise Failure('--recover must name the --issue it takes up')
+            if ns.issue is None and ns.pull_request is None:
+                raise Failure('--recover needs --issue or --pull-request on a start')
+    if ns.replacesession is not None:
+        if not re.fullmatch(SESSION_FORM, ns.replacesession):
+            raise Failure(f'bad --replacesession {ns.replacesession!r}')
+        if command != 'start' or ns.recover is None:
+            raise Failure('--replacesession needs a start with --recover')
     if command == 'continue' and ns.pull_request is not None and ns.slot is None:
         raise Failure('--pull-request on a continue needs --slot')
     if ns.slot is not None:

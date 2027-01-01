@@ -1,4 +1,7 @@
-seat lane 8 --issue outside a seat is an ordinary lane
+launcher issue start: a proof that cannot be read refuses
 launcher issue start: start_backlog false refuses a Backlog issue
 launcher issue start: the proof refuses at the start
-launcher issue start: a proof that cannot be read refuses
+seat lane 21 an engineer ruling refuses a seat lane
+seat lane 22 an engineer ruling of any starts a seat lane
+seat lane 23 a Not before day ahead refuses a seat lane
+seat lane 8 --issue outside a seat is an ordinary lane

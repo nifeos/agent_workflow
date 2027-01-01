@@ -41,7 +41,7 @@ Name: provisional, `with_model`, minted 2026-12-26 (UTC) by lane/699-choose-revi
 Name: provisional, `with_kind`, `KIND_LINE` and `KIND_UNREAD`, minted 2026-12-28 (UTC) by
 lane/735-review-kind-line (#735).
 
-Name: provisional, `class`, `class_refusal`, `class_left`, `refuse_odd_start` and `SENIOR_MADE`,
+Name: provisional, `class`, `class_refusal`, `class_left` and `refuse_odd_start`,
 minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
 
 Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LOW_RISK_NOTE`,
@@ -370,8 +370,7 @@ does not:
    author are ours, and one read shows all of its files, labels and issues.
 2. GitHub gives its repository the name that was asked for, since the rules for files go by name.
 3. Its base is the default branch.
-4. Its body does not say `Senior made the change: yes` (nifeos/agent_workflow#768).
-5. `refusal` of `script/low_risk_review.py` gives None for its files.
+4. `refusal` of `script/low_risk_review.py` gives None for its files.
 
 A read that fails is `not low-risk: the class cannot be read: <error>`: in doubt the change gets the
 stronger review (the ruling of nifeos/agent_workflow#750). The class chooses the model of a final
@@ -379,7 +378,7 @@ review (THE MODEL) and changes the kind of a later one (below).
 
 `simple <owner>/<repo>#<N>` prints `simple`, or `not simple: <why>`, and exits 0: whether the pull
 request is a simple code change, the class of nifeos/agent_workflow#762. The tests are the same,
-with `simple_refusal` in place of `refusal` in 5. No review changes its model by it.
+with `simple_refusal` in place of `refusal` in 4. No review changes its model by it.
 
 # THE KIND OF A FINAL REVIEW
 
@@ -424,8 +423,8 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
   the session can seem to end in the future, and a new reviewer starts.
 - `kind` tests an old commit with today's rules for files. When those become narrower, a review of a
   commit that was low-risk under the old ones counts as a review of the whole change.
-- While a pull request has low-risk files and is not low-risk for another reason, such as a senior
-  that made the change, each later final review is full, also when Claude did the earlier ones.
+- While a pull request has low-risk files and is not low-risk for another reason, each later final
+  review is full, also when Claude did the earlier ones.
 - The class is read before and after a low-risk run, not while it is armed: a later push that
   leaves the class is caught by the senior, who runs `class` before the arming
   (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm").
@@ -517,8 +516,6 @@ PLAN_BRIEF = re.compile(r'plan https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9
                         r'/pull/([1-9][0-9]*)\n?')
 # The one brief that may start a review on DeepSeek.
 FINAL_BRIEF = re.compile(PLAN_BRIEF.pattern.replace('plan', 'final', 1))
-# A body that says so keeps Claude's final review (nifeos/agent_workflow#768).
-SENIOR_MADE = re.compile(r'Senior\s+made\s+the\s+change\W*:\W*yes', re.IGNORECASE)
 # The launcher's refusal for want of a slot, the one refusal that is queued.
 NOT_ADMITTED = re.compile(r'^opencode_junior: not admitted \((.*)\); ')
 PAUSED_TEXT = 'the fleet is paused since'
@@ -1028,8 +1025,6 @@ def class_refusal(pr, run=None, security_checked=False, test='refusal'):
             return 'its repository has another name now'
         if base['ref'] != base['repo']['default_branch']:
             return 'its base is not the default branch'
-        if SENIOR_MADE.search(pull['body'] or ''):
-            return 'its body says that the senior made the change'
         judge = getattr(load_script('low_risk_review.py'), test)
         why = judge(repository, base['ref'], pull['head']['sha'], run)
         return None if why is None else one_line(why)
@@ -2657,7 +2652,7 @@ def selftest_queue(check, home):
     states_of_review = []
     # What `trust.gh` answers for `security_shown`, so that no case starts the real `gh`.
     asked_gh, pull_labels = [], []
-    repo_private, pull_body = [False], ['Security: no']
+    repo_private, pull_body, pull_file = [False], ['Security: no'], ['README.md']
 
     def fake_gh(*args):
         asked_gh.append(args)
@@ -2671,7 +2666,7 @@ def selftest_queue(check, home):
             return json.dumps({'body': pull_body[0], 'head': {'sha': 'f' * 40}, 'base': {
                 'ref': 'main', 'repo': {'default_branch': 'main', 'full_name': 'o/r'}}})
         if args[1].startswith('repos/o/r/compare/'):
-            return json.dumps({'files': [{'filename': 'README.md', 'status': 'modified',
+            return json.dumps({'files': [{'filename': pull_file[0], 'status': 'modified',
                                           'changes': 1}]})
         many = {'totalCount': 0, 'nodes': []}
         node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
@@ -2693,6 +2688,7 @@ def selftest_queue(check, home):
         write_policy(slots, per_owner)
         repo_private[0] = False
         pull_body[0] = 'Security: no'
+        pull_file[0] = 'README.md'
         for values in (ran, shepherds, replies, reads, states, spawns, states_of_review,
                        shepherd_errors, asked_gh, pull_labels, posted_choices):
             values.clear()
@@ -4252,12 +4248,12 @@ def selftest_choice(check, queue):
     (launcher, orchestrator, pr, pr2, pr3, reviewed, member, old, between, full, done, ran,
      shepherds, replies, reads, states_of_review, asked_gh, pull_labels, fresh, save, entry,
      entries, arguments, run, call, queue_one, add, park, missing, posted_choices, repo_private,
-     pull_body, worktree, parents, brief_path, sleeper) = (queue[name] for name in (
+     pull_body, pull_file, worktree, parents, brief_path, sleeper) = (queue[name] for name in (
          'launcher', 'orchestrator', 'pr', 'pr2', 'pr3', 'reviewed', 'member', 'old',
          'between', 'full', 'done', 'ran', 'shepherds', 'replies', 'reads', 'states_of_review',
          'asked_gh', 'pull_labels', 'fresh', 'save', 'entry', 'entries', 'arguments', 'run',
          'call', 'queue_one', 'add', 'park', 'missing', 'posted_choices', 'repo_private',
-         'pull_body', 'worktree', 'parents', 'brief_path', 'sleeper'))
+         'pull_body', 'pull_file', 'worktree', 'parents', 'brief_path', 'sleeper'))
     sonnet, opus, opus_55, flash = (launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS,
                                     launcher.CLAUDE_OPUS_FALLBACK, launcher.FLASH)
     plan = 'plan https://github.com/o/r/pull/1\n'
@@ -4309,12 +4305,12 @@ def selftest_choice(check, queue):
     check('default low-risk final review starts on Flash',
           (code, models(), f'review_wait: {flash}: it is low-risk' in err), (0, [flash], True))
     fresh()
-    pull_body[0] = 'Security: no\nSenior made the change: yes'
+    pull_file[0] = 'src/lib.rs'
     replies.append(done)
     states_of_review.append(reviewed)
     code, _out, err = run(unnamed(final))
     check('default code review starts on Opus',
-          (code, models(), 'its body says that the senior made the change' in err),
+          (code, models(), 'it changes src/lib.rs, which is no document, form or pin' in err),
           (0, [opus], True))
 
     # Named unlisted models are refused with no launcher run.
@@ -4402,7 +4398,7 @@ def selftest_choice(check, queue):
         time = real_time
         globals()['run_launcher'] = real_launcher
     fresh()
-    pull_body[0] = 'Security: no\nSenior made the change: yes'
+    pull_file[0] = 'src/lib.rs'
     replies.append(done)
     states_of_review.append(reviewed)
     code, _out, err = run(arguments(model=flash, text=final))
@@ -5368,14 +5364,6 @@ def selftest_class(check):
             ('another base', 'its base is not the default branch', {'ref': 'release'}),
             ('a renamed repository', 'its repository has another name now', {'name': 'nifeos/x'}),
             ('the letter case of the name', None, {'name': 'NifeOS/Basalt'}),
-            ('the senior made the change', 'its body says that the senior made the change',
-             {'body': 'Security: no\nSenior made the change: yes, without a junior (#768).'}),
-            ('the same in bold', 'its body says that the senior made the change',
-             {'body': 'Security: no\n**Senior made the change:** Yes'}),
-            ('the bold ends before the colon', 'its body says that the senior made the change',
-             {'body': 'Security: no\n**Senior made the change**: yes'}),
-            ('the senior handed off', None,
-             {'body': 'Security: no\nSenior made the change: no, handed off (#768).'}),
             ('the files cannot be read', 'the class cannot be read: no answer at all',
              {'path': None})):
         state.update({'body': 'Security: no', 'ref': 'main', 'name': 'nifeos/basalt',
@@ -5386,8 +5374,6 @@ def selftest_class(check):
             ('source', None, {}),
             ('a document alone', 'it changes no source and no test', {'path': 'README.md'}),
             ('Security: yes', 'its body says Security: yes', {'body': 'Security: yes'}),
-            ('the senior made the change', 'its body says that the senior made the change',
-             {'body': 'Security: no\nSenior made the change: yes, without a junior (#768).'}),
             ('the files cannot be read', 'the class cannot be read: no answer at all',
              {'path': None})):
         state.update({'body': 'Security: no', 'path': 'src/lib.rs', **changes})

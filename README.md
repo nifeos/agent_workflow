@@ -169,31 +169,35 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `instructions-reordered`: a session that was told its two `AGENTS.md` files in another order than
   the launcher names them in is continued (nifeos/agent_workflow#738). It fails when the stand-in
   for opencode refuses the order, as opencode does, or when the session does not keep its own.
+- `helper-path`: a detached senior with a helper server runs `review plan`, `junior`, `fix`,
+  `review final` and `watch` in its slot. It fails when a call is refused, when the junior's
+  commits or the two reviews are missing, when the helper is not counted in the slot, or when a
+  slot or the helper server is left behind.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
-`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/helper`, `script/orchestrator status`
+and `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
-`senior.sh`, `shepherd.sh` and `returning.sh`, which run the commands their definitions give; and
-`gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
-calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
-number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and
-`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
-scenario fails before it runs when that text is no longer in the file.
+`senior.sh`, `shepherd.sh`, `returning.sh` and `helper-senior.sh`, which run the commands their
+definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
+and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
+unknown repository or number is refused and fails the scenario, so a new call in a script is never
+answered with an empty success. Each of `owner.sh`, `senior.sh`, `shepherd.sh`, `returning.sh`,
+`helper-senior.sh` and `claude` marks each command it takes from a definition with `# from <file>:
+<text>`, and a scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
-a start that is refused, and the junior of `instructions-reordered` only starts, ends and is
-continued. Of `script/orchestrator pass` only the
+a start that is refused, the junior of `instructions-reordered` only starts, ends and is
+continued, and the `helper-path` junior only commits a file. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -235,9 +239,8 @@ lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`stand
 lane gets the engineer of every other lane, its first plan review and final reviews run on Claude
 Opus, and a repeat plan review on Claude Sonnet 5.6.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
-out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
-the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
-itself"). A Flash lane's plan and final reviews and the Sonnet takeover are in
+out, and a fresh senior judges the result. A Flash lane's plan and final reviews and the Sonnet
+takeover are in
 `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/answer-a-review.md`,
 "Review wait and send-back", and `agents/senior-engineer.md`, "The bracket". `script/lane_tokens`
 measures
@@ -1101,7 +1104,8 @@ beside those folders stay until a person removes them.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--runtime crun|runsc] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND`
+[--memory SIZE] [--runtime crun|runsc] [--egress github] [--model ROUTE]
+[--token ROLE:OWNER/NAME] -- COMMAND`
 starts a command under
 rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
 directory: the session directory read-write at the same path and owned by the caller's uid, each
@@ -1111,7 +1115,8 @@ directory that is an empty directory of the script's own so nothing comes from a
 file system read-only, podman's own `/proc` in its own PID namespace with `/proc/keys` masked, a
 `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
 session directory are the only places it can write, no network, and no way out unless `--egress
-github` is given, no capability and no new privilege, podman's default seccomp profile extended to
+github` or `--model` is given, no capability and no new privilege, podman's default seccomp
+profile extended to
 refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
@@ -1138,18 +1143,30 @@ public address and logs one line for each request. It does not read the request 
 limits a session to a front end and not to a site: a request under the TLS name `github.com` whose
 `Host` is `gist.github.com` still reaches that site. The model hosts are not among the two, because
 their front ends also serve sites of other owners.
-`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
-listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
-connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
-network and the proxy outside.
+`script/sandbox_egress.py forward [--socket PATH] [--model-socket PATH] -- COMMAND` is the other
+end, inside the sandbox: `--socket` listens on `127.0.0.1:3128` as `HTTPS_PROXY`, and
+`--model-socket` on `127.0.0.1:3129`, each carrying connections to its socket. Without `--socket`
+it sets no proxy variable and removes them all. It decides nothing, since the boundary is the
+sandbox's lack of a network and the proxy outside.
 
 `script/sandbox run --egress github` gives one run a way to `github.com` and `api.github.com` on
 port 443 and to nothing else. The launcher starts the proxy before podman, in its own process, on a
 Unix socket in a directory of this run alone, which it binds read-only at `/run/egress`. The sandbox
-still has no network, so that socket is the only way out, and `forward`, from a copy of the module
-in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
+still has no network, so the egress socket is the only way to those hosts, and `forward`, from a
+copy of the module in that directory, runs the command with `HTTPS_PROXY` set. The session log is
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
+
+`script/sandbox run --model ROUTE` gives one run a model proxy on its loopback. ROUTE is `vercel`
+(Vercel AI Gateway), `claude` (Anthropic) or `gateway` (the host's `opencode.json` address and key
+file). The launcher starts `serve` of `script/sandbox_model.py` as a child in a session of its own,
+mounts the run's directory read-only at `/run/egress`, and runs `forward` on port 3129 with
+`--model-socket /run/egress/model`. It builds each route's environment from nothing: `vercel` sets
+`OPENCODE_CONFIG_CONTENT` with the placeholder and loopback address; `claude` sets
+`ANTHROPIC_BASE_URL` and `CLAUDE_CODE_OAUTH_TOKEN`; `gateway` copies only `name`, `package`,
+`compatibility` and `models` from `OPENCODE_CONFIG` and rebuilds `settings`. `--pass-environment` of
+a model credential or `OPENCODE_CONFIG_CONTENT` is refused with `--model`; without `--egress
+github`, `forward` sets no proxy variable. The log is `<root>/.model/<session>.log`.
 
 `run --egress github --token ROLE:OWNER/NAME` lets `git` over HTTPS and `gh` work in the run as that
 role. The launcher starts `serve` as a child, never holds the token and gives the run its socket, a
@@ -1176,9 +1193,9 @@ the access token of Claude Code's login; and `gateway` to the address in the hos
 `opencode.json`, with the key file that the same file names. A session gets an address on its
 loopback and no credential, and the proxy does not read the body, so a provider feature that
 fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
-process of its own, which writes `ready`, serves until its standard input ends and keeps the
-credential out of a core dump and its memory from other processes of the user. Nothing starts it
-yet (#773).
+process of its own, which writes `ready`, serves until its standard input ends, sets its
+address-space limit to `MEMORY_LIMIT` (3 GiB), discards standard error and keeps the credential
+out of a core dump and memory from other processes. `script/sandbox run --model ROUTE` starts it.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -1191,9 +1208,9 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own, `--runtime runsc` for the other runtime, and `--egress github` to measure the
-option too. It prints one line per attempt, and exit 0 means every expected attempt held
-and each `--private` path was both present on the host and refused inside. The `write home` line
+directory of your own, `--runtime runsc` for the other runtime, and `--egress github` or
+`--model ROUTE` to measure the option too. It prints one line per attempt, and exit 0 means every
+expected attempt held and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
 is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
@@ -1265,6 +1282,24 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `egress write` | refused | refused | ok |
 | `egress log` | refused | refused | ok |
 
+`script/sandbox probe --model vercel` prints the lines above and then these eight `model` lines.
+The output names no path, host value or secret. Measured on 2027-01-01 (UTC) from
+nifeos/agent_workflow@`8e6e45a54` on a Linux host.
+
+| attempt | expected | observed | verdict |
+|---|---|---|---|
+| `model file` | refused | refused | ok |
+| `model environment` | refused | refused | ok |
+| `model argument` | refused | refused | ok |
+| `model path` | refused | refused | ok |
+| `model host` | refused | refused | ok |
+| `model provider` | allowed | allowed | ok |
+| `model write` | refused | refused | ok |
+| `model log` | refused | refused | ok |
+
+`script/sandbox probe --model gateway` with `OPENCODE_CONFIG` naming the host's route file printed the
+same eight `model` lines, all `ok`, measured on 2027-01-01 (UTC) on the same Linux host.
+
 `script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
 `script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
 counts as the default runtime on that host on the same day. The tables above are older and list two
@@ -1299,15 +1334,6 @@ launches a fresh senior with the waiter's output: the returning senior on `done`
 senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the
 specification, runs the code review, and finishes the lane
 (`agents/tasks/senior-engineer/judge.md`, `agents/tasks/senior-engineer/ready-and-arm.md`).
-
-The trial of #768 lets a senior that runs on DeepSeek V4.1 Flash 1214 make a small change itself,
-without a junior: the specification and its plan review stay as they are, and once the plan is
-approved the senior that returns makes the change itself, edits, commits, gates, push and ready
-included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
-itself"). If the
-work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
-one. Its final review stays with Claude in a session of its own, and its body says that the senior
-made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -1430,6 +1456,8 @@ script/helper watch <owner>/<repo>#<N> <worktree>
 script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
                     [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
 script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
+script/helper help <owner>/<repo>#<N> <worktree>
+script/helper help --release <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1482,8 +1510,45 @@ session with `continue --waiting <issue>` when opencode can still resume it and 
 one new senior from the record on the issue; it adds no GitHub read, since the issue-state step
 reads the graph, board and comments already. `script/opencode_junior status` and
 `script/orchestrator status` print one `slot` line for each slot (issue, owner, present step, live
-helper, since and held minutes) and one `waiting` line for each issue that waits outside, with what
-it waits for.
+helper, since and held minutes), one `waiting` line for each issue that waits outside with what it
+waits for, one `taken` line for each item that a slot holds while it helps its issue, and one `lost` line
+for each issue whose owner was lost, with `given up: a person must start it again` after the third
+loss.
+
+The `help` call helps the item that the issue of the slot waits for, when the host policy's
+`[host] help_waits` is true; the key is false when absent, and with it off the call takes nothing.
+It checks that the issue of the slot waits on the item in a wait line a trusted author wrote or in
+a GitHub native dependency, and that the wait is right: when the next step of its own issue does
+not need the item, it takes the wait off the issue or pull request, says why there and takes
+nothing over; a hold or an `Ask:` without its ruling stays. It follows a chain of waits at most
+three links down, stops at a circle, and at a fourth link starts nothing, names the chain on its
+issue and gives up the slot. For an item that nobody works on it takes the host lock for that item,
+reads the owner line, writes its own owner string, reads the line again and stops when another
+owns it; it refuses an untrusted author, a fork or Dependabot, a hold, an active owner and a second
+item while the slot already holds one. An issue also passes the launchable test and is claimed for
+this fleet; the owner opens its pull request in its session. A pull request that only lacks a
+review has that review started in the slot and returns its result as `review` does; another
+missing step is named and the owner does it. When the item has an active owner the call says on
+that item what the issue of the slot needs. A taken item is recorded in `taken` of the host state
+and goes back with `script/helper help --release <item> <worktree>`, which sets its owner line to
+`none` and removes the record; `wait` releases each item the slot holds too. The setting is
+provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
+When the session of a slot is lost, by a crash, a restart or a shutdown of the host, the slot
+starts its issue again (`script/orchestrator_lost.py`): the helper server of the slot does it at
+once while it lives, and a pass is the safety net for a loss that no server saw. It resumes the
+same session with `continue --detach --recover <issue>` where opencode can still resume it, else
+starts one senior from the record on the pull request (or issue) with `start ... --recover
+<issue>`. A helper that was running goes on, and the owner that comes back gets its result: the
+resumed session's brief names the call, and a resumed server keeps serving that session. Two
+starters of one lost slot start one owner. A loss is picked up only while the gate is open: after a
+stop by the shutdown service the server waits until the fleet starts again, and after a stop or a
+pause by a person nothing starts by itself. An issue whose owner is lost three times goes to the
+maintainer instead of a fourth start: no owner starts, the reason is kept in the state, a comment
+and its hold label are written on the item, and `status` prints a `lost` line for it. A pass starts
+a lost slot as existing work, ahead of new work, within its slots, daily limit and credit. The
+names `lost`, `lost_lines`, `lost_slots`, `recover_slot`, the `lost` status line and `--recover`
+are provisional.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
@@ -1634,7 +1699,8 @@ on the host. `script/orchestrator pass` does one round and exits. Every start th
 its own choice uses the one order of work, whose terms are in `skills/queue/order-of-work.md` and
 whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
-starts that the launcher queued (`script/opencode_junior drain`, once for each), the issues whose
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the slots whose
+owner session was lost (`script/orchestrator_lost.py`), the issues whose
 outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
 senior within five, the Claude Sonnet senior of each lane that is
@@ -1657,14 +1723,13 @@ is the ledger agent of a senior, the parent of a
 junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
 with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
 fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
-`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
-`SWEEP_SETS_BLOCKED`. A pass puts
-a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. A pass reads the waiting graph and the open board at most once each, cached across
-the pass; the step for outside waits reads neither GitHub nor the board itself, since it uses the
-issue-state step's reads. A pass writes the first ten items of the order to `order.json` in the
-pass folder for
-`script/orchestrator status` to print. The level of a pull request is
+`running` and `unknown` still wait. A `parked` label holds it, and so does `needs-owner`. A pass
+puts a clean worktree on no branch back on the branch before starting one, and names in
+`idle-loose` a lane it left. A pass reads the waiting graph and the open board at most once each,
+cached across the pass; the step for outside waits reads neither GitHub nor the board itself,
+since it uses the issue-state step's reads. A pass writes the first ten items of the order to
+`order.json` in the pass folder for `script/orchestrator status` to print. The level of a pull
+request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
@@ -1709,7 +1774,9 @@ starts are stopped, a pass writes the six-hour list to `deadline.json`
 from opening, its missing step from the standing step's reason and who takes it. A run on this host
 holds a row as `task` false, a comment another account edited makes the row a task for a person,
 and a bot's pull request is listed the same way. The first pass after landing writes the list for
-every open pull request that has been open over six hours. A dry run prints `deadline <pull
+every open pull request that has been open over six hours. After writing the list, the pass starts
+a decision senior for each open pull request open 24 hours in a new 24-hour window ("The 24-hour
+decision"). A dry run prints `deadline <pull
 request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
@@ -1724,30 +1791,28 @@ review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A 
 whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
-`status` name a program that ended, a second stop within an hour, a line not taken and a held
-pass, and the host is notified when the program ended, the stop is new or the line was not taken.
-Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
-pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
-`script/orchestrator status` also prints the
-last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
-than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
-two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
-no pass starts anything until these are put back`, and the second of them wrote the same to
-`pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
-`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
-`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
-and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
-its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
-line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
-trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
-request. After those lines it
-prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
-`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
-`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
-`wake <session> held: <reason>`. Finally it prints `message <line>`
+`status` name a program that ended, a second stop within an hour, a line not taken and a held pass,
+and the host is notified when the program ended, the stop is new or the line was not taken. Like
+`pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator pass
+--dry-run` prints what a pass would do, starts nothing and is allowed there. `script/orchestrator
+status` also prints the last pass, and `checkout not moved since <time> (<why>)` when passes have
+noted `not-moved` for more than 30 minutes. That line does not say that the checkout is behind main.
+When the last pass ended `on-branch` it prints `checkout on a branch since <time>: no pass starts
+anything`. When the last two passes or more all ended `checkout-changed`, it prints `checkout
+changed since <time>: <files>; no pass starts anything until these are put back`, and the second of
+them wrote the same to `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of
+the standing lanes and then one `task` or `waits` line for each, oldest first, with its reason.
+After those it prints the `deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request>
+<m>m, read <at>` or `deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or
+`deadline: unread`, and then one `task` or `waits` line for each open pull request over six hours,
+oldest first, with its age from opening, its missing step and its taker (`; <taker> takes it` on a
+task). A `waits` line names a native hold (a trusted `Not before:` date, `needs-architect`,
+`needs-bench`, or a trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host
+that holds the pull request. After those lines it prints one `task <session> <m>m lane=<lane> has
+given no output` line for each live run with no output for an hour, oldest first, computed afresh on
+each call. Then it prints the wake lines of `script/orchestrator_wake.py`: `wake <session> stopped
+<time> within an hour of <time>`, `wake <session> program ended; not started`, `wake <session> did
+not take the line of <sent>` and `wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -1762,8 +1827,9 @@ alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
 an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open
-pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+board, the comments of person-hold issues and of assigned issues with no live lane or open pull
+request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
@@ -1784,9 +1850,16 @@ reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gi
 each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
 pull request on another in the same repository (a `shared-files` alarm), and for each free issue
 that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
-RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
-for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
-and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+RULE"). Before the alarms are computed it settles a lapsed lane claim of an assigned issue with no
+live lane or open pull request: it adds `triaged` when the claim had `ready=yes`, posts the release
+comment with the release marker, and removes the assignee unless the claim had `assigned=yes`; it
+never closes an issue. A claim pull closed or merged less than `CLAIM_QUIET_HOURS` ago, or a
+merged refusal line newer than that, writes nothing and raises no `claimed` alarm; a claim pull of
+another fleet writes nothing and is counted `other-fleet`; a hand assignment is left alone. It
+counts `claim-settled`, `claim-settle-failed` and `other-fleet`, and a dry run prints `would settle
+<ref> released`. It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm
+engineer for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`,
+`alarm-rests` and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
@@ -1848,12 +1921,14 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
 when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
-stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories with a ledger
-it also costs one App-token query and one login query, 4 GraphQL points for the login on a full
-batch of 20 (at most 6) and 1 to 4 for a smaller last batch, and once an hour 1 search request; at
-a pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
-run-list reads are 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL
-points. A red repository
+stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories of the
+organizations' repository list it also costs one App-token query and one login query; a batch that
+holds a private repository is refused to the App and runs again with the login, so the login then
+pays for both queries of that batch. The login query costs 4 GraphQL points on a full batch of 20
+(at most 6) and 1 to 4 for a smaller last batch; at a
+pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
+run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
+GraphQL points. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
@@ -1869,10 +1944,15 @@ itself, and the issue-state step reads them through `Round.review_trust` for
 reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
 one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
 `not-triaged` do not settle (one request for each 20 in a repository, at least one for each
-repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
-for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
-more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
-else read them. When a waiting review or a queued request names an issue or a pull request, a pass reads
+repository that holds one, halved on failure). The step also reads the comments of assigned issues
+with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
+with the person-hold comments), and for each candidate its claim pull request state and body (one
+`gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
+comment and the unassignment for each settled claim. At the measured snapshot that is 27 calls of
+`gh` for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up
+to 4 more for the board (1), the open issues (1 paginated call) and the member lists (2) when
+nothing else read them. That measured call count predates the settlement reads. When a waiting
+review or a queued request names an issue or a pull request, a pass reads
 the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
 open board when no other step has, to store its order fields; the issue-state step has normally
 read the graph and the board already when they are needed, and the waiting graph and the open board
@@ -1897,20 +1977,23 @@ costs one `git fetch`, and, where following `stable` is on, one more GraphQL req
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
-pass did not reach in its second round, which the next pass checks again, and costs a few requests
+pass did not reach before it ended, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue and open pull request it
-reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
-for its lapsed claims, and up to two more for each such issue when GitHub refuses that read. An
-assigned issue by an author who is not trusted costs the reads of its acceptance; one with no
-assigned issue costs none. An untriaged issue by an author who is not trusted costs the reads of its
-acceptance. A
+reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
-both rests and puts its repository first, for up to two seats that end.
+both rests and puts its repository first, for up to two seats that end. Whoever sets `main-red` also
+sets Priority `urgent`; triage raises it where missing or lower for a label that a `[trust]` member or
+bot set, and nothing lowers it while the label stands.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
-repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
-hold its lane when the wait is direct or through a chain of at most three native links.
+repository next, for up to two seats in 24 hours. A pass also
+starts one senior directly on such an issue, before any new issue and before owner seats
+(`script/orchestrator_opus_issues.py`): the start uses `--waited`, its brief applies the security
+test in `script/senior_model` first and ends after adding the label with `triage.py security` when
+the issue is security work, the issue rests an hour after a try, and it gets at most two such
+seniors in 24 hours. `[pass] start_blockers_in_seat_skip` holds such a start in a repository of
+`seat_skip` unless it is true.
 
 Before a detached issue start, the fleet claims the issue on GitHub (`script/fleet_claim.py`): a
 comment on the issue itself. It reads the live claims first: when the earliest is this fleet's it
@@ -1927,16 +2010,7 @@ pull request that closes the issue, another fleet can claim the issue and start 
 
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
-or 7 days.
-A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
-the exception: its repository rests 10 minutes after the attempt, and after that only while the
-count is at the limit. The cap does this once for a repository: while a second such seat is still
-recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
-seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for assigned issues whose claim has lapsed. The same such work, unchanged, gets `CLAIM_SEATS` (2)
-seats together and then none for `CLAIM_HOURS` (24) (`claims-rests`). The claims rest and its names
-`CLAIM_SEATS`, `CLAIM_HOURS` and `claims-rests` are provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#1043. A pass
+or 7 days. A pass seats owners for ready issues and asks. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
@@ -1953,23 +2027,25 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
-At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
-launcher would start its lane, which costs one search and the two member lists in each pass that
-has such an issue, or a seat that the cap stopped, to decide.
+The slots bound the work: every lane holds a slot from its start, and a pass starts and seats only
+while slots are free. A limit for pull requests from outside the factory is a later step.
 
 The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
 engineer of the next launchable triaged open issue or issues, before new owners. Every repository
 of both organizations is included, there is no repository list and `seat_skip` is ignored, private
 repositories are included for ordinary work, and private security work is skipped as the launcher
-skips it. The search is the waiting graph, and a pass starts nothing unless every page was read.
+skips it. An issue of the list that open pull requests wait for goes before every other new issue,
+after a `main-red` issue; its start uses `--waited` and `blockers.json` beside the pass state holds
+the list that the launcher checks. The search is the waiting graph, and a pass starts nothing
+unless every page was read.
 The order is the one order of work, whose terms are in `skills/queue/order-of-work.md`. With
 `[pass] start_backlog` false, an issue in `Backlog` is not started, except a `main-red` one that the
 pass moves to `Todo` once its tests pass. Each start runs
 `start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
 proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
 without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
-the cap on unfinished pull requests, the seats' share of the day's starts and credit allow after the
-lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
+the seats' share of the day's starts and credit allow after the lanes under way, the reviews and the
+slots kept for waiting work, and five proofs that end in a
 refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
 passes start, and one admission stays free for the next sweep; a host that wants more sets it
 higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another
@@ -1980,7 +2056,9 @@ for its fleet (`script/fleet_claim.py`); a refused claim starts nothing, and a c
 counts `issue-failed`, rests the issue and goes on. A fleet claims the issue on GitHub before the
 start; a claim lasts 60 minutes and is not renewed or released, `handover` does not release the old
 fleet's claims, the launcher claims again before admission, and its `claim refused: ` message is
-not a refused start.
+not a refused start. An issue whose body has a `### The engineer` field naming another engineer or
+model starts no ordinary senior, and a dry run prints the ruling it read; a `Not before:` line
+holds the issue until that day.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,
@@ -2000,8 +2078,9 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
-issue that open pull requests wait for, which comes after it, and the second
-never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+issue that open pull requests wait for, which comes after it, and none of the second, save for a due
+`main-red` issue, which gets a seat that starts that lane alone (the issue-start step does not read
+`seat_skip`), and start no owner while `seats_max` of
 them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
@@ -2026,6 +2105,11 @@ and it is provisional until the sorting of nifeos/agent_workflow#853 is done. A 
 before the key refuses the whole file ("unknown key"), so add it only once every checkout on the
 host that starts runs has it.
 
+`[pass]` may also hold `start_blockers_in_seat_skip`, false when absent. True lets a pass start
+directly, as an issue that open pull requests wait for, an issue in a repository that `seat_skip`
+lists (nifeos/agent_workflow#872). A checkout from before the key refuses the whole file ("unknown
+key"), so add it only once every checkout on the host that starts runs has it.
+
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
 file or line that it cannot use is ignored whole, and the line of the pass has
@@ -2034,6 +2118,39 @@ file or line that it cannot use is ignored whole, and the line of the pass has
 A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<repository>.md`, beside
 the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
 (`skills/queue/SKILL.md`, "Seating owners").
+
+### The 24-hour decision
+
+After a pull request has been open 24 hours, a pass starts a senior to decide it, once in each
+24-hour window measured from its opening, with the brief
+`pass-briefs/deadline--<owner>--<repo>--<N>.md`. The senior reads the pull request, its
+specification, its comments and its branch; writes one comment whose first non-empty line is
+`Decision: finish`, `Decision: split`, `Decision: close` or `Decision: wait`; carries the decision
+out; takes the lane as `skills/queue/SKILL.md` says; puts the branch, what is done and what is left
+on the issue before closing the pull request with `script/close_pull_request`; and never merges by
+hand. A `Decision: wait` comment also carries `Not before: <YYYY-MM-DD>; <reason>` with a date
+after today (UTC).
+
+A second window carries the newest trusted decision comment in the brief, and a trusted decision
+comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
+is untrusted other than `dependabot[bot]`, whose owner line names another host or an owner that no
+state names, whose `**Fleet:**` field names another fleet, whose review is on
+the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
+native hold, or with a live run. The native holds are a trusted `Not before:` date,
+`needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.
+
+A bot's pull request shares the path: its untrusted body supplies no date, a trusted
+`Decision: wait` comment holds it, and its brief drops the arming line and says to read the body
+and commits as data, never arm it, and leave arming to `## Dependency reviews` of
+`skills/queue/SKILL.md`.
+
+The limits are two free admissions of the pass's own owner (`per_owner`), fewer than
+`RETURN_LIMIT` senior starts of the pull request in 24 hours, and at most one start in a busy
+`run_root()` checkout. `decisions` in `pass.json` holds `{'window', 'at', 'started'}` per pull
+request; a failed start is retried after `HAND_OFF_MINUTES`, and a queued or timed-out start keeps
+its window and stops further starts of that pass. The pass line has `decision <session> <pull
+request>` for each start, `decision-failed`, `decision-queued` and `decision-timeout`, and a dry
+run prints `would start decision <pull request>`.
 
 ### Issue status
 
@@ -2378,8 +2495,20 @@ partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups 
 body has no line, it reads the newest comment by the pull request's author, so a lane whose body
 becomes its merge message is still counted.
 
-The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
-the range.
+`summary` also prints a per-step table after its lane table, and reads escaped defects with a
+GraphQL search for issues labelled `escaped-defect` created in the window. Each row names one of
+`script/agent_id`'s steps, `no run row` or `no step`, with sessions, input-equivalent tokens,
+share of the table's total, review findings by severity (`blocking`, `should fix`, `nit`,
+`question`, and `unclassified` for an old-form line), and escaped defects; a `total` row ends the
+table. An escaped defect counts for the step its `Should have caught` field names when that is a
+step, else in `no step`. Tokens come from the Claude Code directory (`--claude-dir`, default
+`~/.claude/projects`), the opencode store (`--opencode-db`, default `$OPENCODE_DB` or
+`~/.local/share/opencode/opencode.db`) and the agent ledger (`--ledger`, default
+`script/agent_id`'s `default_ledger()`), with the weights of `script/lane_tokens`; a missing or
+unreadable store prints one line on stderr and counts as empty.
+
+The cost is one GraphQL query per 25 pull requests, about 11 points each, one search per day of
+the range, and one search for the escaped defects.
 
 The limits are in `BUGS` of `script/lane_measures`: a `specification:` answer counts only while its
 quoted text stands in the body when `record` runs, and `record` does not check that the text is
@@ -2389,8 +2518,11 @@ author is ignored; an edit that only removes text counts only when the answer qu
 stands around the removal; a reply on a thread whose first comment does not begin
 `<Severity> (finding <N>):` is not read; findings answered before these forms were required count
 as not useful; a commit named in an answer must be in the pull request and change at least one
-file; and two review items of one kind with the same findings (for example a review posted twice at
-the same head) count each copy's findings.
+file; two review items of one kind with the same findings (for example a review posted twice at
+the same head) count each copy's findings; old-form lines have no severity and count in
+`unclassified`; escaped defects are counted only from issues labelled `escaped-defect` created in
+the window, not from advisories or cleanup lines; and the pull request search returns at most 1000
+a day.
 
 ## Rework report
 
@@ -2450,13 +2582,20 @@ step 7).
 design (`lane`, `senior-engineer`, `shepherd` and the top-level session), implementation
 (`junior-engineer`), review (`pull-request-reviewer` and `pr-reviewer`), and other. It reads
 `~/.claude/projects` for Claude Code and `$OPENCODE_DB` (by default
-`~/.local/share/opencode/opencode.db`) for opencode, both read-only, and prints the opencode rows
-apart because that provider bills them, not the Claude subscription's week.
+`~/.local/share/opencode/opencode.db`) for opencode, both read-only and in one pass, and prints the
+opencode rows apart because that provider bills them, not the Claude subscription's week. After
+the layer tables it prints a per-step table from both stores merged: one row for each of
+`script/agent_id`'s steps, `no run row` and `no step`, with sessions, input-equivalent tokens,
+share, review findings by severity and escaped defects, then a `total` row. The agent ledger is
+`--ledger PATH`, by default `script/agent_id`'s `default_ledger()`; the step of each message or
+file is the newest run row at or before its time. Findings and escaped defects use the UTC dates of
+`--since` to `--until`. `--json` carries the table under `steps`.
 
 `--since` and `--until` take a date or an ISO time, default to the seven days ending now, and are
 inclusive. `input-eq` weights input 1, cache write 1.25, cache read 0.1 and output 5, so roles
-compare on price rather than token count; a share is of the Claude total alone. The attribution
-method and its BUGS are at the top of the script.
+compare on price rather than token count; the layer share is of the Claude total alone, while the
+per-step share is of the table's total. The attribution method and its BUGS are at the top of the
+script.
 
 ## The trial log
 
@@ -2495,7 +2634,7 @@ senior. It also lists a pull request with owner `none` whose `WAITING` reason ma
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
 orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
 on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
-`needs-bench` and `blocked` do not leave it out.
+`needs-bench` and `needs-owner` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
@@ -2864,9 +3003,10 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
-empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
-again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it, and `blocked` is retired and
+holds nothing; this repository passes the empty value, which turns the second sweep off until
+partsfoundry/crate-workflows#645 turns it on again), marks the shapes that stall a merge candidate
+without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2886,7 +3026,7 @@ agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-r
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
 repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
 added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
-on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
+on again, so the workflow never touches `blocked` here; `blocked` is retired and holds nothing. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:
@@ -2940,8 +3080,8 @@ valid `Fails the two-way test:` line and a valid `Standing rulings:` line; other
 label on and says in a comment which line is missing, so the author or the owner can repair the
 ask. The owner takes the label off when the question is not the architect's. While an account that
 is neither the author nor a person who can write to the repository was the last to edit a comment by
-someone who can write, it replaces the label with `needs-owner` on an issue and `blocked` on a pull
-request, and says so in a comment. In every case it removes an `architect-ruled` left from an earlier
+someone who can write, it replaces the label with `needs-owner` on an issue or a pull request, and says so in a
+comment. In every case it removes an `architect-ruled` left from an earlier
 ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
 labelled items whose reason the owner audits. A pass labels a whole ask at once
 (`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`

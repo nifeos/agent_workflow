@@ -21,7 +21,11 @@ first, each a `commit` and a `task`. A pull request that has been reviewed or co
 `submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
 after the start of the reviewer. `api repos/<o>/<r>` answers `{'private': <the repository's
 private, default false>}`, and `api -X POST repos/<o>/<r>/issues/<N>/comments -f body=<text>`
-records an issue comment by `calef` as the reviews POST does.
+records an issue comment by `calef` as the reviews POST does. `api repos/<o>/<r>/pulls/<N>` answers
+the pull request's `body`, its `head.sha` (the item's `headRefOid`, else forty zeroes) and its
+`base` on the default branch `main`, and `api repos/<o>/<r>/compare/main...<forty zeroes>` answers
+`{'status': 'ahead', 'files': []}`, since the stand-in keeps no files, so the change is not low-risk
+and the final review runs on Claude. Any other compare range or a `--jq` filter is refused.
 `api --paginate orgs/<org>/repos?type=all&per_page=100 --jq
 '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv'` answers one tab-separated line for
 each repository of that organization, with `false`, `true` and `false` for its archived, issues and
@@ -74,12 +78,6 @@ POST_REVIEW_PENDING = '5d10728c6a30c916e532b457ea829f3a8647ecaf7886c5976cecc0edc
 STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
 # CANARY_QUERY in script/stable
 STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517b5322d3'
-# ISSUE_QUERY in script/unfinished_cap.py
-UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e0936200dd'
-# SEARCH_QUERY in script/unfinished_cap.py
-UNFINISHED_SEARCH_QUERY = 'bf75551090a26c8faa8dc2872f793d144f4df62b4c2ad2c616816d8c0bfbf64b'
-# SEARCH in script/unfinished_cap.py
-UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # ASK_QUERY in script/orchestrator_pass.py
 ASK_QUERY = '1176e8c5f7c8361e359bda6ea9987b15937a22a117d5f1d47255ab6aa8734fc5'
 # QUERY in script/sonnet_fallback.py
@@ -132,9 +130,6 @@ ISSUE_STATUS_PR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # is
 POST_REVIEW_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # post_review.read
 POST_REVIEW_PENDING_CALL = ([], {'o': '-f', 'r': '-f', 'n': '-F'})  # post_review.pending_lines
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
-# unfinished_cap.read; no page follows here
-UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
-UNFINISHED_SEARCH_CALL = ([], {'q': '-f'})  # unfinished_cap.read with no issue named
 LANE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # sonnet_fallback.read
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 ASK_CALL = ([], {'q': '-f'})  # ASK_QUERY in script/orchestrator_pass.py
@@ -427,24 +422,6 @@ def set_type(state, issue_id, type_id):
     return {'data': {'updateIssueIssueType': {'issue': {'id': issue_id}}}}
 
 
-def unfinished_pulls(state):
-    """Every open pull request of the two organizations, as `unfinished_cap` asks for them."""
-    def author(login):
-        return {'__typename': 'User', 'login': login}
-
-    def labels(one):
-        return {'nodes': [{'name': label} for label in one['labels']]}
-
-    return [{'number': one['number'], 'body': one['body'], 'author': author(one['author']),
-             'repository': {'nameWithOwner': repo_name}, 'labels': labels(one),
-             'closingIssuesReferences': {'nodes': [
-                 {'number': int(n), 'repository': {'nameWithOwner': repo_name}}
-                 for n in CLOSES.findall(one['body'] or '')]}}
-            for repo_name, repo in state['repositories'].items()
-            if repo_name.split('/')[0] in ('nifeos', 'partsfoundry')
-            for one in repo['items'] if one['kind'] == 'pull_request' and is_open(one)]
-
-
 def untriaged_search(state, org):
     """The open, unassigned issues of `org` without an excluded label, as the untriaged search
     asks."""
@@ -467,32 +444,6 @@ def untriaged_search(state, org):
     return [{'data': {'search': {
         'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
         'nodes': nodes}}}]
-
-
-def unfinished(state, name, number):
-    """The issue, and every open pull request of the two organizations, as `ISSUE_QUERY` asks."""
-    _repo, found = item(state, name, number)
-
-    def author(login):
-        return {'__typename': 'User', 'login': login}
-
-    def labels(one):
-        return {'nodes': [{'name': label} for label in one['labels']]}
-
-    nodes = unfinished_pulls(state)
-    return {'data': {
-        'repository': {'issue': {'body': found['body'], 'author': author(found['author']),
-                                 'labels': labels(found)}},
-        'search': {'issueCount': len(nodes), 'nodes': nodes,
-                   'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
-
-
-def unfinished_search(state):
-    """Every open pull request of the two organizations, as `SEARCH_QUERY` asks."""
-    nodes = unfinished_pulls(state)
-    return {'data': {'search': {
-        'issueCount': len(nodes), 'nodes': nodes,
-        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
 
 
 def lane(state, name, number):
@@ -604,8 +555,6 @@ def graphql(state, words, jq):
     calls = {ISSUES_QUERY: ISSUES_CALL, ISSUES_BLOCKERS_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
              DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
-             UNFINISHED_QUERY: UNFINISHED_CALL,
-             UNFINISHED_SEARCH_QUERY: UNFINISHED_SEARCH_CALL,
              BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
              WAITING_QUERY: WAITING_CALL, UNTRIAGED_QUERY: UNTRIAGED_CALL,
@@ -674,17 +623,9 @@ def graphql(state, words, jq):
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:
         return set_type(state, values['issue'], values['type'])
-    if known == UNFINISHED_SEARCH_QUERY:
-        if values['q'] != UNFINISHED_SEARCH:
-            raise Unmatched('graphql search')
-        return unfinished_search(state)
     name = f'{values["owner"]}/{values["name"]}'
     if known == NATIVE_QUERY:
         return native(state, name, int(values['number']))
-    if known == UNFINISHED_QUERY:
-        if values['q'] != UNFINISHED_SEARCH:
-            raise Unmatched('graphql search')
-        return unfinished(state, name, int(values['number']))
     if known == LANE_QUERY:
         return lane(state, name, int(values['number']))
     if known in (ISSUES_QUERY, ISSUES_BLOCKERS_QUERY):
@@ -985,6 +926,27 @@ def api(state, words):
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))
             return emit(rest_item(name, found), jq)
+        if len(parts) == 4 and parts[2] == 'pulls' and parts[3].isdigit() and query is None:
+            # `script/review_wait`'s class read
+            name = f'{parts[0]}/{parts[1]}'
+            repo, found = item(state, name, int(parts[3]))
+            if found['kind'] != 'pull_request':
+                raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+            default_branch = repo.get('default_branch', 'main')
+            return emit({
+                'body': found['body'],
+                'head': {'sha': found.get('headRefOid') or '0' * 40},
+                'base': {'ref': default_branch,
+                         'repo': {'full_name': name, 'default_branch': default_branch}},
+            }, jq)
+        if len(parts) == 4 and parts[2] == 'compare' and query is None:
+            # `script/review_wait`'s class read: the stand-in keeps no files, so the change is not
+            # low-risk and the final review runs on Claude
+            name = f'{parts[0]}/{parts[1]}'
+            repository(state, name)
+            if parts[3] != 'main...' + '0' * 40 or jq is not None:
+                raise Unmatched('api repos/' + path)
+            return emit({'status': 'ahead', 'files': []})
         if (len(parts) == 5 and parts[2] == 'issues' and parts[3].isdigit()
                 and parts[4] == 'timeline' and query is not None):
             name = f'{parts[0]}/{parts[1]}'
@@ -1220,9 +1182,14 @@ def pr(state, words):
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
                 or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'],
-                                     ['--json', 'state,body'])):
+                                     ['--json', 'state,body'],
+                                     ['--json', 'state,headRefOid,body'])):
             raise Unmatched('pr view call')
         found = pull_request_item(state, words[3], int(words[1]))
+        if words[4:] == ['--json', 'state,headRefOid,body']:
+            return emit({'state': found['state'],
+                         'headRefOid': found.get('headRefOid') or '0' * 40,
+                         'body': found['body']})
         if words[4:] == ['--json', 'state,body']:
             return emit({'state': found['state'], 'body': found['body']})
         if words[5] == 'state':
