@@ -1,0 +1,7 @@
+claude reviewer resumes its session
+a resumed claude run that exits 1 with no result object
+a resumed claude run that exits 1 with an error result before its first turn
+a resumed claude run whose login is refused writes the hold
+a Sonnet plan brief with the continued note runs with --resume
+a Sonnet plan brief with the continued note runs without --resume
+claude resume refusals

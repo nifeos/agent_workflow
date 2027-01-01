@@ -96,6 +96,24 @@ REFUSALS_QUERY = 'af371cadf6fd01fc8bd4834d925637b9bd956a1f2aed02b19d9e96b663ab48
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = '1e1810ccbc58625ba59188e798a59e0f1fbf6e844330db684680b8c24b28dbd6'
 REFUSALS_OF_QUERY = '0ed6ba679f251620f311a64c448fd31296f4bc7f7b2e96982a989436e6cbaba1'
+# UNTRIAGED_QUERY in agents/repo-owner/scripts/triage.py
+UNTRIAGED_QUERY = 'ffb43ce78001a16f360f957a9638040e5d94065cf62c72ca9f8294802b8070c5'
+# untriaged_search_text in agents/repo-owner/scripts/triage.py, for the shipped settings
+UNTRIAGED_SEARCHES = {
+    'nifeos': (
+        'org:nifeos is:issue is:open archived:false no:assignee -label:"agent-ready" '
+        '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
+        '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
+        '-label:"triaged" -label:"wontfix"'),
+    'partsfoundry': (
+        'org:partsfoundry is:issue is:open archived:false no:assignee -label:"agent-ready" '
+        '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
+        '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
+        '-label:"triaged" -label:"wontfix"'),
+}
+UNTRIAGED_EXCLUDED = frozenset(
+    label for text in UNTRIAGED_SEARCHES.values()
+    for label in re.findall(r'-label:"([^"]+)"', text))
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -105,6 +123,7 @@ SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # tria
 SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
 WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
+UNTRIAGED_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # triage.untriaged_search
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 ISSUE_STATUS_PR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # issue_status
@@ -405,6 +424,30 @@ def set_type(state, issue_id, type_id):
     return {'data': {'updateIssueIssueType': {'issue': {'id': issue_id}}}}
 
 
+def untriaged_search(state, org):
+    """The open, unassigned issues of `org` without an excluded label, as the untriaged search
+    asks."""
+    nodes = []
+    for repo_name in sorted(state['repositories']):
+        if repo_name.split('/')[0] != org:
+            continue
+        repo = state['repositories'][repo_name]
+        for one in sorted(repo['items'], key=lambda item: item['number']):
+            if one['kind'] != 'issue' or not is_open(one):
+                continue
+            if one.get('assignees') or set(one['labels']) & UNTRIAGED_EXCLUDED:
+                continue
+            created = one.get('created_at')
+            nodes.append({
+                'number': one['number'], 'createdAt': created,
+                'updatedAt': one.get('updated_at') or created,
+                'repository': {'nameWithOwner': repo_name,
+                               'isPrivate': repo.get('private', False)}})
+    return [{'data': {'search': {
+        'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
+        'nodes': nodes}}}]
+
+
 def unfinished(state, name, number):
     """The issue, and every open pull request of the two organizations, as `ISSUE_QUERY` asks."""
     _repo, found = item(state, name, number)
@@ -541,7 +584,7 @@ def graphql(state, words, jq):
              DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
-             WAITING_QUERY: WAITING_CALL,
+             WAITING_QUERY: WAITING_CALL, UNTRIAGED_QUERY: UNTRIAGED_CALL,
              ASK_QUERY: ASK_CALL,
              NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL,
@@ -597,6 +640,12 @@ def graphql(state, words, jq):
         return [{'data': {'search': {
             'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
             'nodes': nodes}}}]
+    if known == UNTRIAGED_QUERY:
+        org = next((name for name, text in UNTRIAGED_SEARCHES.items()
+                    if values['search'] == text), None)
+        if org is None:
+            raise Unmatched('graphql search')
+        return untriaged_search(state, org)
     if known == SET_PRIORITY_MUTATION:
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:
