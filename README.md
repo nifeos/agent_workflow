@@ -169,31 +169,35 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `instructions-reordered`: a session that was told its two `AGENTS.md` files in another order than
   the launcher names them in is continued (nifeos/agent_workflow#738). It fails when the stand-in
   for opencode refuses the order, as opencode does, or when the session does not keep its own.
+- `helper-path`: a detached senior with a helper server runs `review plan`, `junior`, `fix`,
+  `review final` and `watch` in its slot. It fails when a call is refused, when the junior's
+  commits or the two reviews are missing, when the helper is not counted in the slot, or when a
+  slot or the helper server is left behind.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
-`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/helper`, `script/orchestrator status`
+and `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
-`senior.sh`, `shepherd.sh` and `returning.sh`, which run the commands their definitions give; and
-`gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
-calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
-number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and
-`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
-scenario fails before it runs when that text is no longer in the file.
+`senior.sh`, `shepherd.sh`, `returning.sh` and `helper-senior.sh`, which run the commands their
+definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
+and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
+unknown repository or number is refused and fails the scenario, so a new call in a script is never
+answered with an empty success. Each of `owner.sh`, `senior.sh`, `shepherd.sh`, `returning.sh`,
+`helper-senior.sh` and `claude` marks each command it takes from a definition with `# from <file>:
+<text>`, and a scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
-a start that is refused, and the junior of `instructions-reordered` only starts, ends and is
-continued. Of `script/orchestrator pass` only the
+a start that is refused, the junior of `instructions-reordered` only starts, ends and is
+continued, and the `helper-path` junior only commits a file. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning

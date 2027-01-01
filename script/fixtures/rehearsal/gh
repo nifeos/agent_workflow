@@ -21,7 +21,11 @@ first, each a `commit` and a `task`. A pull request that has been reviewed or co
 `submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
 after the start of the reviewer. `api repos/<o>/<r>` answers `{'private': <the repository's
 private, default false>}`, and `api -X POST repos/<o>/<r>/issues/<N>/comments -f body=<text>`
-records an issue comment by `calef` as the reviews POST does.
+records an issue comment by `calef` as the reviews POST does. `api repos/<o>/<r>/pulls/<N>` answers
+the pull request's `body`, its `head.sha` (the item's `headRefOid`, else forty zeroes) and its
+`base` on the default branch `main`, and `api repos/<o>/<r>/compare/main...<forty zeroes>` answers
+`{'status': 'ahead', 'files': []}`, since the stand-in keeps no files, so the change is not low-risk
+and the final review runs on Claude. Any other compare range or a `--jq` filter is refused.
 `api --paginate orgs/<org>/repos?type=all&per_page=100 --jq
 '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv'` answers one tab-separated line for
 each repository of that organization, with `false`, `true` and `false` for its archived, issues and
@@ -922,6 +926,27 @@ def api(state, words):
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))
             return emit(rest_item(name, found), jq)
+        if len(parts) == 4 and parts[2] == 'pulls' and parts[3].isdigit() and query is None:
+            # `script/review_wait`'s class read
+            name = f'{parts[0]}/{parts[1]}'
+            repo, found = item(state, name, int(parts[3]))
+            if found['kind'] != 'pull_request':
+                raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+            default_branch = repo.get('default_branch', 'main')
+            return emit({
+                'body': found['body'],
+                'head': {'sha': found.get('headRefOid') or '0' * 40},
+                'base': {'ref': default_branch,
+                         'repo': {'full_name': name, 'default_branch': default_branch}},
+            }, jq)
+        if len(parts) == 4 and parts[2] == 'compare' and query is None:
+            # `script/review_wait`'s class read: the stand-in keeps no files, so the change is not
+            # low-risk and the final review runs on Claude
+            name = f'{parts[0]}/{parts[1]}'
+            repository(state, name)
+            if parts[3] != 'main...' + '0' * 40 or jq is not None:
+                raise Unmatched('api repos/' + path)
+            return emit({'status': 'ahead', 'files': []})
         if (len(parts) == 5 and parts[2] == 'issues' and parts[3].isdigit()
                 and parts[4] == 'timeline' and query is not None):
             name = f'{parts[0]}/{parts[1]}'
@@ -1157,9 +1182,14 @@ def pr(state, words):
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
                 or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'],
-                                     ['--json', 'state,body'])):
+                                     ['--json', 'state,body'],
+                                     ['--json', 'state,headRefOid,body'])):
             raise Unmatched('pr view call')
         found = pull_request_item(state, words[3], int(words[1]))
+        if words[4:] == ['--json', 'state,headRefOid,body']:
+            return emit({'state': found['state'],
+                         'headRefOid': found.get('headRefOid') or '0' * 40,
+                         'body': found['body']})
         if words[4:] == ['--json', 'state,body']:
             return emit({'state': found['state'], 'body': found['body']})
         if words[5] == 'state':
