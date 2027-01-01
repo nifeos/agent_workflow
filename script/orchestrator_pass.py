@@ -7875,6 +7875,8 @@ def selftest(junior, module, chosen_part):
             self.inbox_calls = []
             self.inbox_fails = {}
             self.inbox_fail_after = {}
+            # a message `needs_fields` raises instead of answering
+            self.needs_fields_fails = False
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
@@ -8192,6 +8194,11 @@ def selftest(junior, module, chosen_part):
                 result['unread'] = list(unread)
             return 0
 
+        def needs_fields(self, *args):
+            if self.needs_fields_fails:
+                raise shipped.triage.Failure(self.needs_fields_fails)
+            return shipped.triage.needs_fields(*args)
+
         def scripts(self):
             return types.SimpleNamespace(
                 settings=shipped.settings,
@@ -8201,7 +8208,7 @@ def selftest(junior, module, chosen_part):
                 triage=types.SimpleNamespace(
                     issues=self.issues, ready=shipped.triage.ready,
                     untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
-                    needs_fields=shipped.triage.needs_fields,
+                    needs_fields=self.needs_fields,
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
                     names=shipped.triage.names,
@@ -27205,10 +27212,60 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     state = module.snapshot()
                     state['queue'] = [queued_entry(owner='none', lane='nifeos/r')]
                     module.save_state(module.default_state_path(), state)
-                    r = once(gh=Allowance(world=world))
+                    queue_stays = Commands({('drain',): lambda _argv: (
+                        0, 'orchestrator: queue empty\n')})
+                    r = once(gh=Allowance(world=world), commands=queue_stays)
                     expect('pass triage queued issue-triager counts busy and starts none',
                            (triage_part(r, 'triage-busy'), triage_start_calls(r)),
                            (['triage-busy 1 (nifeos/r)'], []))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    world.needs_fields_fails = 'needs fields down'
+                    failed = once(gh=Allowance(world=world))
+                    seen = memory().get('triage_seen', {}).get('nifeos/r', {})
+                    world.needs_fields_fails = False
+                    retried = once(gh=Allowance(world=world))
+                    expect('pass triage needs_fields failure counts and retries',
+                           (triage_part(failed, 'triage-failed'), len(triage_start_calls(failed)),
+                            seen.get('more'), len(triage_start_calls(retried))),
+                           (['triage-failed 1 (nifeos/r needs fields down)'], 0, True, 1))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    first = once(gh=Allowance(world=world))
+                    world.repos['nifeos/r']['untriaged'][6] = {
+                        'title': 'new incomplete', 'body': incomplete_body,
+                        'updatedAt': '2026-12-02T00:00:00Z'}
+                    early = once(gh=Allowance(world=world), at=later(minutes=5))
+                    seen = memory().get('triage_seen', {}).get('nifeos/r', {})
+                    day = once(gh=Allowance(world=world), at=later(minutes=25 * 60))
+                    starts = triage_start_calls(day)
+                    brief = contents(starts[0][4]) if starts else ''
+                    expect('pass triage unchanged issue rests while another waits its day',
+                           (len(triage_start_calls(first)), len(triage_start_calls(early)),
+                            seen.get('more'), len(starts), 'nifeos/r#5' in brief,
+                            'nifeos/r#6' in brief,
+                            memory().get('triage_agents', {}).get('nifeos/r', {})
+                            .get('issues')),
+                           (1, 0, True, 1, False, True,
+                            {'5': '2026-12-01T00:00:00Z', '6': '2026-12-02T00:00:00Z'}))
+
+                with scratch():
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}})
+                    no_root = Commands({('make',): lambda _argv: (
+                        1, '', 'stable_worktree: boom\n', False)})
+                    r = once(gh=Allowance(world=world), commands=no_root)
+                    expect('pass triage starts no agent without a checkout',
+                           (triage_start_calls(r), 'worktree-failed (boom)' in r.parts,
+                            'nifeos/r' in memory().get('triage_agents', {})),
+                           ([], True, False))
 
                 with scratch():
                     world = World().add('nifeos/r', ready=[], untriaged={

@@ -134,3 +134,6 @@ pass triage dry run names changed and unchanged repositories
 pass triage trust read failure counts triage-failed and calls no inbox
 pass triage notes one total for two repositories
 wake real module wakes a live orchestrator session
+pass triage needs_fields failure counts and retries
+pass triage unchanged issue rests while another waits its day
+pass triage starts no agent without a checkout

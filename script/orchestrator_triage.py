@@ -260,9 +260,11 @@ def _triage_busy(round_, repository):
         if (isinstance(row, dict) and round_.module.is_alive(row.get('pid'))
                 and isinstance(row.get('lane'), str) and row['lane'].lower() == wanted):
             return True
-    return any(isinstance(entry, dict) and isinstance(entry.get('lane'), str)
-               and entry['lane'].lower() == wanted
-               for entry in state.get('queue') or [])
+    for entry in state.get('queue') or []:
+        if (isinstance(entry, dict) and isinstance(entry.get('lane'), str)
+                and entry['lane'].lower() == wanted):
+            return True
+    return False
 
 
 def start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen):
