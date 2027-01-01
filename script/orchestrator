@@ -357,6 +357,9 @@ by lane/994-handover: `script/orchestrator_handover.py` with its `ACTIVITY_MINUT
 `selected`, `default_edit_fleet`, `handover`, `load_beside`, `load_fleet_owner`, `load_stale` and
 `selftest`; `HANDOVER_PATH` and `load_handover`; the `handover` subcommand; and `HANDOVER_OFFER` in
 `script/orchestrator_stop.py` beside `POWER_OFF`.
+Provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions: `LOST_PATH`, `load_lost`, the
+`lost` lines of `status`, and the marking of a person's lost slots as manual when `start` opens
+the gate.
 """
 
 import contextlib
@@ -404,6 +407,7 @@ STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
 HANDOVER_PATH = os.path.join(ROOT, 'script', 'orchestrator_handover.py')
+LOST_PATH = os.path.join(ROOT, 'script', 'orchestrator_lost.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
@@ -482,6 +486,14 @@ def load_handover():
     if 'handover' not in _MODULES:
         _MODULES['handover'] = load_file('orchestrator_handover', HANDOVER_PATH)
     return _MODULES['handover']
+
+
+def load_lost():
+    """`script/orchestrator_lost.py` as a module, read once. Name: provisional, minted
+    2027-01-01 (UTC) by lane/894-lost-sessions."""
+    if 'lost' not in _MODULES:
+        _MODULES['lost'] = load_file('orchestrator_lost', LOST_PATH)
+    return _MODULES['lost']
 
 
 def load_unstarted():
@@ -656,7 +668,10 @@ def command_pause(module):
 def command_start(module, confirm_second=False, fleet_read=None):
     """Write the started gate, say when it started, and name the queue it leaves alone and the runs
     that were cut short; refuse first when another fleet was active."""
-    _word, old_since = module.gate(module.snapshot())
+    before = module.snapshot()
+    _word, old_since = module.gate(before)
+    manual = (_word == module.PAUSED
+              and module.stopped_reason(before) != module.SHUTDOWN_REASON)
     start = load_start()
     read = start.fleet_read if fleet_read is None else fleet_read
     try:
@@ -679,6 +694,16 @@ def command_start(module, confirm_second=False, fleet_read=None):
         print(notice)
     _word, since, _changed = module.set_gate(module.STARTED)
     print('started' if old_since is None else f'started since {since}')
+    if manual:
+        try:
+            junior, _orchestrator = modules()
+            lost = load_lost()
+            now = datetime.datetime.now(datetime.timezone.utc)
+            for slot in lost.lost_slots(junior, module, before, now):
+                lost.mark_manual(module, module.default_state_path(), slot,
+                                 'a person stopped or paused the fleet', now)
+        except Exception as err:
+            print(f'orchestrator: could not mark lost slots manual: {err}', file=sys.stderr)
     state = module.snapshot()
     if state['queue']:
         print(f"queued {len(state['queue'])}; script/opencode_junior drain starts the next one")
@@ -719,8 +744,8 @@ def use_session_gh(junior):
 
 def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
     """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line
-    and its `start wait <target> <waiting>` lines, one `slot` line for each row and one `waiting`
-    line for each outside wait, a line for each review waiting for a model (`review wait <pull
+    and its `start wait <target> <waiting>` lines, one `slot` line for each row, one `waiting`
+    line for each outside wait, one `taken` line for each item a slot holds, a line for each review waiting for a model (`review wait <pull
     request> <waiting>`), when the next sweep is due, each run going and each run that was cut
     short. The `slot` and `waiting` lines use `junior.slot_line` and `module.wait_text` and read
     no GitHub."""
@@ -759,6 +784,11 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for record in module.waiting(state):
         words = module.wait_text(record.get('wait'))
         print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
+              f"since={record.get('since')} session={record.get('session')}")
+    for line in load_lost().lost_lines(state):
+        print(line)
+    for record in module.taken(state):
+        print(f"taken {record.get('item')} owner={record.get('owner')} "
               f"since={record.get('since')} session={record.get('session')}")
     for entry in module.reviews(state):
         waiting = entry.get('waiting')
@@ -1193,7 +1223,9 @@ def selftest_cases(part):
                 waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
                           'worktree': '/w', 'pull_request': None,
                           'wait': {'kind': 'architect', 'target': None, 'date': None},
-                          'since': started}]))
+                          'since': started}],
+                taken=[{'item': 'o/r#3', 'session': slot, 'owner': 'o',
+                        'kind': 'issue', 'since': started}]))
             _junior.write_state(_junior.session_path(slot, '.json'),
                                 {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
                                  'step': 'build'})
@@ -1203,14 +1235,16 @@ def selftest_cases(part):
             lines = out.split('\n')
             slot_lines = [line for line in lines if line.startswith('slot ')]
             waiting_lines = [line for line in lines if line.startswith('waiting ')]
-            expect('status prints slot and waiting lines from the orchestrator',
+            taken_lines = [line for line in lines if line.startswith('taken ')]
+            expect('status prints slot, waiting and taken lines from the orchestrator',
                    (code, len(slot_lines),
                     slot_lines[0].startswith(
                         f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
                         f'since={started} held='),
-                    waiting_lines),
+                    waiting_lines, taken_lines),
                    (0, 1, True,
-                    [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
+                    [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}'],
+                    [f'taken o/r#3 owner=o since={started} session={slot}']))
 
         with scratch():
             code, out, _err = say('status', count=lambda: 0, **person)
@@ -1602,6 +1636,69 @@ def selftest_cases(part):
                    (1, '', 'orchestrator: another fleet could not be read: no network\n', True,
                     0, 'orchestrator: another fleet could not be read: no network; '
                         'confirmed second\n', True, module.STARTED))
+
+        with scratch() as home:
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '7' * 26
+            tree = os.path.join(home, 'tree')
+            os.makedirs(tree)
+            started_at = '2027-01-01T00:00:00Z'
+            with open(os.path.join(sessions, session + '.json'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'owner': 'o', 'agent': 'senior-engineer',
+                           'model': None, 'issue': 'o/r#7', 'pull_request': 'o/r#7',
+                           'worktree': tree, 'status': 'running', 'started': started_at,
+                           'runs': 1, 'launcher_pid': 999999}, f)
+            refused = say('start', fleet_read=lambda: [
+                ('elsewhere', start.parse_time(minutes_ago(5)))], **person)
+            before_lost = module.snapshot().get('lost')
+            accepted = say('start', fleet_read=lambda: [], **person)
+            lost = module.snapshot().get('lost') or {}
+            key = f'{session}:1:{started_at}:999999'
+            outcome = (lost.get('o/r#7') or {}).get('keys', {}).get(key, {}).get('outcome')
+            expect('start marks a person\'s lost slot manual only after it starts',
+                   (refused[0], before_lost, accepted[0], outcome),
+                   (1, None, 0, 'manual'))
+            state = module.load_state(path)
+            state['lost'] = {'o/r#7': {'count': 3, 'keys': {}, 'notified': True}}
+            module.save_state(path, state)
+            told = say('status', count=lambda: 0, **person)
+            lines = [line for line in told[1].split('\n') if line.startswith('lost ')]
+            expect('status prints a lost line',
+                   (told[0], lines),
+                   (0, ['lost o/r#7 lost=3 given up: a person must start it again']))
+
+        with scratch() as home:
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '8' * 26
+            tree = os.path.join(home, 'tree')
+            os.makedirs(tree)
+            with open(os.path.join(sessions, session + '.json'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'owner': 'o', 'agent': 'senior-engineer',
+                           'model': None, 'issue': 'o/r#8', 'pull_request': 'o/r#8',
+                           'worktree': tree, 'status': 'running',
+                           'started': '2027-01-01T00:00:00Z', 'runs': 1,
+                           'launcher_pid': 999999}, f)
+            real_load_lost = globals()['load_lost']
+
+            def broken_lost():
+                raise RuntimeError('lost boom')
+
+            globals()['load_lost'] = broken_lost
+            try:
+                told = say('start', fleet_read=lambda: [], **person)
+            finally:
+                globals()['load_lost'] = real_load_lost
+            expect('start reports a failure to mark lost slots manual',
+                   (told[0], 'could not mark lost slots manual: lost boom' in told[2]),
+                   (0, True))
 
         with scratch():
             path = module.default_state_path()
@@ -3715,6 +3812,22 @@ def helper_selftest(expect, module, scratch, empty, row):
                [value_of(base.replace('[host]\n', f'[host]\nhelpers_per_slot = {value}\n'))
                 for value in ('-1', 'true', '"5"')],
                ['helpers_per_slot must be an integer at least 0'] * 3)
+        def help_value(text):
+            with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+                f.write(text)
+            try:
+                return module.load_policy(announce=False)['help_waits']
+            except module.Error as err:
+                return str(err).split(': ', 1)[1]
+        expect('help_waits policy key is off when absent and true or false when set',
+               (help_value(base),
+                help_value(base.replace('[host]\n', '[host]\nhelp_waits = true\n')),
+                help_value(base.replace('[host]\n', '[host]\nhelp_waits = false\n'))),
+               (False, True, False))
+        expect('help_waits policy key refused',
+               [help_value(base.replace('[host]\n', f'[host]\nhelp_waits = {value}\n'))
+                for value in ('1', '"yes"', '[]')],
+               ['help_waits must be true or false'] * 3)
     with scratch():
         path = module.default_state_path()
         live, gone, slot = ('ses_' + letter * 26 for letter in 'hgs')
@@ -3872,6 +3985,54 @@ def helper_selftest(expect, module, scratch, empty, row):
     with scratch():
         path = module.default_state_path()
         slot = 'ses_' + 'q' * 26
+        started = '2027-01-01T00:00:00Z'
+        module.save_state(path, empty())
+        record = {'item': 'o/r#1', 'session': slot, 'owner': 'o', 'kind': 'issue',
+                  'since': started}
+        module.add_taken(path, record)
+        state = module.snapshot(path)
+        expect('taken add records an item and taken_for finds it',
+               (module.taken(state), module.taken_for(state, item='O/R#1'),
+                module.taken_for(state, session=slot),
+                module.taken_for(state, item='o/r#9')),
+               ([record], record, record, None))
+        try:
+            module.taken({'taken': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('taken refuses a value that is not a list of objects', malformed,
+               "the state's taken records are not a list of objects")
+        problems = []
+        for bad in ({'item': 'o/r#1'}, dict(record, item='bad'), dict(record, session=''),
+                    dict(record, owner=''), dict(record, kind='seat'), dict(record, since='')):
+            try:
+                module.add_taken(path, bad)
+                problems.append(None)
+            except module.Error as err:
+                problems.append(str(err))
+        expect('taken validation names each bad field and add_taken refuses it', problems,
+               ['a taken record needs the keys item, session, owner, kind, since',
+                "a taken record names no item: 'bad'", 'a taken record names no session',
+                'a taken record names no owner',
+                "a taken record names a bad kind: 'seat'",
+                'a taken record names no time'])
+        second = dict(record, item='O/R#1', session='ses_' + 'z' * 26)
+        module.add_taken(path, second)
+        expect('taken add replaces the same item in another case',
+               (len(module.taken(module.snapshot(path))),
+                module.taken(module.snapshot(path))[0]['session']),
+               (1, second['session']))
+        expect('remove_taken needs the session when given',
+               (module.remove_taken(path, 'o/r#1', slot),
+                module.taken(module.snapshot(path)),
+                module.remove_taken(path, 'o/r#1', second['session']),
+                module.taken(module.snapshot(path))),
+               (None, [second], second, []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
         helper_sid = 'ses_' + 'h' * 26
         started = '2026-12-31T11:30:00Z'
         at = datetime.datetime(2026, 12, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -3882,7 +4043,9 @@ def helper_selftest(expect, module, scratch, empty, row):
             waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot, 'worktree': '/w',
                       'pull_request': None,
                       'wait': {'kind': 'architect', 'target': None, 'date': None},
-                      'since': started}]))
+                      'since': started}],
+            taken=[{'item': 'o/r#3', 'session': slot, 'owner': 'o', 'kind': 'issue',
+                    'since': started}]))
         junior = load_junior()
         junior.write_state(junior.session_path(slot, '.json'),
                            {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
@@ -3894,12 +4057,14 @@ def helper_selftest(expect, module, scratch, empty, row):
             code = junior.run_status(junior.parse(['status'])[1], count=lambda: 0,
                                      now=lambda: at)
         lines = out.getvalue().split('\n')
-        expect('status prints one slot line and one waiting line',
+        expect('status prints one slot line, one waiting line and one taken line',
                (code, [line for line in lines if line.startswith('slot ')],
-                [line for line in lines if line.startswith('waiting ')]),
+                [line for line in lines if line.startswith('waiting ')],
+                [line for line in lines if line.startswith('taken ')]),
                (0, [f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper_sid} '
                     f'since={started} held=30m'],
-                [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
+                [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}'],
+                [f'taken o/r#3 owner=o since={started} session={slot}']))
 
 
 def review_selftest(expect, module, scratch, empty):

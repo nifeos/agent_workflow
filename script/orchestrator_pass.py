@@ -217,6 +217,14 @@ is `pass-briefs/wait--<owner>--<repo>--<N>.md` and its first line is `The event 
 on <ref>: its wait for <words> is over.`, which the ledger records as `pick-up` with reason
 `wait-ended`.
 
+THE LOST SLOTS. Before the outside waits, the pass picks up the slots whose owner session was
+lost (`script/orchestrator_lost.py`): it resumes the same session when opencode can, else starts
+one senior from the record on the pull request or issue, counts the start, and leaves a third loss
+of one issue to the maintainer instead of a fourth start. It starts nothing while the fleet is
+paused, and a loss that `script/helper`'s server marked manual after a person's stop or pause is
+not started. Its words are `lost <session> <ref>`, `lost-held`, `lost-failed`, `lost-given-up` and
+`lost-timeout`.
+
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start whose owner is under `per_owner` has a place at or before the
 hand-off's in the one order of work, run `script/opencode_junior drain` once for each queued start
@@ -3640,6 +3648,10 @@ class Round:
         wait_cands, wait_stop, wait_finish = waits_step.candidates(
             self, self.passing_names(), free, limit, allowed)
         finishes.append(wait_finish)
+        lost_step = self.load_step('orchestrator_lost')
+        lost_cands, lost_stop, lost_finish = lost_step.candidates(
+            self, self.passing_names(), free, limit, allowed)
+        finishes.append(lost_finish)
         sonnet_cands, sonnet_stop, sonnet_finish = sonnets_step.candidates(
             self, self.passing_names(), free, limit, allowed)
         finishes.append(sonnet_finish)
@@ -3657,11 +3669,11 @@ class Round:
                     allowed)
         finishes.append(issue_finish)
         candidates = [*review_cands, *hand_cands, *queue_cands, *return_cands,
-                      *wait_cands, *sonnet_cands, *idle_cands, *issue_cands]
+                      *lost_cands, *wait_cands, *sonnet_cands, *idle_cands, *issue_cands]
         allowed_before = allowed
         places = self.order_places(candidates)
         free, allowed, stop = self.run_candidates(candidates, free, limit, allowed, places)
-        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, wait_stop,
+        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, lost_stop, wait_stop,
                             sonnet_stop, idle_stop, issue_stop))
         if allowed_before == 0:
             for finish in finishes:
@@ -7561,7 +7573,8 @@ def selftest(junior, module, chosen_part):
                 state = self.world.repos[repo]['claim_pulls'].get(f'{repo}#{number}')
                 if state is None:
                     raise junior.Failure('gh: not found')
-                return json.dumps({'state': state[0], 'closedAt': state[1]})
+                body = state[2] if len(state) > 2 else None
+                return json.dumps({'state': state[0], 'closedAt': state[1], 'body': body})
             if args[:2] == ('api', 'rate_limit'):
                 return json.dumps({'resources': {'graphql': {'remaining': self.remaining},
                                                  'core': {'remaining': self.core}}})
@@ -7658,7 +7671,7 @@ def selftest(junior, module, chosen_part):
                               'viewerCanSetFields': True,
                               'issueType': None,
                               'issueFieldValues': {'nodes': []}}}}})
-            if args[:2] == ('issue', 'comment'):
+            if args[:2] in (('issue', 'edit'), ('issue', 'comment'), ('issue', 'close')):
                 return ''
             if args[:2] == ('search', 'issues'):
                 return ''.join(name + '\n' for name in self.world.names()
@@ -13412,6 +13425,87 @@ def selftest(junior, module, chosen_part):
                             True))
 
                 local_fleet = load_fleet_owner().local_fleet()
+                claim_body = (f'**Lane:** `lane/a` · **Fleet:** `{local_fleet}` · '
+                              '**Owner:** `opencode@host/agent` since 2026-11-30T00:00Z')
+
+                def claim_world(state, closed_at, body=claim_body, marker=None, number=7):
+                    marker = marker or (
+                        '<!-- issue-claim: claim holder=m lane=lane/a pull=o/a#24 ready=yes -->')
+                    comment = {'author': {'__typename': 'User', 'login': 'm'},
+                               'body': marker, 'createdAt': '2026-11-30T00:00:00Z',
+                               'lastEditedAt': None, 'editor': None}
+                    return World().add(
+                        'o/a', ready=[], assigned={number: {
+                            'comments': [comment], 'assignees': ('m',), 'status': 'Todo'}},
+                        claim_pulls={f'o/a#24': (state, closed_at, body)},
+                        fields={number: {'status': 'Todo', 'comments': [comment]}})
+
+                def claim_scripts(world):
+                    scripts = world.scripts()
+                    scripts.triage.settle_lapsed_claim = shipped.triage.settle_lapsed_claim
+                    return scripts
+
+                def issue_writes(gh):
+                    return [call for call in gh.calls
+                            if call[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                            ('issue', 'close'))]
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass settles a lapsed lane claim before the alarms',
+                           (r.code, 'claim-settled 1 (o/a#7 released)' in r.parts,
+                            issue_writes(gh)),
+                           (0, True,
+                            [('issue', 'edit', '7', '-R', 'o/a', '--add-label', 'triaged'),
+                             ('issue', 'comment', '7', '-R', 'o/a', '--body',
+                              shipped.triage.release_comment(
+                                  {'holder': 'm', 'lane': 'lane/a', 'pull': 'o/a#24',
+                                   'ready': True, 'assigned': False}, 'MERGED')),
+                             ('issue', 'edit', '7', '-R', 'o/a', '--remove-assignee', 'm')]))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('CLOSED', ago(hours=1))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass leaves a claim pull closed one hour ago pending',
+                           (r.code, 'claim-settled' not in r.line, issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8),
+                                        body='**Lane:** `lane/a` · **Fleet:** `elsewhere` ')
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect("pass leaves another fleet's lapsed claim alone",
+                           (r.code, 'other-fleet 1 (o/a#7)' in r.parts, issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, dry=True, scripts=lambda: claim_scripts(world))
+                    expect('pass dry run would settle a lapsed lane claim',
+                           (r.code, 'would settle o/a#7 released' in r.lines,
+                            issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add(
+                        'o/a', ready=[], assigned={7: {
+                            'comments': [], 'assignees': ('m',), 'status': 'Todo'}},
+                        fields={7: {'status': 'Todo', 'comments': []}})
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass leaves a hand assignment alone',
+                           (r.code, 'claim-settled' not in r.line, issue_writes(gh)),
+                           (0, True, []))
 
                 def alarm_lane(number, fleet):
                     return {
@@ -28649,6 +28743,93 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             'sonnet-held 1 (nifeos/r#3 waiting outside)' in r.parts,
                             'issue-waiting 1 (nifeos/r#1)' in r.parts),
                            (0, [], True, True))
+
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', tree): lambda argv: (
+                            0, f'session {old_session}\nstate /s\n', '', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    brief = read('pass-briefs/lost--o--a--1--resume.md') or ''
+                    second = Commands()
+                    r2 = once(commands=second, gh=Allowance(world=world))
+                    expect('lost slot takes up the issue and resumes once',
+                           (r.code, [part for part in r.parts if part.startswith('lost ')],
+                            [option(call, '--recover') for call in commands.calls
+                             if call[2] == 'continue'],
+                            brief.splitlines()[0] if brief else None,
+                            [call for call in r2.commands.calls if call[2] == 'continue'],
+                            module.snapshot().get('lost', {}).get('o/a#1', {}).get('keys', {})
+                            .get(f'{old_session}:1:{lost_started}:999999', {}).get('outcome')),
+                           (0, [f'lost {old_session} o/a#1'], ['o/a#1'],
+                            'The event is the loss of the session of o/a#1: your run was cut '
+                            'short, and this is the same session resumed. Read the state as it is '
+                            'now before changing anything: git status and git log in your '
+                            'worktree, and the body, head and newest comments of your pull '
+                            'request. Repeat no step that is already done. If your work was '
+                            'complete, change nothing and give your last message again, in the '
+                            'form that your definition asks for. Otherwise go on from the first '
+                            'step that is not done.',
+                            [], 'started'))
+
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    r = once(gh=Allowance(world=wait_world(issues=(1,))), dry=True)
+                    expect('a lost slot dry run says what it would recover',
+                           (r.code, f'would recover {old_session} o/a#1' in r.out,
+                            module.snapshot().get('lost')),
+                           (0, True, None))
+
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    commands = Commands({
+                        ('continue', tree): lambda argv: (
+                            1, '', 'opencode_junior: not admitted (slots full 2/2); a lost slot '
+                            'is never queued\n', False)})
+                    r = once(commands=commands, gh=Allowance(world=wait_world(issues=(1,))))
+                    key = f'{old_session}:1:{lost_started}:999999'
+                    outcome = (module.snapshot().get('lost', {}).get('o/a#1', {})
+                               .get('keys', {}).get(key, {}).get('outcome'))
+                    expect('a held lost slot leaves its loss for a later pass',
+                           (r.code,
+                            any(part.startswith('lost-held 1 (o/a#1')
+                                for part in r.parts),
+                            memory()['starts'], outcome),
+                           (0, True, [], 'held'))
 
         finally:
             junior.resolve_models = resolve

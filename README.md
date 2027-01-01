@@ -169,31 +169,35 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `instructions-reordered`: a session that was told its two `AGENTS.md` files in another order than
   the launcher names them in is continued (nifeos/agent_workflow#738). It fails when the stand-in
   for opencode refuses the order, as opencode does, or when the session does not keep its own.
+- `helper-path`: a detached senior with a helper server runs `review plan`, `junior`, `fix`,
+  `review final` and `watch` in its slot. It fails when a call is refused, when the junior's
+  commits or the two reviews are missing, when the helper is not counted in the slot, or when a
+  slot or the helper server is left behind.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
-`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/helper`, `script/orchestrator status`
+and `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
-`senior.sh`, `shepherd.sh` and `returning.sh`, which run the commands their definitions give; and
-`gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
-calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
-number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and
-`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
-scenario fails before it runs when that text is no longer in the file.
+`senior.sh`, `shepherd.sh`, `returning.sh` and `helper-senior.sh`, which run the commands their
+definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
+and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
+unknown repository or number is refused and fails the scenario, so a new call in a script is never
+answered with an empty success. Each of `owner.sh`, `senior.sh`, `shepherd.sh`, `returning.sh`,
+`helper-senior.sh` and `claude` marks each command it takes from a definition with `# from <file>:
+<text>`, and a scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
-a start that is refused, and the junior of `instructions-reordered` only starts, ends and is
-continued. Of `script/orchestrator pass` only the
+a start that is refused, the junior of `instructions-reordered` only starts, ends and is
+continued, and the `helper-path` junior only commits a file. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -1390,6 +1394,8 @@ script/helper watch <owner>/<repo>#<N> <worktree>
 script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
                     [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
 script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
+script/helper help <owner>/<repo>#<N> <worktree>
+script/helper help --release <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1442,8 +1448,45 @@ session with `continue --waiting <issue>` when opencode can still resume it and 
 one new senior from the record on the issue; it adds no GitHub read, since the issue-state step
 reads the graph, board and comments already. `script/opencode_junior status` and
 `script/orchestrator status` print one `slot` line for each slot (issue, owner, present step, live
-helper, since and held minutes) and one `waiting` line for each issue that waits outside, with what
-it waits for.
+helper, since and held minutes), one `waiting` line for each issue that waits outside with what it
+waits for, one `taken` line for each item that a slot holds while it helps its issue, and one `lost` line
+for each issue whose owner was lost, with `given up: a person must start it again` after the third
+loss.
+
+The `help` call helps the item that the issue of the slot waits for, when the host policy's
+`[host] help_waits` is true; the key is false when absent, and with it off the call takes nothing.
+It checks that the issue of the slot waits on the item in a wait line a trusted author wrote or in
+a GitHub native dependency, and that the wait is right: when the next step of its own issue does
+not need the item, it takes the wait off the issue or pull request, says why there and takes
+nothing over; a hold or an `Ask:` without its ruling stays. It follows a chain of waits at most
+three links down, stops at a circle, and at a fourth link starts nothing, names the chain on its
+issue and gives up the slot. For an item that nobody works on it takes the host lock for that item,
+reads the owner line, writes its own owner string, reads the line again and stops when another
+owns it; it refuses an untrusted author, a fork or Dependabot, a hold, an active owner and a second
+item while the slot already holds one. An issue also passes the launchable test and is claimed for
+this fleet; the owner opens its pull request in its session. A pull request that only lacks a
+review has that review started in the slot and returns its result as `review` does; another
+missing step is named and the owner does it. When the item has an active owner the call says on
+that item what the issue of the slot needs. A taken item is recorded in `taken` of the host state
+and goes back with `script/helper help --release <item> <worktree>`, which sets its owner line to
+`none` and removes the record; `wait` releases each item the slot holds too. The setting is
+provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
+When the session of a slot is lost, by a crash, a restart or a shutdown of the host, the slot
+starts its issue again (`script/orchestrator_lost.py`): the helper server of the slot does it at
+once while it lives, and a pass is the safety net for a loss that no server saw. It resumes the
+same session with `continue --detach --recover <issue>` where opencode can still resume it, else
+starts one senior from the record on the pull request (or issue) with `start ... --recover
+<issue>`. A helper that was running goes on, and the owner that comes back gets its result: the
+resumed session's brief names the call, and a resumed server keeps serving that session. Two
+starters of one lost slot start one owner. A loss is picked up only while the gate is open: after a
+stop by the shutdown service the server waits until the fleet starts again, and after a stop or a
+pause by a person nothing starts by itself. An issue whose owner is lost three times goes to the
+maintainer instead of a fourth start: no owner starts, the reason is kept in the state, a comment
+and its hold label are written on the item, and `status` prints a `lost` line for it. A pass starts
+a lost slot as existing work, ahead of new work, within its slots, daily limit and credit. The
+names `lost`, `lost_lines`, `lost_slots`, `recover_slot`, the `lost` status line and `--recover`
+are provisional.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
@@ -1594,7 +1637,8 @@ on the host. `script/orchestrator pass` does one round and exits. Every start th
 its own choice uses the one order of work, whose terms are in `skills/queue/order-of-work.md` and
 whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
-starts that the launcher queued (`script/opencode_junior drain`, once for each), the issues whose
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the slots whose
+owner session was lost (`script/orchestrator_lost.py`), the issues whose
 outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
 senior within five, the Claude Sonnet senior of each lane that is
@@ -1722,7 +1766,8 @@ alarm, or `issue states: no pass has read them` or `issue states: unread`
 an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
 when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
-board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+board, the comments of person-hold issues and of assigned issues with no live lane or open pull
+request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
@@ -1743,9 +1788,16 @@ reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gi
 each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
 pull request on another in the same repository (a `shared-files` alarm), and for each free issue
 that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
-RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
-for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
-and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+RULE"). Before the alarms are computed it settles a lapsed lane claim of an assigned issue with no
+live lane or open pull request: it adds `triaged` when the claim had `ready=yes`, posts the release
+comment with the release marker, and removes the assignee unless the claim had `assigned=yes`; it
+never closes an issue. A claim pull closed or merged less than `CLAIM_QUIET_HOURS` ago, or a
+merged refusal line newer than that, writes nothing and raises no `claimed` alarm; a claim pull of
+another fleet writes nothing and is counted `other-fleet`; a hand assignment is left alone. It
+counts `claim-settled`, `claim-settle-failed` and `other-fleet`, and a dry run prints `would settle
+<ref> released`. It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm
+engineer for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`,
+`alarm-rests` and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
@@ -1828,10 +1880,15 @@ itself, and the issue-state step reads them through `Round.review_trust` for
 reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
 one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
 `not-triaged` do not settle (one request for each 20 in a repository, at least one for each
-repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
-for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
-more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
-else read them. When a waiting review or a queued request names an issue or a pull request, a pass reads
+repository that holds one, halved on failure). The step also reads the comments of assigned issues
+with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
+with the person-hold comments), and for each candidate its claim pull request state and body (one
+`gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
+comment and the unassignment for each settled claim. At the measured snapshot that is 27 calls of
+`gh` for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up
+to 4 more for the board (1), the open issues (1 paginated call) and the member lists (2) when
+nothing else read them. That measured call count predates the settlement reads. When a waiting
+review or a queued request names an issue or a pull request, a pass reads
 the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
 open board when no other step has, to store its order fields; the issue-state step has normally
 read the graph and the board already when they are needed, and the waiting graph and the open board

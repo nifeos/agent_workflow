@@ -17951,6 +17951,230 @@ def selftest_waits(expect):
                     else:
                         os.environ[key] = value
 
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        '[remediate]\nprune_command = ""\n')
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            recover_refused = [
+                run('continue', worktree, old, message, '--recover', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--recover', 'bad'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--issue', 'o/r#7', '--recover', 'o/r#8'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--pull-request', 'o/r#7', '--waiting', 'o/r#7',
+                    '--recover', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--recover', 'o/r#7'),
+            ]
+            expect('recover --recover refusals',
+                   [(code, ('--recover needs --detach and an issue' in err,
+                            '--recover must name the --issue it takes up' in err,
+                            '--recover and --waiting go alone' in err,
+                            '--recover needs --issue or --pull-request on a start' in err))
+                    for code, _out, err in recover_refused],
+                   [(1, (True, False, False, False)), (1, (True, False, False, False)),
+                    (1, (False, True, False, False)), (1, (False, False, True, False)),
+                    (1, (False, False, False, True))])
+            fresh = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                        'none', '--detach', '--pull-request', 'o/r#7')
+            recover_session = session_of(fresh[1])
+            if recover_session:
+                wait_ended(recover_session)
+            fresh_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            write_state({'rows': [{'session': recover_session, 'owner': 'o',
+                                   'lane': 'o/r#7', 'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z', 'pid': 999999}],
+                         'queue': [], 'last_prune': None})
+            release2 = os.path.join(tmp, 'release2')
+            recovered = run('continue', worktree, recover_session, message, '--detach',
+                            '--recover', 'o/r#7',
+                            extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release2} ]; do sleep '
+                                   f'0.05; done', 'FAKE_OPENCODE_RUN_DONE': release2})
+            row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == recover_session]
+                if rows:
+                    row = rows[0]
+                    break
+                time.sleep(0.05)
+            recovered_state = read_state(os.path.join(sessions, f'{recover_session}.json')) or {}
+            rows_after = [one for one in load_state().get('rows', [])
+                          if one.get('session') == recover_session]
+            with open(release2, 'w', encoding='utf-8'):
+                pass
+            if recover_session:
+                wait_ended(recover_session)
+            expect('recover continue --recover resumes the lost slot',
+                   (recovered[0], session_of(recovered[1]) == recover_session,
+                    (row or {}).get('lane'), len(rows_after), recovered_state.get('owner'),
+                    fresh_state.get('owner'), recovered_state.get('pull_request')),
+                   (0, True, 'o/r#7', 1, fresh_state.get('owner'), fresh_state.get('owner'),
+                    'o/r#7'))
+            wrong_tree = run('continue', other, recover_session, message, '--detach',
+                             '--recover', 'o/r#7')
+            wrong_ref = run('continue', worktree, recover_session, message, '--detach',
+                            '--recover', 'o/r#8')
+            nonlane_recover = run('continue', worktree, nonlane, message, '--detach',
+                                  '--recover', 'o/r#7')
+            expect('recover continue --recover refusals',
+                   (wrong_tree[0], 'does not belong' in wrong_tree[2],
+                    wrong_ref[0], 'is not the issue' in wrong_ref[2],
+                    nonlane_recover[0], 'no lost slot for o/r#7' in nonlane_recover[2]),
+                   (1, True, 1, True, 1, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            pid_path = os.path.join(sessions, recover_session + '.helper.pid')
+            with open(pid_path, 'w', encoding='utf-8') as f:
+                f.write('111\n')
+            real_helper_alive = globals()['helper_server_alive']
+            saved_cache = os.environ.get('XDG_CACHE_HOME')
+            os.environ['XDG_CACHE_HOME'] = env['XDG_CACHE_HOME']
+            globals()['helper_server_alive'] = lambda _session, _pid: True
+            try:
+                start_helper_server({'session': recover_session})
+                skipped_live = True
+            finally:
+                globals()['helper_server_alive'] = real_helper_alive
+                if saved_cache is None:
+                    os.environ.pop('XDG_CACHE_HOME', None)
+                else:
+                    os.environ['XDG_CACHE_HOME'] = saved_cache
+                os.unlink(pid_path)
+            expect('recover start_helper_server leaves a live server', skipped_live, True)
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            release4 = os.path.join(tmp, 'release4')
+            issue_recover = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--issue', 'o/r#7',
+                                '--recover', 'o/r#7',
+                                extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release4} ]; do '
+                                       f'sleep 0.05; done',
+                                       'FAKE_OPENCODE_RUN_DONE': release4})
+            issue_session = session_of(issue_recover[1])
+            issue_row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == issue_session]
+                if rows:
+                    issue_row = rows[0]
+                    break
+                time.sleep(0.05)
+            with open(release4, 'w', encoding='utf-8'):
+                pass
+            if issue_session:
+                wait_ended(issue_session)
+            expect('recover start --recover accepts an issue slot',
+                   (issue_recover[0], bool(issue_session), (issue_row or {}).get('lane')),
+                   (0, True, 'o/r#7'))
+            write_state({'rows': [
+                {'session': 'ses_' + 'u' * 26, 'owner': 'o', 'lane': 'o/r#1',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()},
+                {'session': 'ses_' + 'v' * 26, 'owner': 'o', 'lane': 'o/r#2',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()}], 'queue': [], 'last_prune': None})
+            refused_start = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                                '--recover', 'o/r#7')
+            refused_continue = run('continue', worktree, recover_session, message, '--detach',
+                                   '--recover', 'o/r#7')
+            expect('recover a lost slot is never queued',
+                   (refused_start[0],
+                    'not admitted (slots full' in refused_start[2]
+                    and 'a lost slot is never queued' in refused_start[2],
+                    refused_continue[0],
+                    'not admitted (slots full' in refused_continue[2]
+                    and 'a lost slot is never queued' in refused_continue[2]),
+                   (1, True, 1, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None,
+                         'lost': {'o/r#7': {'count': 3, 'keys': {}, 'notified': True}}})
+            lost_status = run('status')
+            expect('recover status prints a lost line',
+                   (lost_status[0],
+                    'lost o/r#7 lost=3 given up: a person must start it again'
+                    in lost_status[1]),
+                   (0, True))
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            release3 = os.path.join(tmp, 'release3')
+            recover_start = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                                '--recover', 'o/r#9',
+                                extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release3} ]; do '
+                                       f'sleep 0.05; done',
+                                       'FAKE_OPENCODE_RUN_DONE': release3})
+            started_session = session_of(recover_start[1])
+            start_row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == started_session]
+                if rows:
+                    start_row = rows[0]
+                    break
+                time.sleep(0.05)
+            start_state = read_state(os.path.join(sessions, f'{started_session}.json')) or {}
+            with open(release3, 'w', encoding='utf-8'):
+                pass
+            if started_session:
+                wait_ended(started_session)
+            expect('recover start --recover starts the slot in its worktree and keeps its issue',
+                   (recover_start[0], bool(started_session), (start_row or {}).get('lane'),
+                    start_state.get('issue'), start_state.get('pull_request')),
+                   (0, True, 'o/r#9', 'o/r#9', 'o/r#7'))
+            old_row_session = 'ses_' + 'f' * 26
+            write_state({'rows': [{'session': old_row_session, 'owner': 'o',
+                                   'lane': 'o/r#7', 'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z', 'pid': os.getpid()}],
+                         'queue': [], 'last_prune': None})
+            release_old = os.path.join(tmp, 'release_old')
+            replaced = run('start', worktree, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                           '--recover', 'o/r#7', '--replacesession', old_row_session,
+                           extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release_old} ]; do '
+                                  f'sleep 0.05; done',
+                                  'FAKE_OPENCODE_RUN_DONE': release_old})
+            replaced_session = session_of(replaced[1])
+            rows_replaced = load_state().get('rows', [])
+            with open(release_old, 'w', encoding='utf-8'):
+                pass
+            if replaced_session:
+                wait_ended(replaced_session)
+            expect('recover start --recover replaces the lost row in one lock',
+                   (replaced[0], len(rows_replaced),
+                    [one.get('session') for one in rows_replaced]),
+                   (0, 1, [replaced_session]))
+            real_alive, real_process = globals()['alive'], globals()['process_arguments']
+            try:
+                session_id = 'ses_' + 'a' * 26
+                globals()['alive'] = lambda pid: pid == 111
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', '/x/script/helper', 'serve', session_id])}
+                matching = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', 'sleep', '5'])}
+                unrelated = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {
+                    111: (1, ['python3', '/x/script/helper', 'serve', 'ses_' + 'b' * 26])}
+                other = helper_server_alive(session_id, 111)
+                globals()['process_arguments'] = lambda: {}
+                missing = helper_server_alive(session_id, 111)
+
+                def broken():
+                    raise OSError('no ps')
+
+                globals()['process_arguments'] = broken
+                fallback = helper_server_alive(session_id, 111)
+                globals()['alive'] = lambda _pid: False
+                not_alive = helper_server_alive(session_id, 222)
+            finally:
+                globals()['alive'], globals()['process_arguments'] = real_alive, real_process
+            expect('recover helper server identity',
+                   (matching, unrelated, other, missing, fallback, not_alive),
+                   (True, False, False, False, True, False))
+
             write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
             status_malformed = run('status')
             expect('waiting status reports malformed waiting state',
@@ -18001,20 +18225,30 @@ def selftest_waits(expect):
                 'waiting': [{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
                              'worktree': worktree, 'pull_request': None,
                              'wait': {'kind': 'architect', 'target': None, 'date': None},
-                             'since': '2026-12-31T11:30:00Z'}]})
+                             'since': '2026-12-31T11:30:00Z'}],
+                'taken': [{'item': 'o/r#3', 'owner': 'o', 'session': slot, 'kind': 'issue',
+                           'since': '2026-12-31T11:30:00Z'}]})
             code, out, _err = run('status')
             lines = out.split('\n')
             slot_lines = [line for line in lines if line.startswith(f'slot {slot} ')]
             waiting_lines = [line for line in lines if line.startswith('waiting ')]
-            expect('waiting status prints one slot line and one waiting line',
+            taken_lines = [line for line in lines if line.startswith('taken ')]
+            expect('waiting status prints one slot line, one waiting line and one taken line',
                    (code, len(slot_lines),
                     slot_lines[0].startswith(
                         f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
                         f'since=2026-12-31T11:30:00Z held='),
-                    waiting_lines),
+                    waiting_lines, taken_lines),
                    (0, 1, True,
                     [f'waiting o/r#2 owner=o waits=architect since=2026-12-31T11:30:00Z '
-                     f'session={slot}']))
+                     f'session={slot}'],
+                    [f'taken o/r#3 owner=o since=2026-12-31T11:30:00Z session={slot}']))
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'taken': 'x'})
+            status_bad_taken = run('status')
+            expect('waiting status reports malformed taken state',
+                   (status_bad_taken[0],
+                    "the state's taken records are not a list of objects" in status_bad_taken[2]),
+                   (1, True))
     finally:
         for name, value in previous.items():
             if value is None:
