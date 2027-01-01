@@ -2349,8 +2349,20 @@ partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups 
 body has no line, it reads the newest comment by the pull request's author, so a lane whose body
 becomes its merge message is still counted.
 
-The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
-the range.
+`summary` also prints a per-step table after its lane table, and reads escaped defects with a
+GraphQL search for issues labelled `escaped-defect` created in the window. Each row names one of
+`script/agent_id`'s steps, `no run row` or `no step`, with sessions, input-equivalent tokens,
+share of the table's total, review findings by severity (`blocking`, `should fix`, `nit`,
+`question`, and `unclassified` for an old-form line), and escaped defects; a `total` row ends the
+table. An escaped defect counts for the step its `Should have caught` field names when that is a
+step, else in `no step`. Tokens come from the Claude Code directory (`--claude-dir`, default
+`~/.claude/projects`), the opencode store (`--opencode-db`, default `$OPENCODE_DB` or
+`~/.local/share/opencode/opencode.db`) and the agent ledger (`--ledger`, default
+`script/agent_id`'s `default_ledger()`), with the weights of `script/lane_tokens`; a missing or
+unreadable store prints one line on stderr and counts as empty.
+
+The cost is one GraphQL query per 25 pull requests, about 11 points each, one search per day of
+the range, and one search for the escaped defects.
 
 The limits are in `BUGS` of `script/lane_measures`: a `specification:` answer counts only while its
 quoted text stands in the body when `record` runs, and `record` does not check that the text is
@@ -2360,8 +2372,11 @@ author is ignored; an edit that only removes text counts only when the answer qu
 stands around the removal; a reply on a thread whose first comment does not begin
 `<Severity> (finding <N>):` is not read; findings answered before these forms were required count
 as not useful; a commit named in an answer must be in the pull request and change at least one
-file; and two review items of one kind with the same findings (for example a review posted twice at
-the same head) count each copy's findings.
+file; two review items of one kind with the same findings (for example a review posted twice at
+the same head) count each copy's findings; old-form lines have no severity and count in
+`unclassified`; escaped defects are counted only from issues labelled `escaped-defect` created in
+the window, not from advisories or cleanup lines; and the pull request search returns at most 1000
+a day.
 
 ## Rework report
 
@@ -2421,13 +2436,20 @@ step 7).
 design (`lane`, `senior-engineer`, `shepherd` and the top-level session), implementation
 (`junior-engineer`), review (`pull-request-reviewer` and `pr-reviewer`), and other. It reads
 `~/.claude/projects` for Claude Code and `$OPENCODE_DB` (by default
-`~/.local/share/opencode/opencode.db`) for opencode, both read-only, and prints the opencode rows
-apart because that provider bills them, not the Claude subscription's week.
+`~/.local/share/opencode/opencode.db`) for opencode, both read-only and in one pass, and prints the
+opencode rows apart because that provider bills them, not the Claude subscription's week. After
+the layer tables it prints a per-step table from both stores merged: one row for each of
+`script/agent_id`'s steps, `no run row` and `no step`, with sessions, input-equivalent tokens,
+share, review findings by severity and escaped defects, then a `total` row. The agent ledger is
+`--ledger PATH`, by default `script/agent_id`'s `default_ledger()`; the step of each message or
+file is the newest run row at or before its time. Findings and escaped defects use the UTC dates of
+`--since` to `--until`. `--json` carries the table under `steps`.
 
 `--since` and `--until` take a date or an ISO time, default to the seven days ending now, and are
 inclusive. `input-eq` weights input 1, cache write 1.25, cache read 0.1 and output 5, so roles
-compare on price rather than token count; a share is of the Claude total alone. The attribution
-method and its BUGS are at the top of the script.
+compare on price rather than token count; the layer share is of the Claude total alone, while the
+per-step share is of the table's total. The attribution method and its BUGS are at the top of the
+script.
 
 ## The trial log
 
