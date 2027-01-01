@@ -4,6 +4,7 @@ rules of nifeos/agent_workflow#896. It is loaded by `script/helper` with its nam
 not a command. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
 
 import contextlib
+import dataclasses
 import datetime
 import fcntl
 import hashlib
@@ -298,8 +299,8 @@ def read_gh_item(junior, ref):
     return item
 
 
-def _trusted_login(login, trust_mod, trust_lists):
-    return bool(login) and trust_mod.author_trusted(login, trust_lists)
+def _trusted_login(login, trust_mod, *lists):
+    return bool(login) and any(trust_mod.author_trusted(login, one) for one in lists)
 
 
 def _wait_refs(text, repository, deps):
@@ -335,38 +336,40 @@ def _named_refs(text, repository, deps):
     return found
 
 
-def item_wait_refs(item, deps, trust_mod, trust_lists):
+def item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists=None):
     """The lower-case refs that `item` waits for: its native open blockers, and wait lines that a
     trusted author wrote in its body or comments. Name: provisional, minted 2027-01-01 (UTC) in
     nifeos/agent_workflow#896."""
     found = set(item.get('blocked_by') or ())
     repository = item['repository']
-    if _trusted_login(item.get('author'), trust_mod, trust_lists):
+    lists = (trust_lists,) if wait_lists is None else (trust_lists, wait_lists)
+    if _trusted_login(item.get('author'), trust_mod, *lists):
         found.update(_wait_refs(item.get('body') or '', repository, deps))
     for comment in item.get('comments') or []:
-        if not _trusted_login(comment.get('author'), trust_mod, trust_lists):
+        if not _trusted_login(comment.get('author'), trust_mod, *lists):
             continue
         found.update(_wait_refs(comment.get('body') or '', repository, deps))
     found.discard(item['ref'].lower())
     return found
 
 
-def _trusted_texts(item, trust_mod, trust_lists):
+def _trusted_texts(item, trust_mod, trust_lists, wait_lists=None):
     texts = []
-    if _trusted_login(item.get('author'), trust_mod, trust_lists):
+    lists = (trust_lists,) if wait_lists is None else (trust_lists, wait_lists)
+    if _trusted_login(item.get('author'), trust_mod, *lists):
         texts.append((item.get('body') or '', item.get('updated_at') or item.get('created_at') or ''))
     for comment in item.get('comments') or []:
-        if not _trusted_login(comment.get('author'), trust_mod, trust_lists):
+        if not _trusted_login(comment.get('author'), trust_mod, *lists):
             continue
         texts.append((comment.get('body') or '', comment.get('created') or ''))
     return texts
 
 
-def ask_without_ruling(item, trust_mod, trust_lists):
+def ask_without_ruling(item, trust_mod, trust_lists, wait_lists=None):
     """True when `item` carries an `Ask:` from a trusted author with no newer ruling. Name:
     provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     asks, rulings = [], []
-    for text, when in _trusted_texts(item, trust_mod, trust_lists):
+    for text, when in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if lines and lines[0].startswith('Ask:'):
             asks.append(when)
@@ -377,35 +380,35 @@ def ask_without_ruling(item, trust_mod, trust_lists):
     return not rulings or max(asks) > max(rulings)
 
 
-def keep_line_present(item, trust_mod, trust_lists):
+def keep_line_present(item, trust_mod, trust_lists, wait_lists=None):
     """True when a trusted body or comment has a line that keeps `item` for someone. Name:
     provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
-    for text, _when in _trusted_texts(item, trust_mod, trust_lists):
+    for text, _when in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
         for line in text.splitlines():
             if KEEP_LINE.match(line):
                 return True
     return False
 
 
-def hold_reasons(item, trust_mod, trust_lists):
+def hold_reasons(item, trust_mod, trust_lists, wait_lists=None):
     """The holds on `item` by the rules of nifeos/agent_workflow#896. Name: provisional, minted
     2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     found = []
     labels = sorted(item.get('labels') & HOLD_LABELS)
     if labels:
         found.append('the label ' + ', '.join(labels))
-    if ask_without_ruling(item, trust_mod, trust_lists):
+    if ask_without_ruling(item, trust_mod, trust_lists, wait_lists):
         found.append('an Ask without its ruling')
-    if keep_line_present(item, trust_mod, trust_lists):
+    if keep_line_present(item, trust_mod, trust_lists, wait_lists):
         found.append('a line that keeps it for someone')
     return found
 
 
-def _clean_final_review(item, trust_mod, trust_lists):
+def _clean_final_review(item, trust_mod, review_lists):
     head = item.get('head_oid') or ''
     verdict_line = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
     for review in item.get('reviews') or []:
-        if not _trusted_login(review.get('author'), trust_mod, trust_lists):
+        if not _trusted_login(review.get('author'), trust_mod, review_lists):
             continue
         body = review.get('body') or ''
         first = [line.lstrip() for line in body.splitlines()[:3]]
@@ -419,7 +422,7 @@ def _clean_final_review(item, trust_mod, trust_lists):
             continue
         return True
     for comment in item.get('comments') or []:
-        if not _trusted_login(comment.get('author'), trust_mod, trust_lists):
+        if not _trusted_login(comment.get('author'), trust_mod, review_lists):
             continue
         body = comment.get('body') or ''
         first = [line.lstrip() for line in body.splitlines()[:3]]
@@ -431,7 +434,7 @@ def _clean_final_review(item, trust_mod, trust_lists):
     return False
 
 
-def wait_right(own_item, own_pr, target_item, own_ref, target_ref, trust_mod, trust_lists):
+def wait_right(own_item, own_pr, target_item, own_ref, target_ref, trust_mod, review_lists):
     """`('stands'|'off', reason)` of the wait of `own_item` on `target_ref`. Name: provisional,
     minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     if target_item.get('state') in ('CLOSED', 'MERGED'):
@@ -440,7 +443,7 @@ def wait_right(own_item, own_pr, target_item, own_ref, target_ref, trust_mod, tr
         return 'stands', f'the next step of {own_ref} is to open its pull request'
     if own_pr.get('state') in ('CLOSED', 'MERGED'):
         return 'off', f'{own_pr["ref"]} is {own_pr["state"].lower()}'
-    if _clean_final_review(own_pr, trust_mod, trust_lists):
+    if _clean_final_review(own_pr, trust_mod, review_lists):
         return 'off', (f'the next step of {own_ref} is to mark {own_pr["ref"]} ready and merge, '
                        'which this wait does not stop')
     if (not own_pr.get('is_draft') and own_pr.get('review_decision') == 'APPROVED'
@@ -456,9 +459,10 @@ def _remove_wait_lines(body, target_ref, repository, deps):
     target = target_ref.lower()
     for line in (body or '').splitlines():
         refs = deps.refs(line, repository)
-        names = {name.lower() for kind, name in refs if kind == 'blocked-by'}
-        names.update(_named_refs(line, repository, deps))
-        if target in names and (refs or re.match(r'(?i)^\s*(?:waits for|held on|blocked)', line)):
+        blocked = {name.lower() for kind, name in refs if kind == 'blocked-by'}
+        names = _named_refs(line, repository, deps)
+        wait_line = re.match(r'(?i)^\s*(?:waits for|held on|blocked[- ]by|blocked[- ]on)\b', line)
+        if target in blocked or (wait_line and target in names):
             removed = True
             continue
         kept.append(line)
@@ -580,6 +584,22 @@ def owner_ended(junior, owner):
     return found
 
 
+def _session_running(junior, orchestrator, snapshot, session):
+    """True when `session` still runs on this host: its launcher lock is held or a row of it is
+    alive. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    if not isinstance(session, str) or not session:
+        return False
+    try:
+        if junior.launcher_running(session):
+            return True
+    except Exception:
+        pass
+    for row in snapshot.get('rows', []):
+        if row.get('session') == session and orchestrator.is_alive(row.get('pid')):
+            return True
+    return False
+
+
 def local_holder(junior, orchestrator, snapshot, item, session):
     """The other session or slot on this host that works on `item`, or None. Name: provisional,
     minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
@@ -587,7 +607,9 @@ def local_holder(junior, orchestrator, snapshot, item, session):
     try:
         for record in orchestrator.taken(snapshot):
             if (str(record.get('item') or '').lower() == lower
-                    and record.get('session') != session):
+                    and record.get('session') != session
+                    and _session_running(junior, orchestrator, snapshot,
+                                         record.get('session'))):
                 return f"the slot {record.get('session')}"
     except orchestrator.Error:
         pass
@@ -631,7 +653,7 @@ def _issue_refusal_for(junior, issue):
     return None
 
 
-def _missing_step(item, trust_mod, trust_lists):
+def _missing_step(item, trust_mod, review_lists):
     """`(kind, detail)` of the missing step of a pull request that nobody works on. Name:
     provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     body = item.get('body') or ''
@@ -652,13 +674,13 @@ def _missing_step(item, trust_mod, trust_lists):
         else:
             headers = ('# Review of',)
         for comment in item.get('comments') or []:
-            if not _trusted_login(comment.get('author'), trust_mod, trust_lists):
+            if not _trusted_login(comment.get('author'), trust_mod, review_lists):
                 continue
             first = [line.lstrip() for line in (comment.get('body') or '').splitlines()[:3]]
             if any(any(line.startswith(header) for header in headers) for line in first):
                 return True
         for review in item.get('reviews') or []:
-            if not _trusted_login(review.get('author'), trust_mod, trust_lists):
+            if not _trusted_login(review.get('author'), trust_mod, review_lists):
                 continue
             first = [line.lstrip() for line in (review.get('body') or '').splitlines()[:3]]
             if any(any(line.startswith(header) for header in headers) for line in first):
@@ -775,7 +797,7 @@ def _start_review(junior, session, state, children, pull_request, worktree, kind
     return record_id, None
 
 
-def _follow_chain(junior, own_ref, first_target, deps, trust_mod, trust_lists):
+def _follow_chain(junior, own_ref, first_target, deps, trust_mod, trust_lists, wait_lists):
     """`(path, end_ref, end_item, status)` of the wait chain from `own_ref` down to its end.
     Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     path = [own_ref.lower()]
@@ -795,7 +817,7 @@ def _follow_chain(junior, own_ref, first_target, deps, trust_mod, trust_lists):
         path.append(current)
         item = read_gh_item(junior, current)
         nodes[current] = item
-        waits = sorted(item_wait_refs(item, deps, trust_mod, trust_lists))
+        waits = sorted(item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists))
         if not waits:
             return path, current, item, 'end'
         current = waits[0]
@@ -940,6 +962,10 @@ def handle_help_call(conn, session, junior, state, request, children):
         trust_mod = junior.load_repo_script('trust')
         deps = junior.load_repo_script('deps')
         trust_lists = trust_mod.load_trust(settings, run=gh_run)
+        wait_lists = trust_mod.wait_trust(trust_lists)
+        review_lists = dataclasses.replace(
+            trust_lists, bots=frozenset(login.lower()
+                                        for login in settings['trust']['review_bots']))
     except Exception as err:
         refuse(f'cannot read trust: {err}')
         return
@@ -949,10 +975,11 @@ def handle_help_call(conn, session, junior, state, request, children):
     except Refusal as err:
         refuse(str(err))
         return
-    if item.lower() not in item_wait_refs(own_item, deps, trust_mod, trust_lists):
+    if item.lower() not in item_wait_refs(own_item, deps, trust_mod, trust_lists,
+                                          wait_lists):
         refuse(f'{own_ref} does not wait on {item} in a trusted line or a native dependency')
         return
-    own_holds = hold_reasons(own_item, trust_mod, trust_lists)
+    own_holds = hold_reasons(own_item, trust_mod, trust_lists, wait_lists)
     if own_holds:
         refuse(f'the wait on {item} stays: {own_ref} carries {"; ".join(own_holds)}')
         return
@@ -965,7 +992,7 @@ def handle_help_call(conn, session, junior, state, request, children):
     elif own_item['kind'] == 'pull_request':
         own_pr = own_item
     verdict, reason = wait_right(own_item, own_pr, target_item, own_ref, item, trust_mod,
-                                 trust_lists)
+                                 review_lists)
     if verdict == 'off':
         try:
             remove_wait_from_item(junior, session, own_ref, own_item, item, reason, deps,
@@ -977,7 +1004,7 @@ def handle_help_call(conn, session, junior, state, request, children):
         return
     try:
         path, end_ref, end_item, status = _follow_chain(junior, own_ref, item, deps, trust_mod,
-                                                         trust_lists)
+                                                         trust_lists, wait_lists)
     except Refusal as err:
         refuse(str(err))
         return
@@ -1036,7 +1063,7 @@ def handle_help_call(conn, session, junior, state, request, children):
             if not _repo_owned(end_ref):
                 refuse(f'the repository of {end_ref} is not nifeos or partsfoundry')
                 return
-            if not _trusted_login(fresh.get('author'), trust_mod, trust_lists):
+            if not _trusted_login(fresh.get('author'), trust_mod, trust_lists, wait_lists):
                 refuse(f'the author of {end_ref} is not trusted')
                 return
             if fresh['kind'] == 'pull_request':
@@ -1046,7 +1073,7 @@ def handle_help_call(conn, session, junior, state, request, children):
                 if str(fresh.get('author') or '').lower() == 'dependabot[bot]':
                     refuse(f'{end_ref} is by Dependabot; it is never taken')
                     return
-            holds = hold_reasons(fresh, trust_mod, trust_lists)
+            holds = hold_reasons(fresh, trust_mod, trust_lists, wait_lists)
             if holds:
                 refuse(f'{end_ref} carries a hold: {"; ".join(holds)}')
                 return
@@ -1077,9 +1104,13 @@ def handle_help_call(conn, session, junior, state, request, children):
                 if not allowed:
                     refuse(f'the issue {end_ref} is claimed by {holder_fleet}')
                     return
-                orchestrator.add_taken(state_path, {
-                    'item': end_ref, 'session': session, 'owner': own_owner, 'kind': 'issue',
-                    'since': orchestrator.utc_now()})
+                try:
+                    orchestrator.add_taken(state_path, {
+                        'item': end_ref, 'session': session, 'owner': own_owner, 'kind': 'issue',
+                        'since': orchestrator.utc_now()})
+                except Exception as err:
+                    refuse(f'could not record {end_ref}: {err}')
+                    return
                 answer_client(conn, {'done': f'took {end_ref}; open its pull request'})
                 return
             # a pull request
@@ -1104,10 +1135,16 @@ def handle_help_call(conn, session, junior, state, request, children):
             if now_owner != own_owner:
                 refuse(f'lost {end_ref} to {now_owner}; nothing taken')
                 return
-            kind, detail = _missing_step(fresh, trust_mod, trust_lists)
-            orchestrator.add_taken(state_path, {
-                'item': end_ref, 'session': session, 'owner': own_owner, 'kind': 'pull_request',
-                'since': orchestrator.utc_now()})
+            kind, detail = _missing_step(fresh, trust_mod, review_lists)
+            try:
+                orchestrator.add_taken(state_path, {
+                    'item': end_ref, 'session': session, 'owner': own_owner,
+                    'kind': 'pull_request', 'since': orchestrator.utc_now()})
+            except Exception as err:
+                release_taken(junior, orchestrator, state_path, session,
+                              {'item': end_ref, 'owner': own_owner, 'kind': 'pull_request'})
+                refuse(f'could not record {end_ref}: {err}')
+                return
             if kind in ('plan', 'final'):
                 target_tree = _find_pr_worktree(junior, fresh)
                 if target_tree is None:

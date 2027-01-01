@@ -4199,7 +4199,7 @@ def selftest():
                        'nifeos/a#2': issue_item('nifeos/a#2'),
                        'nifeos/a#9': pr_item(
                            'nifeos/a#9', 'opencode@h/owner', head_oid='b' * 40,
-                           reviews=[{'author': 'calef',
+                           reviews=[{'author': 'nifeos-reviewer[bot]',
                                      'body': '# Review of nifeos/a#9\n\n**Verdict:** merge as is\n',
                                      'submitted_at': '2026-12-31T00:00:00Z',
                                      'commit_id': 'b' * 40}])})
