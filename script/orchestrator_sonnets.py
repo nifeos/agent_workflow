@@ -889,12 +889,11 @@ def candidates(round_, passing, free, limit, allowed):
                         if entry['failed'] >= START_TRIES:
                             step.ask(kind, node, entry, 'starts', event)
                 # after a failure, one start is the try
-                if counters['probing']:
-                    counters['closed'] = True
-                    return 'stop'
                 if said not in ('started', 'failed'):
                     counters['closed'] = True
                     return 'stop'
+                if counters['probing']:
+                    counters['closed'] = True
                 return 'started' if said == 'started' else 'settled'
             return start
 

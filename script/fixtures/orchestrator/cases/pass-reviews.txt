@@ -126,6 +126,7 @@ sonnet candidates with an unreadable ledger stop the pass
 sonnet run_root failure drops a new entry and stops the step
 sonnet closed step refuses the next candidate
 sonnet probing failure closes the step
+sonnet probing start closes the step
 pass reads the board once for two hand-offs when the issue step read nothing
 pass stops when the issue-state step stops it
 pass queue candidate stops when the drain emptied the queue

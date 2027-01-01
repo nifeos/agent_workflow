@@ -27492,13 +27492,24 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             any(part.startswith('claude-rests 1') for part in r.parts)),
                            (0, True))
 
-                with lanes(claude_seniors=1):
+                with lanes(claude_seniors=1, swept=None):
                     senior_ran('s', tree, junior.CLAUDE_SONNET, 120, code='launcher error')
-                    commands = Commands({('start', tree): refuse('nope')})
+                    commands = Commands({('start', tree): refuse('nope'),
+                                         ('start', detached): sweep_started})
                     r = passing(Board(lane(3), lane(4)), commands)
                     expect('sonnet probing failure closes the step',
-                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r)),
-                           (0, 1, [f'sonnet-failed 1 ({sonnet_pr} nope)']))
+                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r),
+                            f'sweep {swept_session}' in r.lines),
+                           (0, 1, [f'sonnet-failed 1 ({sonnet_pr} nope)'], True))
+
+                with lanes(claude_seniors=1, swept=None):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 120, code='launcher error')
+                    commands = Commands({('start', detached): sweep_started})
+                    r = passing(Board(lane(3), lane(4)), commands)
+                    expect('sonnet probing start closes the step',
+                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r),
+                            f'sweep {swept_session}' in r.lines),
+                           (0, 1, [f'sonnet {seat_session} {sonnet_pr}'], True))
 
                 with scratch():
                     hand_off(a, 10, pull_request='nifeos/r#3')
