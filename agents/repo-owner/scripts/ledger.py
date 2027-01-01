@@ -769,6 +769,32 @@ def selftest():
          open_next, '- #50 backlog high\n- #51 todo low'),
     ]
 
+    with tempfile.TemporaryDirectory() as policy_dir:
+        policy_file = os.path.join(policy_dir, 'orchestrator.toml')
+        before_policy = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+        try:
+            with open(policy_file, 'w', encoding='utf-8') as f:
+                f.write('[pass]\nstart_backlog = false\n')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy_file
+            gate_file_on = triage.backlog_gate()
+            gated_file_text = sections('o/r', backlog_issues, [], labels, everyone)
+            with open(policy_file, 'w', encoding='utf-8') as f:
+                f.write('[pass]\nstart_backlog = true\n')
+            gate_file_off = triage.backlog_gate()
+            open_file_text = sections('o/r', backlog_issues, [], labels, everyone)
+        finally:
+            if before_policy is None:
+                os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+            else:
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = before_policy
+    gated_file_next = gated_file_text.split('## Next (ordered)\n')[1].split('\n\n')[0]
+    open_file_next = open_file_text.split('## Next (ordered)\n')[1].split('\n\n')[0]
+    cases += [
+        ('next policy file start_backlog gates a Backlog issue',
+         (gate_file_on, gated_file_next, gate_file_off, open_file_next),
+         (True, '- #51 todo low', False, '- #50 backlog high\n- #51 todo low')),
+    ]
+
     date_issues = [
         {'number': 40, 'title': 'future', 'labels': [{'name': 'triaged'}],
          'assignees': [], 'body': 'Not before: 2026-12-21; next weekly run'},
