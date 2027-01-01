@@ -1869,8 +1869,7 @@ seat that failed or started no lane, because the seating tests do not see the wh
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
 both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
-repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
-hold its lane when the wait is direct or through a chain of at most three native links. A pass also
+repository next, for up to two seats in 24 hours. A pass also
 starts one senior directly on such an issue, before any new issue and before owner seats
 (`script/orchestrator_opus_issues.py`): the start uses `--waited`, its brief applies the security
 test in `script/senior_model` first and ends after adding the label with `triage.py security` when
@@ -1894,10 +1893,7 @@ pull request that closes the issue, another fleet can claim the issue and start 
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
-A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
-the exception: its repository rests 10 minutes after the attempt, and after that only while the
-count is at the limit. The cap does this once for a repository: while a second such seat is still
-recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
+A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
 for assigned issues whose claim has lapsed. The same such work, unchanged, gets `CLAIM_SEATS` (2)
 seats together and then none for `CLAIM_HOURS` (24) (`claims-rests`). The claims rest and its names
@@ -1919,9 +1915,8 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
-At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
-launcher would start its lane, which costs one search and the two member lists in each pass that
-has such an issue, or a seat that the cap stopped, to decide.
+The slots bound the work: every lane holds a slot from its start, and a pass starts and seats only
+while slots are free. A limit for pull requests from outside the factory is a later step.
 
 The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
 engineer of the next launchable triaged open issue or issues, before new owners. Every repository
@@ -1937,8 +1932,8 @@ pass moves to `Todo` once its tests pass. Each start runs
 `start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
 proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
 without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
-the cap on unfinished pull requests, the seats' share of the day's starts and credit allow after the
-lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
+the seats' share of the day's starts and credit allow after the lanes under way, the reviews and the
+slots kept for waiting work, and five proofs that end in a
 refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
 passes start, and one admission stays free for the next sweep; a host that wants more sets it
 higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another

@@ -96,16 +96,14 @@ You set these dials, within these limits:
 | Dial | Where | Limit |
 |---|---|---|
 | Slots | `slots` | at most 24 |
-| Cap on unfinished pull requests | `unfinished_limit` | 16 to 32 |
 | Owners seated at once | `seats_max` | at most 4 |
 | Which repositories go first | `seat_first` | no limit |
 | Starts that passes and chains make in 24 hours | `starts_per_day` | no limit |
 | Which issues go first | the line `Issues first:` of the directions file | no limit |
 | Lines for the brief of every owner, or of one repository's owner | `seat-briefs/all.md`, `seat-briefs/<owner>--<repository>.md` | 16 KiB each |
 
-You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
-the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
-key does and when a key may be added. Change each of the six keys only with
+These four keys are in the host policy file; `script/orchestrator.py` ("THE POLICY") says where
+that file is, what each key does and when a key may be added. Change each of the four keys only with
 `script/executive_checks set <dial> <value>` (VALUE is JSON): the command checks the dial's limit,
 refuses a dial that a hold in `directions.md` names, checks that the result loads through
 `script/orchestrator.py` and keeps a copy `orchestrator.toml.bak-<UTC time>`; edit `orchestrator.toml`
@@ -198,7 +196,7 @@ something needs him; `script/orchestrator status` prints it.
     runs them.
   - When live machinery is broken, tell the architect what to run, and file an escaped defect so
     that the machine fixes it next time.
-  - The exceptions are the six keys under Dials, `directions.md`, the files of `seat-briefs/`,
+  - The exceptions are the four keys under Dials, `directions.md`, the files of `seat-briefs/`,
     `executive-message.md`, `dial-log.md`,
     `executive-handoff.md`, `readings.csv`, and the memory folder named in `At the start`.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what

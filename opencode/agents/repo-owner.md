@@ -1007,8 +1007,8 @@ brief, or let the hook or the launcher write it.
 ## The top-up
 
 Every owner run except a triage-only run ends its work by topping up. The throttle is the
-organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
-per-repository limit: one repository with launchable issues may take every free slot it can fill.
+organization's launcher slot pool, not a per-repository limit: one repository with launchable
+issues may take every free slot it can fill.
 
 The one order of work, whose terms are in `skills/queue/order-of-work.md`, decides what the top-up
 launches first: an open `main-red` issue by a trusted author that is launchable (the six tests
@@ -1039,9 +1039,8 @@ on to new issues.
   `lane=` is an issue it closes, or a `queued` line whose `worktree=` is this pull request's
   worktree: an earlier start runs or waits there.
 
-`--issue` never names the pull request: the launcher reads that number as an issue, for the cap and
-for the lane's record. The cap never refuses an issue that an open lane pull request closes.
-`not admitted` ends the launches of this run, as below. The rule that holds an issue whose lane
+`--issue` never names the pull request: the launcher reads that number as an issue, for the lane's
+record. `not admitted` ends the launches of this run, as below. The rule that holds an issue whose lane
 returned without a pull request does not apply to a lane started for a pull request. It is safe when
 a sweep serves the same line at the same time: `add` keeps one entry, and a second senior stops at
 the live owner.
@@ -1051,8 +1050,8 @@ it there instead of launching it.
 
 Then launch lanes for new issues, as follows. While `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue
-with the issues that belong with it ("Bundles"), until the slots are full, the cap refuses a start,
-or no launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
+with the issues that belong with it ("Bundles"), until the slots are full or no launchable issue
+is left. The pool is shared by every owner seat, the orchestrator and the
 shepherd, and a seat's own row counts toward `<used>`, so read the status again before each launch.
 `status` reads the pool of the host it runs on. When `<used>` is not below `<total>` and a
 launchable issue is left, a seat that `script/opencode_junior` started requests one start, for the
@@ -1060,8 +1059,8 @@ next launchable issue with its bundle ("Requested starts" below), and launches n
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/senior.md`, "The owner line"), draft or ready, whatever owner it names.
-The launcher applies the cap, across both organizations; count these for the report from GitHub,
-not from the ledger's rendered text, whose `WIP` count also includes assigned issues:
+Count these for the report from GitHub, not from the ledger's rendered text, whose `WIP` count also
+includes assigned issues:
 
 ```
 gh pr list -R <owner>/<repo> --state open --limit 200 --json body --jq '[.[] | select(.body | startswith("**Lane:**"))] | length'
@@ -1169,16 +1168,6 @@ launch outlives you, except a start that you request ("Requested starts" below).
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
   Not doing and in the report.
-
-When a start exits 2 and prints `opencode_junior: <count> unfinished pull requests, limit <n>: no
-new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
-and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
-with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that an open lane pull request waits for in a line, directly or through a
-chain of `blocked by` links, or that `exempt=` in
-`script/opencode_junior status` names, itself or by its repository. Then go on to work that already
-has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
-issue is not held and stays launchable.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
 is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is

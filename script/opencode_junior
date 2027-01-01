@@ -435,7 +435,7 @@ nifeos/agent_workflow#817), the queue, then
 `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
-failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count, the
+failures=<n>`, without the brief; then the hand-offs, the policy source, the
 reasoning lines and the budget, reading the state under the lock without reclaiming or writing it.
 An admitted row records that directory in `dir`; a row without one reads its session's state
 file, else opencode's export, else `unknown`. `continue` takes no slot, except a helper junior's
@@ -477,26 +477,6 @@ state file, queue entry or lease. A start that finds no free slot is queued with
 of` line, and `drain` goes on to the next entry. The names `writes`, `BUSY_SECONDS` and
 `WRITING_ROLES` are provisional, minted 2026-12-23 (UTC).
 
-`start` refuses a new lane while the unfinished pull requests are at the policy's `unfinished_limit`
-(default 24). A new lane is a start whose role is `senior-engineer` or `lane` and that names no
-`--pull-request`; a reviewer, a hand-off, `junior-start`, `continue`, a sweep, a repo-owner seat, a
-junior and a senior for a pull request are never checked. `script/unfinished_cap.py` says what
-counts and when a new lane starts anyway: the exempt issues and repositories of
-`unfinished_exempt`, an issue that an open lane pull request closes, a high-severity escaped defect
-and an issue that unfinished work is blocked by. A foreground `start` of a lane role names its issue
-with `--issue <owner>/<repo>#<N>` for this check, or an open pull request with `--pull-request`;
-with neither, no exception can apply. The refusal is exit 2 and one line,
-`opencode_junior: <count> unfinished pull requests, limit <n>: no new lane for <issue>`, or
-`opencode_junior: cannot count the unfinished pull requests (<reason>), limit <n>: no new lane for
-<issue>` (`a start that names no issue` for one that names none), and leaves no session, row, queue
-entry or lease. A queued start is checked again when `drain` lets it go: a refused one is dropped,
-with `opencode_junior: dropped the queued start of <lane>: <the refusal>` on stderr, and `drain`
-goes on to the next entry in the same call, so that the entry does not hold the ones behind it. The
-issue stays open for a later start. Each count that is read is kept in `unfinished.json` beside the
-orchestrator's state file, and `status` prints it after the `policy` line, with no read of its own:
-`unfinished <count>/<limit> read=<time> exempt=<list>`, or `unfinished unread/<limit> read=none`
-when no count is kept.
-
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
 of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
@@ -537,9 +517,8 @@ state file written before the rename carries `"seat"` (null, or the repository) 
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
 
-Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests and for the
-refusal of an ordinary engineer on private security work (`private_reason`, "THE OPUS SENIOR"),
-and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
+Without `--detach`, `--issue` names the issue for the refusal of an ordinary engineer on private
+security work (`private_reason`, "THE OPUS SENIOR"), and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
 ordinary lane: no seat is asked for, its owner is that of `--parent`, `none` for a root, it may be
 queued, and it has a proof at the start (`refuse_issue_start`) and a guard against a second start
 (`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
@@ -585,8 +564,7 @@ When the seat's run ends, however it ends, its launcher stops every seat lane st
 seat's repository (nifeos/agent_workflow#497), under the same tests (`seat_of_caller`). It is never
 queued and stops with the seat, as above. Its state names the pull request under `pull_request`, no
 issue, and the seat under `seat_session`. `status` lists it with the base name of its directory as
-`lane=` and the pull request as `target=`. The cap on unfinished pull requests is not asked, and the
-slots kept for waiting work do not refuse it, since it is such work. It writes in its directory, so
+`lane=` and the pull request as `target=`. The slots kept for waiting work do not refuse it, since it is such work. It writes in its directory, so
 a worktree where another run works refuses it, and so does another senior that runs or waits on the
 pull request on this host (`refuse_second_senior`). Its `wait` brief opens `<role> <session>
 <ended|failed|refused> <owner>/<repo>#<N>`. The senior is a launched session of its own, so its
@@ -1510,20 +1488,6 @@ session id is `claude_session_id(session)`, so `start --resume` can resume it; C
 hook mints a second ledger row for a reviewer's session, beside the launcher's, so the two disagree
 about its identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code
 2.1.354 writes them.
-The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
-exist: that would need a read on the road that must work when GitHub cannot be read. It does not
-check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
-opencode `subagent` call starts without the launcher (nifeos/agent_workflow#306). The count does not
-see a lane that has started and has not opened its draft, so starts close together can pass the
-limit by at most the number of slots. Any process of the same user can edit the policy. A count that
-cannot be read drops a queued new lane as the limit does, so one `drain` during a GitHub outage can
-drop every queued new lane; their issues stay open. A capped entry that `drain` drops affects
-`script/orchestrator pass` twice. The pass predicts the entry it is about to start and deletes the
-log of a `drain` that returned, so the `dropped` line is lost there, and its record gives the
-dropped entry's lane with the session of the entry that started. And it gives the drain of a
-foreground entry 30 seconds: when the check (2.8 seconds when measured), or the detached start
-behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
-for that round, while the drain itself goes on.
 For a Claude Sonnet senior: on another host, only the owner line and the STOP line guard against a
 second start, and a `release` by `script/stale_lanes` clears that owner line after two idle hours. A
 host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet start waits behind
@@ -1641,7 +1605,6 @@ SELFTEST_PATH = os.path.join(ROOT, 'script', 'opencode_junior_selftest.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
-UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
@@ -2053,10 +2016,6 @@ class Failure(Exception):
 
 class Refusal(Failure):
     """A refusal that exits 2, as `wait`'s timeout does."""
-
-
-class Capped(Refusal):
-    """A new lane refused at the limit on unfinished pull requests, or with the count unreadable."""
 
 
 class SeniorRefused(Refusal):
@@ -4963,22 +4922,6 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     return module
 
 
-def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
-    """script/unfinished_cap.py as a module, without a `__pycache__` in the checkout."""
-    saved = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader = importlib.machinery.SourceFileLoader('unfinished_cap', path)
-        spec = importlib.util.spec_from_loader('unfinished_cap', loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-    except Exception as err:
-        raise Failure(f'cannot load {path}: {err}')
-    finally:
-        sys.dont_write_bytecode = saved
-    return module
-
-
 def load_model_capabilities(path=MODEL_CAPABILITIES_PATH):
     """script/model_capabilities as a module, without a `__pycache__` in the checkout. Name:
     provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
@@ -5227,59 +5170,6 @@ def owner_of(ids, parent):
     if record is None:
         raise Failure(f'no agent {parent} in {ledger}')
     return f"{record['harness']}@{record['host']}/{parent}"
-
-
-def unfinished_path(orchestrator):
-    """`unfinished.json`, beside the orchestrator's state file."""
-    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'unfinished.json')
-
-
-def read_unfinished(path):
-    """The kept count of unfinished pull requests, `{"count", "read"}`, or None when the file is
-    absent or malformed."""
-    try:
-        with open(path, encoding='utf-8') as f:
-            record = json.load(f)
-        parse_utc(record['read'])
-        count = record['count']
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-        return None
-    return record
-
-
-def refuse_new_lane(orchestrator, issue):
-    """Refuse a new lane for `issue` (or one that names none) with `Capped` at the limit on
-    unfinished pull requests, or when they cannot be counted. An exempt issue reads nothing.
-    `script/unfinished_cap.py` holds the rules."""
-    try:
-        policy = orchestrator.load_policy(announce=False)
-    except orchestrator.Error as err:
-        raise Failure(str(err))
-    cap = load_unfinished_cap()
-    if cap.exempt(issue, policy['unfinished_exempt']):
-        return
-    limit = policy['unfinished_limit']
-    refused = f'limit {limit}: no new lane for {issue or "a start that names no issue"}'
-    try:
-        triage = load_repo_script('triage')
-        deps = load_repo_script('deps')
-        trust = load_repo_script('trust')
-        lists = trust.load_trust(triage.config.load(), run=gh_read)
-        trusted = cap.trusted_by(lists, trust, triage.author_login)
-        node, pulls = cap.read(issue, gh_read)
-        count, start = cap.starts(issue, node, pulls, limit, trusted, triage.severity_word,
-                                  deps.refs)
-    except Exception as err:
-        reason = ' '.join(str(err).split())[:200]
-        raise Capped(f'cannot count the unfinished pull requests ({reason}), {refused}')
-    try:
-        write_launchable(unfinished_path(orchestrator), {'count': count, 'read': utc_now()})
-    except OSError as err:
-        print(f'opencode_junior: unfinished count not kept: {err}', file=sys.stderr)
-    if not start:
-        raise Capped(f'{count} unfinished pull requests, {refused}')
 
 
 def senior_lock(lane, name):
@@ -6016,8 +5906,6 @@ def start_run(args, admitted, held):
             if proof_issue and waiting_issue is None:
                 refuse_issue_start(issue)
     state_path = orchestrator.default_state_path()
-    if role in LANE_ROLES and args.pull_request is None and waiting_issue is None:
-        refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
     if waited:
@@ -6333,7 +6221,7 @@ def run_drain(args):
                 continue
             # A capped or busy entry, or one of a refused senior, is dropped, so that it does not
             # hold the ones behind it.
-            if not isinstance(err, (Capped, SeniorRefused, Busy, ClaudeLoginHeld)):
+            if not isinstance(err, (SeniorRefused, Busy, ClaudeLoginHeld)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -6901,9 +6789,6 @@ def run_status(args, count=None, now=None, refresh=True):
         print(f'refused {len(refusals)} in the last hour: {message}')
     for mark in recent_start_waits((now or utc_clock)()):
         print(f"start wait {mark['target']} {mark['waiting']}")
-    kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
-    print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
-          f"exempt={json.dumps(policy['unfinished_exempt'])}")
     since = int((now or utc_clock)().timestamp() * 1000) - REASONING_SECONDS * 1000
     found = load_session_tokens().reasoning_steps(load_provider_hold().store_path(os.environ),
                                                   since)

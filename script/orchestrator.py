@@ -8,8 +8,8 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `claude_seniors`,
+`claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
 `start_backlog`, `start_blockers_in_seat_skip` and `session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
@@ -17,14 +17,9 @@ ignored whatever their value, and named in one line on stderr when `announce` is
 `orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
 (skills/queue/order-of-work.md)`. They are not in the flat policy.
 
-`[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
-pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
-when absent. `unfinished_exempt` is a list of `<owner>/<repo>` or `<owner>/<repo>#<N>` strings,
-compared without case, and is `[]` when absent; an entry covers itself only, not its sub-issues or
-the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout older than the one
-that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
-them only after the checkout that the fleet runs from has this code. Both names are provisional,
-minted by lane/unfinished-cap.
+The retired `[host]` keys `unfinished_limit` and `unfinished_exempt` are accepted, ignored
+whatever their value, and named in one line on stderr when `announce` is true: the slots bound
+the work.
 
 `[host]` `claude_seniors` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`. Over
 0 a pass rests its Claude Sonnet starts for 60 minutes after the Claude subscription refused one
@@ -356,18 +351,18 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'new_work_status': None, 'start_backlog': True,
                  'start_blockers_in_seat_skip': False}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
+CAP_DEFAULTS = {'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
                 'helpers_per_slot': 2}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.
 BUDGET_DEFAULTS = {'session_tokens': 150000000, 'call_seconds': 110}
-UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
+REPOSITORY_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
+RETIRED_HOST_KEYS = ('unfinished_limit', 'unfinished_exempt')
 SECTIONS = {
-    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
-             'run_memory', 'helpers_per_slot'),
+    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'claude_seniors',
+             'claude_standard_until', 'flash_host', 'run_memory', 'helpers_per_slot'),
     'remediate': ('prune_command',),
     'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
@@ -478,7 +473,7 @@ def _check_value(path, key, value):
             raise Error(f'{path}: call_seconds must be an integer at least 0')
     elif key in ('seat_first', 'seat_skip'):
         if not isinstance(value, list) or not all(
-                isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
+                isinstance(entry, str) and '#' not in entry and REPOSITORY_ENTRY.fullmatch(entry)
                 for entry in value):
             raise Error(f"{path}: {key} must be a list of '<owner>/<repo>' strings")
     elif key == 'seats_max':
@@ -518,17 +513,9 @@ def _check_value(path, key, value):
     elif key == 'run_memory':
         if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,5}[MG]', value):
             raise Error(f'{path}: run_memory must be a size such as "16G" or "512M"')
-    elif key == 'unfinished_limit':
-        if not _is_int(value) or value < 0:
-            raise Error(f'{path}: unfinished_limit must be an integer at least 0')
-    elif key == 'unfinished_exempt':
-        if not isinstance(value, list) or not all(
-                isinstance(entry, str) and UNFINISHED_ENTRY.fullmatch(entry) for entry in value):
-            raise Error(f"{path}: unfinished_exempt must be a list of '<owner>/<repo>' or "
-                        f"'<owner>/<repo>#<N>' strings")
 
 
-def _overlay(path, document, values, retired=None):
+def _overlay(path, document, values, retired=None, retired_host=None):
     for section, body in document.items():
         if section not in SECTIONS:
             raise Error(f'{path}: unknown section [{section}]')
@@ -538,6 +525,10 @@ def _overlay(path, document, values, retired=None):
             if section == 'queue' and key in RETIRED_QUEUE_KEYS:
                 if retired is not None:
                     retired.append(key)
+                continue
+            if section == 'host' and key in RETIRED_HOST_KEYS:
+                if retired_host is not None:
+                    retired_host.append(key)
                 continue
             if key not in SECTIONS[section]:
                 raise Error(f'{path}: unknown key {key!r} in [{section}]')
@@ -569,10 +560,14 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot parse: {err}')
     values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS, **BUDGET_DEFAULTS}
     retired = []
-    _overlay(path, document, values, retired)
+    retired_host = []
+    _overlay(path, document, values, retired, retired_host)
     if retired and announce:
         print('orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is '
               'fixed (skills/queue/order-of-work.md)', file=sys.stderr)
+    if retired_host and announce:
+        print('orchestrator: ignoring retired [host] keys '
+              + ', '.join(retired_host) + '; the slots bound the work', file=sys.stderr)
     values['source'] = path
     return values
 

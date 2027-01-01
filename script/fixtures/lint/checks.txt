@@ -156,5 +156,4 @@ script/opencode_junior --selftest steps
 script/opencode_junior --selftest stop
 script/opencode_junior --selftest token-ceiling
 script/opencode_junior --selftest tree
-script/opencode_junior --selftest unfinished-cap
 script/opencode_junior check
