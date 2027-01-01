@@ -4189,6 +4189,58 @@ def _case_verdicts(temporary):
         return "a sandbox_model 403 is not refused"
     if _model_verdict(None, refused_only_on_403=True) != "unreached":
         return "no answer is not unreached"
+    class FakeRoute:
+        host = "ai-gateway.vercel.sh"
+        targets = {"/v1/messages": "/v1/messages"}
+        def credential(self):
+            return "secret-value"
+    saved_make_route = sandbox_model.make_route
+    try:
+        sandbox_model.make_route = lambda name, home, config: FakeRoute()
+        fields, planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_target"] != "/v1/messages" or \
+                fields["model_other_path"] != "/v1/sandbox-probe" or \
+                fields["model_other_host"] != "api.anthropic.com" or \
+                fields["model_port"] != sandbox_egress.MODEL_FORWARD_PORT or \
+                fields["model_credential_length"] != len("secret-value") or \
+                fields["model_planted_length"] != len(planted) or \
+                len(fields["model_credential_digest"]) != 64:
+            return f"the model probe plan is {fields}"
+        class AnthropicRoute(FakeRoute):
+            host = "api.anthropic.com"
+            targets = {"/v1/sandbox-probe": "x", "/v1/sandbox-probe-x": "x"}
+        sandbox_model.make_route = lambda name, home, config: AnthropicRoute()
+        fields, _planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_other_path"] != "/v1/sandbox-probe-x-x" or \
+                fields["model_other_host"] != "ai-gateway.vercel.sh":
+            return f"the anthropic model probe plan is {fields}"
+        def refusing_route(name, home, config):
+            raise sandbox_model.ModelError("the credential cannot be read")
+        sandbox_model.make_route = refusing_route
+        try:
+            _model_probe_plan("vercel", temporary, None)
+        except Refusal as refusal:
+            if str(refusal) != "--model: the credential cannot be read":
+                return f"a refused model probe plan is {refusal}"
+        else:
+            return "a refused model probe plan was accepted"
+    finally:
+        sandbox_model.make_route = saved_make_route
+    source_dir = os.path.join(temporary, "model-sources")
+    os.makedirs(source_dir, exist_ok=True)
+    with open(os.path.join(source_dir, "note"), "wb") as handle:
+        handle.write(b"CANARY-SOURCE")
+    saved_planted = os.environ.get("SANDBOX_PROBE_MODEL_PLANTED")
+    os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = "ENV-CANARY-SOURCE"
+    try:
+        files, environment, _arguments = _model_sources({"session_dir": source_dir})
+    finally:
+        if saved_planted is None:
+            os.environ.pop("SANDBOX_PROBE_MODEL_PLANTED", None)
+        else:
+            os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = saved_planted
+    if b"CANARY-SOURCE" not in files or b"ENV-CANARY-SOURCE" not in environment:
+        return "the model sources missed the file or environment canary"
     owned_dir = os.path.join(temporary, "verdict-owned-dir")
     os.makedirs(owned_dir, exist_ok=True)
     with open(os.path.join(owned_dir, "file"), "w") as handle:
