@@ -1373,6 +1373,9 @@ script/helper review final <owner>/<repo>#<N> <worktree>
 script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
 script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
 script/helper watch <owner>/<repo>#<N> <worktree>
+script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
+                    [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
+script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1388,7 +1391,8 @@ failures stay as they are, and two juniors never write in one worktree at once. 
 and `script/orchestrator take` leave the junior's end alone while its senior lives; when the
 senior has ended, a pass takes the junior's end as it takes a junior's end today, except a result
 that the senior received before it ended with exit 0, which it has already judged. A senior that
-is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
+is continued without `--waiting` or a seat's lane has no server, and neither has a foreground
+start. `status` lists a
 junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
 The `watch` call runs `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the server and returns
@@ -1406,6 +1410,24 @@ An opencode owner's time limit is one of quiet: each growth of its log moves the
 keeps the wall-clock limit, since Claude Code runs have no token ceiling (#1124). The hand-off, the
 wait lines and the chain are the safety net for a session without a helper server, and for one that
 is lost, is over the token ceiling or has to change its model.
+
+The `wait` call gives the slot up for a wait outside the factory: an answer from the architect, the
+bench, a date or another issue. The record file holds what it waits for and where the work stands;
+the server writes it on the issue as a comment and writes the native form the pass reads: the label
+`needs-architect` with a first line beginning `Ask:` for the architect, `needs-bench` with a first
+line beginning `Needs:` or `Ask:` for the bench, `Not before: <date>; <reason>` in the issue body
+for a date, and a native dependency on the target issue (or a `Blocked-by: <target>` body line when
+GitHub refuses the native add) for another issue. The call records the wait in the host's state,
+removes the slot row, ends the session and prints `wait <issue> written; the slot is released`. A
+wait for checks or the merge queue keeps the slot and is refused (`script/helper watch` covers it),
+as is a slot with a helper still running, a wrong record first line, a date not later than today, a
+missing or self target, and a failed GitHub write; each refusal leaves the slot held and writes no
+waiting record. A pass takes up an issue whose wait is over ahead of every issue that has not
+started, resuming the same session with `continue --waiting <issue>` when opencode can still resume
+it and otherwise starting one new senior from the record on the issue; it adds no GitHub read,
+since the issue-state step reads the graph, board and comments already. `status` prints one `slot`
+line for each slot (issue, owner, present step, live helper, since and held minutes) and one
+`waiting` line for each issue that waits outside, with what it waits for.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
@@ -1556,9 +1578,10 @@ on the host. `script/orchestrator pass` does one round and exits. Every start th
 its own choice uses the one order of work, whose terms are in `skills/queue/order-of-work.md` and
 whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
-starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, or whose taker started no senior within
-five, the Claude Sonnet senior of each lane that is
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the issues whose
+outside wait is over (`script/orchestrator_waits.py`, ahead of every issue that has not started), a
+senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
+senior within five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
@@ -1582,7 +1605,9 @@ fewer than two remain. A `WAITING junior` line whose session state is `ended` ho
 `SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. A pass reads the waiting graph and the open board at most once each, cached across
-the pass, and writes the first ten items of the order to `order.json` in the pass folder for
+the pass; the step for outside waits reads neither GitHub nor the board itself, since it uses the
+issue-state step's reads. A pass writes the first ten items of the order to `order.json` in the
+pass folder for
 `script/orchestrator status` to print. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A sweep is due when the previous one
