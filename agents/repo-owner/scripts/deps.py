@@ -1243,6 +1243,7 @@ def selftest_body():
         'models': {
             'routes': {
                 'repo-owner': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'issue-triager': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
