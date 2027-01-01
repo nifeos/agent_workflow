@@ -688,11 +688,11 @@ such seat still recorded, it rests as for any other.
 
 The host's policy bounds what this step starts in four ways (`script/orchestrator.py`). `seat_skip`:
 a listed repository is left out of seating, save for a due `main-red` issue. For seating, the pass
-reads only its open `main-red` issues; when one is due, it also reads the lease issue and its
-holds, and seats it with `SKIPPED_SEAT_BRIEF`; otherwise it reads nothing more of it for seating
-and writes no hold issue there. THE RED MAIN reads it and writes there all the same. When no
-repository is left, the step ends. A seat that is already queued is still started. The issue
-starts do not read `seat_skip`.
+reads only its open `main-red` issues; when one is open, it also reads the lease issue and its
+holds, and a hold issue may be written there when two seats failed; when one is due, it seats it
+with `SKIPPED_SEAT_BRIEF`; otherwise it leaves it out as `seat-skip`. THE RED MAIN reads it and
+writes there all the same. When no repository is left, the step ends. A seat that is already
+queued is still started. The issue starts do not read `seat_skip`.
 `seat_first`: the listed
 repositories that pass the tests above come first, in the list's order, save a repository with a due
 `main-red` issue, which comes before them, and one with a blocker of open work, which comes after a

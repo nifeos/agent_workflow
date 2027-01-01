@@ -2119,7 +2119,7 @@ def set_priority_level(repo, number, word, reason, settings):
         raise Failure(f'#{number} Priority is set to an option that is not a level')
     red = main_red_in_force(repo, issue, trusted)
     if red and word != 'urgent':
-        raise Failure(f'#{number} Priority cannot be lowered to {word} while '
+        raise Failure(f'#{number} Priority cannot be set to {word} while '
                       f'{MAIN_RED_LABEL} stands')
     escaped = ESCAPED_DEFECT_LABEL in names(issue)
     severity = severity_word(issue.get('body') or '') if escaped else None
@@ -6180,12 +6180,12 @@ def selftest():
                 got[:4],
                 refusal('Priority medium is below high needed by o/r#150, o/r#151, which '
                         'wait behind it')))
-            red_refusal = refusal('Priority cannot be lowered to high while main-red stands')
+            red_refusal = refusal('Priority cannot be set to high while main-red stands')
             got = set_priority_run(
                 'high', target(low_fields, 'low', ('main-red',)),
                 timelines={140: [red_event()]})
             cases.append((
-                'set-priority: a trusted main-red label refuses a lower word',
+                'set-priority: a trusted main-red label refuses a non-urgent word',
                 (got[:4], issue_comments(got)), (red_refusal, [])))
             got = set_priority_run(
                 'urgent', target(severe('medium'), label_names=defect + ('main-red',)),

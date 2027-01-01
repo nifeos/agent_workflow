@@ -149,7 +149,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 7. Top up before you report, whatever the brief names: after the item and triage, and before the
    ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
    the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
-   `seat_skip` seat, which starts only the lane. A triage-only run ("Triage") also does not top
+   `seat_skip` seat, which starts only that lane. A triage-only run ("Triage") also does not top
    up.
 
 ## The roadmap
