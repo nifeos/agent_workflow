@@ -447,6 +447,8 @@ class Canary:
         slots = self.limits['sessions'] + 1
         return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
                 f'disk_floor_gb = {self.disk_floor}\n'
+                # the canary starts and stops each session itself
+                'helpers_per_slot = 0\n'
                 f'unfinished_exempt = [{json.dumps(self.repository)}]\n'
                 # no launcher starts the next step itself: this run counts and stops its own starts
                 '\n[pass]\nstarts_per_day = 0\n')

@@ -113,6 +113,15 @@ when unset) and the count of its open sub-issues (`open_sub_issues`), adding one
 `subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open. It
 also carries the count of all its sub-issues (`sub_issue_count`).
 
+`untriaged_search_text(org, settings)` builds the search text for one organization, `org:<org>
+is:issue is:open archived:false no:assignee` followed by `-label:"<name>"` for each name in the
+configured ready, closed, ignore and ledger labels, deduplicated and sorted; holds are not excluded.
+`untriaged_search(settings, run=gh)` sends one GraphQL search (`UNTRIAGED_QUERY`) per organization
+in sorted `[trust] organizations`, with private repositories included, and returns each issue as
+`number`, `repository`, `createdAt`, `updatedAt` and `private`, sorted by repository and number.
+It raises `Failure` on malformed JSON, a missing search, a non-integer `issueCount`, an
+`issueCount` over 1,000, or a distinct `(repository, number)` count that differs from `issueCount`.
+
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
 `Triage: missing` comment is at least `[triage] host_days` days before now. A role App is
@@ -222,6 +231,16 @@ level set later is kept.
 When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
 Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
 <word>`. It writes no type, label or body.
+
+`inbox` also takes `comment=False` to label and print without posting a `Triage: missing`
+comment, `trusted` to use trust lists already read, and a `result` dict that it fills with
+`triaged` (the count of labelled issues), `missing` (the count of issues printed missing), `stopped`
+(true when the loop ended at the budget with `len(pending) > triaged`), `issues` (the pending
+untriaged list it read, before processing) and `unread` (the numbers of the issues whose
+acceptance could not be read). With `comment=False`, an issue printed as missing does not count
+against `budget`: only a labelled issue does; with the default `comment=True` the count is
+unchanged. `issue_accepted` takes `unread=None`: when it is a list and `trust.acceptance` raises
+`Failure`, it appends the issue's number; it still returns False.
 
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
@@ -345,8 +364,9 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
-`script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
-triage-only run.
+`script/orchestrator pass` still reads `for_owner` in this part, not `stale`, and starts a full
+owner run, never a triage-only run. Its triage step runs `inbox` with `comment=False`
+(`script/orchestrator_triage.py`).
 
 Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `set-priority`
 refuses, 2 on bad usage.
@@ -406,6 +426,11 @@ BUGS.
     timeline read failure ends `inbox` with exit 1.
 26. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
     bots`; see nifeos/agent_workflow#1117.
+27. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
+28. A label changed between the search and `inbox` is still passed to `inbox`.
+29. `result['issues']` is the list before `inbox` labelled any of it.
+30. An acceptance read that keeps failing makes its repository be read at every pass, since
+    `result['unread']` keeps its `triage_seen` entry `more` true.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -434,11 +459,13 @@ are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 `backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
-`_load_orchestrator` is private. The command `pieces`, the constants `AFTER_MERGE`, `MEASUREMENT`
-and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`, and the field
-`sub_issue_count` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1028.
-`MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are provisional names, minted
-2026-12-30 (UTC) in nifeos/agent_workflow#928.
+`_load_orchestrator` is private. `UNTRIAGED_QUERY`, `untriaged_search_text`, `untriaged_search`
+and the keywords `comment`, `trusted` and `result` of `inbox` are provisional, minted 2026-12-30
+(UTC) in nifeos/agent_workflow#1035. The command `pieces`, the constants `AFTER_MERGE`,
+`MEASUREMENT` and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`,
+and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
+provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 """
 
 import argparse
@@ -613,6 +640,18 @@ SET_PRIORITY_MUTATION = '''mutation($issue: ID!, $field: ID!, $option: ID!) {
 SET_TYPE_MUTATION = '''mutation($issue: ID!, $type: ID!) {
   updateIssueIssueType(input: {issueId: $issue, issueTypeId: $type}) { issue { id } }
 }'''
+UNTRIAGED_QUERY = '''
+query($search: String!, $endCursor: String) {
+  search(query: $search, type: ISSUE, first: 100, after: $endCursor) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on Issue {
+      number createdAt updatedAt
+      repository { nameWithOwner isPrivate }
+    } }
+  }
+}
+'''
 
 
 def gh(*args, input_text=None):
@@ -665,6 +704,81 @@ def open_issues(repo):
     if not isinstance(found, list):
         raise Failure(f'{repo}: the issue list is malformed')
     return found
+
+
+def untriaged_search_text(org, settings):
+    """The search text for the untriaged issues of `org`: open, unassigned issues without a
+    configured ready, closed, ignore or ledger label; holds are not excluded."""
+    labels = settings['labels']
+    excluded = (set(labels['ready']) | set(labels['closed'])
+                | set(labels.get('ignore', ())) | {labels['ledger']})
+    parts = [f'org:{org}', 'is:issue', 'is:open', 'archived:false', 'no:assignee']
+    parts += [f'-label:"{name}"' for name in sorted(excluded)]
+    return ' '.join(parts)
+
+
+def untriaged_search(settings, run=gh):
+    """The untriaged issues of the trusted organizations, one search per organization.
+
+    Returns a list of `{'number', 'repository', 'createdAt', 'updatedAt', 'private'}` sorted by
+    repository and number. Raises `Failure` on malformed JSON, a missing search, a non-integer
+    `issueCount`, an `issueCount` over 1,000, or a distinct `(repository, number)` count that
+    differs from `issueCount`."""
+    def malformed(org):
+        return Failure(f'{org}: the untriaged search is malformed')
+
+    found = {}
+    for org in sorted(settings['trust']['organizations']):
+        text = untriaged_search_text(org, settings)
+        out = run('api', 'graphql', '--paginate', '--slurp', '-f', f'search={text}',
+                  '-f', 'query=' + UNTRIAGED_QUERY)
+        try:
+            pages = json.loads(out or '[]')
+        except ValueError:
+            raise Failure(f'{org}: the untriaged search is not JSON')
+        if not isinstance(pages, list):
+            raise malformed(org)
+        seen = set()
+        count = None
+        for page in pages:
+            if not isinstance(page, dict) or not isinstance(page.get('data'), dict):
+                raise malformed(org)
+            search = page['data'].get('search')
+            if not isinstance(search, dict):
+                raise malformed(org)
+            page_count = search.get('issueCount')
+            if type(page_count) is not int or page_count < 0:
+                raise malformed(org)
+            if page_count > 1000:
+                raise Failure(f'{org}: the untriaged search has more open issues than GitHub '
+                              'search returns')
+            nodes = search.get('nodes')
+            if not isinstance(nodes, list):
+                raise malformed(org)
+            count = page_count
+            for node in nodes:
+                if not isinstance(node, dict):
+                    raise malformed(org)
+                number = node.get('number')
+                created = node.get('createdAt')
+                updated = node.get('updatedAt')
+                repository = node.get('repository')
+                if (type(number) is not int or number < 1
+                        or comment_time(created) is None or comment_time(updated) is None
+                        or not isinstance(repository, dict)
+                        or not isinstance(repository.get('nameWithOwner'), str)
+                        or not repository['nameWithOwner']
+                        or not isinstance(repository.get('isPrivate'), bool)):
+                    raise malformed(org)
+                name = repository['nameWithOwner']
+                seen.add((name, number))
+                found[(name, number)] = {
+                    'number': number, 'repository': name, 'createdAt': created,
+                    'updatedAt': updated, 'private': repository['isPrivate']}
+        if pages and count is not None and len(seen) != count:
+            raise Failure(f'{org}: the untriaged search is incomplete: '
+                          f'{len(seen)} of {count} open issues')
+    return [found[key] for key in sorted(found)]
 
 
 def native_priority(node):
@@ -1149,8 +1263,11 @@ def main_red_in_force(repo, issue, trusted, run=None):
     return trust.author_trusted(login, trusted)
 
 
-def issue_accepted(repo, issue, trusted, run=gh):
-    """True when the author is trusted or `trust.acceptance` accepts the issue."""
+def issue_accepted(repo, issue, trusted, run=gh, unread=None):
+    """True when the author is trusted or `trust.acceptance` accepts the issue.
+
+    When `unread` is a list and `trust.acceptance` raises `Failure`, it appends the issue's number
+    and the result is False."""
     login = author_login(issue.get('author'))
     if trust.author_trusted(login, trusted):
         return True
@@ -1164,6 +1281,8 @@ def issue_accepted(repo, issue, trusted, run=gh):
     try:
         verdict = trust.acceptance(repo, item, trusted, run=run)
     except Failure:
+        if isinstance(unread, list):
+            unread.append(issue['number'])
         return False
     return isinstance(verdict, trust.Verdict) and verdict.accepted
 
@@ -1797,10 +1916,11 @@ def write_native(repo, issue, main_red=False):
             not_written('type', err)
 
 
-def inbox(repo, settings, dry_run=False):
+def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None):
     labels = settings['labels']
     budget = settings['triage']['budget']
-    trusted = trust.load_trust(settings, run=gh)
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=gh)
     items = issues(repo)
     pending = sorted(untriaged(items, labels),
                      key=lambda i: (i.get('createdAt') or '', i['number']))
@@ -1816,11 +1936,14 @@ def inbox(repo, settings, dry_run=False):
     acted = 0
     triaged = 0
     missing = 0
+    unread = []
+    stopped = False
     for issue in pending:
         if acted >= budget:
+            stopped = True
             break
         number = issue['number']
-        if not issue_accepted(repo, issue, trusted):
+        if not issue_accepted(repo, issue, trusted, unread=unread):
             print(f'#{number} untrusted intake')
             continue
         absent = missing_fields(issue.get('body'), names(issue),
@@ -1841,14 +1964,21 @@ def inbox(repo, settings, dry_run=False):
         if has_triage_comment(issue, trusted):
             continue
         text = ', '.join(absent)
-        if not dry_run:
+        if not dry_run and comment:
             gh('issue', 'comment', str(number), '-R', repo, '--body',
                f'{TRIAGE_MISSING_PREFIX} {text}.')
         print(f'#{number} missing: {text}')
         missing += 1
-        acted += 1
+        if comment:
+            acted += 1
     print(f'inbox: triaged {triaged}, missing {missing}, '
           f'untriaged remaining {len(pending) - triaged}')
+    if isinstance(result, dict):
+        result['triaged'] = triaged
+        result['missing'] = missing
+        result['stopped'] = stopped and len(pending) > triaged
+        result['issues'] = list(pending)
+        result['unread'] = list(unread)
     return 0
 
 
@@ -4601,6 +4731,213 @@ def selftest():
                  'is not JSON' in not_json_error,
                  'malformed' in malformed_error),
                 (True, True, True)))
+
+            search_text = untriaged_search_text('nifeos', settings)
+            quoted_settings = {
+                'labels': {'ready': ('go', 'go'), 'closed': ('nope',),
+                           'ignore': ('ignore me',), 'ledger': 'ledger',
+                           'holds': ('needs-bench',)},
+                'trust': {'organizations': ['o']}}
+            cases += [
+                ('untriaged search text excludes labels, deduplicates and sorts',
+                 (search_text,
+                  untriaged_search_text('o', quoted_settings)),
+                 ('org:nifeos is:issue is:open archived:false no:assignee '
+                  '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                  '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                  '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                  'org:o is:issue is:open archived:false no:assignee -label:"go" '
+                  '-label:"ignore me" -label:"ledger" -label:"nope"')),
+                ('untriaged search text excludes archived repositories',
+                 'archived:false' in search_text, True),
+                ('untriaged search text keeps holds out of the exclusions',
+                 ('-label:"needs-bench"' in search_text, '-label:"needs-architect"'
+                  in search_text),
+                 (False, False)),
+            ]
+
+            def search_node(number, repo='nifeos/r', private=False,
+                            created='2026-12-01T00:00:00Z', updated='2026-12-02T00:00:00Z'):
+                return {'number': number, 'createdAt': created, 'updatedAt': updated,
+                        'repository': {'nameWithOwner': repo, 'isPrivate': private}}
+
+            def search_pages(pages, count=None):
+                total = sum(len(nodes) for nodes in pages) if count is None else count
+                return json.dumps([{'data': {'search': {
+                    'issueCount': total, 'nodes': nodes,
+                    'pageInfo': {'hasNextPage': index < len(pages) - 1,
+                                 'endCursor': None}}}}
+                    for index, nodes in enumerate(pages)])
+
+            search_calls = []
+
+            def search_fake(*args, input_text=None):
+                search_calls.append(args)
+                text = next(arg[len('search='):] for arg in args
+                            if arg.startswith('search='))
+                if 'org:nifeos' in text:
+                    return search_pages([
+                        [search_node(2), search_node(1, private=True)],
+                        [search_node(1, repo='nifeos/s')]])
+                return search_pages([[]])
+
+            searched = untriaged_search(settings, run=search_fake)
+            cases += [
+                ('untriaged search sends two searches and sorts the issues',
+                 (len(search_calls), search_calls[0][:4],
+                  'query=' + UNTRIAGED_QUERY in search_calls[0],
+                  'search=' + untriaged_search_text('nifeos', settings)
+                  in search_calls[0],
+                  'search=' + untriaged_search_text('partsfoundry', settings)
+                  in search_calls[1],
+                  sorted(arg for call in search_calls for arg in call
+                         if arg.startswith('search='))),
+                 (2, ('api', 'graphql', '--paginate', '--slurp'), True, True, True,
+                  ['search=org:nifeos is:issue is:open archived:false no:assignee '
+                   '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                   'search=org:partsfoundry is:issue is:open archived:false no:assignee '
+                   '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"'])),
+                ('untriaged search returns the issues in repository and number order',
+                 [(item['repository'], item['number'], item['private'])
+                  for item in searched],
+                 [('nifeos/r', 1, True), ('nifeos/r', 2, False),
+                  ('nifeos/s', 1, False)]),
+            ]
+
+            search_refusals = [
+                ('not JSON', 'not json', 'not JSON'),
+                ('not a list', '{}', 'malformed'),
+                ('page without data', json.dumps([{}]), 'malformed'),
+                ('missing search', json.dumps([{'data': {}}]), 'malformed'),
+                ('non-integer issueCount',
+                 json.dumps([{'data': {'search': {
+                     'issueCount': '1', 'nodes': []}}}]), 'malformed'),
+                ('over 1000',
+                 search_pages([[]], count=1001), 'more open issues'),
+                ('nodes not a list',
+                 json.dumps([{'data': {'search': {
+                     'issueCount': 0, 'nodes': 'x'}}}]), 'malformed'),
+                ('node not an object', search_pages([[1]]), 'malformed'),
+                ('node missing repository', search_pages([[
+                    {'number': 1, 'createdAt': '2026-12-01T00:00:00Z',
+                     'updatedAt': '2026-12-02T00:00:00Z'}]]), 'malformed'),
+                ('incomplete', search_pages([[search_node(1)]], count=2), 'incomplete'),
+            ]
+            search_errors = []
+            for label, reply, word in search_refusals:
+                error = error_of(lambda reply=reply: untriaged_search(
+                    settings, run=lambda *a, input_text=None, reply=reply: reply))
+                search_errors.append((label, error is not None and word in error))
+            cases.append(('untriaged search refuses malformed, over-limit and incomplete reads',
+                          search_errors, [(label, True)
+                                          for label, _reply, _word in search_refusals]))
+
+            def inbox_direct(fixture, inbox_settings=None, **options):
+                fake, recorded = fake_inbox(fixture)
+                saved = globals()['gh']
+                globals()['gh'] = fake
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        rc = inbox('o/r', settings if inbox_settings is None else inbox_settings,
+                                   **options)
+                finally:
+                    globals()['gh'] = saved
+                return rc, out.getvalue().splitlines(), recorded
+
+            fixture_no_comment = [
+                issue(60, '2026-12-18T00:00:00Z', all_fields),
+                issue(61, '2026-12-19T00:00:00Z', half_fields),
+            ]
+            result = {}
+            rc, lines, recorded = inbox_direct(fixture_no_comment, comment=False,
+                                               result=result)
+            cases += [
+                ('inbox comment=False labels complete, prints missing and posts no comment',
+                 (rc, called(recorded, 'issue', 'edit', '60', '-R', 'o/r',
+                             '--add-label', 'triaged'),
+                  [call for call in recorded if call[:2] == ('issue', 'comment')],
+                  lines),
+                 (0, True, [], ['#60 triaged: triaged', '#60 no priority',
+                                '#61 missing: Acceptance',
+                                'inbox: triaged 1, missing 1, untriaged remaining 1'])),
+                ('inbox comment=False fills result',
+                 (result.get('triaged'), result.get('missing'), result.get('stopped'),
+                  [item['number'] for item in result.get('issues', [])]),
+                 (1, 1, False, [60, 61])),
+            ]
+            low_budget = dict(settings, triage=dict(settings['triage'], budget=1))
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(62, '2026-12-18T00:00:00Z', all_fields),
+                 issue(63, '2026-12-19T00:00:00Z', all_fields)],
+                inbox_settings=low_budget, comment=False, result=result)
+            cases.append((
+                'inbox comment=False stops at the budget with more left',
+                (called(recorded, 'issue', 'edit', '63', '-R', 'o/r',
+                        '--add-label', 'triaged'),
+                 result.get('triaged'), result.get('stopped'),
+                 len(result.get('issues', []))),
+                (False, 1, True, 2)))
+
+            older_incomplete = [issue(number, f'2026-12-{10 + number:02d}T00:00:00Z',
+                                      half_fields)
+                                for number in range(1, 11)]
+            fixture_complete_last = older_incomplete + [
+                issue(11, '2026-12-29T00:00:00Z', all_fields)]
+            result = {}
+            rc, lines, recorded = inbox_direct(fixture_complete_last, comment=False,
+                                               result=result)
+            cases += [
+                ('inbox comment=False labels a newer complete issue past ten older missing '
+                 'ones in one call',
+                 (rc, called(recorded, 'issue', 'edit', '11', '-R', 'o/r',
+                             '--add-label', 'triaged'),
+                  [call for call in recorded if call[:2] == ('issue', 'comment')],
+                  result.get('triaged'), result.get('stopped')),
+                 (0, True, [], 1, False)),
+            ]
+
+            fixture_comment = [issue(64, '2026-12-18T00:00:00Z', half_fields)]
+            rc, lines, recorded = inbox_direct(fixture_comment, trusted=fleet_trust)
+            cases += [
+                ('inbox default comment=True posts the missing comment with a given trusted',
+                 (rc, called(recorded, 'issue', 'comment', '64', '-R', 'o/r', '--body',
+                             'Triage: missing Acceptance.'),
+                  [call for call in recorded if call[:2] == ('api', '--paginate')],
+                  lines),
+                 (0, True, [],
+                  ['#64 missing: Acceptance',
+                   'inbox: triaged 0, missing 1, untriaged remaining 1'])),
+            ]
+
+            failing_numbers.add(65)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(65, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            failing_numbers.discard(65)
+            cases.append((
+                'inbox result unread names an issue whose acceptance read failed',
+                (rc, result.get('unread'), result.get('triaged'), lines),
+                (0, [65], 0, ['#65 untrusted intake',
+                              'inbox: triaged 0, missing 0, untriaged remaining 1'])))
+            accepted_numbers.add(66)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(66, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            accepted_numbers.discard(66)
+            cases.append((
+                'inbox result unread is empty when the acceptance read succeeds',
+                (rc, result.get('unread'), result.get('triaged'),
+                 called(recorded, 'issue', 'edit', '66', '-R', 'o/r',
+                        '--add-label', 'triaged')),
+                (0, [], 1, True)))
 
             budget_one = write('budget-one.toml', '[triage]\nbudget = 1\n')
             fixture_b = [

@@ -28,6 +28,14 @@ You are the shepherd. You route; you do not fix.
 
 ## Work
 
+Act on no pull request of another fleet (`**Fleet:**` field, `script/fleet_owner.py`) except by
+the `fleet idle` route, which runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>`; report any other.
+
+- A brief that begins `Alarm ` is an alarm engineer's, not a sweep's: settle that one alarm, and run
+  no sweep step and no routing table. You may close the issue with evidence, file an issue, correct a
+  native dependency or clear a wait, as the brief says. Start no lane. Put any other result on the
+  item as a comment, not on an `ORCHESTRATOR` line, which no pass reads from this run.
 - Before routing a pull request to an agent, read its owner line and route the owner by its route
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
@@ -166,12 +174,6 @@ You are the shepherd. You route; you do not fix.
   the architect's ruling as that section tests it, and on nothing else: never judge a dependency
   yourself, and never arm one on a comment you read. When `arm-run` says that every change is ours,
   start no dependency review and post no `Ask:`.
-- A workflow comment that says its pull request is not armed, or that a person merges it, is not
-  an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
-  bump, generated pages, metrics) is armed by the table of `skills/queue/senior.md` like any
-  other. The holds are the ones listed
-  there ("Arming, per repository"), an unresolved review thread among
-  them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
@@ -192,33 +194,37 @@ session, since `here` means that session. Act on each line by its route:
 
 - `leave`: the owner, or an agent it waits on, is running, or the owner is on another host and was
   active in the last two hours. Leave it.
-- `release`: the owner is on another host and has shown no activity for more than two hours. Read
-  the pull request again, its author included ("Work", first bullet). When that still holds, post
-  `Owner stale: <owner> idle since <time>; released`, set the owner line to `none` with the time,
-  and route the pull request in the same turn as one that nobody owns: arm it when it passes the
-  test of the `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner
-  line in a sweep"). When the line ends in `waiting a comment was edited by another account`, release the owner
-  and go no further: arm nothing, start nobody, and report the pull request as the `orchestrator`
-  route says.
-- `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
-  again, its review threads included, then arm it by the table of `skills/queue/senior.md` and
-  change no owner
-  line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). While an open `main-red` issue by a trusted author (by the test in
-  `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
-  One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
-  other, read its newest removal from the merge queue:
+- `release`: the owner is on another host and has shown no activity for more than two hours. For
+  cause `fleet idle`, skip to the last sentence: run
+  `script/orchestrator handover --to <this host's fleet> <owner>/<repo>#<N>`; on exit 0, set the
+  owner to `none` and, unless that sentence applies, route it as unowned with no activity test;
+  else report it. Read it again, its author included ("Work", first bullet). When that still
+  holds, post `Owner stale: <owner> idle since <time>; released`, set the owner to `none` with the
+  time, and route the pull request in the same turn as one that nobody owns: arm it when it passes
+  the test of the `arm` route (the script read threads and open `main-red` issues; unresolved,
+  unread or `main-red` is not `release`),
+  and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line in a sweep"). When
+  the line ends in `waiting a comment was edited by another account`, release the owner and go no
+  further: arm nothing, start nobody, and report it as the `orchestrator` route.
+- `arm`: it is ready, CLEAN, not held and not armed, its author is trusted, and the script found
+  no unresolved thread and no trusted open `main-red` issue withholding it. Read it again, then
+  arm it by the table of `skills/queue/senior.md` and change no owner line. An unresolved thread
+  prints `threads-open`; a trusted open `main-red` issue (test in `skills/queue/SKILL.md`,
+  "Seating owners") prints `main-red` (provisional), cause `main red <issue>`, unless the pull
+  request closes it or says `Part of` it; take either row in "Routing". One that closes it or says
+  `Part of` it repairs main, keeps `arm`, and still takes two checks of yours. One recorded
+  `parked: sweep (main red)` takes the `main-red` row. For any other, read its newest removal from
+  the merge queue:
   `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason beforeCommit{oid}}}}}}}' -f o=<owner> -f r=<repo> -F n=<N>`.
-  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`. When it
-  shows the failure that the issue names, treat the pull request as `ejected`: it takes the same
-  row. For a pull request that repairs main, a removal from before its newest commit does not count:
-  arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
-  When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
-  arm only when the final review is clean on the current head
-  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
-  review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
-  leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
-  for someone, whatever its line ends in, arm nothing and report it to the orchestrator.
+  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`; if it
+  shows the failure the issue names, treat it as `ejected`, taking the same row. For one that
+  repairs main, a removal before its newest commit does not count: arm it. `script/stale_lanes`
+  reads neither the record nor the removal. On `answered waiting ...`, read that review before
+  arming; arm only if the final review is clean on the current head
+  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"; a plan review never is).
+  Otherwise arm nothing and start a fresh senior on it as `new-lane` below says, or leave it to
+  its owner if that agent still runs. When a body line or a comment by a trusted author keeps the
+  arming for someone, whatever its line ends in, arm nothing and report it to the orchestrator.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that

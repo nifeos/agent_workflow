@@ -13,7 +13,8 @@ hours.
 
 THE SIX-HOUR LIST. `rows` reads every node of the open board whose name matches `NAME` and whose
 `createdAt` is at least `LIST_HOURS` hours before `now`, skipping a node whose `createdAt` is missing
-or unreadable or whose name does not match. It reads `step.round.module.snapshot()` for the state,
+or unreadable or whose name does not match. A pull request whose lane line names another fleet has
+no row and is counted `other-fleet <n>`, while `open_now` still holds every pull request of `nodes`. It reads `step.round.module.snapshot()` for the state,
 and computes whether a run on this host holds the lane as the first of the live-run tests of
 `node_reason`: a state whose owner is the node's owner line, not `none`, has a running launcher, or
 `passing.lane_runs` holds for the lane. A row is a task (`task` true) when no run on this host holds
@@ -206,6 +207,8 @@ def rows(passing, unstarted, sonnets, idle, step, nodes, age_of, listed, now, no
             continue
         created = passing.parse_time(node.get('createdAt'))
         if created is None or now - created < limit:
+            continue
+        if step.round.fleet_skip(pull_request, node.get('body')):
             continue
         opened = passing.stamp(created)
         owner = stale.parse_owner(node.get('body') or '')

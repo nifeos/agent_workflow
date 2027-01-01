@@ -1,6 +1,11 @@
 7. **Review**, in a supervised lane and on a return, the diff (`git log -p <base>..HEAD`), not the
    summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`.
+   With a helper server the junior's result is a `script/helper junior` or `fix` call in this
+   session: judge it here as "Return" says, and send a fix with `script/helper fix
+   <owner>/<repo>#<N> <worktree> <message-file>` instead of `continue` (exit 76: run the same
+   command again at once). The "Return" brief, `continue` and `hand-off` below are the safety net
+   for a bracketed lane without a helper server.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
 8. **Final review.** Before you start it on a pull request that carries a crate labeler's
@@ -12,6 +17,10 @@
    commits:
    "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait
    there when the launcher refuses. Otherwise run the code review when step 5's scope calls for it.
+   An owner with a helper server starts the final review with `script/helper review final
+   <owner>/<repo>#<N> <worktree>` in this session as step 5 says of the plan review, answers its
+   findings here, and sends a fix with `script/helper fix` and another `script/helper review final`
+   when one is needed.
    The final code review of a lane handed off under the rule in step 5 for `n = 3` or more checks
    that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
    the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
@@ -37,7 +46,10 @@
 ## Return
 
 A brief whose first line, after any `Agent:` line, is `junior <session> done <owner>/<repo>#<N>`
-brings you back to a bracketed lane as its returning senior. Your context is the brief, the
+brings you back to a bracketed lane as its returning senior. A senior with a helper server gets its
+review result from the `script/helper` call in its own session and goes on as step 5 or step 8
+says; the return briefs below are the safety net for a bracketed lane without a helper server. Your
+context is the brief, the
 specification in the pull request body and the worktree. Never read the junior's log or its
 session: the brief carries everything the junior said.
 
