@@ -2,7 +2,6 @@ waiting --waiting refusals
 waiting start --waiting admits a slot a kept slot refuses new work
 waiting start never queues when the slot is refused
 waiting start --waiting with --issue makes no claim write
-waiting start --waiting is not refused by the unfinished cap
 waiting start --waiting is not refused by a hold label on the issue
 waiting continue --waiting refusals
 waiting continue --waiting refuses a non-lane role

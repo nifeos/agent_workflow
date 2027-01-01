@@ -175,7 +175,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'agents', 'repo-owner', '
 import config  # noqa: E402
 import triage  # noqa: E402
 import trust  # noqa: E402
-import unfinished_cap  # noqa: E402
 
 ORGS = ('nifeos', 'partsfoundry')
 PAGE = 100
@@ -563,12 +562,12 @@ def fetch_chunk(repos):
 def pull_request_accepted(repo, node, loaded, reads):
     """True when the text of the pull request `node` may reach an agent.
 
-    Its author is trusted (`unfinished_cap.trusted_by`), or `trust.acceptance` accepts it. That
+    Its author is trusted (`trust.trusted_by`), or `trust.acceptance` accepts it. That
     costs one read from `reads`, a `trust.ReadBudget`. No read left, a failed read and an author
     that GitHub no longer names all give False.
     """
     author = node.get('author')
-    if unfinished_cap.trusted_by(loaded, trust, triage.author_login)(author):
+    if trust.trusted_by(loaded, trust, triage.author_login)(author):
         return True
     if not reads.take():
         return False

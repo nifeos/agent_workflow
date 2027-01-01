@@ -157,7 +157,8 @@ damaged. Finally, `status` prints `message <line>` for each non-empty line of `e
 beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
-none`, then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as systemd
+none`, which includes the decision lines `decision-failed`, `decision-queued` and
+`decision-timeout`, then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as systemd
 gives them; on a host with no timer file it runs no command for this, and then `shutdown <word>`
 with the same words for the shutdown service, whose unit file is
 `/etc/systemd/system/agent-workflow-shutdown.service`, running no command when it is absent. Only
@@ -181,17 +182,19 @@ this host, highest level first, then oldest, the starts that the launcher queued
 junior that ended and that nobody took, and the Claude Sonnet senior of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due
 (`script/orchestrator_idle.py`, "THE RULE"), then writes the six-hour list of open pull
-requests to `deadline.json` (`script/orchestrator_deadline.py`), within the limits of
+requests to `deadline.json` and starts a decision senior for each open pull request open 24 hours
+in a new window (`script/orchestrator_deadline.py`), within the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
-the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
-requests ("THE SEATS" in `script/orchestrator_pass.py`). While the gateway's status at `[pass]`
+the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` ("THE SEATS" in
+`script/orchestrator_pass.py`). While the gateway's status at `[pass]`
 `new_work_status` holds new work, it seats owners only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
 held provider, and it waits for no other run. It prints `review <pull request>` for each review it
 starts, one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`,
 `queued <session> <lane>` or `queued foreground <lane>` for each queued start, `return <session>
 <pull request>` for each senior it returns to a lane, `sonnet <session> <pull request>` for each
-Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `review-asked <pull
+Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `decision <session>
+<pull request>` for each decision senior, `review-asked <pull
 request> <kind>` for each review it queues for a waiting lane, `asked <pull request or
 issue> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep that
 was due, `watch <session> <pull request>` for each watch run it starts, `hold <repository>#<number>`
@@ -200,7 +203,8 @@ starts, and then the line it adds to `pass.log`. `pass --dry-run`
 prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
-sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask review
+sonnet <pull request> <reason>`, `would return idle <pull request>`, `would start decision
+<pull request>`, `would ask review
 <pull request> <kind>`, `would ask <pull request or issue> <cause>`, `would sweep` or
 `skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
@@ -315,7 +319,9 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_deadline`, `DEADLINE_PATH`, `deadline.json` and the words `deadline` and `deadline-unread`:
-provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855; the words `decision`,
+`decision-failed`, `decision-queued`, `decision-timeout` and `would start decision`, provisional,
+minted 2026-12-31 (UTC) in nifeos/agent_workflow#957.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 `load_wake`, `WAKE_PATH` and `script/orchestrator_wake.py`: provisional, minted 2026-12-30 (UTC)
 in nifeos/agent_workflow#966.
@@ -1793,6 +1799,18 @@ def selftest_cases(part):
                     f.write(text)
             told = say('status', count=lambda: 0, **person)
             expect('status last pass', (told[0], told[1].split('\n')[1]), (0, 'last pass two'))
+            decision_line = ('2026-12-01T11:30:00Z pass: started 0 '
+                             '\u00b7 decision-failed 1 (nifeos/r#3 nope) '
+                             '\u00b7 decision-queued 1 (nifeos/r#4 1 (slots full)) '
+                             '\u00b7 decision-timeout 1 (nifeos/r#5)')
+            with open(os.path.join(folder, 'pass.log'), 'w', encoding='utf-8') as f:
+                f.write(decision_line + '\n')
+            told = say('status', count=lambda: 0, **person)
+            expect('status decision lines',
+                   (told[0], all(word in told[1].split('\n')[1]
+                                 for word in ('decision-failed', 'decision-queued',
+                                              'decision-timeout'))),
+                   (0, True))
             lines = [f'2026-12-01T{at}:00Z pass: started 0 \u00b7 not-moved (ses_x runs in it)'
                      for at in ('11:00', '11:31')]
             with open(os.path.join(folder, 'pass.log'), 'w', encoding='utf-8') as f:
