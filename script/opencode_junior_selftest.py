@@ -14735,7 +14735,12 @@ def selftest_sonnet_senior_3(expect):
                 f.orchestrator.admit(f.orchestrator.load_policy(),
                                    f.orchestrator.default_state_path(), {}, f.blocker, 'none',
                                    'lane', pid=sleeper.pid)
-                queued = [f.run(*f.words_of(f'o/r#{n}')).stdout.split(' (')[0] for n in (9, 10)]
+                queued = [f.run(*f.words_of('o/r#9')).stdout.split(' (')[0]]
+                # A same-second tie breaks on the ref text, where o/r#10 sorts before o/r#9,
+                # so wait until the second after o/r#9 was queued before queueing o/r#10.
+                requested = f.orchestrator.snapshot()['queue'][-1]['requested']
+                f.until(lambda: utc_now() > requested)
+                queued.append(f.run(*f.words_of('o/r#10')).stdout.split(' (')[0])
             finally:
                 sleeper.kill()
         f.orchestrator.release(f.blocker, f.orchestrator.default_state_path())
