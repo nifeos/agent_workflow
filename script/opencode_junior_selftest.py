@@ -8988,10 +8988,15 @@ if args[:2] == ['search', 'issues']:
     print('\\n'.join(REPOSITORIES))
     sys.exit(0)
 if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
-    if STALL:
-        time.sleep(30)
-    print('calef')
-    sys.exit(0)
+    if '/members?' in args[2]:
+        if STALL:
+            time.sleep(30)
+        print('calef')
+        sys.exit(0)
+    if '/repos?' in args[2]:
+        for name in sorted(REPOSITORIES):
+            print(name + '\\tfalse\\ttrue\\tfalse')
+        sys.exit(0)
 if args[:2] == ['api', 'graphql']:
     repository = fields.get('owner', '') + '/' + fields.get('name', '')
     if 'issues(first:' in query:
@@ -9926,23 +9931,32 @@ def selftest_orchestrator(expect):
                                             trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
-            with tempfile.TemporaryDirectory() as table:
-                listed = os.path.join(table, 'repositories.toml')
-                with open(listed, 'w', encoding='utf-8') as handle:
-                    handle.write('repositories = ["o/b", "o/a"]\n')
-                expect('orchestrator tracked repositories',
-                       (tracked_repositories(listed),
-                        'nifeos/agent_workflow' in tracked_repositories(),
-                        tracked_repositories() == sorted(tracked_repositories())),
-                       (['o/a', 'o/b'], True, True))
-                malformed = os.path.join(table, 'malformed.toml')
-                with open(malformed, 'w', encoding='utf-8') as handle:
-                    handle.write('repositories = [\n')
-                expect('orchestrator tracked repositories missing or malformed',
-                       (failure_of(lambda: tracked_repositories(malformed)) is not None,
-                        failure_of(lambda: tracked_repositories(
-                            os.path.join(table, 'absent.toml'))) is not None),
-                       (True, True))
+            org_calls = []
+
+            def org_run(*args):
+                org_calls.append(args)
+                if 'nifeos' in args[2]:
+                    return ('nifeos/a\tfalse\ttrue\tfalse\n'
+                            'nifeos/archived\ttrue\ttrue\tfalse\n'
+                            'nifeos/no-issues\tfalse\tfalse\tfalse\n'
+                            'nifeos/disabled\tfalse\ttrue\ttrue\n')
+                return ('partsfoundry/b\tfalse\ttrue\tfalse\n'
+                        'nifeos/a\tfalse\ttrue\tfalse\n')
+
+            expect('orchestrator organization repositories',
+                   (organization_repositories(org_run),
+                    len(org_calls),
+                    all('--paginate' in call and call[2].startswith('orgs/')
+                        and call[-2:] == ('--jq', '.[] | [.full_name, .archived, '
+                                                  '.has_issues, .disabled] | @tsv')
+                        for call in org_calls)),
+                   (['nifeos/a', 'partsfoundry/b'], 2, True))
+            expect('orchestrator organization repositories malformed',
+                   (failure_of(lambda: organization_repositories(
+                        lambda *a: 'o/r\tfalse\n')) is not None,
+                    failure_of(lambda: organization_repositories(
+                        lambda *a: 'bad\tfalse\ttrue\tfalse\n')) is not None),
+                   (True, True))
 
             saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
             try:
@@ -9991,7 +10005,12 @@ def selftest_orchestrator(expect):
 
             stalled = with_stand_in_gh(
                 'stalled-read',
-                '#!/bin/sh\n[ "$1" = search ] && { echo o/r; exit 0; }\nexec sleep 5\n',
+                '#!/bin/sh\n'
+                'if [ "$1" = api ] && [ "$2" = --paginate ]; then\n'
+                "  printf 'o/r\\tfalse\\ttrue\\tfalse\\n'\n"
+                '  exit 0\n'
+                'fi\n'
+                'exec sleep 5\n',
                 lambda: with_repo_timeout(
                     0.2, lambda: line_run(None, folder='status-stalled')))
             expect('orchestrator status line with a stalled read',
@@ -10033,15 +10052,10 @@ def selftest_orchestrator(expect):
                         else:
                             os.environ['REPO_OWNER_CONFIG'] = before
 
-                saved_tracked = globals()['tracked_repositories']
-                globals()['tracked_repositories'] = lambda: list(repositories)
                 try:
-                    try:
-                        value = with_stand_in_gh(folder, world, run)
-                    except load_repo_script('deps').Failure as err:
-                        value = str(err)
-                finally:
-                    globals()['tracked_repositories'] = saved_tracked
+                    value = with_stand_in_gh(folder, world, run)
+                except load_repo_script('deps').Failure as err:
+                    value = str(err)
                 calls = []
                 with contextlib.suppress(OSError):
                     with open(count_log, encoding='utf-8') as f:
@@ -10050,7 +10064,7 @@ def selftest_orchestrator(expect):
 
             def member_reads(calls):
                 return sum(1 for args in calls if args[1:2] == ['--paginate']
-                           and args[2].startswith('orgs/'))
+                           and args[2].startswith('orgs/') and '/members?' in args[2])
 
             value, calls = counted(
                 'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
@@ -18017,7 +18031,7 @@ def selftest_helpers(expect):
     script = os.path.abspath(__file__)
     q = shlex.quote
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'AGENT_WORKFLOW_LEDGER', 'AGENT_WORKFLOW_REPOSITORIES', 'OPENCODE_BIN',
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN',
              'CLAUDE_BIN', 'HOME', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'REPO_OWNER_CONFIG', 'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN',
              'FAKE_OPENCODE_RUN_DONE', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT',
@@ -18035,10 +18049,6 @@ def selftest_helpers(expect):
             os.makedirs(worktree)
             os.environ['HOME'] = tmp
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
-            tracked = os.path.join(tmp, 'repositories.toml')
-            with open(tracked, 'w', encoding='utf-8') as f:
-                f.write('repositories = ["o/r"]\n')
-            os.environ['AGENT_WORKFLOW_REPOSITORIES'] = tracked
             os.environ['OPENCODE_BIN'] = STAND_IN
             os.environ['GIT_CEILING_DIRECTORIES'] = os.path.dirname(tmp)
             brief = os.path.join(tmp, 'brief.md')

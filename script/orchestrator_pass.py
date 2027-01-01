@@ -33,8 +33,7 @@ per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at
 start was refused, and `asked` once a pass asked
 (`script/orchestrator_sonnets.py`); `opus_issues` holds per issue, in lower case, `at`, `since`,
 `failed` and `asked` of the issue starts (`script/orchestrator_opus_issues.py`), and the per Opus
-lane entries of `sonnets` stay for nifeos/agent_workflow#867; `repositories`, the tracked list of
-repositories, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
+lane entries of `sonnets` stay for nifeos/agent_workflow#867; `seats`, per repository `at`, the time a
 pass last tried to seat it or failed to read it, and, for a seat of the second round, `triage`, the
 time of the repository's place before that seat; `checked`, per repository `at` and `activity`,
 written when the full check found no work; `claims`, per repository, `digest`, the digest of the lapsed claims its
@@ -491,8 +490,8 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
 starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
 and with `github-failed
-<message>` when a read fails; what already started stays started. It reads the repositories of
-`script/repositories.toml` (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
+<message>` when a read fails; what already started stays started. It reads the active repositories
+of both organizations (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
 repositories one App-token query (`probe_query`) for the ready and held issues, the open issues and
 the open pull requests, the newest update, the repository's activity, and the labels, assignees and
 timelines of the `STARTABLE_ISSUES` oldest ready issues, and one login query (`probe_login_query`)
@@ -716,7 +715,8 @@ the daily limit or the credit word, a pass raises or names a red `main` of every
 organizations. A repository's `main` is red when, for some workflow, the newest completed `push` run
 on `main` that ran failed. `Round.red_repositories` reads the repositories of both organizations
 through `orgs/<org>/repos?type=all&per_page=100`, leaves out archived, disabled and issue-less ones,
-and keeps the list in `pass.json` as `red_repositories` for `REPOSITORIES_MINUTES`. For each,
+and keeps the list in `pass.json` as `red_repositories` for `REPOSITORIES_MINUTES`; the seating
+step shares it. For each,
 `Round.red_run` reads one page (`MAIN_RED_PAGE`, 30) of completed `push` runs on `main`; the newest
 run of each workflow whose conclusion is not in `MAIN_RED_NOT_RUN` decides that workflow, and the
 newest of those whose conclusion is in `MAIN_RED_FAILED` is the failed run. `MAIN_RED_WORDS` gives
@@ -1312,7 +1312,7 @@ IDLE_REST_MINUTES = 120
 # how long passes may fail to move the checkout before `status` says so: a run that holds it
 # usually ends sooner
 NOT_MOVED_MINUTES = 30
-# how long the tracked list of repositories is kept before it is read again
+# how long the active repositories of both organizations are kept before they are read again
 REPOSITORIES_MINUTES = 60
 # how long "no work" stands while nothing changes in the repository: a blocker elsewhere can close
 # without a change there
@@ -2338,9 +2338,9 @@ def well_formed(memory):
                     and (entry['tried'] is None or parse_time(entry['tried']))
                     for entry in holds['repositories'].values())):
             return False
-    repositories, seats, checked = (memory[key] for key in ('repositories', 'seats', 'checked'))
+    seats, checked = (memory[key] for key in ('seats', 'checked'))
     sweep = memory['sweep']
-    if not all(isinstance(value, dict) for value in (repositories, seats, checked, sweep)):
+    if not all(isinstance(value, dict) for value in (seats, checked, sweep)):
         return False
     claims = memory['claims']
     if not (isinstance(claims, dict) and all(
@@ -2398,10 +2398,6 @@ def well_formed(memory):
             and ('taken' not in entry or parse_time(entry['taken']))
             and entry.get('seen', True) is True
             and type(entry.get('failures')) is int for entry in returns.values())):
-        return False
-    if repositories and not (parse_time(repositories.get('at'))
-                             and isinstance(repositories.get('names'), list)
-                             and all(isinstance(name, str) for name in repositories['names'])):
         return False
     if not all(isinstance(entry, dict) and parse_time(entry.get('at'))
                for entry in (*seats.values(), *checked.values())):
@@ -3145,6 +3141,8 @@ class Round:
         self.kept = 0
         self.memory = None
         self.stored = None
+        # the active repositories of both organizations read in this pass, None while unread
+        self.red_names = None
         self.slots = 0
         self.word = '-'
         self.why = ''
@@ -3256,11 +3254,12 @@ class Round:
         except (OSError, ValueError) as err:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
-            for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
+            for key in ('seats', 'checked', 'sweep', 'watches', 'returns',
                         'sonnets', 'claims', 'remainders', 'triage_seen',
                         'triage_agents', 'red_runs', 'other_fleet'):
                 memory.setdefault(key, {})
             memory.pop('untriaged', None)
+            memory.pop('repositories', None)
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
                 and all(parse_time(at) for at in memory['starts'])
@@ -5746,7 +5745,8 @@ class Round:
             try:
                 reds = self.red_probe(scripts, skipped_names)
             except ReadFailed as err:
-                self.memory['repositories'] = {}
+                self.memory['red_repositories'] = {}
+                self.red_names = None
                 self.count('main-red-unread', f'skipped {err}')
                 reds = {}
         raised = [name for name in skipped_names if reds.get(name)]
@@ -5858,20 +5858,10 @@ class Round:
         return None
 
     def repositories(self, settings):
-        """The repositories of the tracked list, from `pass.json` while it is fresh. An empty
-        answer is not kept, so it costs one pass and not an hour."""
-        kept = self.memory['repositories']
-        if (kept and self.clock() - parse_time(kept['at'])
-                < datetime.timedelta(minutes=REPOSITORIES_MINUTES)):
-            return kept['names']
-        names = self.read(self.junior.tracked_repositories)
-        for name in names:
-            if not REPOSITORY_NAME.fullmatch(name):
-                raise ReadFailed(f'not a repository name: {name!r}'[:LINE_LIMIT])
-        if not names:
-            return names
-        self.memory['repositories'] = {'at': stamp(self.clock()), 'names': names}
-        return names
+        """The active repositories of both organizations, shared with the red-main step and kept
+        in `pass.json` as `red_repositories` while it is fresh. An empty answer is not kept, so it
+        costs one pass and not an hour."""
+        return self.read(self.red_repositories)
 
     def leased(self, scripts, names):
         """Test 1: the names with a live row in the lease issue, which one read gives."""
@@ -5915,7 +5905,8 @@ class Round:
                 found.update(answered)
         except ReadFailed:
             # so that a renamed repository is not asked for again until the list says so
-            self.memory['repositories'] = {}
+            self.memory['red_repositories'] = {}
+            self.red_names = None
             raise
         return found
 
@@ -6216,32 +6207,20 @@ class Round:
             self.notes.append(f'main-red {reference}')
 
     def red_repositories(self):
-        """The repositories of both organizations that are not archived or disabled and have
-        issues enabled, from `pass.json` while it is fresh. A fresh parse of the `--jq` lines of
-        `orgs/<org>/repos?type=all&per_page=100`; raises ReadFailed or ValueError as the caller's
-        `self.read` turns them into a `main-red-unread` count."""
+        """The active repositories of both organizations, not archived or disabled and with
+        issues enabled, from `pass.json` while it is fresh. Reads
+        `orgs/<org>/repos?type=all&per_page=100` once for the pass when the cache is empty; raises
+        ReadFailed or ValueError as the caller's `self.read` turns them into a `main-red-unread`
+        count."""
+        if self.red_names is not None:
+            return self.red_names
         kept = self.memory.get('red_repositories')
         if (kept and self.clock() - parse_time(kept['at'])
                 < datetime.timedelta(minutes=REPOSITORIES_MINUTES)):
-            return kept['names']
-        names = []
-        for organization in self.junior.LEDGER_OWNERS:
-            out = self.gh_read(
-                'api', '--paginate', f'orgs/{organization}/repos?type=all&per_page=100',
-                '--jq', '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv')
-            for line in out.splitlines():
-                if not line.strip():
-                    continue
-                parts = line.split('\t')
-                if len(parts) != 4:
-                    raise ValueError(f'not a repository line: {line!r}'[:LINE_LIMIT])
-                name, archived, has_issues, disabled = parts
-                if not REPOSITORY_NAME.fullmatch(name):
-                    raise ValueError(f'not a repository name: {name!r}'[:LINE_LIMIT])
-                if archived == 'true' or has_issues != 'true' or disabled == 'true':
-                    continue
-                names.append(name)
-        names = sorted(set(names))
+            self.red_names = kept['names']
+            return self.red_names
+        names = self.junior.organization_repositories(run=self.gh_read)
+        self.red_names = names
         if not names:
             return names
         self.memory['red_repositories'] = {'at': stamp(self.clock()), 'names': names}
@@ -8383,32 +8362,20 @@ def selftest(junior, module, chosen_part):
             gh = Allowance() if gh is None else gh
             gh.claim_at = stamp(at)
             scripts = scripts or gh.world.scripts
-            world = getattr(gh, 'world', None)
-            real_tracked = junior.tracked_repositories
-            if world is not None:
-                calls = getattr(gh, 'tracked_calls', None)
-                if calls is None:
-                    calls = gh.tracked_calls = []
-
-                def tracked(w=world, calls=calls):
-                    calls.append(1)
-                    return sorted(w.names())
-
-                junior.tracked_repositories = tracked
 
             def no_credit():
                 raise AssertionError('the credit was read with no key set')
 
             out, err = io.StringIO(), io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at,
-                                    gh_read=gh, command=commands, spawn_command=commands.spawn,
-                                    credit_state=credit or no_credit, scripts=scripts,
-                                    opener=opener, wake=wake)
-            finally:
-                junior.tracked_repositories = real_tracked
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at,
+                                gh_read=gh, command=commands, spawn_command=commands.spawn,
+                                credit_state=credit or no_credit, scripts=scripts,
+                                opener=opener, wake=wake)
             return Result(code, out.getvalue(), err.getvalue(), commands, gh)
+
+        def org_list_reads(gh):
+            return sum(1 for call in gh.calls if call == ORG_CALLS[0])
 
         def argv(verb, session):
             extra = ['--chosen'] if verb == 'junior-start' else []
@@ -9425,12 +9392,12 @@ def selftest(junior, module, chosen_part):
                     counts = []
                     for minutes in (0, REPOSITORIES_MINUTES - 1, REPOSITORIES_MINUTES):
                         once(gh=gh, at=later(minutes))
-                        counts.append(len(gh.tracked_calls))
+                        counts.append(org_list_reads(gh))
                     expect('pass repositories kept an hour', counts, [1, 1, 2])
 
                 with scratch():
-                    old = {'repositories': {'at': ago(minutes=REPOSITORIES_MINUTES + 1),
-                                            'names': ['o/r']},
+                    old = {'red_repositories': {'at': ago(minutes=REPOSITORIES_MINUTES + 1),
+                                                'names': ['o/r']},
                            'seats': {'o/r': {'at': ago(hours=3)}},
                            'checked': {'o/r': {'at': ago(hours=2), 'activity': '-'}}}
                     remember(**old)
@@ -9440,7 +9407,7 @@ def selftest(junior, module, chosen_part):
                     gh = Allowance(world=World(*one))
                     r = once(gh=gh, at=later(1))
                     expect('pass empty list is not kept',
-                           (seats_of(empty), kept, len(empty_gh.tracked_calls), seats_of(r)),
+                           (seats_of(empty), kept, org_list_reads(empty_gh), seats_of(r)),
                            ([], old, 1, one))
 
             def add_row(session, owner, pid=None):
@@ -9498,12 +9465,12 @@ def selftest(junior, module, chosen_part):
                     world = quiet()
                     world.probe_fails = True
                     gh = Allowance(world=world)
-                    remember(repositories={'at': ago(minutes=1), 'names': ['o/r']})
+                    remember(red_repositories={'at': ago(minutes=1), 'names': ['o/r']})
                     r = once(gh=gh)
-                    kept, before = memory()['repositories'], len(gh.tracked_calls)
+                    kept, before = memory()['red_repositories'], org_list_reads(gh)
                     once(gh=gh, at=later(1))
                     expect('pass probe failed reads the list again',
-                           (r.parts[-1], kept, before, len(gh.tracked_calls)),
+                           (r.parts[-1], kept, before, org_list_reads(gh)),
                            ('github-failed probe refused', {}, 0, 1))
 
                 with scratch():
@@ -9708,14 +9675,12 @@ def selftest(junior, module, chosen_part):
                            (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                            (0, one, ['checked', 'claims', 'hand_offs', 'holds',
                                      'opus_issues', 'other_fleet', 'red_repositories', 'red_runs',
-                                     'remainders', 'repositories', 'returns', 'seats', 'sonnets',
+                                     'remainders', 'returns', 'seats', 'sonnets',
                                      'starts', 'sweep', 'triage_agents', 'triage_seen',
                                      'watches'], 2))
 
                 got = []
-                damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
-                           {'repositories': {'at': ago(minutes=1), 'names': [1]}},
-                           {'seats': []}, {'seats': {'o/r': {}}},
+                damaged = ({'seats': []}, {'seats': {'o/r': {}}},
                            {'checked': {'o/r': {'at': ago(minutes=1)}}},
                            {'checked': {'o/r': {'at': 'x', 'activity': ''}}},
                            {'seats': {'o/r': {'at': ago(minutes=1), 'triage': 1}}},
@@ -10868,8 +10833,9 @@ def selftest(junior, module, chosen_part):
                     world = World('o/r')
                     r = once(gh=FailingOrgs(world=world))
                     expect('main-red: a failed organization list counts main-red-unread',
-                           ('main-red-unread 1 (gh: refused)' in r.parts, seated_in(r)),
-                           (True, ['o/r']))
+                           ('main-red-unread 1 (gh: refused)' in r.parts,
+                            r.parts[-1], seated_in(r)),
+                           (True, 'github-failed gh: refused', []))
 
                 with scratch():
                     world = World().add('o/r', ready=[], runs=[run_of()])
@@ -11401,7 +11367,7 @@ def selftest(junior, module, chosen_part):
                     expect('seat skip red read fails',
                            (seated_in(r), said(r, *seating),
                             [part for part in r.parts if part.startswith('main-red-unread')],
-                            memory()['repositories']),
+                            memory()['red_repositories']),
                            (['o/a'], ['seat-skip 1 (o/b)'],
                             ['main-red-unread 1 (skipped red read refused)'], {}))
                 r = red_pass(issue={'author': {'__typename': 'Bot', 'login': 'nife-smelter'}},
@@ -11870,7 +11836,7 @@ def selftest(junior, module, chosen_part):
                         world = many(12)
                         world.page_fails = fails
                         r = seat_pass(world)
-                        expect(label, (seated_in(r), r.parts[-1], memory()['repositories']),
+                        expect(label, (seated_in(r), r.parts[-1], memory()['red_repositories']),
                                ([], f'github-failed {word}', {}))
 
             def beside_an_ask(**policy):
@@ -27768,12 +27734,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 with scratch():
                     set_policy(slots=16)
                     world = World().add('o/a').add('nifeos/r', ready=[], untriaged={
-                        5: {'title': 'incomplete', 'body': incomplete_body}})
-                    world.names = lambda: ['o/a']
+                        5: {'title': 'incomplete', 'body': incomplete_body}}, archived=True)
                     once(gh=Allowance(world=world))
                     once(gh=Allowance(world=world))
                     expect('pass triage keeps triage_seen when fill leaves the repository out',
-                           (world.inbox_calls, memory()['repositories'].get('names'),
+                           (world.inbox_calls, memory()['red_repositories'].get('names'),
                             'nifeos/r' in memory().get('triage_seen', {})),
                            ([('nifeos/r', False)], ['o/a'], True))
 

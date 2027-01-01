@@ -1130,9 +1130,9 @@ An issue is launchable when all six tests hold. The action scripts are in
    ends `the principal starts the senior of a private report`, write only that ending, and nothing
    of the report.
 
-`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
-repository of the tracked list `script/repositories.toml` except those in `seat_skip` of the host's
-policy, by calling these scripts.
+`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across the active
+repositories of both organizations except those in `seat_skip` of the host's policy, by calling
+these scripts.
 The count may be up to 5 minutes old, so launch a lane on the tests and never on the count. A change
 to those tests changes that count too, and its selftest.
 

@@ -113,7 +113,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/ownership_table`,
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
 `script/sandbox_egress.py`, `script/sandbox_model.py`, `script/sandbox_token.py`,
-`script/order_of_work.py`, `script/repositories.py`, `script/visible_text`,
+`script/order_of_work.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/close_pull_request`, `script/pull_request_body`,
 `script/post_review`, `script/fleet_owner.py`, `script/fleet_claim.py`,
@@ -682,11 +682,11 @@ SELFTESTED = (
     "fleet_owner.py", "fleet_claim.py", "pull_request_figures", "heavy", "helper", "short_wait.py", "reproduction",
     "rework_report", "standard_senior.py", "low_risk_review.py",
     "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks", "executive_guard",
-    "order_of_work.py", "orchestrator_issue_states.py", "repositories.py")
+    "order_of_work.py", "orchestrator_issue_states.py")
 
 # These are listed modules that run with `python3` and are deliberately not executable. The name
 # `MODULES` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965.
-MODULES = ("order_of_work.py", "orchestrator_issue_states.py", "repositories.py")
+MODULES = ("order_of_work.py", "orchestrator_issue_states.py")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.

@@ -1047,8 +1047,8 @@ the free slots fills a seat's lanes only that far. A seat's lane can also be ref
 it starts from the queue, outlives the seat, and counts under the seat's owner string for
 `per_owner` (`agents/repo-owner.md`, "Requested starts").
 
-A seating pass reads the repositories of the tracked list `script/repositories.toml`, in name
-order. It seats an owner for a repository when all four tests hold, from a checkout of
+A seating pass reads the active repositories of both organizations from GitHub, in name order. It
+seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
 0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
@@ -1241,9 +1241,9 @@ It writes the line:
 
 The slots and queued counts are those `script/opencode_junior status` prints: the runs
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
-issues, across every repository of the tracked list `script/repositories.toml` except those in
-`seat_skip` of the host's policy, that pass tests 1 to 4 of the launchable test in
-`agents/repo-owner.md` ("The top-up"). The
+issues, across the active repositories of both organizations except those in `seat_skip` of the
+host's policy, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The
+top-up"). The
 script counts them, not the session, so the line is never written by hand. The count may carry its
 age, `launchable <n> (<m> min old)`, and is read at most once every 5 minutes for the whole host.
 The line comes after every `WAITING` line of the report, so it is last at the end of a

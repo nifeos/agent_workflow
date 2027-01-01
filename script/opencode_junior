@@ -479,12 +479,13 @@ of` line, and `drain` goes on to the next entry. The names `writes`, `BUSY_SECON
 
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
-of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository of
-`script/repositories.toml`, except those in `seat_skip` of the host's policy, where a pass seats no
-owner and starts no lane from an issue. The tests are read by calling `triage.py`,
-`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one issue-list read
-per tracked repository; one member-list read per trust organization and at most
-`pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
+of the launchable test in `agents/repo-owner.md` ("The top-up"), across the active repositories of
+both organizations, except those in `seat_skip` of the host's policy, where a pass seats no owner
+and starts no lane from an issue. The tests are read by calling `triage.py`,
+`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is two repository-list
+reads (one per organization); one issue-list read per active repository; one member-list read per
+trust organization and at most `pull_request_reads_per_run` reads of outside pull requests, for the
+whole run; two more
 reads (open issues and open pull requests) per repository with a ready issue, and there one read
 per distinct blocker; one read of test 4 for up to 20 of the ready issues of a repository that
 pass test 3 (more when a read fails, `deps.read_refusals_of`); and one read per issue that passes
@@ -1655,8 +1656,8 @@ ROUTE_FILE_LIMIT = 2 ** 53 - 1
 CHECKOUT_ROLES = ('repo-owner', 'shepherd')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
-REPOSITORIES_PATH = os.path.join(ROOT, 'script', 'repositories.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
+REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+\Z')
 LAUNCHABLE_WORKERS = 8
 # The launchable count is information for a person: no start is decided on it, and its reads grow
 # with the ready issues (nifeos/agent_workflow#448). One reader keeps it for
@@ -6339,14 +6340,27 @@ def gh_read(*args):
     return result.stdout
 
 
-def tracked_repositories(path=None):
-    """The sorted `<owner>/<repo>` names of `script/repositories.toml`, the one tracked list of
-    repositories of both organizations, private ones included."""
-    module = load_beside('repositories', REPOSITORIES_PATH)
-    try:
-        return module.names(path) if path is not None else module.names()
-    except (ValueError, OSError) as err:
-        raise Failure(str(err))
+def organization_repositories(run=None):
+    """The sorted active repositories of both organizations, private ones included: not archived
+    or disabled, with issues enabled, from `orgs/<org>/repos?type=all&per_page=100`."""
+    run = run or gh_read
+    names = []
+    for organization in LEDGER_OWNERS:
+        out = run('api', '--paginate', f'orgs/{organization}/repos?type=all&per_page=100',
+                  '--jq', '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv')
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            parts = line.split('\t')
+            if len(parts) != 4:
+                raise Failure(f'not a repository line: {line!r}'[:200])
+            name, archived, has_issues, disabled = parts
+            if not REPOSITORY_NAME.fullmatch(name):
+                raise Failure(f'not a repository name: {name!r}'[:200])
+            if archived == 'true' or has_issues != 'true' or disabled == 'true':
+                continue
+            names.append(name)
+    return sorted(set(names))
 
 
 def github_clear(repository, number, run=None, trusted=None, deps=None):
@@ -6429,7 +6443,7 @@ def launchable_count(root=ROOT, skip=()):
             repo, numbers, trusted=shared()[0]).items() if not found}
 
     skipped = {name.lower() for name in skip}
-    repositories = [name for name in tracked_repositories()
+    repositories = [name for name in organization_repositories()
                     if name.lower() not in skipped]
     return len(launchable_issues(repositories, ready_of, edges_of, trusted, clear,
                                  workers=LAUNCHABLE_WORKERS))
