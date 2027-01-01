@@ -11,7 +11,7 @@ section or key, or a value of the wrong type or range, is refused. The keys are 
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `claude_seniors`,
 `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
-`start_backlog`, `start_blockers_in_seat_skip` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`start_backlog`, `start_blockers_in_seat_skip`, `help_waits` and `session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
 ignored whatever their value, and named in one line on stderr when `announce` is true:
 `orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
@@ -111,6 +111,11 @@ over ignoring `seat_skip` on every host or keeping the list always. A checkout f
 refuses the whole file (`unknown key`) as with the other pass keys. The name is provisional, minted
 2027-01-01 (UTC) in nifeos/agent_workflow#872.
 
+`[host]` `help_waits` is read by `script/helper help` alone. It is false when absent, from
+`CAP_DEFAULTS`, and true lets the owner of a slot help the item its issue waits for, by the rules of
+nifeos/agent_workflow#896. A checkout older than the key refuses a whole policy file that holds it
+(`unknown key`). The name is provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
 `[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
 and every session below it may use before the launcher ends the run and refuses to continue it,
 over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
@@ -133,7 +138,8 @@ Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchest
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
 2026-12-29 (UTC) in nifeos/agent_workflow#943; `start_blockers_in_seat_skip`, minted
-2027-01-01 (UTC) in nifeos/agent_workflow#872; `[budget]` and
+2027-01-01 (UTC) in nifeos/agent_workflow#872; `help_waits`, minted 2027-01-01 (UTC) in
+nifeos/agent_workflow#896; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
@@ -167,7 +173,13 @@ first record that matches any of them, `add_waiting(path, record)` appends a rec
 row of its session in the same write, freeing the slot, and `remove_waiting(path, issue, session)`
 takes a record away. None of them refuses a closed gate, since giving up a slot starts nothing.
 Name: provisional, `ISSUE_FORM`, `WAIT_KINDS`, `WAIT_REFUSED`, `waiting`, `wait_text`,
-`waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record.
+`waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record. `taken` is absent until it is first written, and a list after that of
+the items that a slot holds while it helps its issue: `{"item", "session", "owner", "kind",
+"since"}`, where `kind` is `issue` or `pull_request`. `taken(state)` gives the list, `taken_for`
+the first record matching an item or a session, `add_taken(path, record)` appends one under the
+lock and refuses a malformed one, and `remove_taken(path, item, session)` removes a matching
+record. Name: provisional, `taken`, `taken_for`, `add_taken` and `remove_taken`, minted 2027-01-01
+(UTC) in nifeos/agent_workflow#896.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
@@ -354,7 +366,7 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
-                'helpers_per_slot': 2}
+                'helpers_per_slot': 2, 'help_waits': False}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.
@@ -363,7 +375,8 @@ REPOSITORY_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 RETIRED_HOST_KEYS = ('unfinished_limit', 'unfinished_exempt')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'claude_seniors',
-             'claude_standard_until', 'flash_host', 'run_memory', 'helpers_per_slot'),
+             'claude_standard_until', 'flash_host', 'run_memory', 'helpers_per_slot',
+             'help_waits'),
     'remediate': ('prune_command',),
     'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
@@ -490,6 +503,9 @@ def _check_value(path, key, value):
     elif key == 'start_blockers_in_seat_skip':
         if not isinstance(value, bool):
             raise Error(f'{path}: start_blockers_in_seat_skip must be true or false')
+    elif key == 'help_waits':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: help_waits must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
@@ -747,6 +763,81 @@ def remove_waiting(path, issue, session=None):
             kept.append(record)
         if removed is not None:
             state['waiting'] = kept
+            save_state(path, state)
+        return removed
+
+
+def taken(state):
+    """The state's list of items that slots hold while they help, [] when it has none. Name:
+    provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    value = state.get('taken', [])
+    if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
+        raise Error("the state's taken records are not a list of objects")
+    return value
+
+
+def taken_for(state, item=None, session=None):
+    """The first taken record matching `item` or `session`, compared without case for the item,
+    else None. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    wanted = str(item).lower() if item is not None else None
+    for record in taken(state):
+        if wanted is not None and str(record.get('item') or '').lower() == wanted:
+            return record
+        if session is not None and record.get('session') == session:
+            return record
+    return None
+
+
+def _valid_taken(record):
+    keys = ('item', 'session', 'owner', 'kind', 'since')
+    if not isinstance(record, dict) or any(key not in record for key in keys):
+        return f'a taken record needs the keys {", ".join(keys)}'
+    item = record.get('item')
+    if not isinstance(item, str) or not ISSUE_FORM.fullmatch(item):
+        return f'a taken record names no item: {item!r}'
+    if not isinstance(record.get('session'), str) or not record['session']:
+        return 'a taken record names no session'
+    if not isinstance(record.get('owner'), str) or not record['owner']:
+        return 'a taken record names no owner'
+    if record.get('kind') not in ('issue', 'pull_request'):
+        return f"a taken record names a bad kind: {record.get('kind')!r}"
+    if not isinstance(record.get('since'), str) or not record['since']:
+        return 'a taken record names no time'
+    return None
+
+
+def add_taken(path, record):
+    """Record that a slot holds `record['item']` under the lock; replace a record of the same item
+    and refuse a malformed one. Name: provisional, minted 2027-01-01 (UTC) in
+    nifeos/agent_workflow#896."""
+    problem = _valid_taken(record)
+    if problem is not None:
+        raise Error(problem)
+    with locked(path):
+        state = load_state(path)
+        item = record['item'].lower()
+        state['taken'] = [old for old in taken(state)
+                          if str(old.get('item') or '').lower() != item]
+        state['taken'].append(record)
+        save_state(path, state)
+    return record
+
+
+def remove_taken(path, item, session=None):
+    """Remove the taken record of `item`, and of `session` when given; return it or None. Name:
+    provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    wanted = str(item).lower()
+    with locked(path):
+        state = load_state(path)
+        kept, removed = [], None
+        for record in taken(state):
+            if (removed is None and str(record.get('item') or '').lower() == wanted
+                    and (session is None or record.get('session') == session)):
+                removed = record
+                continue
+            kept.append(record)
+        if removed is not None:
+            state['taken'] = kept
             save_state(path, state)
         return removed
 

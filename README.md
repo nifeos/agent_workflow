@@ -1394,6 +1394,8 @@ script/helper watch <owner>/<repo>#<N> <worktree>
 script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
                     [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
 script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
+script/helper help <owner>/<repo>#<N> <worktree>
+script/helper help --release <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1446,8 +1448,27 @@ session with `continue --waiting <issue>` when opencode can still resume it and 
 one new senior from the record on the issue; it adds no GitHub read, since the issue-state step
 reads the graph, board and comments already. `script/opencode_junior status` and
 `script/orchestrator status` print one `slot` line for each slot (issue, owner, present step, live
-helper, since and held minutes) and one `waiting` line for each issue that waits outside, with what
-it waits for.
+helper, since and held minutes), one `waiting` line for each issue that waits outside with what it
+waits for, and one `taken` line for each item that a slot holds while it helps its issue.
+
+The `help` call helps the item that the issue of the slot waits for, when the host policy's
+`[host] help_waits` is true; the key is false when absent, and with it off the call takes nothing.
+It checks that the issue of the slot waits on the item in a wait line a trusted author wrote or in
+a GitHub native dependency, and that the wait is right: when the next step of its own issue does
+not need the item, it takes the wait off the issue or pull request, says why there and takes
+nothing over; a hold or an `Ask:` without its ruling stays. It follows a chain of waits at most
+three links down, stops at a circle, and at a fourth link starts nothing, names the chain on its
+issue and gives up the slot. For an item that nobody works on it takes the host lock for that item,
+reads the owner line, writes its own owner string, reads the line again and stops when another
+owns it; it refuses an untrusted author, a fork or Dependabot, a hold, an active owner and a second
+item while the slot already holds one. An issue also passes the launchable test and is claimed for
+this fleet; the owner opens its pull request in its session. A pull request that only lacks a
+review has that review started in the slot and returns its result as `review` does; another
+missing step is named and the owner does it. When the item has an active owner the call says on
+that item what the issue of the slot needs. A taken item is recorded in `taken` of the host state
+and goes back with `script/helper help --release <item> <worktree>`, which sets its owner line to
+`none` and removes the record; `wait` releases each item the slot holds too. The setting is
+provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its

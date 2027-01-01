@@ -17980,20 +17980,30 @@ def selftest_waits(expect):
                 'waiting': [{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
                              'worktree': worktree, 'pull_request': None,
                              'wait': {'kind': 'architect', 'target': None, 'date': None},
-                             'since': '2026-12-31T11:30:00Z'}]})
+                             'since': '2026-12-31T11:30:00Z'}],
+                'taken': [{'item': 'o/r#3', 'owner': 'o', 'session': slot, 'kind': 'issue',
+                           'since': '2026-12-31T11:30:00Z'}]})
             code, out, _err = run('status')
             lines = out.split('\n')
             slot_lines = [line for line in lines if line.startswith(f'slot {slot} ')]
             waiting_lines = [line for line in lines if line.startswith('waiting ')]
-            expect('waiting status prints one slot line and one waiting line',
+            taken_lines = [line for line in lines if line.startswith('taken ')]
+            expect('waiting status prints one slot line, one waiting line and one taken line',
                    (code, len(slot_lines),
                     slot_lines[0].startswith(
                         f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
                         f'since=2026-12-31T11:30:00Z held='),
-                    waiting_lines),
+                    waiting_lines, taken_lines),
                    (0, 1, True,
                     [f'waiting o/r#2 owner=o waits=architect since=2026-12-31T11:30:00Z '
-                     f'session={slot}']))
+                     f'session={slot}'],
+                    [f'taken o/r#3 owner=o since=2026-12-31T11:30:00Z session={slot}']))
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'taken': 'x'})
+            status_bad_taken = run('status')
+            expect('waiting status reports malformed taken state',
+                   (status_bad_taken[0],
+                    "the state's taken records are not a list of objects" in status_bad_taken[2]),
+                   (1, True))
     finally:
         for name, value in previous.items():
             if value is None:
