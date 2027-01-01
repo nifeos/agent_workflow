@@ -44,6 +44,11 @@ try or refused proof, and once a proof gave no reason `since`, the time the read
 with `failed`, the refused starts, and `asked`, the cause asked about. A new `since` drops the last
 two. An entry is dropped when the waiting graph no longer lists its issue.
 
+An issue that a waiting record of the host's state names is left out before any proof and counted
+`issue-waiting <issue>`, since the outside-wait step takes it up ahead of new work. That hold uses
+`orchestrator.waiting_for` on the pass snapshot and adds no GitHub read. `issue-waiting` is
+provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
+
 ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-claimed`,
 `issue-owner-cap`, `issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`,
 `asked`, `ask-failed`, `ask-cap`, `issue-started`, `issue-free`, `blocker-held` and
@@ -409,6 +414,10 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                 if not round_.room(free, passing.seat_limit(limit), allowed):
                     counters['reason'] = why_free()
                     counters['closed'] = True
+                    return 'settled'
+                if round_.module.waiting_for(round_.module.snapshot(), issue=issue_ref):
+                    round_.count('issue-waiting', issue_ref)
+                    skip(issue_ref, 'it waits outside')
                     return 'settled'
                 backlog_move = (not start_backlog and issue.get('status') == 'Backlog')
                 labels = {label.get('name') if isinstance(label, dict) else label

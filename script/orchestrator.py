@@ -160,7 +160,18 @@ the slots kept for the work that waits, and is absent when nothing is kept. A ro
 "owner", "lane", "args"}`, where `args` holds what a `start` needs to run again. `helpers` is
 absent until it is first written, and a list of rows with one more key, `slot`, the session whose
 slot the helper runs in. It is not part of `rows`, so every count of slots and of `per_owner` stays
-as it is.
+as it is. The row of `rows` is the record of one slot: `started` is when it took the slot, and its
+issue, owner, present step and helper are read from the row, the session state beside it and
+`helpers`. `waiting` is absent until it is first written, and a list after that of the issues that
+wait outside the factory, one record each: `{"issue", "owner", "session", "worktree",
+"pull_request", "wait", "since"}`, where `wait` is `{"kind", "target", "date"}` with `kind` one of
+`WAIT_KINDS`, and `since` is the UTC time the wait began. `waiting(state)` gives the list,
+`wait_text(wait)` its words for status, `waiting_for(state, pull_request, issue, sessions)` the
+first record that matches any of them, `add_waiting(path, record)` appends a record and removes the
+row of its session in the same write, freeing the slot, and `remove_waiting(path, issue, session)`
+takes a record away. None of them refuses a closed gate, since giving up a slot starts nothing.
+Name: provisional, `ISSUE_FORM`, `WAIT_KINDS`, `WAIT_REFUSED`, `waiting`, `wait_text`,
+`waiting_for`, `add_waiting` and `remove_waiting`, minted 2026-12-31 (UTC) by lane/893-slot-record.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
@@ -388,6 +399,11 @@ KEPT_MINUTES = 10
 # How long a caller waits for another one's prune: under the 120 seconds after which an agent's
 # shell call ends by default, as `script/heavy` waits.
 PRUNE_WAIT_SECONDS = 90
+# The kinds of wait outside the factory that a slot may give itself up for, and the two it refuses
+# because they keep the slot. Names: provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
+WAIT_KINDS = ('architect', 'bench', 'date', 'issue')
+WAIT_REFUSED = ('checks', 'merge-queue')
+ISSUE_FORM = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$')
 
 
 class Error(Exception):
@@ -625,6 +641,118 @@ def helpers(state):
 def live_rows(state):
     """The state's rows and its helpers."""
     return state['rows'] + helpers(state)
+
+
+def waiting(state):
+    """The state's list of issues that wait outside, [] when it has none. Name: provisional,
+    minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    value = state.get('waiting', [])
+    if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
+        raise Error("the state's waiting records are not a list of objects")
+    return value
+
+
+def wait_text(wait):
+    """The words of one `wait` object for status. Name: provisional, minted 2026-12-31 (UTC) by
+    lane/893-slot-record."""
+    if not isinstance(wait, dict):
+        raise Error('a waiting record has no wait object')
+    kind = wait.get('kind')
+    if kind == 'architect' or kind == 'bench':
+        return kind
+    if kind == 'date':
+        date = wait.get('date')
+        if not isinstance(date, str) or not date:
+            raise Error('a date wait names no date')
+        return f'date {date}'
+    if kind == 'issue':
+        target = wait.get('target')
+        if not isinstance(target, str) or not target:
+            raise Error('an issue wait names no target')
+        return f'issue {target}'
+    raise Error(f'unknown wait kind {kind!r}')
+
+
+def waiting_for(state, pull_request=None, issue=None, sessions=()):
+    """The first waiting record that names `pull_request`, `issue` or one of `sessions`, compared
+    without case, or None. Name: provisional, minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    wanted_pull = str(pull_request).lower() if pull_request is not None else None
+    wanted_issue = str(issue).lower() if issue is not None else None
+    wanted_sessions = {str(session) for session in sessions if session is not None}
+    for record in waiting(state):
+        if wanted_pull is not None and str(record.get('pull_request') or '').lower() == wanted_pull:
+            return record
+        if wanted_issue is not None and str(record.get('issue') or '').lower() == wanted_issue:
+            return record
+        if record.get('session') in wanted_sessions:
+            return record
+    return None
+
+
+def _valid_waiting(record):
+    """Why `record` is not a waiting record, or None when it is one."""
+    keys = ('issue', 'owner', 'session', 'worktree', 'pull_request', 'wait', 'since')
+    if not isinstance(record, dict) or any(key not in record for key in keys):
+        return f'a waiting record needs the keys {", ".join(keys)}'
+    issue = record.get('issue')
+    if not isinstance(issue, str) or not ISSUE_FORM.fullmatch(issue):
+        return f'a waiting record names no issue: {issue!r}'
+    if not isinstance(record.get('owner'), str) or not record['owner']:
+        return 'a waiting record names no owner'
+    if not isinstance(record.get('session'), str) or not record['session']:
+        return 'a waiting record names no session'
+    if not isinstance(record.get('worktree'), str) or not record['worktree']:
+        return 'a waiting record names no worktree'
+    pull = record.get('pull_request')
+    if pull is not None and (not isinstance(pull, str) or not ISSUE_FORM.fullmatch(pull)):
+        return f'a waiting record names a bad pull request: {pull!r}'
+    if not isinstance(record.get('since'), str) or not record['since']:
+        return 'a waiting record names no time'
+    wait = record.get('wait')
+    if not isinstance(wait, dict) or wait.get('kind') not in WAIT_KINDS:
+        return f'a waiting record names a bad wait: {wait!r}'
+    for key in ('target', 'date'):
+        value = wait.get(key)
+        if value is not None and not isinstance(value, str):
+            return f'a waiting record names a bad {key}: {value!r}'
+    return None
+
+
+def add_waiting(path, record):
+    """Record the wait of `record` and remove the row of its session, freeing its slot, under the
+    lock. Name: provisional, minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    problem = _valid_waiting(record)
+    if problem is not None:
+        raise Error(problem)
+    with locked(path):
+        state = load_state(path)
+        issue = record['issue'].lower()
+        state['waiting'] = [old for old in waiting(state)
+                            if str(old.get('issue') or '').lower() != issue]
+        state['waiting'].append(record)
+        state['rows'] = [row for row in state['rows']
+                         if row.get('session') != record['session']]
+        save_state(path, state)
+    return record
+
+
+def remove_waiting(path, issue, session=None):
+    """Remove the waiting record of `issue`, and of `session` when given; return it or None. Name:
+    provisional, minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    wanted = str(issue).lower()
+    with locked(path):
+        state = load_state(path)
+        kept, removed = [], None
+        for record in waiting(state):
+            if (removed is None and str(record.get('issue') or '').lower() == wanted
+                    and (session is None or record.get('session') == session)):
+                removed = record
+                continue
+            kept.append(record)
+        if removed is not None:
+            state['waiting'] = kept
+            save_state(path, state)
+        return removed
 
 
 def save_state(path, state):
