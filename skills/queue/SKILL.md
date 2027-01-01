@@ -1089,7 +1089,7 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 
 `script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
-ready or an untriaged issue only when the launcher would start its lane
+ready issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats. A repository's best startable issue takes the effective Priority from the issues
 behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
@@ -1189,9 +1189,7 @@ test says: close it, or file the work that is left.
 <issues>
 ```
 
-When tests 1 and 2 hold and a repository has none of these,
-`script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
-author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
+`script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) instead of seating an owner for them.
 
 A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
 

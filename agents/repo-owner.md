@@ -431,9 +431,9 @@ completed by the owner: <field list>` for any fields it did fill. Name the held 
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
 remove the hold with `triage.py release <owner>/<repo> <N> --label needs-owner`, and run `inbox`.
 
-An issue from another member or an outside author keeps waiting on its author: a member-filed issue
-carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`, and
-an outside issue stays behind the trust gate.
+An outside issue stays behind the trust gate. A member-filed incomplete issue no longer waits on its
+author: a pass starts an `issue-triager` (`script/orchestrator_triage.py`) to fill it from its text
+and trusted links; `inbox` and `missing` skip it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing

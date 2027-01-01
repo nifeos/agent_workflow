@@ -31,7 +31,8 @@ BUGS. An owner that already runs in the repository is not told, so the issue wai
 ends. A repository of `seat_skip` is never seated, so nothing starts there and the standing list
 shows the pull request. A pass that reads no board (no slot, or no senior that ended here in 24
 hours) starts nothing for a blocker. An untriaged blocker with a missing field starts nothing
-until an owner triages it. An issue behind a circle is started although the circle still stands.
+until an issue-triager fills its fields and a later pass labels it. An issue behind a circle is
+started although the circle still stands.
 The wait of a lane that wrote a later comment without a `WAITING` line still counts. An issue
 whose only open blocker is not accepted has no edge in the graph, so it is an end. `chain_ends`
 does not show that it waits, and the caller's launchable tests decide.

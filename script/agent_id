@@ -53,6 +53,7 @@ between an issue and its merge (nifeos/agent_workflow#630). `step` is one of `ST
   final-review       a senior returns to a finished build or to its code review
   repair             a junior's stop or failure, a failed check, a conflict, an open thread, a fix
   pick-up            a senior goes on with a lane that stood still
+  triage             an issue triager fills missing fields of untriaged issues
   research, sweep, seat   a gatherer's question, a shepherd's run, a repository owner's turn
 `subject` is the pull request or issue as `<owner>/<repo>#<N>`, a seat's `<owner>/<repo>`, or `none`
 for a run that has none, such as a sweep of the board. `reason` is one lower-case word, with
@@ -155,7 +156,8 @@ LAUNCH_KEYS = ("row", "agent", "parent", "harness", "handle", "model", "agent_ty
                "start", "tool_use_id")
 HANDLE_KEYS = ("row", "agent", "handle", "model", "time")
 STEPS = ("specify", "plan-review", "ask-review", "build", "plan-answer", "code-review",
-         "dependency-review", "final-review", "repair", "pick-up", "sweep", "seat", "research")
+         "dependency-review", "final-review", "repair", "pick-up", "sweep", "seat", "research",
+         "triage")
 REASON_FORM = re.compile(r"[a-z][a-z0-9-]{0,39}")
 ITEM_FORM = (r"(?:https://github\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
              r"(?:#|/pull/|/issues/)([1-9][0-9]*)")
@@ -189,6 +191,7 @@ ROLE_STEPS = {
     "repo-owner": ("seat", "turn"),
     "organization-steward": ("seat", "turn"),
     "shepherd": ("sweep", "due"),
+    "issue-triager": ("triage", "untriaged"),
 }
 
 
@@ -814,6 +817,7 @@ def selftest():
                      ("dependency-review", "dependency")),
                     ("pull-request-reviewer", "Look at o/r#1.", {}, None),
                     ("repo-owner", "Take the seat for o/r.", {}, ("seat", "turn")),
+                    ("issue-triager", "Triage the issues of o/r.", {}, ("triage", "untriaged")),
                     ("Explore", "plan u", {}, None), (None, "plan u", {}, None)):
                 check("46 the step of " + str(role) + " on " + repr(brief[-30:]) + str(more),
                       launch_step(role, brief, **more) == want)

@@ -1628,6 +1628,31 @@ def selftest_seat_lanes_1(expect):
         expect('seat lane 12 a seat lane cannot start a lane',
                (f.first('nested.code'), f.first('nested.err')), ('1', f.refusal))
 
+        triage_done = os.path.join(f.tmp, 'triager.done')
+        triage_script = f.write_script('triager.sh', [
+            f.status('triage-status'), f'touch {shlex.quote(triage_done)}'])
+        r = f.run('start', f.tmp, f.brief, '--agent', 'issue-triager', '--repository', 'o/r',
+                  '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                  FAKE_OPENCODE_RUN=f'sh {shlex.quote(triage_script)}',
+                  FAKE_OPENCODE_RUN_DONE=triage_done)
+        triage_session = session_of_text(r.stdout)
+        f.watched.append(triage_session)
+        triage_wait = (f.run('wait', triage_session, '--timeout', '30')
+                       if triage_session else None)
+        triage_status = [line for line in f.text('triage-status').split('\n')
+                         if line.startswith(f'row {triage_session} ')]
+        expect('triage 1 the launcher admits issue-triager with owner none',
+               (r.returncode, len(triage_status),
+                len(triage_status) == 1 and all(part in triage_status[0] for part in (
+                    ' owner=none ', ' lane=o/r ', ' agent=issue-triager ', ' target=o/r '))),
+               (0, 1, True))
+        expect('triage 2 an issue-triager wait line names its role and repository',
+               (triage_wait.returncode if triage_wait else None,
+                triage_wait.stdout.split('\n')[0] if triage_wait else None),
+               (0, f'issue-triager {triage_session} succeeded o/r'))
+        expect('triage 3 issue-triager repository owner is none in the row',
+               (len(triage_status) == 1 and ' owner=none ' in triage_status[0]), True)
+
 
 def selftest_seat_lanes_2(expect):
     """An ordinary issue lane, the proof at the start and start_backlog."""
@@ -2696,9 +2721,10 @@ def selftest_routes_5(expect):
 
 
 def selftest_routes_6(expect):
-    """The notes and starts of pull-request-reviewer and repo-owner."""
+    """The notes and starts of pull-request-reviewer, repo-owner and issue-triager."""
     with selftest_host_routes_fixtures() as f:
-        selftest_routes_notes(expect, f, ('pull-request-reviewer', 'repo-owner'))
+        selftest_routes_notes(expect, f, ('pull-request-reviewer', 'repo-owner',
+                                          'issue-triager'))
 
 
 def selftest_routes_7(expect):
@@ -2708,9 +2734,9 @@ def selftest_routes_7(expect):
         # `routes-11`.
         expect('routes: the parts name every role that can be started',
                sorted(role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')),
-               ['junior-engineer', 'lane', 'organization-steward', 'pull-request-reviewer',
-                'repo-owner', 'research-gatherer', 'senior-engineer', 'shepherd',
-                'technical-writer'])
+               ['issue-triager', 'junior-engineer', 'lane', 'organization-steward',
+                'pull-request-reviewer', 'repo-owner', 'research-gatherer', 'senior-engineer',
+                'shepherd', 'technical-writer'])
         selftest_routes_notes(expect, f, ('organization-steward',))
 
 
@@ -2750,11 +2776,13 @@ def selftest_routes_10(expect):
 
 
 def selftest_routes_11(expect):
-    """Every role moved: pull-request-reviewer, organization-steward and repo-owner."""
+    """Every role moved: pull-request-reviewer, organization-steward, repo-owner and
+    issue-triager."""
     with selftest_host_routes_fixtures() as f:
         f.use(f.route, 3)
         f.use(f.settings, 3)
-        for role in ('pull-request-reviewer', 'organization-steward', 'repo-owner'):
+        for role in ('pull-request-reviewer', 'organization-steward', 'repo-owner',
+                     'issue-triager'):
             f.start(expect, 'every role moved', role, f.moved, replaces=True, flags=('--detach',),
                     files=f.both)
 
@@ -8037,7 +8065,7 @@ def selftest_route_file(expect):
             expect('route file the roles are those that a run may have', tuple(ROLES),
                    ('junior-engineer', 'research-gatherer', 'senior-engineer', 'lane', 'shepherd',
                     'technical-writer', 'pull-request-reviewer', 'organization-steward',
-                    'repo-owner'))
+                    'repo-owner', 'issue-triager'))
 
             refused = []
 
@@ -15832,10 +15860,10 @@ def selftest_base(expect):
         got = str(err)
     expect('parse repository', got, ('o/r', 2, True, None))
     for label, argv, want in (
-            ('parse repository needs repo-owner', ['--repository', 'o/r'],
-             '--repository needs --agent repo-owner'),
+            ('parse repository needs a repository role', ['--repository', 'o/r'],
+             '--repository needs --agent repo-owner or issue-triager'),
             ('parse repository other role', ['--agent', 'junior-engineer', '--repository', 'o/r'],
-             '--repository needs --agent repo-owner'),
+             '--repository needs --agent repo-owner or issue-triager'),
             ('parse rank needs repository', ['--rank', '2'], '--rank needs --repository'),
             ('parse bad rank',
              ['--agent', 'repo-owner', '--repository', 'o/r', '--rank', '-1'],

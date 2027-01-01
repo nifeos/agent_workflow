@@ -135,6 +135,7 @@ DEFAULTS = {
     'models': {
         'routes': {
             'repo-owner': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'issue-triager': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
@@ -164,6 +165,7 @@ DEFAULTS = {
         },
         'capabilities': {
             'repo-owner': [{'route': 'repo-owner', 'non_public': True, 'runs': 1}],
+            'issue-triager': [{'route': 'issue-triager', 'non_public': True, 'runs': 1}],
             'senior-engineer': [{'route': 'senior-engineer', 'non_public': True, 'runs': 1}],
             'lane': [{'route': 'lane', 'non_public': True, 'runs': 1}],
             'pull-request-reviewer': [{'route': 'pull-request-reviewer', 'non_public': True,
