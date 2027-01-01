@@ -1047,13 +1047,8 @@ the free slots fills a seat's lanes only that far. A seat's lane can also be ref
 it starts from the queue, outlives the seat, and counts under the seat's owner string for
 `per_owner` (`agents/repo-owner.md`, "Requested starts").
 
-A seating pass reads the repositories that have a ledger issue, in name order:
-
-```
-gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state open --limit 200 --json repository --jq '.[].repository.nameWithOwner' | sort -u
-```
-
-It seats an owner for a repository when all four tests hold, from a checkout of
+A seating pass reads the repositories of the tracked list `script/repositories.toml`, in name
+order. It seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
 0. Move the checkout to the commit the fleet runs, so that every run started from it follows the

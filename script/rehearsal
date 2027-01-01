@@ -296,6 +296,12 @@ def make_environment(tmp, policy_text, first_state):
     github = os.path.join(tmp, 'github.json')
     with open(github, 'w', encoding='utf-8') as f:
         json.dump(first_state, f)
+    repositories = os.path.join(tmp, 'repositories.toml')
+    with open(repositories, 'w', encoding='utf-8') as f:
+        f.write('repositories = [\n')
+        for name in sorted(first_state['repositories']):
+            f.write(f'  {json.dumps(name)},\n')
+        f.write(']\n')
     env = {
         'PATH': FIXTURES + os.pathsep + os.environ.get('PATH', ''),
         'HOME': home,
@@ -310,6 +316,7 @@ def make_environment(tmp, policy_text, first_state):
         'OPENCODE_BIN': STAND_IN,
         'AGENT_WORKFLOW_ORCHESTRATOR': policy,
         'AGENT_WORKFLOW_ISSUE_STATUS': 'off',
+        'AGENT_WORKFLOW_REPOSITORIES': repositories,
         'REHEARSAL_ROOT': ROOT,
         'REHEARSAL_DIR': tmp,
         'REHEARSAL_GITHUB': github,
@@ -548,15 +555,14 @@ def filed_to_merged(scenario, tmp, out, env):
     scenario.expect('slots 0/4 with one launchable issue before the seat', first_line(status.stdout),
                     'slots 0/4 \u00b7 launchable 1 \u00b7 queued 0')
 
-    # from skills/queue/SKILL.md: gh search issues --owner nifeos --owner partsfoundry
-    # --label repo-ledger --state open --limit 200 --json repository
-    # --jq '.[].repository.nameWithOwner' | sort -u
-    search = run(['gh', 'search', 'issues', '--owner', 'nifeos', '--owner', 'partsfoundry',
-                  '--label', 'repo-ledger', '--state', 'open', '--limit', '200',
-                  '--json', 'repository', '--jq', '.[].repository.nameWithOwner'], env)
-    scenario.write(out, 'search', search.stdout + search.stderr)
-    scenario.expect('the search lists nifeos/example',
-                    [line for line in search.stdout.splitlines() if line], ['nifeos/example'])
+    # from skills/queue/SKILL.md: A seating pass reads the repositories of the tracked list
+    listed = run([sys.executable, '-c',
+                  'import sys; sys.path.insert(0, "script"); import repositories; '
+                  'print("\\n".join(repositories.names()))'], env)
+    scenario.write(out, 'repositories', listed.stdout + listed.stderr)
+    scenario.expect('the tracked list holds nifeos/example',
+                    [line for line in listed.stdout.splitlines() if line],
+                    ['nifeos/agent_workflow', 'nifeos/example'])
 
     # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
     lease = run([LEASE, 'status', 'nifeos/example'], env)

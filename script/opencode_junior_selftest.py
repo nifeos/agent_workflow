@@ -9945,21 +9945,15 @@ def selftest_orchestrator(expect):
                                             trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
-            ledger_calls = []
-
-            def ledger_run(*a):
-                ledger_calls.append(a)
-                return 'o/b\no/a\no/b\n\n'
-
-            def pair_in(first, second):
-                args = ledger_calls[0]
-                return any(args[k] == first and args[k + 1] == second
-                           for k in range(len(args) - 1))
-
-            names = ledger_repositories('repo-ledger', run=ledger_run)
-            expect('orchestrator ledger repositories',
-                   (names, pair_in('--owner', 'nifeos'), pair_in('--owner', 'partsfoundry'),
-                    pair_in('--label', 'repo-ledger')), (['o/a', 'o/b'], True, True, True))
+            with tempfile.TemporaryDirectory() as table:
+                listed = os.path.join(table, 'repositories.toml')
+                with open(listed, 'w', encoding='utf-8') as handle:
+                    handle.write('repositories = ["o/b", "o/a"]\n')
+                expect('orchestrator tracked repositories',
+                       (tracked_repositories(listed),
+                        'nifeos/agent_workflow' in tracked_repositories(),
+                        tracked_repositories() == sorted(tracked_repositories())),
+                       (['o/a', 'o/b'], True, True))
 
             saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
             try:
@@ -10050,10 +10044,15 @@ def selftest_orchestrator(expect):
                         else:
                             os.environ['REPO_OWNER_CONFIG'] = before
 
+                saved_tracked = globals()['tracked_repositories']
+                globals()['tracked_repositories'] = lambda: list(repositories)
                 try:
-                    value = with_stand_in_gh(folder, world, run)
-                except load_repo_script('deps').Failure as err:
-                    value = str(err)
+                    try:
+                        value = with_stand_in_gh(folder, world, run)
+                    except load_repo_script('deps').Failure as err:
+                        value = str(err)
+                finally:
+                    globals()['tracked_repositories'] = saved_tracked
                 calls = []
                 with contextlib.suppress(OSError):
                     with open(count_log, encoding='utf-8') as f:
@@ -18322,6 +18321,11 @@ def selftest_helpers(expect):
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
                         '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
+                        '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')
             os.chmod(gh_plain, 0o755)
@@ -18357,6 +18361,11 @@ def selftest_helpers(expect):
                         '        sys.stdout.write(f.read())\n'
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
                         '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')

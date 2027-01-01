@@ -31,8 +31,8 @@ per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at
 start was refused, and `asked` once a pass asked
 (`script/orchestrator_sonnets.py`); `opus_issues` holds per issue, in lower case, `at`, `since`,
 `failed` and `asked` of the issue starts (`script/orchestrator_opus_issues.py`), and the per Opus
-lane entries of `sonnets` stay for nifeos/agent_workflow#867; `repositories`, the list of
-repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
+lane entries of `sonnets` stay for nifeos/agent_workflow#867; `repositories`, the tracked list of
+repositories, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
 pass last tried to seat it or failed to read it, and, for a seat of the second round, `triage`, the
 time of the repository's place before that seat; `capped_seats`, per session of a seat, the time a
 pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
@@ -476,8 +476,8 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
 starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
 and with `github-failed
-<message>` when a read fails; what already started stays started. It reads the repositories that
-have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
+<message>` when a read fails; what already started stays started. It reads the repositories of
+`script/repositories.toml` (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
 repositories one App-token query (`probe_query`) for the ready and held issues, the open issues and
 the open pull requests, the newest update, the repository's activity, and the labels, assignees and
 timelines of the `STARTABLE_ISSUES` oldest ready issues, and one login query (`probe_login_query`)
@@ -1321,7 +1321,7 @@ CAP_REST_MINUTES = 10
 # how long passes may fail to move the checkout before `status` says so: a run that holds it
 # usually ends sooner
 NOT_MOVED_MINUTES = 30
-# how long the list of repositories is kept: a new ledger is rare and each list costs a search
+# how long the tracked list of repositories is kept before it is read again
 REPOSITORIES_MINUTES = 60
 # how long "no work" stands while nothing changes in the repository: a blocker elsewhere can close
 # without a change there
@@ -5887,14 +5887,13 @@ class Round:
         return None
 
     def repositories(self, settings):
-        """The repositories with a ledger, from `pass.json` while it is fresh. An empty answer is
-        not kept, so it costs one pass and not an hour."""
+        """The repositories of the tracked list, from `pass.json` while it is fresh. An empty
+        answer is not kept, so it costs one pass and not an hour."""
         kept = self.memory['repositories']
         if (kept and self.clock() - parse_time(kept['at'])
                 < datetime.timedelta(minutes=REPOSITORIES_MINUTES)):
             return kept['names']
-        names = self.read(self.junior.ledger_repositories, settings['labels']['ledger'],
-                          self.gh_read)
+        names = self.read(self.junior.tracked_repositories)
         for name in names:
             if not REPOSITORY_NAME.fullmatch(name):
                 raise ReadFailed(f'not a repository name: {name!r}'[:LINE_LIMIT])
@@ -8429,6 +8428,10 @@ def selftest(junior, module, chosen_part):
             gh = Allowance() if gh is None else gh
             gh.claim_at = stamp(at)
             scripts = scripts or gh.world.scripts
+            world = getattr(gh, 'world', None)
+            if world is not None:
+                junior.tracked_repositories = lambda w=world: sorted(
+                    name for name in w.names() if w.repos[name].get('ledger', True))
 
             def no_credit():
                 raise AssertionError('the credit was read with no key set')
@@ -8497,10 +8500,7 @@ def selftest(junior, module, chosen_part):
                             [os.stat(os.path.join(folder(module), name)).st_mode & 0o777
                              for name in ('pass.lock', 'pass.json', 'pass.log')]),
                            (0, [argv('junior-start', a)],
-                            [('api', 'rate_limit')] + ORG_CALLS + [
-                             ('search', 'issues', '--owner', 'nifeos', '--owner', 'partsfoundry',
-                              '--label', 'repo-ledger', '--state', 'open', '--limit', '200',
-                              '--json', 'repository', '--jq', '.[].repository.nameWithOwner')],
+                            [('api', 'rate_limit')] + ORG_CALLS,
                             f'junior {a} o/r#3',
                             f'{stamp(now)} pass: started 1 \u00b7 slots 0/4 \u00b7 queued 0 \u00b7 '
                         f'starting 0 \u00b7 credit answers \u00b7 junior {a} o/r#3 \u00b7 '
@@ -9453,7 +9453,7 @@ def selftest(junior, module, chosen_part):
                     for minutes in (0, REPOSITORIES_MINUTES - 1, REPOSITORIES_MINUTES):
                         once(gh=gh, at=later(minutes))
                         counts.append(len(gh.searches()))
-                    expect('pass repositories kept an hour', counts, [1, 1, 2])
+                    expect('pass repositories kept an hour', counts, [0, 0, 0])
 
                 with scratch():
                     old = {'repositories': {'at': ago(minutes=REPOSITORIES_MINUTES + 1),
@@ -9467,7 +9467,7 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=gh, at=later(1))
                     expect('pass empty list is not kept',
                            (seats_of(empty), kept, len(gh.searches()), seats_of(r)),
-                           ([], old, 1, one))
+                           ([], old, 0, one))
 
             def add_row(session, owner, pid=None):
                 state = module.snapshot()
@@ -9530,7 +9530,7 @@ def selftest(junior, module, chosen_part):
                     once(gh=gh, at=later(1))
                     expect('pass probe failed reads the list again',
                            (r.parts[-1], kept, before, len(gh.searches())),
-                           ('github-failed probe refused', {}, 0, 1))
+                           ('github-failed probe refused', {}, 0, 0))
 
                 with scratch():
                     gh = Allowance(world=World('o/r"x'))
@@ -11394,7 +11394,7 @@ def selftest(junior, module, chosen_part):
                            (['seat-skip 1 (o/a)'],
                             [('api', 'rate_limit'), ('api', '--paginate'), ('api', '--paginate'),
                              ('api', 'repos/o/a/actions/runs?branch=main&status=completed&event=push'
-                              '&per_page=30&page=1'), ('search', 'issues')], 0))
+                              '&per_page=30&page=1')], 0))
 
             def live_seats(rows=(), arrange=lambda world: None, names=three, **policy):
                 """A pass beside the live `rows`: the seats, the parts and the full checks."""
