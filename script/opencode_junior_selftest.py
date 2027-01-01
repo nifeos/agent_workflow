@@ -17972,6 +17972,97 @@ def selftest_waits(expect):
                    (failed_after_admit[0] != 0, load_state().get('rows')),
                    (True, []))
 
+            env_keys = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME',
+                        'AGENT_WORKFLOW_ORCHESTRATOR', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN',
+                        'HOME', 'PATH', 'GIT_CEILING_DIRECTORIES', 'PYTHONDONTWRITEBYTECODE',
+                        'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_SAY')
+            saved_env = {key: os.environ.get(key) for key in env_keys}
+            real_load_orchestrator = globals()['load_orchestrator']
+            real_orchestrator = real_load_orchestrator()
+            real_ledger_record = globals()['ledger_record']
+            try:
+                for key in env_keys:
+                    os.environ[key] = env[key]
+                direct_args = parse(['continue', worktree, old, message, '--detach', '--waiting',
+                                     'o/r#7'])[1]
+
+                def reset_direct(drop_runs=False):
+                    state_file = os.path.join(sessions, f'{old}.json')
+                    current = read_state(state_file) or {}
+                    current.update(status='ended', worktree=worktree, pull_request='o/r#7',
+                                   runs=1)
+                    if drop_runs:
+                        current.pop('runs', None)
+                    with open(state_file, 'w', encoding='utf-8') as f:
+                        json.dump(current, f)
+                    write_state({'rows': [], 'queue': [], 'last_prune': None,
+                                 'waiting': [record]})
+
+                class WrappedOrchestrator:
+                    def __init__(self, admit_error=None, release_error=False):
+                        self.admit_error = admit_error
+                        self.release_error = release_error
+
+                    def __getattr__(self, name):
+                        return getattr(real_orchestrator, name)
+
+                    def admit(self, *args, **kwargs):
+                        if self.admit_error is not None:
+                            raise self.admit_error
+                        return real_orchestrator.admit(*args, **kwargs)
+
+                    def release(self, *args, **kwargs):
+                        if self.release_error:
+                            raise real_orchestrator.Error('release boom')
+                        return real_orchestrator.release(*args, **kwargs)
+
+                def direct_call():
+                    try:
+                        run_continue(direct_args)
+                        return 'returned'
+                    except Exception as err:
+                        return f'{type(err).__name__}: {err}'
+
+                reset_direct()
+                calls = {'count': 0}
+
+                def failing_ledger(ids, session, records=None):
+                    calls['count'] += 1
+                    if calls['count'] == 3:
+                        raise OSError(13, 'ledger unreadable')
+                    return real_ledger_record(ids, session, records)
+
+                globals()['ledger_record'] = failing_ledger
+                ledger_failure = direct_call()
+                globals()['ledger_record'] = real_ledger_record
+                expect('waiting continue --waiting reports an unreadable ledger',
+                       ledger_failure,
+                       'Failure: cannot read the agent ledger ' + ledger + ': ledger unreadable')
+
+                reset_direct()
+                globals()['load_orchestrator'] = lambda: WrappedOrchestrator(
+                    admit_error=real_orchestrator.GateClosed('the fleet is paused since x'))
+                gate_failure = direct_call()
+                globals()['load_orchestrator'] = lambda: WrappedOrchestrator(
+                    admit_error=real_orchestrator.Error('admit boom'))
+                admit_failure = direct_call()
+                reset_direct(drop_runs=True)
+                globals()['load_orchestrator'] = lambda: WrappedOrchestrator(
+                    release_error=True)
+                release_failure = direct_call()
+                expect('waiting continue --waiting reports admit gate, admit and release errors',
+                       (gate_failure, admit_failure, release_failure),
+                       ('Refusal: the fleet is paused since x', 'Failure: admit boom',
+                        'Failure: release boom'))
+            finally:
+                globals()['load_orchestrator'] = real_load_orchestrator
+                globals()['ledger_record'] = real_ledger_record
+                for key, value in saved_env.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
             write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
             status_malformed = run('status')
             expect('waiting status reports malformed waiting state',

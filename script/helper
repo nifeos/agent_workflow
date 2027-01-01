@@ -3583,25 +3583,20 @@ def selftest():
             finally:
                 world.close()
 
-            # 31: a missing or non-running launcher refuses before any GitHub write.
-            got = []
-            for launcher_pid, drop_lock in ((False, False), (12345, True)):
-                world = wait_world()
-                try:
-                    if drop_lock:
-                        world.release_lock()
-                    code, out, err = world.call(
-                        action='wait', wait_kind='architect', issue='o/r#1',
-                        text='Ask: who?\n', launcher_pid=launcher_pid)
-                    state = world.orchestrator()
-                    got.append((code, out, err.strip(), len(world.gh_calls()),
-                                len(state.get('rows') or []), state.get('waiting')))
-                finally:
-                    world.close()
-            check(failures, 'helper 31 wait refuses a missing or non-running launcher',
-                  got,
-                  [(3, '', 'helper: cannot tell which process runs session '
-                           f'{world.session}; nothing signalled', 0, 1, None)] * 2)
+            # 31: a missing launcher pid refuses before any GitHub write.
+            world = wait_world()
+            try:
+                code, out, err = world.call(
+                    action='wait', wait_kind='architect', issue='o/r#1',
+                    text='Ask: who?\n', launcher_pid=False)
+                state = world.orchestrator()
+                check(failures, 'helper 31 wait refuses a missing launcher pid',
+                      (code, out, err.strip(), len(world.gh_calls()),
+                       len(state.get('rows') or []), state.get('waiting')),
+                      (3, '', 'helper: cannot tell which process runs session '
+                              f'{world.session}; nothing signalled', 0, 1, None))
+            finally:
+                world.close()
 
             # 32: the wait deadline covers the slowest allowed GitHub writes.
             world = wait_world()
@@ -3680,6 +3675,16 @@ def selftest():
                    'cannot read the orchestrator state: boom',
                    'this slot serves no issue or pull request',
                    f'cannot tell which process runs session {session}; nothing signalled'])
+            nonrunning_state = {'issue': 'o/r#1', 'launcher_pid': 123,
+                                'rows': [{'session': session}]}
+            nonrunning = wait_refusal(
+                FakeJunior(FakeOrch(), running=False), nonrunning_state,
+                {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box})
+            check(failures, 'helper 33 a non-running launcher refuses and keeps the state',
+                  (nonrunning, nonrunning_state),
+                  (f'cannot tell which process runs session {session}; nothing signalled',
+                   {'issue': 'o/r#1', 'launcher_pid': 123,
+                    'rows': [{'session': session}]}))
         finally:
             pass
     if failures:
