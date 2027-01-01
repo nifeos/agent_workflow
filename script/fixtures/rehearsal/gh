@@ -499,7 +499,10 @@ def lane(state, name, number):
     """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files
     and no head commit, so it names none, and an entry that nobody edited has no editor."""
     repo = repository(state, name)
-    found = pull_request_item(state, name, number)
+    try:
+        found = pull_request_item(state, name, number)
+    except Unmatched:
+        return {'data': {'repository': {'pullRequest': None}}}
 
     def author(login):
         return {'__typename': 'User', 'login': login}
@@ -811,7 +814,10 @@ def post_comment(state, words):
             or not words[4].startswith('body=')):
         raise Unmatched('issue comment call')
     name = match.group(1)
-    _repo, found = item(state, name, int(match.group(2)))
+    try:
+        _repo, found = item(state, name, int(match.group(2)))
+    except Unmatched:
+        raise GitHubError('gh: Not Found (HTTP 404)')
     return add_entry(state, found, 'comments', name, 'issuecomment', 'created_at',
                      words[4][len('body='):])
 

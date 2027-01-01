@@ -1199,7 +1199,6 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 waiting_results[key] = _wait_stands(
                     record, issue, key, comments, issues_by_key, pairs, pr_refs, scripts,
                     fallback, wait_trusted, trusted, now)
-        round_.waiting_results = waiting_results
         states, candidates = preliminary(
             issues, classified, pairs, live, pr_links, comments, scripts, now, fallback,
             wait_trusted, trusted)
@@ -1223,6 +1222,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 return free, allowed, False
             for number, pairs_for in found.items():
                 refusals[f'{repository}#{number}'.lower()] = pairs_for
+        round_.waiting_results = waiting_results
         counts, issue_alarms, free_refs = finish(
             issues, states, candidates, refusals, pr_refs, counted_refs, scripts, now)
         circle_nodes = {str(key).lower(): issue for key, issue in issues.items()}
@@ -2758,6 +2758,14 @@ def selftest():
             issue_states(with_wait, passing13, scripts, 1, 10, 5)
             expect('waiting: the waiting check adds no GitHub read',
                    len(with_wait.calls), len(without.calls))
+            failed = FakeRound(temp, passing13,
+                               {'issues': as_map([issue(1, labels=('triaged',))]), 'edges': []},
+                               [], refusals_fail='boom',
+                               snapshot={'rows': [], 'queue': [],
+                                         'waiting': [waiting_record('o/r#1', 'architect')]})
+            issue_states(failed, passing13, scripts, 1, 10, 5)
+            expect('waiting: a failed refusals read leaves waiting_results unset',
+                   getattr(failed, 'waiting_results', 'missing'), 'missing')
 
     for failure in failures:
         print(f'orchestrator_issue_states selftest: {failure}', file=sys.stderr)

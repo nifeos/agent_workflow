@@ -264,9 +264,16 @@ entry that can answer: it may see the work, its runs are not used up, its provid
 while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
 uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
 posts the model choice on the pull request; when no entry can answer the review waits, and
-`script/orchestrator status` prints `review wait <pull request> <waiting>` with its reason. The
-defaults keep every role's model and the review models named below; the launcher, effort and panels
-are #876.
+`script/orchestrator status` prints `review wait <pull request> <waiting>` with its reason.
+`script/opencode_junior` chooses a start's, continue's, queued start's and drain's model from
+`[models.capabilities]` too: it asks the role's own capability, or `senior-fallback` on a pull
+request with a trusted STOP, takes the first entry that can answer, posts the model choice on the
+pull request, and writes a waiting mark whose reason `script/orchestrator status` prints as
+`start wait <target> <waiting>`. A reviewer starts only on a model listed for its review
+capability. The Sonnet pass asks the settings for `senior-fallback`, and the Opus issue pass starts
+the ordinary engineer with no `--model` so the launcher chooses its role's capability (#967). The
+defaults keep every role's model and the review models named below. The launcher asks the
+settings; effort and panels are later parts of #876.
 
 ## What serves the Flash routes
 
@@ -298,10 +305,14 @@ again by itself.
 ### When the provider refuses
 
 A refusal that will not pass by itself in minutes puts a hold on the host that `flash_host` names.
-While it stands, nothing new starts or continues there: `start`, `continue` and `junior-start` of a
-`vercel/` model, and `drain` while a role, or a queued start's own `--model`, is on a `vercel/`
-model, exit 2 with a line that begins `no start on <host>:`, and a refused `drain` takes nothing from
-the queue. Queued starts, hand-offs, branches and sessions stay where they are.
+While it stands, nothing new starts or continues there. A `start` or `continue` that names or keeps
+a `vercel/` model, `junior-start` of a `vercel/` model, and `drain` while a role or a queued
+start's own `--model` is on a `vercel/` model, exit 2 with `no start on <host>: <why> (since
+<time>); script/opencode_junior probe asks it again`. A `start` with no `--model` whose capability
+choice finds only a held provider exits 2 with `no entry for <capability> can answer: ... provider
+<host> held <word>: ...`, writes its waiting mark, and `status` prints `start wait <target>
+<waiting>`. Both are the same hold, and a pass counts both `host-refused`. A refused `drain` takes
+nothing from the queue. Queued starts, hand-offs, branches and sessions stay where they are.
 A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
 is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
 makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
@@ -1296,9 +1307,10 @@ Some work stays on Claude:
   ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1214 juniors through `script/opencode_junior`.
-- The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
-  and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
-  due (`skills/queue/SKILL.md`, "The Sonnet senior").
+- The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code;
+  its model is the first listed entry of `senior-fallback` in `[models.capabilities]` that can
+  answer, and `script/opencode_junior` selects that capability on a `STOP sonnet-fallback` line
+  when the pull request proves it due (`skills/queue/SKILL.md`, "The Sonnet senior").
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. The model comes
   from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
@@ -1310,23 +1322,24 @@ Some work stays on Claude:
   V4.1 Flash 1214 (#750).
   `script/review_wait` picks the model from the capability settings, and reads the class from the
   pull request at its head.
-  The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
-  private report is started by the principal on Claude Opus, in a Claude Code session of its own,
-  not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
-  Claude Sonnet 5.6 for a plan review of a lane that is not security work or a repeat plan review
-  of a security lane, and refuses it for every other review. A review that Opus 5.6 declines runs
-  once more on Opus 5.5 (`script/review_wait`). The brief of a final review gets a last line,
-  `Review kind: <line>`, that says whether the review is short or full and, for a short one, the
-  commit that the last review read; the reviewer still runs `script/review_wait kind` itself, since
-  commits can land in between. During the trial of nifeos/agent_workflow#767, `script/review_wait`
-  continues the Claude Code session of the earlier review of the same kind and model when it ended
-  under 55 minutes ago, can be resumed on this host and the lane is not a security lane, and starts
-  a new reviewer in every other case, including the full-review exceptions of #692; it passes
-  `--resume <uuid>` to the launcher, which accepts it only for a foreground `pull-request-reviewer`
-  on a Claude Code model whose transcript is on this host and whose ledger row is that reviewer.
-  Each landed review's session record is kept in `review_sessions` beside the orchestrator state,
-  and the log line `review continued in <uuid>: <why>` or `review new: <why>` says which ran and
-  why. The trial's 30-pull-request acceptance is in nifeos/agent_workflow#1083. A launched senior
+  The launcher refuses a reviewer on a model its review capability does not list, while
+  `refuse_model` still refuses Claude Opus for every role but a reviewer and Claude Sonnet except
+  for a lane or reviewer, and the model of each review comes from the capability settings. The
+  senior of a private report is started by the principal on Claude Opus, in a Claude Code session
+  of its own, not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). A
+  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
+  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
+  full and, for a short one, the commit that the last review read; the reviewer still runs
+  `script/review_wait kind` itself, since commits can land in between. During the trial of
+  nifeos/agent_workflow#767, `script/review_wait` continues the Claude Code session of the earlier
+  review of the same kind and model when it ended under 55 minutes ago, can be resumed on this
+  host and the lane is not a security lane, and starts a new reviewer in every other case,
+  including the full-review exceptions of #692; it passes `--resume <uuid>` to the launcher, which
+  accepts it only for a foreground `pull-request-reviewer` on a Claude Code model whose transcript
+  is on this host and whose ledger row is that reviewer. Each landed review's session record is
+  kept in `review_sessions` beside the orchestrator state, and the log line `review continued in
+  <uuid>: <why>` or `review new: <why>` says which ran and why. The trial's 30-pull-request
+  acceptance is in nifeos/agent_workflow#1083. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`

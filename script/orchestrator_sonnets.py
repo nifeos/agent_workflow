@@ -1,9 +1,10 @@
 """The step of a pass that starts the Claude senior of a lane that is due.
 
 `script/orchestrator_pass.py` imports this module in `Round.sonnets` and calls `sonnets`; it is not
-a command. The launcher's proof (`refuse_sonnet_start` with `script/sonnet_fallback.py`; the
-left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/agent_workflow#867)
-stays the only judge of a start: every test here only withholds one.
+a command. The launcher's proof (`refuse_fallback_start` with `script/sonnet_fallback.py`, after
+`refuse_private_lane`; the left-over `refuse_opus_start` with `script/security_senior.py` goes
+with nifeos/agent_workflow#867) stays the only judge of a start: every test here only withholds
+one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
 reads the open pull requests of both organizations once per pass with the query of
@@ -61,13 +62,18 @@ event, so that the next pass can start the senior and the runs that followed the
 
 A start needs two admissions of the passes' own owner under `per_owner`, so that one stays for the
 sweep (`sonnet-owner-cap`), and the checkout that `run_root` gives. After those, `at` is set. It is
-held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` runs of the model that Claude Code
-started since `since` did not move the lane; a run that ended `launcher error` (the usage limit)
-does not count. A dry run prints `would start sonnet <pull request>`, `would release <pull
-request>` and `skip sonnet <pull request> <reason>`. Else the pass writes
-`pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer --parent none
---model claude-code/claude-sonnet-5.6 --detach --pull-request` with the launcher of the checkout
-that `run_root` gives, in the lane's worktree, and prints `sonnet <session> <pull request>`. The
+held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` lane-role session states of the
+pull request started since `since` did not move the lane, whatever their model; a run that ended
+`launcher error` (the usage limit) does not count. A dry run prints `would start sonnet <pull
+request>`, `would release <pull request>` and `skip sonnet <pull request> <reason>`. Else the pass
+writes `pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer
+--parent none --detach --pull-request` with the launcher of the checkout that `run_root` gives, in
+the lane's worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model`
+so the launcher chooses `senior-fallback` and runs its guards (`refuse_fallback_start`'s proof,
+lock, second-senior test and 10-start count). The pass reads `senior-fallback` with
+`script/model_capabilities.choose` only to count `Waiting` as `sonnet-waits (<pull request>
+<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start. The model is the
+first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
 end of a named wait, says that the items have merged or closed, to take the blocker lines that name
@@ -136,8 +142,8 @@ too, since git only warns. The behavior in a paused rebase was not tested.
 Name: provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior: this module, `sonnets`,
 `SONNET_RUNS`, `PAGES`, `CLONES`, `pass-briefs/sonnet--<owner>--<repo>--<N>.md`, the key `sonnets`
 of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-elsewhere`,
-`sonnet-owner-cap`, `sonnet-released`, `sonnet-ledger-unread`, `sonnet-queued`, `sonnet-failed` and
-`sonnet-timeout`. Provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495:
+`sonnet-owner-cap`, `sonnet-released`, `sonnet-ledger-unread`, `sonnet-queued`, `sonnet-waits`,
+`sonnet-failed` and `sonnet-timeout`. Provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495:
 `SECURITY_LABEL`, `opus_lane`, `opus_refusal`, `Step.refused`, `Step.probing`,
 `pass-briefs/opus--<owner>--<repo>--<N>.md` and the words `opus`, `opus-rests`, `opus-held`,
 `opus-elsewhere`, `opus-owner-cap`, `opus-released`, `opus-queued`, `opus-failed`, `opus-timeout`,
@@ -689,6 +695,7 @@ def candidates(round_, passing, free, limit, allowed):
         round_.count('claude-rests', 'Claude Code login is held')
         return [], False, noop
     fallback = junior.load_sonnet_fallback()
+    mc = junior.load_model_capabilities()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
@@ -852,9 +859,17 @@ def candidates(round_, passing, free, limit, allowed):
                     step.ask(kind, node, entry, 'worktree', event)
                     return 'settled'
                 since = passing.parse_time(entry['since'])
-                model = junior.CLAUDE_OPUS if kind == 'opus' else junior.CLAUDE_SONNET
+                if kind != 'opus':
+                    try:
+                        mc.choose('senior-fallback', non_public_work=True)
+                    except mc.Waiting as waiting:
+                        round_.count('sonnet-waits', f'{pull_request} {waiting}')
+                        return 'settled'
+                    except mc.Failure as err:
+                        round_.count('sonnet-failed', f'{pull_request} {err}')
+                        return 'settled'
                 runs = sum(1 for state in known
-                           if state.get('model') == model
+                           if state.get('agent') in junior.LANE_ROLES
                            and state.get('exit') != 'launcher error'
                            and (started := passing.parse_time(state.get('started')))
                            is not None
@@ -881,7 +896,7 @@ def candidates(round_, passing, free, limit, allowed):
                             + '.md')
                     brief = round_.write_brief(name, text)
                     said = round_.begin(['start', worktree, brief, '--agent', 'senior-engineer',
-                                         '--parent', 'none', '--model', model, '--detach',
+                                         '--parent', 'none', '--detach',
                                          '--pull-request', pull_request], round_.count_start(),
                                         kind, pull_request, root)
                 if said == 'started':

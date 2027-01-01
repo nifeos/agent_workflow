@@ -428,6 +428,7 @@ word unread for a failure
 word unread with no ActiveState
 word unread with no UnitFileState
 waiting add removes the slot row and keeps the record
+waiting add replaces the same issue in another case and removes its row
 waiting_for matches an issue, pull request or session without case
 waiting refuses a value that is not a list of objects
 wait_text names each kind and refuses an unknown one

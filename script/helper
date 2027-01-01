@@ -426,7 +426,7 @@ def call_helper(kind, pull_request, worktree, text=None, field=None):
         except OSError as err:
             raise Refusal(f'cannot change to the session folder: {err.strerror}')
         began = time.monotonic()
-        deadline = began + max(CALL_SECONDS, 4 * GH_SECONDS + 10)
+        deadline = began + CALL_SECONDS
         socket_name = f'{session}.helper'
         payload = {'kind': kind, 'pull_request': pull_request, 'worktree': worktree}
         if field is not None:
@@ -513,7 +513,7 @@ def call_wait(wait_kind, issue, worktree, text=None, target=None, date=None, rea
         except OSError as err:
             raise Refusal(f'cannot change to the session folder: {err.strerror}')
         began = time.monotonic()
-        deadline = began + CALL_SECONDS
+        deadline = began + max(CALL_SECONDS, 4 * GH_SECONDS + 10)
         socket_name = f'{session}.helper'
         payload = {'kind': 'wait', 'issue': issue, 'wait_kind': wait_kind,
                    'worktree': worktree, 'text': text, 'target': target, 'date': date,
@@ -1734,6 +1734,8 @@ def save():
         json.dump(data, f)
 
 if args[:1] == ['issue']:
+    if data.get('issue_sleep'):
+        time.sleep(float(data['issue_sleep']))
     extra = {}
     if '--body-file' in args:
         with open(args[args.index('--body-file') + 1], encoding='utf-8') as f:
@@ -3573,13 +3575,46 @@ def selftest():
                       (0, 'wait o/r#1 written; the slot is released\n', '', 1, 'o/r#1', []))
             finally:
                 world.close()
+
+            # 31: a missing or non-running launcher refuses before any GitHub write.
+            got = []
+            for launcher_pid, drop_lock in ((False, False), (12345, True)):
+                world = wait_world()
+                try:
+                    if drop_lock:
+                        world.release_lock()
+                    code, out, err = world.call(
+                        action='wait', wait_kind='architect', issue='o/r#1',
+                        text='Ask: who?\n', launcher_pid=launcher_pid)
+                    state = world.orchestrator()
+                    got.append((code, out, err.strip(), len(world.gh_calls()),
+                                len(state.get('rows') or []), state.get('waiting')))
+                finally:
+                    world.close()
+            check(failures, 'helper 31 wait refuses a missing or non-running launcher',
+                  got,
+                  [(3, '', 'helper: cannot tell which process runs session '
+                           f'{world.session}; nothing signalled', 0, 1, None)] * 2)
+
+            # 32: the wait deadline covers the slowest allowed GitHub writes.
+            world = wait_world()
+            try:
+                world.set_gh(issue_sleep=0.6)
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n', call_seconds=0.5)
+                state = world.orchestrator()
+                check(failures, 'helper 32 wait deadline covers slow GitHub writes',
+                      (code, out, err, len(state.get('waiting') or [])),
+                      (0, 'wait o/r#1 written; the slot is released\n', '', 1))
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 30 cases pass')
+    print('helper selftest: 32 cases pass')
     return 0
 
 
