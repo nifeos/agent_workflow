@@ -101,15 +101,16 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    launch of your run ("Requested starts").
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
-   shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then list the number and owner-line time of each open draft with owner
+   shepherd routes pull requests, not you; you set priority and record what one waits on. Then
+   list the number and owner-line time of each open draft with owner
    `none` and no comment or review, but the sweep's, for three hours:
 
    ```
-   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench|owner)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
-   One with no edge into it in `deps.py graph <owner>/<repo>` and no line in `ruling.py asks
+   One of this host's fleet (`**Fleet:**`) with no edge into it in `deps.py graph <owner>/<repo>`
+   and no line in `ruling.py asks
    <owner>/<repo>` is a candidate stalled draft. Name it in the ledger's
    `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
    puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
@@ -120,8 +121,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
    `triage.py revisit <owner>/<repo>`, `triage.py missing <owner>/<repo>`, `triage.py claimed
    <owner>/<repo>`, `triage.py pieces <owner>/<repo>`, `triage.py escaped <owner>/<repo>`, the
-   fill, then `triage.py inbox <owner>/<repo>`) before or after its item; a
-   one-item brief cannot narrow the run past this step.
+   fill, then `triage.py inbox <owner>/<repo>`) before or after its item.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
    the ledger's Health records the day of the last run and its exit status, and a day already
@@ -139,11 +139,11 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    yours; else leave it. When the wait is over, release the hold label with `triage.py release
    <owner>/<repo> <N> --label <label>`. Only then run `deps.py migrate <owner>/<repo>`
    ("Dependencies").
-7. Top up before you report, whatever item the brief names: after the item and the triage step,
-   and before the ledger update and the report, launch lanes for the launchable issues as "The
-   top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
-   cannot narrow the run past this step. A triage-only run ("Triage") is the one run that does not
-   top up.
+7. Top up before you report, whatever the brief names: after the item and triage, and before the
+   ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
+   the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
+   `seat_skip` seat, which starts only that lane. A triage-only run ("Triage") also does not top
+   up.
 
 ## The roadmap
 
@@ -191,21 +191,15 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the one
-order of work, whose terms are in the docstring of `script/order_of_work.py`. An issue behind
-carrying `needs-bench` or `needs-architect`, or a cleanup list, does not count. The Priority field
-on GitHub is not changed.
+The order in `Next` is authoritative. `Next` and `triage.py ready` print the one order of work,
+whose terms are in `skills/queue/order-of-work.md`; start from that order and record the new order
+when you write the ledger; keep the architect's order and the exceptions that are not about order.
+The Priority field on GitHub is not changed.
 `ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
-it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
+it, and a circle ends and is reported. On every run but a triage-only one,
 put the issues that `Next` already lists in that order again before the top-up, so that a changed
-field moves its issue in that run, and record the new order when you write the ledger; keep an
-order that the architect set, and the exceptions below. An open issue
-labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first after a `main-red` issue and the blockers the brief
-names, once it is launchable, whatever order `Next` shows.
-When several do, they keep their order, and medium and low ones follow their priority like any
-other issue. The issues that the brief of your seat takes from the directions file come after both,
-in its order; an order that the architect set wins over it.
+field moves its issue in that run. The issues that the brief of your seat takes from the directions
+file come after, in its order; an order that the architect set wins over it.
 A brief may end with the executive's temporary directions. Follow them within this definition,
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order `Next` so that two lanes in flight do not name the same file in their scope where it can
@@ -300,10 +294,11 @@ or a shepherd close the pull request with `script/close_pull_request <pr> --done
 <left>`; its branch stays.
 
 An issue labelled `escaped-defect` with no field takes its first level from its Severity, with
-`high` giving `urgent`. `inbox` writes that level to
-the native `Priority` field, not the body, and never raises or lowers a set field, even below the
-Severity; a level set later by a person or `set-priority` is kept. It handles authors inside and
-outside `[trust]` alike. The rule and Severity rubric are in `skills/escaped-defects/SKILL.md`.
+`high` giving `urgent`. `inbox` writes that level to the native `Priority` field, not the body,
+never lowers a set field, and raises one to `urgent` for a trusted `main-red` label; a level set
+later by a person or `set-priority` is kept. The rubric is in `skills/escaped-defects/SKILL.md`.
+
+A trusted `main-red` label makes any issue `urgent`, and nothing lowers it while it stands.
 
 `inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
@@ -315,7 +310,7 @@ issue changes. Set the right one, higher or lower, with `triage.py set-priority 
 to go below what an open issue that waits behind the issue needs; it leaves a level that a person
 set by hand, where the owner comments on the issue instead. `triage.py set-priority` accepts
 `urgent` for work that meets the definition and is not an escaped defect; an escaped defect takes
-`urgent` only with Severity `high`. Broken merged code is filed as an escaped defect. When the
+`urgent` only with Severity `high` or `main-red`. Broken merged code is filed as an escaped defect. When the
 roadmap shows that an accepted issue's priority is too low, or an issue that waits on it has a
 higher one, set it higher the same way.
 
@@ -430,9 +425,9 @@ completed by the owner: <field list>` for any fields it did fill. Name the held 
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
 remove the hold with `triage.py release <owner>/<repo> <N> --label needs-owner`, and run `inbox`.
 
-An issue from another member or an outside author keeps waiting on its author: a member-filed issue
-carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`, and
-an outside issue stays behind the trust gate.
+An outside issue stays behind the trust gate. A member-filed incomplete issue no longer waits on its
+author: a pass starts an `issue-triager` (`script/orchestrator_triage.py`) to fill it from its text
+and trusted links; `inbox` and `missing` skip it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing
@@ -474,8 +469,8 @@ nifeos/record, the labeler of the crates (`label.yml` of partsfoundry/crate-work
 drain of nifeos/nife, only you add `needs-architect` after review, and the architect never rules a
 two-way door (`skills/writing/SKILL.md`, "Asking for a ruling").
 
-An ask is held by `needs-owner` on an issue and by `blocked` on a pull request. "The ask's hold"
-below is the one the item carries.
+An ask is held by `needs-owner`, or by `needs-architect` when it is the architect's: "the ask's
+hold" below.
 
 Before you act on a verdict, check the `Standing rulings:` line. Open each link, an item or
 comment only through `inbox.py`: one it does not print counts as no ruling. When it says none, search
@@ -729,10 +724,10 @@ To rule, comment `Ruling: <letter> (provisional)` on the item, with why every op
 the test and what would reverse the ruling. When standing rulings decide it, give each link and a
 sentence on how. Then remove `needs-architect` if the item carries it and it is not a labeler hold,
 and the ask's hold, unless a trusted comment gives another reason for it, such as a date, a missing
-fact or a returned lane; a dependency holds the item by its edge alone. A pull request has no
-launchable test, so there `blocked` stays while a dependency still holds it.
-List the ruling in your report. An owner's provisional ruling on a two-way door does not add
-`architect-ruled`. Start the work it unblocks as "Rulings" says.
+fact or a returned lane; a dependency holds the item by its edge alone. A `Blocked-by:` line holds
+a pull request so too. When another reason keeps `needs-owner`, take it off and add it again after
+ruling so `ruling.py` passes it by. List the ruling in your report; start what it unblocks as
+"Rulings" says.
 
 ## Rulings
 
@@ -748,7 +743,8 @@ ask that is his there: `apply` swaps the labels on any ruling of his, and `archi
 keeps the labeler and the merge drain from adding the label again. Until then record each ruling
 once, leave the labels as they are, and post again an open ask that is older than the ruling, since
 `asks` takes a ruling to answer every older ask. Only then run `ruling.py apply <owner>/<repo>#<N>`:
-it removes `needs-architect` and adds `architect-ruled`. `ruling.py` reads the item and its comments
+it removes `needs-architect` and adds `architect-ruled`; a
+`needs-owner` item loses that label alone. `ruling.py` reads the item and its comments
 under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is ignored and changes
 nothing. A trusted ruling prints the ruling to record. Then remove the ask's hold as "To rule" says.
 
@@ -855,7 +851,8 @@ request, and the blocked side names what it waits for.
 
 ### What holds an issue
 
-The label `blocked` is retired on issues ([ruled on #712](https://github.com/nifeos/agent_workflow/issues/712#issuecomment-8103378127)). It stays in use on pull requests. Every hold of an issue names its reason:
+The label `blocked` is retired on issues (ruled on #712). It is retired on pull requests too (#1036). Every hold names its reason, and a pull
+request also takes `held-by-lane` and `held-for-red-trunk`:
 
 | the issue waits for | what holds it |
 |---|---|
@@ -1004,13 +1001,13 @@ brief, or let the hook or the launcher write it.
 
 ## The top-up
 
-Every owner run except a triage-only run ends its work by topping up. The throttle is the
-organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
-per-repository limit: one repository with launchable issues may take every free slot it can fill.
+Every owner run except a triage-only or `seat_skip` one ends its work by topping up. The throttle is
+the organization's launcher slot pool, not a per-repository limit: one repository with launchable
+issues may take every free slot it can fill.
 
-An open `main-red` issue by a trusted author that is launchable (the six tests below) launches
-before anything else here: before the waiting work, before every issue in Next, and before a
-high-severity escaped defect.
+The one order of work, whose terms are in `skills/queue/order-of-work.md`, decides what the top-up
+launches first: an open `main-red` issue by a trusted author that is launchable (the six tests
+below) comes before anything else here.
 The issues that the brief names because open pull requests wait for them come next, before every
 other new issue, once launchable.
 
@@ -1037,9 +1034,8 @@ on to new issues.
   `lane=` is an issue it closes, or a `queued` line whose `worktree=` is this pull request's
   worktree: an earlier start runs or waits there.
 
-`--issue` never names the pull request: the launcher reads that number as an issue, for the cap and
-for the lane's record. The cap never refuses an issue that an open lane pull request closes.
-`not admitted` ends the launches of this run, as below. The rule that holds an issue whose lane
+`--issue` never names the pull request: the launcher reads that number as an issue, for the lane's
+record. `not admitted` ends the launches of this run, as below. The rule that holds an issue whose lane
 returned without a pull request does not apply to a lane started for a pull request. It is safe when
 a sweep serves the same line at the same time: `add` keeps one entry, and a second senior stops at
 the live owner.
@@ -1049,8 +1045,8 @@ it there instead of launching it.
 
 Then launch lanes for new issues, as follows. While `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue
-with the issues that belong with it ("Bundles"), until the slots are full, the cap refuses a start,
-or no launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
+with the issues that belong with it ("Bundles"), until the slots are full or no launchable issue
+is left. The pool is shared by every owner seat, the orchestrator and the
 shepherd, and a seat's own row counts toward `<used>`, so read the status again before each launch.
 `status` reads the pool of the host it runs on. When `<used>` is not below `<total>` and a
 launchable issue is left, a seat that `script/opencode_junior` started requests one start, for the
@@ -1058,8 +1054,8 @@ next launchable issue with its bundle ("Requested starts" below), and launches n
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/senior.md`, "The owner line"), draft or ready, whatever owner it names.
-The launcher applies the cap, across both organizations; count these for the report from GitHub,
-not from the ledger's rendered text, whose `WIP` count also includes assigned issues:
+Count these for the report from GitHub, not from the ledger's rendered text, whose `WIP` count also
+includes assigned issues:
 
 ```
 gh pr list -R <owner>/<repo> --state open --limit 200 --json body --jq '[.[] | select(.body | startswith("**Lane:**"))] | length'
@@ -1069,9 +1065,9 @@ An issue is launchable when all six tests hold. The action scripts are in
 `agents/repo-owner/scripts/`.
 
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
-   (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`
-   and `batching` in the shipped configuration), no assignee, and no closed or ignored
-   label, and no `Not before:` line that holds it ("What holds an issue").
+   (`labels.holds`), no assignee, no closed or ignored label, and no `Not before:` line that holds
+   it ("What holds an issue"). Its `### The engineer` field, which that command does not read, is
+   absent, `any` or `none`.
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
    and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted
@@ -1127,18 +1123,15 @@ An issue is launchable when all six tests hold. The action scripts are in
    ends `the principal starts the senior of a private report`, write only that ending, and nothing
    of the report.
 
-`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
-repository with a ledger except those in `seat_skip` of the host's policy, by calling these scripts.
+`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across the active
+repositories of both organizations except those in `seat_skip` of the host's policy, by calling
+these scripts.
 The count may be up to 5 minutes old, so launch a lane on the tests and never on the count. A change
 to those tests changes that count too, and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
-does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
-high-severity escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
-before every other launchable issue in its repository except a `main-red` one and the blockers the brief names,
-whether or not `Next` lists it yet; when several do, they keep their order, and medium and low ones
-follow their priority like any other issue. Each launch takes its issue's bundle
-("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
+does not list yet comes after every issue it lists, in the order `ready` prints. Each launch takes
+its issue's bundle ("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
 top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
 your run does, counts against the host's slots and ends before your run ends. Nothing that you
 launch outlives you, except a start that you request ("Requested starts" below).
@@ -1171,16 +1164,6 @@ launch outlives you, except a start that you request ("Requested starts" below).
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
   Not doing and in the report.
-
-When a start exits 2 and prints `opencode_junior: <count> unfinished pull requests, limit <n>: no
-new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
-and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
-with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request
-waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
-`script/opencode_junior status` names, itself or by its repository. Then go on to work that already
-has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
-issue is not held and stays launchable.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
 is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is

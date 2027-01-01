@@ -7,3 +7,23 @@ From 2026-12-07 to 2026-12-08 (UTC), 5 pull requests closed in nifeos and partsf
 | lane, no measures | 0 | 1 | - | 1 | - | 0 | 0 | - | - | - |
 | not a lane | 1 | 0 | 0 | 0 | 2.0 h | 0 | 0 | - | - | - |
 | all | 4 | 1 | 0.5 | 4 | 16.0 h | 1 | 1 | 3 | 2/5 | 1/1 |
+
+| step | sessions | tokens | share | blocking | should fix | nit | question | unclassified | escaped |
+|---|---|---|---|---|---|---|---|---|---|
+| specify | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| plan-review | 0 | 0 | 0.0% | 1/1 | 1/1 | 0/1 | 0/0 | 0/2 | 0 |
+| ask-review | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| build | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| plan-answer | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| code-review | 0 | 0 | 0.0% | 1/1 | 0/0 | 0/0 | 0/0 | 0/0 | 1 |
+| dependency-review | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| final-review | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| repair | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| pick-up | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| sweep | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| seat | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| research | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| triage | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| no run row | 0 | 0 | 0.0% | - | - | - | - | - | 0 |
+| no step | 0 | 0 | 0.0% | - | - | - | - | - | 1 |
+| total | 0 | 0 | 0.0% | 2/2 | 1/1 | 0/1 | 0/0 | 0/2 | 2 |

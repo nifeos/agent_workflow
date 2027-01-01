@@ -1,9 +1,10 @@
 """The step of a pass that starts the Claude senior of a lane that is due.
 
 `script/orchestrator_pass.py` imports this module in `Round.sonnets` and calls `sonnets`; it is not
-a command. The launcher's proof (`refuse_sonnet_start` with `script/sonnet_fallback.py`; the
-left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/agent_workflow#867)
-stays the only judge of a start: every test here only withholds one.
+a command. The launcher's proof (`refuse_fallback_start` with `script/sonnet_fallback.py`, after
+`refuse_private_lane`; the left-over `refuse_opus_start` with `script/security_senior.py` goes
+with nifeos/agent_workflow#867) stays the only judge of a start: every test here only withholds
+one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
 reads the open pull requests of both organizations once per pass with the query of
@@ -12,13 +13,18 @@ board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or t
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
-of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
-and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
-of the newest trusted `Ask:`; a skipped one's entry stays.
+of `pass.json` of every other pull request. A pull request whose lane line names another fleet is
+skipped and counted `other-fleet <n>`. A kept one labelled `needs-bench` or `needs-owner` is
+always skipped, and one labelled `needs-architect` is skipped unless a labeler put that on after
+the trusted ruling of the newest trusted `Ask:`; a skipped one's entry stays.
 
 A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
 lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
-`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold.
+`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold. A lane whose pull
+request or any known session of it a waiting record of the host's state names is counted
+`{kind}-held <pull request> waiting outside` and skipped, since the outside-wait step takes it up;
+that hold uses `orchestrator.waiting_for` on the pass snapshot and adds no GitHub read. The hold and
+`waiting outside` are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
 
 A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
 an answered plan or final review, after its junior's end and after the end of a named wait. The
@@ -41,7 +47,9 @@ An event is the STOP, the answering review or the junior's end, with ` ruled <ti
 trusted author's comment or review later than the STOP rules on an ask, by the test of
 `stop_refusal`; `<time>` is that of the newest. So a ruling is a new event. The event of the end of
 a named wait is `wait `, the items with one space between two, one space and the time at which the
-newest ended, then the ruling as above. The entry of a lane
+newest ended, then the ruling as above. A ruling wait's `what` kind is `ruling`, its detail
+`(watched, held)`, and its brief says the ruling landed and names any body item that ended. The
+entry of a lane
 holds `event`, `since`, the time it was first seen, and `at`, the time of the last outcome. A new
 event starts at once; the same one rests `HAND_OFF_MINUTES` after each try (`sonnet-rests`).
 
@@ -54,21 +62,26 @@ event, so that the next pass can start the senior and the runs that followed the
 
 A start needs two admissions of the passes' own owner under `per_owner`, so that one stays for the
 sweep (`sonnet-owner-cap`), and the checkout that `run_root` gives. After those, `at` is set. It is
-held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` runs of the model that Claude Code
-started since `since` did not move the lane; a run that ended `launcher error` (the usage limit)
-does not count. A dry run prints `would start sonnet <pull request>`, `would release <pull
-request>` and `skip sonnet <pull request> <reason>`. Else the pass writes
-`pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer --parent none
---model claude-code/claude-sonnet-5.6 --detach --pull-request` with the launcher of the checkout
-that `run_root` gives, in the lane's worktree, and prints `sonnet <session> <pull request>`. The
+held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` lane-role session states of the
+pull request started since `since` did not move the lane, whatever their model; a run that ended
+`launcher error` (the usage limit) does not count. A dry run prints `would start sonnet <pull
+request>`, `would release <pull request>` and `skip sonnet <pull request> <reason>`. Else the pass
+writes `pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer
+--parent none --detach --pull-request` with the launcher of the checkout that `run_root` gives, in
+the lane's worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model`
+so the launcher chooses `senior-fallback` and runs its guards (`refuse_fallback_start`'s proof,
+lock, second-senior test and 10-start count). The pass reads `senior-fallback` with
+`script/model_capabilities.choose` only to count `Waiting` as `sonnet-waits (<pull request>
+<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start. The model is the
+first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
 end of a named wait, says that the items have merged or closed, to take the blocker lines that name
 only them out of the body, and to go on with the lane. No other text of GitHub goes into a brief,
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
 counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried. The step tries
-the lanes that it keeps highest level first (`Round.ordered_by_level` with `Round.pull_rank`), and
-keeps the board order within one level; it reads no second board for the level.
+the lanes that it keeps in the one order of work (`Round.ordered_by_work` with `Round.pull_item`),
+and keeps the board order within one place; it reads no second board for the level.
 
 THE ASKS. When only a person or another agent can clear what stops the start of a Claude Sonnet
 senior, the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is
@@ -82,7 +95,8 @@ prints `would ask <pull request> <cause>`. The Opus lane's ask text, its causes 
 words stay with the left-over Opus senior for nifeos/agent_workflow#867.
 
 AN ITEM OF A WAIT. `read_board` puts a reader of items on each node, which reads an item once in a
-pass (`Round.item_end`). An item that cannot be read leaves its lane not due, and the pass counts
+pass (`Round.item_end`). A ruling wait reads one item's comments once in a pass through the same
+reader. An item that cannot be read leaves its lane not due, and the pass counts
 `claude-wait-unread <pull request>` once for each such lane. It does not hold ordinary work. The
 reader serves the list of `script/orchestrator_unstarted.py` too, at any `claude_seniors`, where a
 lane whose items ended is listed as `it waits for a Claude Sonnet senior`.
@@ -128,8 +142,8 @@ too, since git only warns. The behavior in a paused rebase was not tested.
 Name: provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior: this module, `sonnets`,
 `SONNET_RUNS`, `PAGES`, `CLONES`, `pass-briefs/sonnet--<owner>--<repo>--<N>.md`, the key `sonnets`
 of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-elsewhere`,
-`sonnet-owner-cap`, `sonnet-released`, `sonnet-ledger-unread`, `sonnet-queued`, `sonnet-failed` and
-`sonnet-timeout`. Provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495:
+`sonnet-owner-cap`, `sonnet-released`, `sonnet-ledger-unread`, `sonnet-queued`, `sonnet-waits`,
+`sonnet-failed` and `sonnet-timeout`. Provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495:
 `SECURITY_LABEL`, `opus_lane`, `opus_refusal`, `Step.refused`, `Step.probing`,
 `pass-briefs/opus--<owner>--<repo>--<N>.md` and the words `opus`, `opus-rests`, `opus-held`,
 `opus-elsewhere`, `opus-owner-cap`, `opus-released`, `opus-queued`, `opus-failed`, `opus-timeout`,
@@ -171,11 +185,12 @@ def pull_request_of(node):
     return f"{node['repository']['nameWithOwner']}#{node['number']}"
 
 
-def board_item_end(round_, passing, pull_request, item, wait_trusted):
-    """`Round.item_end` for the node of `pull_request` on the board. An item that cannot be read
-    gives None, so that the lane is not due, and the lane is counted once in a pass."""
+def board_item_end(round_, passing, pull_request, item, wait_trusted, ruling=False):
+    """`Round.item_end` for the node of `pull_request` on the board, or with `ruling` the newest
+    trusted ruling on `item`. An item that cannot be read gives None, so that the lane is not due,
+    and the lane is counted once in a pass."""
     try:
-        return round_.item_end(item, wait_trusted)
+        return round_.item_end(item, wait_trusted, ruling)
     except passing.ReadFailed:
         if ('claude-wait-unread', pull_request) not in round_.tally:
             round_.count('claude-wait-unread', pull_request)
@@ -188,33 +203,39 @@ def read_board(round_, passing, stale, board=OPEN_BOARD):
     if board == OPEN_BOARD and getattr(round_, 'open_board_nodes', None) is not None:
         return round_.open_board_nodes
     nodes, after = [], None
-    for _ in range(PAGES):
-        def page():
-            args = ['api', 'graphql', '-f', 'query=' + stale.SEARCH_QUERY, '-f', 'q=' + board]
-            if after is not None:
-                args += ['-f', 'after=' + after]
-            answer = json.loads(round_.gh_read(*args))
-            if answer.get('errors'):
-                raise ValueError('the search answered with errors')
-            search = answer['data']['search']
-            found, info = search['nodes'], search['pageInfo']
-            more, cursor = info['hasNextPage'], info['endCursor']
-            if not isinstance(found, list) or not isinstance(more, bool) \
-                    or (more and not isinstance(cursor, str)):
-                raise ValueError('the search answer is malformed')
-            for node in found:
-                node['pull_request'] = pull_request_of(node)
-                node['item_end'] = functools.partial(board_item_end, round_, passing,
-                                                     node['pull_request'])
-            return found, more, cursor
+    try:
+        for _ in range(PAGES):
+            def page():
+                args = ['api', 'graphql', '-f', 'query=' + stale.SEARCH_QUERY, '-f', 'q=' + board]
+                if after is not None:
+                    args += ['-f', 'after=' + after]
+                answer = json.loads(round_.gh_read(*args))
+                if answer.get('errors'):
+                    raise ValueError('the search answered with errors')
+                search = answer['data']['search']
+                found, info = search['nodes'], search['pageInfo']
+                more, cursor = info['hasNextPage'], info['endCursor']
+                if not isinstance(found, list) or not isinstance(more, bool) \
+                        or (more and not isinstance(cursor, str)):
+                    raise ValueError('the search answer is malformed')
+                for node in found:
+                    node['pull_request'] = pull_request_of(node)
+                    node['item_end'] = functools.partial(board_item_end, round_, passing,
+                                                         node['pull_request'])
+                return found, more, cursor
 
-        found, more, after = round_.read(page)
-        nodes += found
-        if not more:
-            if board == OPEN_BOARD:
-                round_.open_board_nodes = nodes
-            return nodes
-    raise passing.ReadFailed(f'the board is over {PAGES} pages')
+            found, more, after = round_.read(page)
+            nodes += found
+            if not more:
+                if board == OPEN_BOARD:
+                    round_.open_board_nodes = nodes
+                    round_.board_read = True
+                return nodes
+        raise passing.ReadFailed(f'the board is over {PAGES} pages')
+    except passing.ReadFailed:
+        if board == OPEN_BOARD:
+            round_.board_failed = True
+        raise
 
 
 def opus_lane(node, fallback, classes):
@@ -491,9 +512,18 @@ class Step:
             junior = self.fallback.JUNIOR_WAIT.fullmatch(line)
             if junior is None:
                 key = pull_request_of(node).lower()
-                items, end = self.fallback.ended_wait(line, node, key.partition('#')[0], key,
-                                                      stale, stale.wait_author_trusted)
-                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", ('wait', items)
+                repository = key.partition('#')[0]
+                ruling = self.fallback.is_ruling_wait(line, repository)
+                line_time = (self.fallback.wait_time(later, line, body, body_time, stale)
+                             if ruling else None)
+                items, end = self.fallback.ended_wait(line, node, repository, key, stale,
+                                                      stale.wait_author_trusted, line_time)
+                what = ('wait', items)
+                if ruling:
+                    watched = self.fallback.named_items(line, repository, key, stale)
+                    held = self.fallback.body_items(node['body'], repository, key, stale)
+                    what = ('ruling', (watched, held))
+                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", what
             session = junior[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
             return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
@@ -511,6 +541,21 @@ class Step:
                                      [label['name'] for label in node['labels']['nodes']])
         if kind == 'review':
             lines = [f'{detail} {pull_request}']
+        elif kind == 'ruling':
+            watched, held = detail
+            first = (f'The event is the end of a wait on {pull_request}: each of '
+                     f"{', '.join(watched)} has a newer trusted ruling.")
+            if held:
+                first += f" Its body waited for {', '.join(held)}, and each has ended."
+            lines = [first, '']
+            if held:
+                lines += [f'Take each `Blocked on:` or `Blocked-by:` line that names only '
+                          f"{', '.join(held)} out of the body.", '']
+            lines += [
+                'Take the lane as `skills/queue/senior.md` says, read the specification, the '
+                'comments and the branch, and go on from where it stands. End with the lane '
+                'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
+                'waits on.']
         elif kind == 'wait':
             lines = [f'The event is the end of a wait on {pull_request}: each of '
                      f"{', '.join(detail)} has merged or closed.",
@@ -533,8 +578,9 @@ class Step:
                       for line in self.fallback.lines(comment['body'] or '')
                       if re.fullmatch(form, line)]
         labels = [label['name'] for label in node['labels']['nodes']]
-        last = (self.passing.RETURN_MAY_NOT_ARM.format('needs-architect')
-                if 'needs-architect' in labels else self.passing.RETURN_MAY_ARM)
+        holds = [label for label in self.passing.RETURN_HOLD_LABELS if label in labels]
+        last = (self.passing.RETURN_MAY_NOT_ARM.format(' and '.join(holds))
+                if holds else self.passing.RETURN_MAY_ARM)
         return '\n'.join(lines) + '\n\n' + last + '\n'
 
     def ask(self, kind, node, entry, key, event):
@@ -557,7 +603,7 @@ class Step:
             # the board can be minutes old, and the comment is public
             now = self.fallback.read(pull_request, round_.gh_read)
             labels = [label['name'] for label in now['labels']['nodes']]
-            held = ('needs-bench' in labels or
+            held = ('needs-bench' in labels or 'needs-owner' in labels or
                     ('needs-architect' in labels
                      and not self.fallback.ruled_labeler_hold(now, stale.wait_author_trusted)))
             if not (now['state'] == 'OPEN' and now['isDraft'] is True and not held):
@@ -639,22 +685,18 @@ class Step:
                 self.ask(kind, node, entry, cause, event)
 
 
-def sonnets(round_, passing, free, limit, allowed):
-    """Start the Claude Sonnet seniors that are due: `(free, allowed, stop)`, where `stop` ends
-    the pass's new starts. `allowed` is only tested: a Claude run says nothing about the fleet's
-    provider.
-
-    `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is false and a lane
-    with the STOP is a `sonnet` lane whatever its class; the `security_lanes` flag stays for the
-    left-over Opus lane for nifeos/agent_workflow#867."""
+def candidates(round_, passing, free, limit, allowed):
+    """The candidates for the Claude seniors that are due: `(candidates, stop, finish)`."""
+    noop = lambda free, allowed: None
     if not round_.room(free, limit, allowed):
-        return free, allowed, False
+        return [], False, noop
     junior = round_.junior
     login = junior.load_claude_login()
     if login.standing(login.path(round_.module.default_state_path())) is not None:
         round_.count('claude-rests', 'Claude Code login is held')
-        return free, allowed, False
+        return [], False, noop
     fallback = junior.load_sonnet_fallback()
+    mc = junior.load_model_capabilities()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
@@ -666,7 +708,9 @@ def sonnets(round_, passing, free, limit, allowed):
         kept = round_.read(keep, nodes, fallback, stale, classes)
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
-        return free, allowed, False
+        return [], False, noop
+    kept = {key: value for key, value in kept.items()
+            if not round_.fleet_skip(pull_request_of(value[1]), value[1].get('body'))}
     memory = round_.memory['sonnets'] = {
         name: entry for name, entry in round_.memory['sonnets'].items() if name in kept}
     step = Step(round_, passing, fallback, stale, classes, security, asks)
@@ -674,178 +718,244 @@ def sonnets(round_, passing, free, limit, allowed):
     # from before the first start of this step, since each start adds such a row
     unowned = sum(1 for row in round_.module.snapshot()['rows']
                   if row.get('owner') == 'none' and round_.module.is_alive(row.get('pid')))
-    number = 0
-    # the Claude seniors that run, this step's starts among them
-    live, probing = 0, False
-    # whether a due Opus lane was left that ordinary work has to wait for
-    behind = False
+    counters = {'number': 0, 'live': 0, 'probing': False, 'behind': False, 'closed': False}
+    examined = [0]
 
     def skip(kind, pull_request, reason):
         if round_.dry:
             print(f'skip {kind} {pull_request} {reason}')
 
-    for key, (kind, node) in round_.ordered_by_level(
-            list(kept.items()), lambda pair: round_.pull_rank(pair[1][1])):
-        if not round_.room(free, limit, allowed):
-            break
-        pull_request = pull_request_of(node)
-        labels = [label['name'] for label in node['labels']['nodes']]
-        if ('needs-bench' in labels or
-                ('needs-architect' in labels
-                 and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted))):
-            continue
-        if kind == 'opus':
-            reason = opus_refusal(node, fallback, stale, junior.junior_state)
-        else:
-            reason = fallback.stop_refusal(node, stale, stale.wait_author_trusted,
-                                           junior.junior_state)
-        if reason is not None:
-            skip(kind, pull_request, reason)
-            continue
-        if step.states is None:
-            try:
-                step.states = passing.session_states(junior)
-                step.ids, step.records = passing.ledger_agents(junior)
-            except junior.Failure:
-                round_.count('sonnet-ledger-unread')
-                return free, allowed, True
-            if seniors > 0:
-                reason = step.refused()
+    ordered = round_.ordered_by_work(
+        list(kept.items()), lambda pair: round_.pull_item(node=pair[1][1]))
+    candidates = []
+    for key, (kind, node) in ordered:
+        def make_start(key=key, kind=kind, node=node):
+            def start(free):
+                examined[0] += 1
+                pull_request = pull_request_of(node)
+                if round_.module.waiting_for(round_.module.snapshot(),
+                                             pull_request=pull_request):
+                    round_.count(f'{kind}-held', f'{pull_request} waiting outside')
+                    return 'settled'
+                labels = [label['name'] for label in node['labels']['nodes']]
+                if ('needs-bench' in labels or 'needs-owner' in labels or
+                        ('needs-architect' in labels
+                         and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted))):
+                    return 'settled'
+                if kind == 'opus':
+                    reason = opus_refusal(node, fallback, stale, junior.junior_state)
+                else:
+                    reason = fallback.stop_refusal(node, stale, stale.wait_author_trusted,
+                                                   junior.junior_state)
                 if reason is not None:
-                    round_.count('claude-rests', reason)
-                    return free, allowed, False
-                live, probing = step.live(), step.probing()
-        known = [state for state in step.states
-                 if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
-                 and str(state.get('pull_request')).lower() == key]
-        last = max(known, key=lambda state: str(state.get('started') or ''), default=None)
-        if last is not None and passing.silent_twice(junior, last, pull_request, round_.clock()):
-            round_.count(f'{kind}-held', f'{pull_request} no event twice')
-            continue
-        repository = key.partition('#')[0]
-        directories = [state['worktree'] for state in sorted(
-            known, key=lambda state: str(state.get('started') or ''), reverse=True)
-            if isinstance(state.get('worktree'), str)]
-        worktree, loose, left = step.lane_worktree(repository, node['headRefName'], directories)
-        if not known and worktree is None:
-            round_.count(f'{kind}-elsewhere', pull_request)
-            continue
-        if step.moved({'session': '', 'pull_request': pull_request, 'worktree': worktree or ''}):
-            continue
-
-        owner = stale.parse_owner(node['body'])
-        # a lane that another owner holds does not wait here; one whose junior ended does, and a
-        # killed launcher leaves `running` in the state file
-        theirs = owner not in (None, 'none') and not any(
-            state.get('agent') == junior.AGENT and state.get('owner') == owner
-            and junior.junior_state(state.get('session')) != 'running' for state in known)
-        behind = behind or (kind == 'opus' and not theirs and not left)
-
-        event, what = step.event(kind, node)
-        entry = memory.get(key)
-        new = entry is None or entry['event'] != event
-        if new:
-            now = passing.stamp(round_.clock())
-            entry = memory[key] = {'event': event, 'since': now, 'at': now}
-        elif round_.clock() - passing.parse_time(entry['at']) < rest:
-            round_.count(f'{kind}-rests', pull_request)
-            continue
-
-        if owner != 'none':
-            found = next((state for state in known
-                          if state.get('agent') == junior.AGENT and state.get('owner') == owner
-                          and state.get('status') == 'ended'
-                          and (record := passing.return_entry(round_.memory, state)) is not None
-                          and record['step'] == 'done' and 'taken' not in record
-                          and not step.moved(state)), None)
-            if found is not None:
-                step.release(kind, pull_request, found, entry, new, node, event)
-                continue
-            if new:
-                del memory[key]
-            skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
-            continue
-
-        # this only saves a start that the launcher would refuse, which would then rest
-        if kind == 'opus' and live >= seniors:
-            round_.count('opus-bound', f'{pull_request} {live} of {seniors} Claude seniors run')
-            if new:
-                del memory[key]
-            continue
-
-        # one admission of the passes' own owner stays for the next sweep
-        if round_.policy['per_owner'] - unowned - number < 2:
-            round_.count(f'{kind}-owner-cap')
-            if new:
-                del memory[key]
-            break
-        root = None
-        if not round_.dry:
-            root = round_.run_root()
-            if root is None:
+                    skip(kind, pull_request, reason)
+                    return 'settled'
+                if step.states is None:
+                    try:
+                        step.states = passing.session_states(junior)
+                        step.ids, step.records = passing.ledger_agents(junior)
+                    except junior.Failure:
+                        round_.count('sonnet-ledger-unread')
+                        counters['closed'] = True
+                        return 'stop'
+                    if seniors > 0:
+                        reason = step.refused()
+                        if reason is not None:
+                            round_.count('claude-rests', reason)
+                            counters['closed'] = True
+                            return 'settled'
+                        counters['live'] = step.live()
+                        counters['probing'] = step.probing()
+                known = [state for state in step.states
+                         if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
+                         and str(state.get('pull_request')).lower() == key]
+                if round_.module.waiting_for(round_.module.snapshot(),
+                                             sessions=[state.get('session') for state in known]):
+                    round_.count(f'{kind}-held', f'{pull_request} waiting outside')
+                    return 'settled'
+                last = max(known, key=lambda state: str(state.get('started') or ''),
+                           default=None)
+                if (last is not None
+                        and passing.silent_twice(junior, last, pull_request, round_.clock())):
+                    round_.count(f'{kind}-held', f'{pull_request} no event twice')
+                    return 'settled'
+                repository = key.partition('#')[0]
+                directories = [state['worktree'] for state in sorted(
+                    known, key=lambda state: str(state.get('started') or ''), reverse=True)
+                    if isinstance(state.get('worktree'), str)]
+                worktree, loose, left = step.lane_worktree(
+                    repository, node['headRefName'], directories)
+                if not known and worktree is None:
+                    round_.count(f'{kind}-elsewhere', pull_request)
+                    return 'settled'
+                if step.moved({'session': '', 'pull_request': pull_request,
+                               'worktree': worktree or ''}):
+                    return 'settled'
+                owner = stale.parse_owner(node['body'])
+                # a lane that another owner holds does not wait here; one whose junior ended does,
+                # and a killed launcher leaves `running` in the state file
+                theirs = owner not in (None, 'none') and not any(
+                    state.get('agent') == junior.AGENT and state.get('owner') == owner
+                    and junior.junior_state(state.get('session')) != 'running'
+                    for state in known)
+                counters['behind'] = counters['behind'] or (
+                    kind == 'opus' and not theirs and not left)
+                event, what = step.event(kind, node)
+                entry = memory.get(key)
+                new = entry is None or entry['event'] != event
                 if new:
-                    del memory[key]
-                return free, allowed, True
-        entry['at'] = passing.stamp(round_.clock())
-        round_.save()
-        if left:
-            round_.count(f'{kind}-held',
-                         f'{pull_request} its worktree is on no branch and was not put back')
-            continue
-        if worktree is None:
-            round_.count(f'{kind}-held', f'{pull_request} no worktree')
-            step.ask(kind, node, entry, 'worktree', event)
-            continue
-        since = passing.parse_time(entry['since'])
-        model = junior.CLAUDE_OPUS if kind == 'opus' else junior.CLAUDE_SONNET
-        runs = sum(1 for state in known
-                   if state.get('model') == model
-                   and state.get('exit') != 'launcher error'
-                   and (started := passing.parse_time(state.get('started'))) is not None
-                   and started >= since)
-        if runs >= SONNET_RUNS:
-            round_.count(f'{kind}-held', f'{pull_request} {SONNET_RUNS} runs did not move it')
-            step.ask(kind, node, entry, 'runs', event)
-            continue
-        if loose and not step.settle(worktree, repository, node):
-            round_.count(f'{kind}-held', f'{pull_request} its worktree could not be put back')
-            continue
-        said = 'started'
-        if round_.dry:
-            round_.count_start()
-            round_.say(f'{kind} {pull_request}')
-        else:
-            text = step.brief(node, what)
-            if text is None:
-                round_.count(f'{kind}-failed', f'{pull_request} no waiter output')
-                continue
-            name = f'{kind}--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
-            brief = round_.write_brief(name, text)
-            said = round_.begin(['start', worktree, brief, '--agent', 'senior-engineer',
-                                 '--parent', 'none', '--model', model, '--detach',
-                                 '--pull-request', pull_request], round_.count_start(), kind,
-                                pull_request, root)
-        if said == 'started':
-            number += 1
-            free -= 1
-            live += 1
-        if said == 'failed':
-            message = start_refusal(round_, kind, pull_request)
-            cause = asks.cause_of(message)
-            if cause is not None:
-                step.ask(kind, node, entry, cause, event)
-            elif not asks.passes_by(message):
-                failed = entry.get('failed')
-                if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
-                    failed = 0
-                entry['failed'] = failed + 1
+                    now = passing.stamp(round_.clock())
+                    entry = memory[key] = {'event': event, 'since': now, 'at': now}
+                elif round_.clock() - passing.parse_time(entry['at']) < rest:
+                    round_.count(f'{kind}-rests', pull_request)
+                    return 'settled'
+                if owner != 'none':
+                    found = next((state for state in known
+                                  if state.get('agent') == junior.AGENT
+                                  and state.get('owner') == owner
+                                  and state.get('status') == 'ended'
+                                  and (record := passing.return_entry(
+                                      round_.memory, state)) is not None
+                                  and record['step'] == 'done' and 'taken' not in record
+                                  and not step.moved(state)), None)
+                    if found is not None:
+                        step.release(kind, pull_request, found, entry, new, node, event)
+                        return 'settled'
+                    if new:
+                        del memory[key]
+                    skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
+                    return 'settled'
+                # this only saves a start that the launcher would refuse, which would then rest
+                if kind == 'opus' and counters['live'] >= seniors:
+                    round_.count(
+                        'opus-bound',
+                        f'{pull_request} {counters["live"]} of {seniors} Claude seniors run')
+                    if new:
+                        del memory[key]
+                    return 'settled'
+                # one admission of the passes' own owner stays for the next sweep
+                if round_.policy['per_owner'] - unowned - counters['number'] < 2:
+                    round_.count(f'{kind}-owner-cap')
+                    if new:
+                        del memory[key]
+                    counters['closed'] = True
+                    return 'settled'
+                root = None
+                if not round_.dry:
+                    root = round_.run_root()
+                    if root is None:
+                        if new:
+                            del memory[key]
+                        counters['closed'] = True
+                        return 'stop'
+                entry['at'] = passing.stamp(round_.clock())
                 round_.save()
-                if entry['failed'] >= START_TRIES:
-                    step.ask(kind, node, entry, 'starts', event)
-        # after a failure, one start is the try
-        if probing or said not in ('started', 'failed'):
-            return free, allowed, said not in ('started', 'failed')
-    else:
-        if seniors > 0 and not behind and number == 0:
+                if left:
+                    round_.count(
+                        f'{kind}-held',
+                        f'{pull_request} its worktree is on no branch and was not put back')
+                    return 'settled'
+                if worktree is None:
+                    round_.count(f'{kind}-held', f'{pull_request} no worktree')
+                    step.ask(kind, node, entry, 'worktree', event)
+                    return 'settled'
+                since = passing.parse_time(entry['since'])
+                if kind != 'opus':
+                    try:
+                        mc.choose('senior-fallback', non_public_work=True)
+                    except mc.Waiting as waiting:
+                        round_.count('sonnet-waits', f'{pull_request} {waiting}')
+                        return 'settled'
+                    except mc.Failure as err:
+                        round_.count('sonnet-failed', f'{pull_request} {err}')
+                        return 'settled'
+                runs = sum(1 for state in known
+                           if state.get('agent') in junior.LANE_ROLES
+                           and state.get('exit') != 'launcher error'
+                           and (started := passing.parse_time(state.get('started')))
+                           is not None
+                           and started >= since)
+                if runs >= SONNET_RUNS:
+                    round_.count(f'{kind}-held',
+                                 f'{pull_request} {SONNET_RUNS} runs did not move it')
+                    step.ask(kind, node, entry, 'runs', event)
+                    return 'settled'
+                if loose and not step.settle(worktree, repository, node):
+                    round_.count(f'{kind}-held',
+                                 f'{pull_request} its worktree could not be put back')
+                    return 'settled'
+                said = 'started'
+                if round_.dry:
+                    round_.count_start()
+                    round_.say(f'{kind} {pull_request}')
+                else:
+                    text = step.brief(node, what)
+                    if text is None:
+                        round_.count(f'{kind}-failed', f'{pull_request} no waiter output')
+                        return 'settled'
+                    name = (f'{kind}--' + pull_request.replace('/', '--').replace('#', '--')
+                            + '.md')
+                    brief = round_.write_brief(name, text)
+                    said = round_.begin(['start', worktree, brief, '--agent', 'senior-engineer',
+                                         '--parent', 'none', '--detach',
+                                         '--pull-request', pull_request], round_.count_start(),
+                                        kind, pull_request, root)
+                if said == 'started':
+                    counters['number'] += 1
+                    counters['live'] += 1
+                if said == 'failed':
+                    message = start_refusal(round_, kind, pull_request)
+                    cause = asks.cause_of(message)
+                    if cause is not None:
+                        step.ask(kind, node, entry, cause, event)
+                    elif not asks.passes_by(message):
+                        failed = entry.get('failed')
+                        if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
+                            failed = 0
+                        entry['failed'] = failed + 1
+                        round_.save()
+                        if entry['failed'] >= START_TRIES:
+                            step.ask(kind, node, entry, 'starts', event)
+                # after a failure, one start is the try
+                if said not in ('started', 'failed'):
+                    counters['closed'] = True
+                    return 'stop'
+                if counters['probing']:
+                    counters['closed'] = True
+                return 'started' if said == 'started' else 'settled'
+            return start
+
+        def make_can_start(kind=kind):
+            def can_start(free):
+                if counters['closed']:
+                    return False
+                if kind == 'opus' and counters['live'] >= seniors:
+                    return False
+                return True
+            return can_start
+
+        item = round_.pull_item(node=node)
+        candidates.append(passing.candidate(item, make_start(), make_can_start(), kind='sonnet'))
+    total = len(candidates)
+
+    def finish(free, allowed):
+        if (examined[0] == total and not counters['closed'] and seniors > 0
+                and not counters['behind'] and counters['number'] == 0):
             round_.security_lanes = True
-    return free, allowed, False
+
+    return candidates, False, finish
+
+
+def sonnets(round_, passing, free, limit, allowed):
+    """Start the Claude Sonnet seniors that are due: `(free, allowed, stop)`, where `stop` ends
+    the pass's new starts. `allowed` is only tested: a Claude run says nothing about the fleet's
+    provider.
+
+    `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is false and a lane
+    with the STOP is a `sonnet` lane whatever its class; the `security_lanes` flag stays for the
+    left-over Opus lane for nifeos/agent_workflow#867."""
+    candidates_, stop, finish = candidates(round_, passing, free, limit, allowed)
+    places = round_.order_places(candidates_)
+    free, allowed, stopped = round_.run_candidates(candidates_, free, limit, allowed, places)
+    finish(free, allowed)
+    return free, allowed, stop or stopped

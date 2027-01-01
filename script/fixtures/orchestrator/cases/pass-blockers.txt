@@ -1,5 +1,3 @@
-blocker at the cap
-blocker at the cap names the third issue
 blocker at the end of a chain
 blocker before a new issue
 blocker blockers of another shape
@@ -24,6 +22,9 @@ blocker unread: trust
 blocker with a fork branch
 blocker with a live lane
 launcher proofs of a named wait
+launcher proofs of a ruling wait
+launcher proofs of a wait naming the lane
+launcher proofs without a reader
 opus at a bound of 0
 opus not due
 opus subscription refused
@@ -33,6 +34,9 @@ orchestrator lines in a dry run
 orchestrator lines of a running sweep
 orchestrator lines, none
 orchestrator pass.json malformed
+seats other fleet
+sonnet ended ruling wait
 sonnet ended wait
+sonnet ruling helpers
 waited_for notes a failed waiting graph read when none was read
 waited_for reads the waiting graph when none was read

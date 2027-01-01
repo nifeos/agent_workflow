@@ -1,98 +1,149 @@
-a paused pass says when seats come back
-issue proof: a body line and no label
-issue proof: a closed issue
-issue proof: a long test 4 refusal is cut
-issue proof: a sound issue
-issue proof: a timeline over the limit
-issue proof: an edge into it
-issue proof: an open pull request
-issue proof: an unaccepted issue of an outsider
-issue proof: gh fails
-issue proof: held
-issue proof: labelled by a bot that is no wait bot
-issue proof: labelled by a wait bot
-issue proof: labelled by an outsider
-issue proof: no label
-issue proof: removed after it was set
-issue proof: removed and set again by an outsider
-issue proof: withheld
-issue start proof: a label removed then set again at one time
-issue start proof: a sound issue
-issue start proof: a sound issue with the security label
-issue start proof: agent-ready removed leaves the triaged time
-issue start proof: an assignee and hold labels are not ready
-issue start proof: an issue in Backlog with start_backlog false
-issue start proof: an issue in Backlog with start_backlog true
-issue start proof: an open blocker
-issue start proof: an open pull request
-issue start proof: an open sub-issue
-issue start proof: an outsider labelled last at one time
-issue start proof: an outsider set the ready label
-issue start proof: an unaccepted author
-issue start proof: no ready label event
-issue start proof: withheld Dependencies field
-kept after a credit end
-kept behind the queue
-kept cleared when nothing waits
-kept counts only what could start
-kept damaged is none
-kept does not refuse the pass's own starts
-kept expires
-kept nothing on a used day
-kept nothing with a slot free
-kept refuses new work only
-kept refuses new work only
+pass seats a repository for a security finding
+pass leaves a handed security finding alone
+pass sends a secret scanning alert to calef once
+a later pass writes no second calef line
+a pass with every slot full still sends a calef line
+a failed calef write is noted and kept for a later pass
+an unread security source is noted once
+a later pass does not note the same unread source
+a failing security check is noted
+a security check that sees a pause ends the pass before writing
+new work goes at true
+new work waits at false
+new work waits, work under way does not
+new work waits, a red main does not
+new work waits for two hours at most
+new work: true starts the hours again
+new work: an old false starts no hours
+new work: a gap of 30 minutes starts the hours again
+new work: an unreadable status holds nothing
+new work: a status of 65536 bytes is read
+new work: no address, no request
+new work: no address forgets both times
+new work waits with one free slot
+new work: no free slot, no request
+new work dry run
+new work: the status follows no redirect
 kept review before a new-issue lane
+kept refuses new work only
+kept refuses new work only
+kept expires
+kept damaged is none
+kept cleared when nothing waits
+kept does not refuse the pass's own starts
+kept counts only what could start
+kept with an unreadable ledger
+kept nothing with a slot free
+kept nothing on a used day
 kept when the slot is lost during the pass
 kept when the slot is lost during the pass
 kept when the slot is lost during the returns
-kept with an unreadable ledger
-new work dry run
-new work goes at true
-new work waits at false
-new work waits for two hours at most
-new work waits with one free slot
-new work waits, a red main does not
-new work waits, work under way does not
-new work: a gap of 30 minutes starts the hours again
-new work: a status of 65536 bytes is read
-new work: an old false starts no hours
-new work: an unreadable status holds nothing
-new work: no address forgets both times
-new work: no address, no request
-new work: no free slot, no request
-new work: the status follows no redirect
-new work: true starts the hours again
-no part under the share
-pass drain ignores kept
-pass dry run keeps nothing
-pass dry run keeps nothing
-pass moved leaves kept
+kept behind the queue
+kept after a credit end
 pass paused leaves kept
-seats back after the second oldest start
-seats come back at the named time
+pass moved leaves kept
+pass dry run keeps nothing
+pass dry run keeps nothing
+pass drain ignores kept
+seats under the share
 seats stop at the share with a ready issue
 seats stop at the share with untriaged issues
-seats stop in the middle of a pass
 seats stop, a hand-off, a return and a sweep go on
-seats stop, a queued seat starts
 seats stop, a watch run goes on
-seats under a limit of 0
-seats under a limit of 1
-seats under the share
-security: a STOP starts the Sonnet senior
-security: a return starts
-security: a standing draft starts without a local run
-security: an idle draft starts
-security: an idle draft starts
-security: its reviews go to Opus
-security: the return of a lane that an Opus senior specified
-security: the seats count it
-silent pass line
-silent pass line opencode
+seats stop, a queued seat starts
+seats stop in the middle of a pass
+seats back after the second oldest start
 starts back at the limit
 starts back under a lowered limit
-wake real module wakes a live orchestrator session
+seats under a limit of 1
+seats under a limit of 0
+a paused pass says when seats come back
+no part under the share
+seats come back at the named time
+issue proof: a sound issue
+issue proof: labelled by a wait bot
+issue proof: no label
+issue proof: labelled by an outsider
+issue proof: labelled by a bot that is no wait bot
+issue proof: removed and set again by an outsider
+issue proof: removed after it was set
+issue proof: a timeline over the limit
+issue proof: an unaccepted issue of an outsider
+issue proof: a body line and no label
+issue proof: held
+issue proof: a closed issue
+issue proof: an edge into it
+issue proof: withheld
+issue proof: an open pull request
+issue proof: a long test 4 refusal is cut
+issue proof: gh fails
+issue start proof: a sound issue
+issue start proof: a sound issue with the security label
+issue start proof: an issue in Backlog with start_backlog false
+issue start proof: an issue in Backlog with start_backlog true
+issue start proof: an open sub-issue
+issue start proof: an outsider set the ready label
+issue start proof: no ready label event
+issue start proof: agent-ready removed leaves the triaged time
+issue start proof: an assignee and hold labels are not ready
+issue start proof: an unaccepted author
+issue start proof: an open blocker
+issue start proof: withheld Dependencies field
+issue start proof: an open pull request
+issue start proof: a label removed then set again at one time
+issue start proof: an outsider labelled last at one time
+issue start proof: a Not before day ahead refuses
+issue start proof: a Not before day past starts
+issue start proof: a bold any starts
+issue start proof: an empty engineer field starts
+issue start proof: an empty engineer field with an Agent ID line starts
+issue start proof: an engineer ruling for another engineer refuses
+issue start proof: an engineer ruling is quoted shortened
+issue start proof: an engineer ruling of any starts
+issue start proof: an engineer ruling of any with an Agent ID line starts
+issue start proof: an engineer ruling of none starts
+silent pass line
+silent pass line opencode
 wake step note on the pass line
-wake step on a dry pass writes nothing
 wake step runs before the paused return
+wake step on a dry pass writes nothing
+security: a return starts
+security: the return of a lane that an Opus senior specified
+security: an idle draft starts
+security: an idle draft starts
+security: a standing draft starts without a local run
+security: the seats count it
+security: a STOP starts the Sonnet senior
+security: its reviews go to Opus
+pass triage labels a complete untriaged issue and starts no seat
+pass triage leaves an untrusted issue unchanged
+pass triage labels a held complete issue
+pass triage prints an incomplete issue and starts one issue-triager
+pass triage starts one agent and a second pass starts none
+pass triage unchanged waiting issue costs only the searches
+pass triage starts one agent when the body is edited after its rest
+pass triage second incomplete issue while an agent is live starts none
+pass triage queued issue-triager counts busy and starts none
+pass triage timeout keeps the entry and starts none next
+pass triage failed start rests the repository HAND_OFF_MINUTES
+pass triage starts an agent for an incomplete held issue
+pass triage with nothing untriaged searches both organizations
+pass triage skips an unchanged repository
+pass triage reads a repository again when updatedAt changes
+pass triage reads again a repository whose inbox stopped at its budget
+pass triage keeps triage_seen when fill leaves the repository out
+pass triage drops triage_seen for a repository the search no longer returns
+pass triage pops issues read by the issue-start step
+pass triage search failure counts triage-unread and leaves the record
+pass triage inbox failure counts triage-failed and goes on
+pass triage forwards captured lines when inbox fails
+pass triage forwards a native not written line
+pass triage forwards a no priority line
+pass triage reads again when an acceptance read failed
+pass triage dry run names changed and unchanged repositories
+pass triage trust read failure counts triage-failed and calls no inbox
+pass triage notes one total for two repositories
+wake real module wakes a live orchestrator session
+pass triage needs_fields failure counts and retries
+pass triage unchanged issue rests while another waits its day
+pass triage starts no agent without a checkout

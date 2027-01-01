@@ -7,3 +7,6 @@ seat lane 5 another repository is refused
 seat lane 6 another parent is refused
 seat lane 7 the seat ends and stops both lanes
 seat lane 12 a seat lane cannot start a lane
+triage 1 the launcher admits issue-triager with owner none
+triage 2 an issue-triager wait line names its role and repository
+triage 3 issue-triager repository owner is none in the row

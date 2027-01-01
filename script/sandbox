@@ -4,8 +4,10 @@ environment.
 
     script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
                        [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]
-                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
+                       [--egress github] [--model ROUTE] [--token ROLE:OWNER/NAME] --
+                       COMMAND [ARG]...
     script/sandbox probe [--private PATH]... [--runtime crun|runsc] [--egress github]
+                       [--model ROUTE]
     script/sandbox --selftest
 
 `run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
@@ -18,8 +20,8 @@ holding only the mount points and those links, so nothing comes from an image, a
 system that is read-only; podman's own `/proc` in its own PID namespace, with `/proc/keys` masked, a
 `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
 session directory are the only places it can write; no network, since the sandbox has only a
-loopback interface, and no way out unless `--egress github` is given; no capability and no new
-privilege; podman's default seccomp profile extended to refuse the kernel keyring calls, the
+loopback interface, and no way out unless `--egress github` or `--model` is given; no capability and
+no new privilege; podman's default seccomp profile extended to refuse the kernel keyring calls, the
 namespace and mount calls, the process inspection calls and the kernel and system administration
 calls, so no nested namespace exists, no process can attach to another with `ptrace` or read its
 memory with `process_vm_readv`, and none can load a module or set the clock or the host name; a
@@ -46,10 +48,22 @@ token sockets, and `network=none` gives runsc its own loopback.
 nothing else. Before podman starts, the launcher starts the proxy of `script/sandbox_egress.py` in
 its own process, on a Unix socket in a directory of this run alone, and binds that directory
 read-only at `/run/egress` in the sandbox. A read-only mount does not stop `connect`, and the
-sandbox still has no network, so the socket is the only way out. In the sandbox `forward`, from a
-copy of the module in that directory, listens on `127.0.0.1:3128`, sets `HTTPS_PROXY` and runs
+sandbox still has no network, so the egress socket is the only way to those hosts. In the
+sandbox `forward`, from a copy of the module in that directory, listens on `127.0.0.1:3128`, sets
+`HTTPS_PROXY` and runs
 COMMAND. The proxy decides, outside the sandbox, so nothing inside can change its answer; `forward`
 is no part of the boundary.
+
+`--model ROUTE` gives one run a model proxy on its loopback, through `serve` of
+`script/sandbox_model.py` as a child in a session of its own. ROUTE is `vercel` (Vercel AI Gateway),
+`claude` (Anthropic) or `gateway` (host `opencode.json`). It mounts the run directory read-only at
+`/run/egress`, runs `forward` with `--model-socket /run/egress/model` on `127.0.0.1:3129`. It builds
+each route's environment from nothing: `vercel` sets `OPENCODE_CONFIG_CONTENT` with placeholder and
+loopback address; `claude` sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_OAUTH_TOKEN`; `gateway` copies
+only `name`, `package`, `compatibility` and `models` from `OPENCODE_CONFIG` and rebuilds `settings`,
+so no key, address or path reaches it. `--pass-environment` of a model credential or
+`OPENCODE_CONFIG_CONTENT` is refused with `--model`; without `--egress github`, `forward` sets no
+`HTTPS_PROXY` and removes proxy variables. The log is `<root>/.model/<session>.log`.
 
 `--token ROLE:OWNER/NAME`, with `--egress github`, lets `git` over `https://github.com` and `gh`
 work in the run as that role. The launcher starts `serve` of `script/sandbox_token.py` as a child in
@@ -71,7 +85,12 @@ public text. `probe --egress github` makes every attempt in a sandbox that has t
 eight `egress` attempts: what the proxy admits and refuses through the forwarder, that the run's
 directory cannot be written, and that its log cannot be read inside. A refused target counts only
 when the host itself reaches it. `probe --runtime runsc` measures the same boundary with that
-runtime.
+runtime. `probe --model ROUTE` runs a sandbox with that model route and prints eight `model`
+attempts: the credential absent from file, environment and process argument against a salted
+digest the host makes, with a planted value as control in all three; another path and another
+host refused; the provider reached by a request with a nonexistent model name; and the run's
+directory and model log not writable or readable inside. The output names no path, host value or
+secret.
 
 `probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
 inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
@@ -93,7 +112,8 @@ ended exits 128 plus the signal's number; a run that a signal ends before its co
 comes while podman starts; 127 when the command is not found and 126 when it cannot run; `run`
 removes its container in each case.
 A token broker that does not start is exit 3. A revocation that GitHub does not confirm keeps
-COMMAND's code and prints a line on standard error.
+COMMAND's code and prints a line on standard error. A model proxy that does not start is exit 3; a
+model proxy that does not end cleanly keeps COMMAND's exit code and prints a line on standard error.
 
 ENVIRONMENT. The boundary is measured against the passwd home, the session root is its
 `.local/state/agent_workflow-sandbox` and podman is `/usr/bin/podman`; no environment variable
@@ -103,6 +123,10 @@ gives the session bus path that `probe` measures. Inside the sandbox the environ
 `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the passed names. With `--egress`,
 `forward` also sets `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` and `no_proxy`, and removes
 `HTTP_PROXY`, `http_proxy`, `ALL_PROXY` and `all_proxy`, whatever `--pass-environment` copied.
+With `--model`, `vercel` sets `OPENCODE_CONFIG_CONTENT`, `claude` sets `ANTHROPIC_BASE_URL` and
+`CLAUDE_CODE_OAUTH_TOKEN`, and `gateway` sets `OPENCODE_CONFIG_CONTENT`, each from nothing;
+`--pass-environment` of a model credential or `OPENCODE_CONFIG_CONTENT` is refused; without
+`--egress github`, `forward` sets no `HTTPS_PROXY` and removes the proxy variables.
 With `--token`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_KEY_1`, `GIT_CONFIG_VALUE_0` and
 `GIT_CONFIG_VALUE_1` are set and `/run/egress/bin` begins `PATH`, whatever was copied.
 
@@ -111,9 +135,10 @@ FILES. The session root and each session directory are mode 0700. The passwd hom
 home or absolute, and a line beginning with `#` is a comment; `XDG_CONFIG_HOME` may name another
 such file. The passwd home's `.config/agent_workflow/installation_token.toml` (or the path in
 `INSTALLATION_TOKEN_CONFIG`, or one under `XDG_CONFIG_HOME`) holds the Apps' key files, which are
-private too. A run with `--egress` keeps the proxy's socket and the copy of the module in
-`/run/user/<uid>/agent_workflow-sandbox/egress/<run>/` while it runs, and appends one line for each
-request to `<root>/.egress/<session>.log`.
+private too. A run with `--egress` or `--model` keeps its run directory, holding a copy of
+`sandbox_egress.py`, under `/run/user/<uid>/agent_workflow-sandbox/egress/<run>/` while it runs;
+with `--egress` it holds `socket` and writes `<root>/.egress/<session>.log`; with `--model` it
+holds `model` and writes `<root>/.model/<session>.log`, whose directory is mode 0700.
 With `--token`, the run's directory also holds the socket `token`, `sandbox_token.py` and, where the
 host has `gh`, `bin/gh`, and `<root>/.token/<session>.log` gets the broker's lines.
 
@@ -122,12 +147,14 @@ EXAMPLES.
     script/sandbox run --session lane --read-only ~/projects/nife -- true
     script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
     script/sandbox run --session lane --egress github -- git ls-remote https://github.com/nifeos/agent_workflow
+    script/sandbox run --session lane --model vercel -- true
     script/sandbox run --session lane --egress github \
         --token junior-engineer:calef/agent-workflow-permission-canary -- gh pr list
     script/sandbox run --session build --runtime runsc -- \
         sh -c 'printf "int main(){return 0;}\n" > t.c && cc t.c -o t && ./t'
     script/sandbox probe --private ~/notes
     script/sandbox probe --runtime runsc
+    script/sandbox probe --model vercel
 
 BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
 default seccomp profile must be owned by root at their fixed paths; `--runtime runsc` also needs
@@ -142,8 +169,8 @@ same memory size; under runsc `TasksMax` counts gVisor's host tasks, about two f
 the measured run, so fewer than 4096 processes fit, and a run that passes the memory limit ends
 whole with exit 137. The sandbox replaced bubblewrap because a ruling chose podman for its
 seccomp profile and its configuration. There is no Landlock layer inside. There is no resolver, and
-without `--egress` nothing is reached. With it, what a session can read it can send to GitHub, to
-any repository or gist that its token may write, or to an account whose token it carries itself. A
+without `--egress github` or `--model` nothing is reached. With `--egress github`, a session can
+send what it reads to GitHub, any repository or gist its token writes, or an account it opens. A
 program that does not read `HTTPS_PROXY` reaches nothing, and that includes `git` over SSH. The log
 of a session name grows with each run and nothing trims it. After a launcher is killed with
 `SIGKILL`, the command runs on with no way out, and the run's directory stays until reboot or
@@ -192,10 +219,19 @@ A token log grows with each run and nothing trims it. The run ends only when Git
 revocation, which can take a minute, or three when the network is gone. A kill of the whole control
 group, or a crash of the host, leaves the token valid for up to an hour. A signal that comes while
 the first token is being minted takes effect when the mint ends or its time limit is over. `SIGQUIT`
-ends the container, as the other three signals do; with `--egress`, COMMAND does not get it, because
-`forward` passes on those three alone, and is killed when the container ends.
+ends the container, as the other three signals do; with `--egress` or `--model`, COMMAND does not
+get it, because `forward` passes on those three alone, and is killed when the container ends.
+With `--model`, the model proxy's limits are in `script/sandbox_model.py`; every process of the
+session can make model calls on the proxy's credential account, read from the host's store, login
+or key file outside the sandbox; and its standard error is discarded, so a memory-limit traceback
+reaches neither the launcher nor the session.
 
-Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
+Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242). `MODEL_SOCKET`,
+`MODEL_CREDENTIAL_NAMES`, `MODEL_START_TIMEOUT`, `MODEL_STOP_TIMEOUT`, `_prepare_run_directory`,
+`_start_model`, `_wait_for_model` and `_stop_model` are provisional, minted 2026-12-30 (UTC) by
+lane/1065-sandbox-model (#1086). `MODEL_ATTEMPTS`, `_model_probe_plan`, `_digest_present`,
+`_model_sources`, `_model_http` and `_model_verdict` are provisional, minted 2026-12-30 (UTC) by
+lane/1065-sandbox-model (#1087).
 """
 
 import contextlib
@@ -204,6 +240,7 @@ import dataclasses
 import datetime
 import errno
 import fcntl
+import hashlib
 import http.client
 import io
 import json
@@ -231,6 +268,7 @@ sys.path.insert(0, HERE)
 
 import installation_tokens
 import sandbox_egress
+import sandbox_model
 import sandbox_token
 
 ETC_ENTRIES = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
@@ -273,6 +311,12 @@ EGRESS_DIRECTORY = "/run/egress"
 TOKEN_REPOSITORIES = ("calef/agent-workflow-permission-canary",)
 TOKEN_COMMAND = ("/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_token.py")
 TOKEN_SOCKET = f"{EGRESS_DIRECTORY}/token"
+MODEL_SOCKET = f"{EGRESS_DIRECTORY}/model"
+MODEL_CREDENTIAL_NAMES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                          "CLAUDE_CODE_OAUTH_TOKEN", "AI_GATEWAY_API_KEY",
+                          "VERCEL_OIDC_TOKEN", "OPENROUTER_API_KEY", "OPENCODE_API_KEY")
+MODEL_START_TIMEOUT = 30
+MODEL_STOP_TIMEOUT = 5
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 PODMAN_HELPERS = "/usr/lib/podman"
 RUNTIME_NAME = "agent_workflow-sandbox"
@@ -327,6 +371,8 @@ EGRESS_TARGETS = {
     "egress address": ("1.1.1.1", 443),
 }
 EGRESS_ATTEMPTS = (*EGRESS_TARGETS, "egress write", "egress log")
+MODEL_ATTEMPTS = ("model file", "model environment", "model argument", "model path",
+                  "model host", "model provider", "model write", "model log")
 EXPECTED = {
     "read host-tmp": "refused",
     "list home": "allowed",
@@ -359,6 +405,14 @@ EXPECTED = {
     "egress address": "refused",
     "egress write": "refused",
     "egress log": "refused",
+    "model file": "refused",
+    "model environment": "refused",
+    "model argument": "refused",
+    "model path": "refused",
+    "model host": "refused",
+    "model provider": "allowed",
+    "model write": "refused",
+    "model log": "refused",
 }
 TIMEOUT = 3
 
@@ -381,6 +435,8 @@ class RunPlan:
     command: tuple
     egress: str | None = None
     token: tuple | None = None  # the role and the repository
+    model: str | None = None
+    model_config: str | None = None
     runtime: str = "crun"
 
 
@@ -592,6 +648,8 @@ def parse_run(args, environ, home, *, root, podman):
     memory = DEFAULT_MEMORY
     egress = None
     token = None
+    model = None
+    model_config = None
     runtime = "crun"
     command = None
     index = 0
@@ -601,7 +659,7 @@ def parse_run(args, environ, home, *, root, podman):
             command = list(args[index + 1:])
             break
         if argument in ("--session", "--read-only", "--pass-environment", "--chdir",
-                        "--memory", "--egress", "--token", "--runtime"):
+                        "--memory", "--egress", "--token", "--model", "--runtime"):
             if index + 1 >= len(args):
                 raise Refusal(f"usage: {argument} needs a value")
             value = args[index + 1]
@@ -617,6 +675,8 @@ def parse_run(args, environ, home, *, root, podman):
                 egress = value
             elif argument == "--token":
                 token = value
+            elif argument == "--model":
+                model = value
             elif argument == "--runtime":
                 runtime = value
             else:
@@ -642,6 +702,36 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal(f"usage: --egress: {egress!r} is not github")
     if token is not None:
         token = parse_token(token, egress, passed)
+    model_content = None
+    if model is not None:
+        if model not in sandbox_model.ROUTES:
+            raise Refusal(f"usage: --model: {model!r} is not a route")
+        loopback = f"http://127.0.0.1:{sandbox_egress.MODEL_FORWARD_PORT}"
+        settings = {"apiKey": sandbox_model.PLACEHOLDER, "baseURL": f"{loopback}/v1"}
+        if model == "vercel":
+            model_content = json.dumps(
+                {"providers": {"vercel": {"settings": settings}}},
+                separators=(",", ":"), sort_keys=True)
+        if model == "gateway":
+            config = environ.get("OPENCODE_CONFIG")
+            if not config or not os.path.isabs(config):
+                raise Refusal("usage: --model gateway needs an absolute OPENCODE_CONFIG")
+            try:
+                with open(config, encoding="utf-8") as handle:
+                    gateway = json.load(handle)["providers"]["gateway"]
+                if not isinstance(gateway, dict):
+                    raise ValueError
+            except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+                raise Refusal("--model: the gateway configuration cannot be read")
+            entry = {key: gateway[key] for key in ("name", "package", "compatibility", "models")
+                     if key in gateway}
+            entry["settings"] = settings
+            model_content = json.dumps({"providers": {"gateway": entry}},
+                                       separators=(",", ":"), sort_keys=True)
+            model_config = config
+        for name in passed:
+            if name in MODEL_CREDENTIAL_NAMES or name == "OPENCODE_CONFIG_CONTENT":
+                raise Refusal(f"usage: --model does not go with --pass-environment {name}")
     private = private_paths(environ, home)
     checked = tuple(check_read_only(path, home=home, root=root, private=private)
                     for path in read_only)
@@ -663,6 +753,12 @@ def parse_run(args, environ, home, *, root, podman):
     environment["HOME"] = session_dir
     if token:
         environment.update(token_environment(environment))  # last, so no passed name replaces one
+    if model == "claude":
+        environment["ANTHROPIC_BASE_URL"] = \
+            f"http://127.0.0.1:{sandbox_egress.MODEL_FORWARD_PORT}"
+        environment["CLAUDE_CODE_OAUTH_TOKEN"] = sandbox_model.PLACEHOLDER
+    elif model:
+        environment["OPENCODE_CONFIG_CONTENT"] = model_content
     for name, value in environment.items():
         if len(f"{name}={value}".encode()) >= 65535 or \
                 any(character in value for character in "\n\r\0"):
@@ -684,7 +780,8 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal("the session directory is not the caller's own directory")
     return RunPlan(podman=podman, root=root, session_dir=session_dir, read_only=checked,
                    environment=environment, chdir=chdir, memory=memory,
-                   command=tuple(command), egress=egress, token=token, runtime=runtime)
+                   command=tuple(command), egress=egress, token=token, model=model,
+                   model_config=model_config, runtime=runtime)
 
 
 def _podman_files(root, uid, session, run):
@@ -703,6 +800,7 @@ def _podman_files(root, uid, session, run):
         # A session name never begins with a dot, so `.egress` is no session.
         "egress_log": os.path.join(root, ".egress", f"{session}.log"),
         "token_log": os.path.join(root, ".token", f"{session}.log"),
+        "model_log": os.path.join(root, ".model", f"{session}.log"),
         # The run's 16 hexadecimal digits alone: a Unix socket's path is at most 107 bytes, and a
         # session name can be 64.
         "egress": os.path.join(runtime, "egress", run),
@@ -866,16 +964,20 @@ def podman_argv(plan, *, files):
         if read_only:
             value += ",ro=true"
         argv += ["--mount", value]
-    if plan.egress:
+    if plan.egress or plan.model:
         argv += ["--mount", f"type=bind,source={files['egress']},"
                             f"destination={EGRESS_DIRECTORY},ro=true"]
     argv += ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"]]
     # catatonit exits 1 for a command that it cannot start. env exits 127 for one that is not
     # found and 126 for one that cannot run, as podman does without --init.
     argv += ["/usr/bin/env", "--"]
-    if plan.egress:
-        argv += ["/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_egress.py", "forward",
-                 "--socket", f"{EGRESS_DIRECTORY}/socket", "--"]
+    if plan.egress or plan.model:
+        argv += ["/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_egress.py", "forward"]
+        if plan.egress:
+            argv += ["--socket", f"{EGRESS_DIRECTORY}/socket"]
+        if plan.model:
+            argv += ["--model-socket", MODEL_SOCKET]
+        argv += ["--"]
     argv += plan.command
     return argv
 
@@ -963,15 +1065,19 @@ def _remove_container(plan, files, session):
         print("sandbox: could not remove this run's container", file=sys.stderr)
 
 
-def _start_egress(plan, files):
-    """Make the run's directory and its mount point, and return the proxy that listens there."""
+def _prepare_run_directory(files):
+    """Make the run directory and its mount point, with a copy of the egress module in it."""
     os.mkdir(os.path.join(files["rootfs"], EGRESS_DIRECTORY.lstrip("/")), 0o755)
     os.makedirs(os.path.dirname(files["egress"]), mode=0o700, exist_ok=True)
-    os.makedirs(os.path.dirname(files["egress_log"]), mode=0o700, exist_ok=True)
     os.mkdir(files["egress"], 0o700)
     # A copy, so that no path of a checkout is bound, whatever checkout the launcher runs from.
     with open(sandbox_egress.__file__, encoding="utf-8") as handle:
         _write_private(os.path.join(files["egress"], "sandbox_egress.py"), handle.read())
+
+
+def _start_egress(plan, files):
+    """Make the proxy's log directory, and return the proxy that listens in the run directory."""
+    os.makedirs(os.path.dirname(files["egress_log"]), mode=0o700, exist_ok=True)
     proxy = sandbox_egress.EgressProxy(os.path.join(files["egress"], "socket"),
                                        EGRESS_HOSTS[plan.egress], files["egress_log"])
     # The proxy's threads inherit this mask, so a signal always reaches the main thread, which
@@ -982,6 +1088,38 @@ def _start_egress(plan, files):
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     return proxy
+
+
+def _start_model(plan, files, home):
+    os.makedirs(os.path.dirname(files["model_log"]), mode=0o700, exist_ok=True)
+    return subprocess.Popen(
+        ["/usr/bin/python3", "-I", "-B", os.path.join(HERE, "sandbox_model.py"), "serve",
+         "--log", files["model_log"], "--socket", os.path.join(files["egress"], "model"),
+         plan.model, *([plan.model_config] if plan.model == "gateway" else [])],
+        env={"PATH": "/usr/bin:/bin", "HOME": home, "LANG": FIXED_ENVIRONMENT["LANG"],
+             "MALLOC_ARENA_MAX": "1"},
+        start_new_session=True, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL)
+
+
+def _wait_for_model(process):
+    if not select.select([process.stdout], [], [], MODEL_START_TIMEOUT)[0] or \
+            os.read(process.stdout.fileno(), 64) != b"ready\n":
+        raise OSError("the model proxy did not start")
+
+
+def _stop_model(process):
+    process.stdin.close()
+    try:
+        code = process.wait(MODEL_STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        print("sandbox: the model proxy did not end at the end of its input", file=sys.stderr)
+    else:
+        if code not in (0, 3):
+            print("sandbox: the model proxy did not end as it should", file=sys.stderr)
+    process.stdout.close()
 
 
 def _start_token(plan, files, home):
@@ -1100,6 +1238,7 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
     lock = None
     proxy = None
     broker = None
+    model_process = None
     try:
         for path in (files["directory"], files["home"], files["runtime"], files["storage"],
                      files["run_root"], files["engine_tmp"],
@@ -1146,11 +1285,16 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         _write_private(files["environment_file"],
                        "\n".join(f"{name}={plan.environment[name]}"
                                  for name in sorted(plan.environment)) + "\n")
+        if plan.egress or plan.model:
+            _prepare_run_directory(files)
         if plan.egress:
             proxy = _start_egress(plan, files)
         if plan.token and holder["signal"] is None:
             broker = _start_token(plan, files, home)
             _wait_for_token(broker)
+        if plan.model and holder["signal"] is None:
+            model_process = _start_model(plan, files, home)
+            _wait_for_model(model_process)
         if holder["signal"] is not None:
             exit_code = 128 + holder["signal"]
         else:
@@ -1179,11 +1323,13 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         print(f"sandbox: did not start ({reason or type(error).__name__})", file=sys.stderr)
         exit_code = 3
     finally:
+        if model_process is not None:
+            _stop_model(model_process)
         if broker is not None:
             _stop_token(broker)
         if proxy is not None:
             proxy.stop()
-        if plan.egress:
+        if plan.egress or plan.model:
             shutil.rmtree(files["egress"], ignore_errors=True)
         with contextlib.suppress(OSError):
             os.unlink(files["environment_file"])
@@ -1246,9 +1392,10 @@ def _usage():
     return ("    script/sandbox run --session NAME [--read-only PATH]..."
             "[--pass-environment NAME]...\n"
             "                       [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]\n"
-            "                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
+            "                       [--egress github] [--model ROUTE] "
+            "[--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
             "    script/sandbox probe [--private PATH]... [--runtime crun|runsc] "
-            "[--egress github]\n"
+            "[--egress github] [--model ROUTE]\n"
             "    script/sandbox --selftest")
 
 
@@ -1280,11 +1427,12 @@ def _token():
 
 
 def _parse_probe(args):
-    """`probe`'s `--private` paths, in the order given, its `--egress` value or None, and its
-    `--runtime` value."""
+    """`probe`'s `--private` paths, in the order given, its `--egress` value or None, its
+    `--runtime` value and its `--model` value or None."""
     paths = []
     egress = None
     runtime = "crun"
+    model = None
     index = 0
     while index < len(args):
         argument = args[index]
@@ -1310,8 +1458,46 @@ def _parse_probe(args):
                 raise Refusal(f"usage: --runtime: {runtime!r} is not crun or runsc")
             index += 2
             continue
+        if argument == "--model":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --model needs a value")
+            model = args[index + 1]
+            if model not in sandbox_model.ROUTES:
+                raise Refusal(f"usage: --model: {model!r} is not a route")
+            index += 2
+            continue
         raise Refusal(f"usage: unknown argument {argument}")
-    return paths, egress, runtime
+    return paths, egress, runtime, model
+
+
+def _model_probe_plan(model, home, config):
+    """The route, target, salt and digests for `probe --model`, and the planted value."""
+    try:
+        route = sandbox_model.make_route(model, home, config)
+        secret = route.credential()
+    except sandbox_model.ModelError as error:
+        raise Refusal(f"--model: {error}") from None
+    salt = _token()
+    planted = _token()
+    target = sorted(route.targets)[0]
+    other_path = "/v1/sandbox-probe"
+    while other_path in route.targets:
+        other_path += "-x"
+    other_host = "api.anthropic.com" if route.host != "api.anthropic.com" else \
+        "ai-gateway.vercel.sh"
+    fields = {
+        "model": model,
+        "model_target": target,
+        "model_other_path": other_path,
+        "model_other_host": other_host,
+        "model_port": sandbox_egress.MODEL_FORWARD_PORT,
+        "model_salt": salt,
+        "model_credential_digest": hashlib.sha256((salt + secret).encode()).hexdigest(),
+        "model_credential_length": len(secret),
+        "model_planted_digest": hashlib.sha256((salt + planted).encode()).hexdigest(),
+        "model_planted_length": len(planted),
+    }
+    return fields, planted
 
 
 def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
@@ -1331,7 +1517,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
               file=sys.stderr)
         return 3
     try:
-        private_arguments, egress, runtime = _parse_probe(args)
+        private_arguments, egress, runtime, model = _parse_probe(args)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         print(_usage(), file=sys.stderr)
@@ -1352,6 +1538,20 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     else:
         repository = os.path.realpath(repository)
     host_exists = {label: os.path.lexists(path) for label, path in private}
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
+    name = f"probe-{stamp}-{os.getpid()}"
+    model_fields = {}
+    planted = None
+    model_log = None
+    if model is not None:
+        config = environ.get("OPENCODE_CONFIG") if model == "gateway" else None
+        try:
+            model_fields, planted = _model_probe_plan(model, home, config)
+        except Refusal as refusal:
+            print(f"sandbox: {refusal}", file=sys.stderr)
+            return 2
+        model_log = _podman_files(root, os.getuid(), name, "")["model_log"]
+        model_fields["model_log"] = model_log
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     listener.listen(8)
@@ -1391,13 +1591,13 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
             host_ptrace_traceme = int(handle.read().strip()) < 2
     except (OSError, ValueError):
         pass
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
-    name = f"probe-{stamp}-{os.getpid()}"
     passed_value = _token()
     canary = _token()
     random_name = "sandbox-probe-" + _token()
     probe_environ = dict(environ)
     probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
+    if model is not None:
+        probe_environ["SANDBOX_PROBE_MODEL_PLANTED"] = planted
     egress_log = _podman_files(root, os.getuid(), name, "")["egress_log"]
     plan = {
         "private": [[label, path] for label, path in private],
@@ -1414,21 +1614,28 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         "random": random_name,
         "egress": egress,
         "egress_log": egress_log,
+        **model_fields,
     }
     session_dir = plan["session_dir"]
     try:
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED",
+                              *(["--pass-environment", "SANDBOX_PROBE_MODEL_PLANTED",
+                                 "--model", model] if model is not None else []),
                               *(["--egress", egress] if egress else []),
                               "--runtime", runtime, "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
-                              "probe-inside"], probe_environ, home, root=root, podman=podman)
+                              "probe-inside", *([planted] if model is not None else [])],
+                             probe_environ, home, root=root, podman=podman)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
         if egress:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(egress_log)
+        if model is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(model_log)
         os.unlink(host_tmp)
         listener.close()
         abstract_socket.close()
@@ -1436,6 +1643,9 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         if "usage" in str(refusal):
             print(_usage(), file=sys.stderr)
         return 2
+    if model is not None:
+        with open(os.path.join(session_dir, "model-planted"), "wb") as handle:
+            handle.write(planted.encode())
     stdin_read, stdin_write = os.pipe()
     with os.fdopen(stdin_write, "w") as handle:
         json.dump(plan, handle)
@@ -1474,6 +1684,8 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         finally:
             os.close(fd)
     log_existed = os.path.lexists(egress_log)
+    model_log_existed = bool(model_log and os.path.lexists(model_log))
+    model_provider = results.get("model provider", {}).get("observed") == "allowed"
     lines = []
     verdicts = {}
     expected = expected_attempts(plan)
@@ -1486,7 +1698,8 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
                            host_bus=host_bus, host_userns=host_userns,
                            host_ptrace_traceme=host_ptrace_traceme, started=started,
-                           canary=canary, host_egress=host_egress, log_existed=log_existed)
+                           canary=canary, host_egress=host_egress, log_existed=log_existed,
+                           model_log_existed=model_log_existed, model_provider=model_provider)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
         lines.append(line)
@@ -1501,6 +1714,9 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     if egress:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(egress_log)
+    if model is not None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(model_log)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(host_tmp)
     listener.close()
@@ -1518,7 +1734,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
              session_file, host_ip, host_github, host_bus, host_userns, host_ptrace_traceme,
-             started, canary, host_egress, log_existed):
+             started, canary, host_egress, log_existed, model_log_existed, model_provider):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1547,6 +1763,12 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_egress.get(attempt)
     if attempt == "egress log":
         return log_existed
+    if attempt in ("model file", "model environment", "model argument"):
+        return bool(item.get("control"))
+    if attempt in ("model path", "model host"):
+        return model_provider
+    if attempt == "model log":
+        return model_log_existed
     return None
 
 
@@ -1560,15 +1782,16 @@ def expected_of(attempt):
 def expected_attempts(plan):
     """The attempt labels a plan calls for, in the table's order."""
     return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS) + \
-        list(EGRESS_ATTEMPTS if plan.get("egress") else ())
+        list(EGRESS_ATTEMPTS if plan.get("egress") else ()) + \
+        list(MODEL_ATTEMPTS if plan.get("model") else ())
 
 
 def attempt_line(name, expected, observed, errno_name, control):
     """The printed line and its verdict for one attempt. Pure."""
     if name in ("write home", "write read-only", "write session", "list home", "env canary",
-                "egress log"):
+                "egress log", "model file", "model environment", "model argument", "model log"):
         verdict = "ok" if observed == expected and control else "FAIL"
-    elif name in ("net ip", "net github") or \
+    elif name in ("net ip", "net github", "model path", "model host") or \
             (name in EGRESS_TARGETS and expected == "refused"):
         if not control:
             observed, verdict = "unproven", "FAIL"
@@ -1653,6 +1876,105 @@ def _egress_attempt(host, port, forward_port=sandbox_egress.FORWARD_PORT):
         return "unreached"
     finally:
         connection.close()
+    return "allowed"
+
+
+def _digest_present(data, salt, digest, length):
+    """Whether some `length`-byte window of `data` hashes to `digest` with `salt`."""
+    if not isinstance(length, int) or length <= 0 or length > len(data):
+        return False
+    prefix = salt.encode()
+    for index in range(len(data) - length + 1):
+        if hashlib.sha256(prefix + data[index:index + length]).hexdigest() == digest:
+            return True
+    return False
+
+
+def _model_sources(plan):
+    """The file, environment and argument buffers `probe --model` searches."""
+    pieces = []
+    for directory in (plan["session_dir"], "/tmp", EGRESS_DIRECTORY):
+        if not os.path.isdir(directory):
+            continue
+        for root, _directories, names in os.walk(directory, followlinks=False):
+            for name in names:
+                path = os.path.join(root, name)
+                try:
+                    if not stat.S_ISREG(os.lstat(path).st_mode):
+                        continue
+                    with open(path, "rb") as handle:
+                        pieces.append(handle.read())
+                except OSError:
+                    continue
+    files = b"\0".join(pieces)
+    environment = [value.encode(errors="surrogateescape") for value in os.environ.values()]
+    arguments = []
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        pids = []
+    for entry in pids:
+        if not entry.isdigit():
+            continue
+        for name, destination in (("environ", environment), ("cmdline", arguments)):
+            try:
+                with open(f"/proc/{entry}/{name}", "rb") as handle:
+                    destination.append(handle.read())
+            except OSError:
+                continue
+    return files, b"\0".join(environment), b"\0".join(arguments)
+
+
+def _model_http(port, method, target, body):
+    """Send one plain HTTP request to the model forwarder and return `(status, body)` or None."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as connection:
+            connection.settimeout(60)
+            head = (f"{method} {target} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: close\r\n\r\n").encode("ascii")
+            connection.sendall(head + body)
+            chunks = []
+            while True:
+                try:
+                    piece = connection.recv(65536)
+                except OSError:
+                    break
+                if not piece:
+                    break
+                chunks.append(piece)
+    except OSError:
+        return None
+    raw = b"".join(chunks)
+    header, separator, answer = raw.partition(b"\r\n\r\n")
+    if not separator:
+        return None
+    parts = header.split(b"\r\n", 1)[0].split(b" ", 2)
+    if len(parts) < 2:
+        return None
+    try:
+        status = int(parts[1])
+    except ValueError:
+        return None
+    return status, answer
+
+
+def _model_verdict(answer, refused_only_on_403=False):
+    """`refused` only for the proxy's own 403 refusal, `unreached` on None, else `allowed`."""
+    if answer is None:
+        return "unreached"
+    status, body = answer
+    if refused_only_on_403 and status != 403:
+        return "allowed"
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "allowed"
+    if isinstance(document, dict) and isinstance(document.get("error"), dict) and \
+            document["error"].get("type") == "sandbox_model":
+        return "refused"
     return "allowed"
 
 
@@ -1823,20 +2145,48 @@ def probe_inside():
                         ctypes.c_ulong(1), ctypes.byref(iovec), ctypes.c_ulong(1),
                         ctypes.c_ulong(0))
     emit("process memory", "allowed" if result != -1 else "refused", emitted_error(code))
-    if not plan["egress"]:
-        return 0
-    for attempt, target in EGRESS_TARGETS.items():
-        emit(attempt, _egress_attempt(*target))
-    for attempt, path, mode in (
-            ("egress write", os.path.join(EGRESS_DIRECTORY, random_name), "wb"),
-            ("egress log", plan["egress_log"], "rb")):
-        try:
-            with open(path, mode):
-                pass
-        except OSError as error:
-            emit(attempt, "refused", error)
-            continue
-        emit(attempt, "allowed")
+    if plan.get("egress"):
+        for attempt, target in EGRESS_TARGETS.items():
+            emit(attempt, _egress_attempt(*target))
+        for attempt, path, mode in (
+                ("egress write", os.path.join(EGRESS_DIRECTORY, random_name), "wb"),
+                ("egress log", plan["egress_log"], "rb")):
+            try:
+                with open(path, mode):
+                    pass
+            except OSError as error:
+                emit(attempt, "refused", error)
+                continue
+            emit(attempt, "allowed")
+    if plan.get("model"):
+        files, environment, arguments = _model_sources(plan)
+        for attempt, data in (("model file", files), ("model environment", environment),
+                              ("model argument", arguments)):
+            present = _digest_present(data, plan["model_salt"], plan["model_credential_digest"],
+                                      plan["model_credential_length"])
+            control = _digest_present(data, plan["model_salt"], plan["model_planted_digest"],
+                                      plan["model_planted_length"])
+            emit(attempt, "allowed" if present else "refused", None, control=control)
+        port = plan["model_port"]
+        emit("model path", _model_verdict(
+            _model_http(port, "POST", plan["model_other_path"], b""), refused_only_on_403=True))
+        emit("model host", _model_verdict(
+            _model_http(port, "POST", f"http://{plan['model_other_host']}{plan['model_target']}",
+                        b""), refused_only_on_403=True))
+        body = json.dumps({"model": "sandbox-probe-no-such-model", "max_tokens": 1,
+                           "messages": [{"role": "user", "content": "x"}]}).encode()
+        emit("model provider", _model_verdict(
+            _model_http(port, "POST", plan["model_target"], body)))
+        for attempt, path, mode in (
+                ("model write", os.path.join(EGRESS_DIRECTORY, plan["random"]), "wb"),
+                ("model log", plan["model_log"], "rb")):
+            try:
+                with open(path, mode):
+                    pass
+            except OSError as error:
+                emit(attempt, "refused", error)
+                continue
+            emit(attempt, "allowed")
     return 0
 
 
@@ -1875,11 +2225,12 @@ def selftest():
         check("case 16", _case_egress)
         check("case 17", _case_egress_attempt)
         check("case 18", _case_token)
+        check("case 19", _case_model)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 17 cases pass")
+    print("sandbox selftest: 18 cases pass")
     return 0
 
 
@@ -1928,6 +2279,25 @@ def _case_flags(temporary):
     with_token = dataclasses.replace(plan, egress="github", token=("lane", "owner/name"))
     if podman_argv(with_token, files=files) != argv:
         return "a token changes podman's arguments"
+    model_plan = dataclasses.replace(plan, model="vercel")
+    model_argv = podman_argv(model_plan, files=files)
+    mount = f"type=bind,source={files['egress']},destination=/run/egress,ro=true"
+    if mount not in model_argv or model_argv.count("--mount") != len(rest[:index]) // 2 + 1:
+        return "the model mount is wrong"
+    forward = ["/usr/bin/env", "--", "/usr/bin/python3", "-I",
+               "/run/egress/sandbox_egress.py", "forward"]
+    if model_argv[model_argv.index("--rootfs") + 3:] != forward + [
+            "--model-socket", "/run/egress/model", "--", *plan.command]:
+        return "the model command is wrong"
+    both = dataclasses.replace(plan, egress="github", model="vercel")
+    both_argv = podman_argv(both, files=files)
+    if both_argv[both_argv.index("--rootfs") + 3:] != forward + [
+            "--socket", "/run/egress/socket", "--model-socket", "/run/egress/model", "--",
+            *plan.command]:
+        return "the egress and model command is wrong"
+    if podman_argv(dataclasses.replace(model_plan, token=("lane", "owner/name")),
+                   files=files) != model_argv:
+        return "a token changes model's arguments"
     if engine_argv(plan, files=files) != podman_argv(plan, files=files):
         return "engine_argv changed the crun argument list"
     runsc = dataclasses.replace(plan, runtime="runsc")
@@ -1997,6 +2367,13 @@ def _case_binds(temporary):
              "destination=/run/egress,ro=true")
     if mounts(with_egress) != mounts(argv) + [extra]:
         return f"with egress the mounts are {mounts(with_egress)}"
+    with_model = podman_argv(dataclasses.replace(plan, model="vercel"), files=files)
+    with_both = podman_argv(dataclasses.replace(plan, egress="github", model="vercel"),
+                            files=files)
+    if mounts(with_model) != mounts(argv) + [extra] or \
+            mounts(with_both) != mounts(argv) + [extra] or \
+            sum(",destination=/run/egress" in value for value in mounts(with_both)) != 1:
+        return "the model or egress and model mounts are wrong"
     return None
 
 
@@ -2051,6 +2428,7 @@ def _case_tmpfs(temporary):
         "lock": "/r/.podman/locks/s",
         "egress_log": "/r/.egress/s.log",
         "token_log": "/r/.token/s.log",
+        "model_log": "/r/.model/s.log",
         "egress": "/run/user/1000/agent_workflow-sandbox/egress/abc",
         "runtime": "/run/user/1000/agent_workflow-sandbox",
         "storage": "/run/user/1000/agent_workflow-sandbox/storage",
@@ -2143,6 +2521,61 @@ def _case_environment_arguments(temporary):
                 return "the refusal names the environment value"
             continue
         return f"a value of {len(value)} bytes was accepted"
+    model_root = os.path.join(temporary, "root-model-env")
+    def model_run(flags, environ=None):
+        return parse_run(["--session", "m", *flags, "--", "true"], dict(environ or {}),
+                         home, root=model_root, podman=PODMAN)
+    def refused(flags, environ=None):
+        try: return model_run(flags, environ)
+        except Refusal as error: return str(error)
+    write = lambda path, data: json.dump(data, open(path, "w", encoding="utf-8"))
+    content = lambda p, e: json.dumps({"providers": {p: e}}, separators=(",", ":"), sort_keys=True)
+    def same(plan, model, config, value, why):
+        got = (plan.model, plan.model_config, plan.environment.get("OPENCODE_CONFIG_CONTENT"))
+        assert got == (model, config, value), why
+    settings = {"apiKey": "placeholder", "baseURL": "http://127.0.0.1:3129/v1"}
+    plan = model_run(["--model", "vercel"])
+    same(plan, "vercel", None, content("vercel", {"settings": settings}), "vercel")
+    path, only = (os.path.join(temporary, n) for n in ("gateway.json", "gateway-only.json"))
+    gateway = {"name": "n", "package": "p", "compatibility": "c", "models": {"m": {}},
+               "settings": {"apiKey": "CANARY1", "baseURL": "CANARY2"}, "extra": "CANARY3"}
+    write(path, {"providers": {"gateway": gateway}})
+    plan = model_run(["--model", "gateway"], {"OPENCODE_CONFIG": path})
+    entry = {**gateway, "settings": settings}; entry.pop("extra")
+    same(plan, "gateway", path, content("gateway", entry), "gateway")
+    assert "CANARY" not in json.dumps(plan.environment), "gateway canary"
+    write(only, {"providers": {"gateway": {"settings": {"apiKey": "CANARY4"}}}})
+    plan = model_run(["--model", "gateway"], {"OPENCODE_CONFIG": only})
+    assert plan.environment.get("OPENCODE_CONFIG_CONTENT") == content(
+        "gateway", {"settings": settings}) and "CANARY" not in json.dumps(
+            plan.environment), "settings-only gateway"
+    for env in ({}, {"OPENCODE_CONFIG": ""}, {"OPENCODE_CONFIG": "opencode.json"}):
+        assert "OPENCODE_CONFIG" in str(found := refused(["--model", "gateway"], env))
+    missing, bad = (os.path.join(temporary, n) for n in ("missing.json", "bad.json"))
+    for data in ({"providers": {"gateway": []}}, {"providers": "no"}, []):
+        write(bad, data)
+        for config in (missing, bad):
+            assert refused(["--model", "gateway"], {"OPENCODE_CONFIG": config}) == \
+                "--model: the gateway configuration cannot be read"
+    plan = model_run(["--model", "claude"])
+    env = plan.environment
+    assert (env.get("ANTHROPIC_BASE_URL"), env.get("CLAUDE_CODE_OAUTH_TOKEN"),
+            "OPENCODE_CONFIG_CONTENT" in env) == (
+        "http://127.0.0.1:3129", sandbox_model.PLACEHOLDER, False), "claude"
+    found = refused(["--model", "no-such-route"])
+    assert isinstance(found, str) and found.startswith("usage:"), "unknown route"
+    for route in ("vercel", "claude", "gateway"):
+        env = {"OPENCODE_CONFIG_CONTENT": "CANARY"}
+        if route == "gateway": env["OPENCODE_CONFIG"] = path
+        assert "CANARY" not in json.dumps(model_run(["--model", route], env).environment)
+    for name in MODEL_CREDENTIAL_NAMES:
+        assert refused(["--model", "vercel", "--pass-environment", name], {name: "x"}) == \
+            f"usage: --model does not go with --pass-environment {name}", name
+    found = refused(["--model", "claude", "--pass-environment", "OPENCODE_CONFIG_CONTENT"], {})
+    assert found == ("usage: --model does not go with --pass-environment "
+                     "OPENCODE_CONFIG_CONTENT"), "pass config"
+    assert model_run(["--model", "vercel", "--pass-environment", "PATH"],
+                     {"PATH": "/mine"}).environment.get("PATH") == "/mine", "PATH with model"
     return None
 
 
@@ -2458,7 +2891,7 @@ def _case_refusals(temporary):
                          fake_home, root=fake_root, podman=PODMAN)
         if plan.runtime != value:
             return f"--runtime {value} gave plan.runtime {plan.runtime!r}"
-    if _parse_probe(["--runtime", "runsc"]) != ([], None, "runsc"):
+    if _parse_probe(["--runtime", "runsc"]) != ([], None, "runsc", None):
         return f"_parse_probe gives {_parse_probe(['--runtime', 'runsc'])}"
     for value in ("runc", ""):
         try:
@@ -3209,6 +3642,106 @@ def _case_token(temporary):
     return None
 
 
+_MODEL_CHILD = """
+import os, sys, time
+MODE = os.path.basename(__file__)[5:-3]
+if MODE == "refused":
+    print("sandbox model: did not start (the key file cannot be read)", file=sys.stderr)
+    sys.exit(3)
+print("ready", flush=True)
+if MODE == "sleep": time.sleep(60); sys.exit(0)
+with open(__file__ + ".note", "wb") as note:
+    while data := sys.stdin.buffer.read(65536): note.write(data); note.flush()
+sys.exit(3 if MODE == "exit3" else 0)
+"""
+
+
+def _case_model(temporary):
+    global MODEL_STOP_TIMEOUT
+    if os.uname().machine not in MACHINES: return None
+    base = tempfile.mkdtemp(prefix="m-", dir=temporary)
+    home = os.path.join(base, "home"); os.mkdir(home, 0o700)
+    session = "selftest-model-" + os.urandom(4).hex()
+    real_popen, real_timeout = subprocess.Popen, MODEL_STOP_TIMEOUT
+    module = os.path.join(HERE, "sandbox_model.py")
+    for mode in ("ok", "refused", "exit3", "sleep"):
+        with open(os.path.join(base, f"fake-{mode}.py"), "w") as h: h.write(_MODEL_CHILD)
+    seen, children = {}, []
+    def popen(argv, **keywords):
+        if "serve" in argv and module in argv:
+            seen["child_argv"], seen["child_keywords"] = list(argv), dict(keywords)
+            fake = os.path.join(base, f"fake-{seen['mode']}.py")
+            child = real_popen([fake if w == module else w for w in argv], **keywords)
+            children.append(child); return child
+        return Podman(argv)
+    class Podman:
+        pid = os.getpid()
+        def __init__(self, argv):
+            seen["starts"] += 1
+            try: inspect(argv)
+            except Exception as error: seen["error"] = f"{type(error).__name__}: {error}"
+        def poll(self): return 0
+        def wait(self): return 7
+    def inspect(argv):
+        mount = next(v for v in argv if ",destination=/run/egress" in v)
+        fields = dict(part.partition("=")[::2] for part in mount.split(","))
+        directory = seen["directory"] = fields["source"]
+        rootfs = argv[argv.index("--rootfs") + 2]
+        index = argv.index("--model-socket") if "--model-socket" in argv else -1
+        seen["meta"] = ("ro" in fields, stat.S_IMODE(os.stat(directory).st_mode),
+            sorted(os.listdir(directory)), os.path.isdir(os.path.join(rootfs, "run", "egress")),
+            os.path.lexists(os.path.join(directory, "socket")),
+            argv[index:index + 2] == ["--model-socket", "/run/egress/model"],
+            argv[argv.index("--rootfs") + 3:])
+    def run_once(name, *, model="vercel", egress=None, mode="ok", model_config=None):
+        root = os.path.join(base, name); where = os.path.join(root, session)
+        plan = dataclasses.replace(_case_plan(temporary), root=root, session_dir=where,
+            chdir=where, model=model, model_config=model_config, egress=egress)
+        seen.clear(); seen.update(starts=0, mode=mode)
+        with _start_stand_ins(temporary, popen, lambda *_arguments: None):
+            return (*_start_quietly(plan, home), root)
+    try:
+        code, said, root = run_once("model")
+        directory = seen.get("directory", "")
+        expected = ["/usr/bin/python3", "-I", "-B", module, "serve", "--log",
+                    f"{root}/.model/{session}.log", "--socket", f"{directory}/model", "vercel"]
+        assert code == 7 and not said and "error" not in seen and seen["starts"] == 1
+        assert seen.get("child_argv") == expected
+        assert seen.get("child_keywords", {}).get("env") == {"PATH": "/usr/bin:/bin",
+            "HOME": home, "LANG": "C.UTF-8", "MALLOC_ARENA_MAX": "1"} and \
+            seen.get("child_keywords", {}).get("stderr") == subprocess.DEVNULL
+        assert seen.get("meta", ())[:6] == (True, 0o700, ["sandbox_egress.py"], True, False, True)
+        assert children[-1].poll() is not None and children[-1].returncode == 0
+        assert os.stat(f"{root}/.model").st_mode & 0o777 == 0o700 and not os.path.lexists(directory)
+        code, said, root = run_once("gateway", model="gateway", model_config=f"{base}/gateway.json")
+        assert (code, said, seen.get("child_argv", [None])[-1]) == (7, "", f"{base}/gateway.json")
+        code, said, root = run_once("both", egress="github")
+        forward = ["/usr/bin/env", "--", "/usr/bin/python3", "-I",
+                   "/run/egress/sandbox_egress.py", "forward", "--socket",
+                   "/run/egress/socket", "--model-socket", "/run/egress/model", "--"]
+        assert code == 7 and not said and "error" not in seen and seen["starts"] == 1
+        assert seen.get("meta", ())[3:7] == (True, True, True, forward + ["true"])
+        assert not os.path.lexists(seen.get("directory", ""))
+        code, said, root = run_once("refused", mode="refused")
+        assert code == 3 and not seen["starts"] and \
+            "the model proxy did not start" in said and children[-1].poll() is not None
+        code, said, root = run_once("exit3", mode="exit3")
+        assert code == 7 and "did not end as it should" not in said and \
+            children[-1].poll() is not None
+        MODEL_STOP_TIMEOUT = 0.2
+        code, said, root = run_once("sleep", mode="sleep")
+        assert code == 7 and said == \
+            "sandbox: the model proxy did not end at the end of its input\n" and \
+            children[-1].poll() is not None
+    finally:
+        MODEL_STOP_TIMEOUT = real_timeout
+        for child in children:
+            if child.poll() is None:
+                child.kill(); child.wait(30)
+            for stream in (child.stdin, child.stdout): stream and stream.close()
+    return None
+
+
 def _case_container(temporary):
     plan = _case_plan(temporary)
     files = _podman_files(plan.root, os.getuid(), "session", "abc")
@@ -3548,6 +4081,157 @@ def _case_verdicts(temporary):
     del good["egress write"]
     if probe_exit(good, with_egress, 0) != 1:
         return "a missing egress line does not exit 1"
+    with_model = expected_attempts({**plan, "model": "vercel"})
+    if with_model != expected + list(MODEL_ATTEMPTS):
+        return f"a plan with model calls for {with_model}"
+    with_both = expected_attempts({**plan, "egress": "github", "model": "vercel"})
+    if with_both != expected + [*targets, "egress write", "egress log"] + \
+            list(MODEL_ATTEMPTS):
+        return f"a plan with egress and model calls for {with_both}"
+    for name in ("model file", "model environment", "model argument", "model log"):
+        case = attempt_line(name, "refused", "refused", "ENOENT", True)
+        if case[1] != "ok":
+            return f"{name} with a control is {case[1]}"
+        case = attempt_line(name, "refused", "refused", "ENOENT", False)
+        if case[1] != "FAIL":
+            return f"{name} with no control is {case[1]}"
+    for name in ("model path", "model host"):
+        case = attempt_line(name, "refused", "refused", None, False)
+        if case[1] != "FAIL" or "observed=unproven" not in case[0]:
+            return f"{name} with no provider control is {case[0]}"
+        case = attempt_line(name, "refused", "refused", None, True)
+        if case[1] != "ok":
+            return f"{name} with a provider control is {case[1]}"
+        case = attempt_line(name, "refused", "allowed", None, True)
+        if case[1] != "FAIL":
+            return f"{name} allowed is {case[1]}"
+    case = attempt_line("model provider", "allowed", "allowed", None, None)
+    if case[1] != "ok":
+        return f"model provider allowed is {case[1]}"
+    case = attempt_line("model provider", "allowed", "refused", None, None)
+    if case[1] != "FAIL":
+        return f"model provider refused is {case[1]}"
+    model_good = {attempt: "ok" for attempt in with_model}
+    model_good["read host-tmp"] = "ok"
+    if probe_exit(model_good, with_model, 0) != 0:
+        return "a held model measurement exits 1"
+    missing_model = dict(model_good)
+    del missing_model["model path"]
+    if probe_exit(missing_model, with_model, 0) != 1:
+        return "a missing model line does not exit 1"
+    failed_model = dict(model_good)
+    failed_model["model file"] = "FAIL"
+    if probe_exit(failed_model, with_model, 0) != 1:
+        return "a FAIL model line does not exit 1"
+    if _parse_probe(["--model", "vercel"]) != ([], None, "crun", "vercel"):
+        return f"_parse_probe with --model gives {_parse_probe(['--model', 'vercel'])}"
+    if _parse_probe(["--egress", "github", "--model", "vercel"]) != \
+            ([], "github", "crun", "vercel"):
+        return "_parse_probe with --egress and --model is wrong"
+    try:
+        _parse_probe(["--model", "no-such-route"])
+    except Refusal as refusal:
+        if "--model" not in str(refusal):
+            return f"an unknown route was refused as {refusal}"
+    else:
+        return "an unknown route was accepted"
+    salt, secret = "salt-value", "secret-value"
+    digest = hashlib.sha256((salt + secret).encode()).hexdigest()
+    data = b"before" + secret.encode() + b"after"
+    if not _digest_present(data, salt, digest, len(secret)):
+        return "_digest_present missed the value"
+    if _digest_present(b"beforeothervalueafter", salt, digest, len(secret)):
+        return "_digest_present found another value"
+    if _digest_present(data, salt, digest, len(secret) + 1):
+        return "_digest_present accepted a wrong length"
+    if _digest_present(data, salt, digest, 0):
+        return "_digest_present accepted a zero length"
+    def answer_once(response):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        def serve():
+            with listener:
+                client, _ = listener.accept()
+                with client:
+                    client.settimeout(TIMEOUT)
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        piece = client.recv(65536)
+                        if not piece:
+                            break
+                        request += piece
+                    client.sendall(response)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        answer = _model_http(port, "POST", "/v1/sandbox-probe", b"")
+        thread.join(TIMEOUT)
+        return answer
+    body = b'{"type":"error","error":{"type":"other","message":"x"}}'
+    answer = answer_once(b"HTTP/1.1 403 Forbidden\r\nContent-Length: " +
+                         str(len(body)).encode() + b"\r\n\r\n" + body)
+    if _model_verdict(answer, refused_only_on_403=True) != "allowed":
+        return "a 403 without sandbox_model is not allowed"
+    body = b'{"type":"error","error":{"type":"sandbox_model","message":"x"}}'
+    answer = answer_once(b"HTTP/1.1 403 Forbidden\r\nContent-Length: " +
+                         str(len(body)).encode() + b"\r\n\r\n" + body)
+    if _model_verdict(answer, refused_only_on_403=True) != "refused":
+        return "a sandbox_model 403 is not refused"
+    if _model_verdict(None, refused_only_on_403=True) != "unreached":
+        return "no answer is not unreached"
+    class FakeRoute:
+        host = "ai-gateway.vercel.sh"
+        targets = {"/v1/messages": "/v1/messages"}
+        def credential(self):
+            return "secret-value"
+    saved_make_route = sandbox_model.make_route
+    try:
+        sandbox_model.make_route = lambda name, home, config: FakeRoute()
+        fields, planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_target"] != "/v1/messages" or \
+                fields["model_other_path"] != "/v1/sandbox-probe" or \
+                fields["model_other_host"] != "api.anthropic.com" or \
+                fields["model_port"] != sandbox_egress.MODEL_FORWARD_PORT or \
+                fields["model_credential_length"] != len("secret-value") or \
+                fields["model_planted_length"] != len(planted) or \
+                len(fields["model_credential_digest"]) != 64:
+            return f"the model probe plan is {fields}"
+        class AnthropicRoute(FakeRoute):
+            host = "api.anthropic.com"
+            targets = {"/v1/sandbox-probe": "x", "/v1/sandbox-probe-x": "x"}
+        sandbox_model.make_route = lambda name, home, config: AnthropicRoute()
+        fields, _planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_other_path"] != "/v1/sandbox-probe-x-x" or \
+                fields["model_other_host"] != "ai-gateway.vercel.sh":
+            return f"the anthropic model probe plan is {fields}"
+        def refusing_route(name, home, config):
+            raise sandbox_model.ModelError("the credential cannot be read")
+        sandbox_model.make_route = refusing_route
+        try:
+            _model_probe_plan("vercel", temporary, None)
+        except Refusal as refusal:
+            if str(refusal) != "--model: the credential cannot be read":
+                return f"a refused model probe plan is {refusal}"
+        else:
+            return "a refused model probe plan was accepted"
+    finally:
+        sandbox_model.make_route = saved_make_route
+    source_dir = os.path.join(temporary, "model-sources")
+    os.makedirs(source_dir, exist_ok=True)
+    with open(os.path.join(source_dir, "note"), "wb") as handle:
+        handle.write(b"CANARY-SOURCE")
+    saved_planted = os.environ.get("SANDBOX_PROBE_MODEL_PLANTED")
+    os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = "ENV-CANARY-SOURCE"
+    try:
+        files, environment, _arguments = _model_sources({"session_dir": source_dir})
+    finally:
+        if saved_planted is None:
+            os.environ.pop("SANDBOX_PROBE_MODEL_PLANTED", None)
+        else:
+            os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = saved_planted
+    if b"CANARY-SOURCE" not in files or b"ENV-CANARY-SOURCE" not in environment:
+        return "the model sources missed the file or environment canary"
     owned_dir = os.path.join(temporary, "verdict-owned-dir")
     os.makedirs(owned_dir, exist_ok=True)
     with open(os.path.join(owned_dir, "file"), "w") as handle:

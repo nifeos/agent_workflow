@@ -24,7 +24,7 @@ A pull request, draft or ready, is stalled when all five hold:
    `needs-architect`: a person has to look at the comment before anyone reads the lane again. A
    pull request with owner `none` whose reason names itself (`names_itself`, below) is listed too,
    whatever its other labels are, except `needs-architect`, save a draft for which
-   `ruled_labeler_hold(node, wait_author_trusted)` is true; `needs-bench` and `blocked` do not
+   `ruled_labeler_hold(node, wait_author_trusted)` is true; `needs-bench` and `needs-owner` do not
    leave it out. A ready pull request with the label still stays out of `arm`, and an edited
    comment still holds. Any other pull request with owner `none` and any other waiting reason, an
    answered review wait, or no waiting reason stays skipped;
@@ -47,12 +47,30 @@ its checks do, in two more cases:
   the newest run of each check and the branch's other rules), not held, not armed, and not waiting
   for a review nobody has answered. Held means a label in `HOLD_LABELS`, or a body line that opens
   `Do not mark this pull request ready`, `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by`
-  and an issue or a pull request, even one inside a fenced code block.
+  and an issue or a pull request, even one inside a fenced code block. A body line holds while its
+  wait stands, and a `Blocked-by:` or `Blocked on:` line naming only items holds nothing once every
+  item has ended. Such a pull request is
+  listed whatever its review threads hold: when it would be armed (`arm`, or a `release` after
+  which the shepherd arms it), the route is `arm` or `release` only when the thread read finds
+  none unresolved, `threads-open` when any is unresolved, and `orchestrator` with cause `review
+  threads unread` when the read fails. Then, while a trusted open `main-red` issue stands in the
+  repository, a candidate that does not close one of those issues or whose body does not say
+  `Part of` one is `main-red` (cause `main red <reference>`) instead of `arm` or `release`; a
+  failed or malformed main-red issues read is `orchestrator` with cause `main-red unread`. A
+  pull request Dependabot opened is not trusted as a lane's (`[trust] wait_bots` holds only
+  `nifeos-agents[bot]`), so `assess` skips it and it never reaches `arm` or `release`; no branch
+  here treats it specially.
 
 Armed means a merge-queue entry or a non-null `autoMergeRequest`. One with a remote owner is not
 listed while it can still move: it has a merge-queue entry, or auto-merge is set and a check on the
 head is running or `mergeStateStatus` is CLEAN or UNKNOWN. Any other armed one, such as one in
 conflict, needs a mover, so its remote owner is judged like any other.
+
+A pull request of another fleet (`**Fleet:**`, `script/fleet_owner.py`) is skipped, except that when
+its fleet is idle and it is not armed, in its merge queue or held, it is listed with route
+`release` and cause `fleet idle`. Its fleet is idle when no open pull request of that fleet, by a
+trusted author, has activity or an owner `since` later than 120 minutes before now, by
+`orchestrator_handover.newest`. `--repository` lists no `fleet idle` line.
 
 It prints one line per listed pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
@@ -60,8 +78,9 @@ It prints one line per listed pull request, the longest idle first (then by `<ow
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
 `<route>` is one of `leave`, `resume`, `junior-start`, `sonnet`, `review`, `release`, `arm`,
-`new-lane` and `orchestrator`, picked by "THE ROUTES" below from the state of the owner and of each
-owner string its `WAITING` reason names.
+`threads-open`, `main-red`, `new-lane` and `orchestrator`, picked by "THE ROUTES" below from the
+state of the owner and of each owner string its `WAITING` reason names; `release` is also given
+for `fleet idle`. `threads-open` and `main-red` are provisional route words.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
 the last 100 comments and the last 100 reviews, read together in time order, that states one and
@@ -112,13 +131,29 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `orchestrator`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `orchestrator`, `owner unknown`.
 
-Nine routes come before or between the numbered rules:
+Eleven routes come before or between the numbered rules:
 
 - before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
-  it, unless its owner is remote and stale;
+  it, unless its owner is remote and stale. A ready pull request whose route would arm it, `arm`
+  or a `release` after which the shepherd arms it, has its review threads read first: any
+  unresolved thread is `threads-open`, `unresolved review thread`, and a failed read is
+  `orchestrator`, `review threads unread`, both instead of `arm` or `release`. If the route is
+  still `arm` or `release`, the repository's open `main-red` issues are read, at most once per
+  repository: while one by a trusted author (`main_red_author_trusted`: a member of a trusted
+  organization or a bot in `[trust] bots`, the rule of `agents/repo-owner/scripts/trust.py check`)
+  stands and the pull request does not close it or say `Part of` it, the route is `main-red`,
+  `main red <newest trusted issue reference>`, and a failed or malformed read is `orchestrator`,
+  `main-red unread`, both instead of `arm` or `release`. A pull request that closes one of those
+  issues (`closingIssuesReferences`) or whose body says `Part of <owner>/<repo>#<N>` for one of
+  them keeps its `arm` or `release` route. Out of scope, left to the shepherd's prose: the newest
+  removal from the merge queue, the failed-check log judgment, recorded `parked: sweep (main red)`
+  host-local rows, drafts, and the other actions of the `main-red` row in `skills/queue/SKILL.md`;
 - between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
   ready to arm or not: the shepherd releases the owner and arms it in the same turn, unless another
-  account edited a comment;
+  account edited a comment. A ready one has passed the thread and main-red reads above, and an
+  unresolved thread, a failed read, a trusted open main-red issue or a failed main-red read routes
+  `threads-open`, `orchestrator (review threads unread)`, `main-red` or `orchestrator (main-red
+  unread)` instead of `release`;
 - between rules 4 and 5, first, one with such an edited comment is `orchestrator`, `a comment was
   edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
   deletes the comment, or edits it to vouch for its text;
@@ -184,7 +219,16 @@ parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and li
 provisional, minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439). newest_review_time,
 review_unread, waits_for_sonnet, load_sonnet_fallback, junior_state, --repository and the `sonnet`
 route word: provisional, minted 2026-12-23 (UTC) by lane/451-seat-first. `names_itself` and
-SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm.
+SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm. The parameters
+`fleet_time`, `foreign`, `fleet_idle` and `repository`, and the word `fleet idle`: provisional,
+minted 2026-12-30 (UTC) by lane/919-fleet-scope. `THREADS_QUERY`, `live_threads`, the parameter
+`threads`, the `threads_open` and `threads_unread` parameters of `route` and the `threads-open`
+route word: provisional, minted 2026-12-31 (UTC) by lane/prose-to-code-stale-lanes-threads.
+`MAIN_RED_QUERY`, `live_main_red`, `main_red_author_trusted`, `repairs_main`, `PART_OF`, the
+`main_red` parameter of `collect`, the `main_red` and `main_red_unread` parameters of `route` and
+the `main-red` route word: provisional, minted 2026-12-31 (UTC) by
+lane/prose-to-code-stale-lanes-main-red.
+`live_item_end` is provisional, minted 2026-12-30 (UTC) by lane/1036-blocked-label.
 
 # THE API CONTRACT
 
@@ -200,13 +244,32 @@ It shares one API budget with every agent and script on the account, so:
    `timelineItems(last:100,itemTypes:[LABELED_EVENT])` for the labeler hold, and
    `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for the arm route. It also reads
    `headRefName`, `closingIssuesReferences(first:20)` (the first 20 issues a pull request closes,
-   for the level of `script/orchestrator_pass.py`), and the `url` of each comment and review, which
-   this script does not use: `script/orchestrator_sonnets.py` and `script/orchestrator_pass.py` run
+   read here for the main-red repair exemption and by `script/orchestrator_pass.py` for the
+   level), and the `url` of each comment and review, which this script does not use:
+   `script/orchestrator_sonnets.py` and `script/orchestrator_pass.py` run
    the same query, and a scalar field costs no point. It never runs
    `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
    --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
-   makes one member-list read for each trusted organization, once per run.
+   makes one member-list read for each trusted organization, once per run. For a ready pull request
+   whose body has a blocker line naming items, it makes one REST read per unique item named,
+   cached per run, and may make the trust read that `item_end` makes; a failed item read holds the
+   pull request and prints one line on stderr.
+   The fleet activity that `fleet idle` reads comes from those same nodes, with no further GitHub
+   read. After the routes are chosen, each ready pull request whose route would arm it (`arm`, or a
+   `release` after which the shepherd arms it) costs one more GraphQL read, `THREADS_QUERY`,
+   `repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}`,
+   one `gh api graphql` call per 100 threads (one connection), stopping at the first unresolved
+   thread; no pull request that would not be armed costs one. When the thread read leaves the
+   route `arm` or `release`, each such repository costs one GraphQL read, `MAIN_RED_QUERY`,
+   `repository(owner:$owner,name:$name){issues(states:OPEN,labels:["main-red"],first:100,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number createdAt author{__typename login}}}}`,
+   at most one per repository and none for a repository with no candidate left to arm; a
+   truncated answer is treated as a failed read. The search
+   stays with the login under `script/gh_reads.py` because a search is not moved; these repository
+   queries move to the `github-reads` token where that program puts them. A failed or malformed
+   thread read routes that pull request `orchestrator (review threads unread)`, never `arm` or
+   `release`; a failed or malformed main-red issues read routes it `orchestrator (main-red unread)`,
+   never `arm` or `release`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -223,10 +286,33 @@ by its pull request alone, never by asking that machine, so a remote owner that 
 two hours without a push, an edit or a comment is released, and any trusted author's comment, a
 sweep's included, keeps a dead one for two hours more. A remote owner whose line has no readable
 `since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
-orchestrator. A hold line still holds after its item closes, and prose or an example that opens a
-line with `Held on` holds too, inside a fenced code block as well. Review threads are not read, so
-an `arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus`
-can read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes
+orchestrator. A blocker line whose target is unreadable holds the pull request and prints one line
+on stderr naming the pull request and the item; `Held on` and prose still hold after their item
+closes, inside a fenced code block as well. Review threads are read only for
+a ready pull request whose route would arm it (`arm`, or a `release` after which the shepherd arms
+it), one `reviewThreads(first:100,after:$after)` page at a time and stopping at the first unresolved
+thread; a pull request that is not ready to arm costs no thread read. Only `isResolved` is read, so
+an outdated thread that is unresolved still withholds arming. A failed or malformed thread read
+prints `orchestrator (review threads unread)` instead of `arm` or `release`, because the sweep must
+not arm on a thread list it did not read; that fail-closed route is why a failed read never leaves
+`arm` or a ready `release` standing. Main-red issues are read only for a repository with a ready
+pull request whose route is still `arm` or `release` after the thread read, one `issues` read of
+at most 100 per repository; a failed, malformed or truncated read prints `orchestrator (main-red
+unread)` instead of `arm` or `release`, for the same reason. A `main-red` issue author counts only
+by the member list already read for reviews, with `[trust] bots` in place of `review_bots`, so a
+bot in `[trust] bots` counts and one only in `wait_bots` or `review_bots` does not. Only the first
+100 open `main-red` issues are read, and a longer list fails closed. A pull request that closes
+more than 20 issues may miss a main-red one in `closingIssuesReferences`, and one that repairs
+main only through prose other than a `Part of` line naming `<owner>/<repo>#<N>` (or a bare
+`Part of #<N>` in the same repository) is withheld. A `Part of` line is read only at a line start,
+so negated or inline prose, a line break between `Part` and `of`, or code (fenced, inline or
+indented) does not exempt; the looser `PART_OF` of `script/issue_status` is not used here. The
+main-red route does not read the
+newest removal from the merge
+queue, the failed-check log, a recorded `parked: sweep (main red)` row, drafts, or the other
+actions of the `main-red` row: those stay in `agents/shepherd.md` and `skills/queue/SKILL.md`.
+`mergeStateStatus` can read UNKNOWN while
+GitHub computes it, and that pull request waits for the next run. The routes
 are only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read
 only from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
 thread, or with a null `submittedAt` is skipped, so the review that answers a wait needs its own
@@ -238,10 +324,14 @@ ignored. A pull request by any other author is not listed, even one that a membe
 routed by hand. An edit of the body after a review lands, by anyone and for any reason, hides an
 answered wait whose owner is `none`, and a STOP that the review followed. A STOP that 100 newer
 comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown, so
-its lane is not listed here.
+its lane is not listed here. A fleet is idle by the activity of its open pull requests of trusted
+authors in public repositories only, so activity in a private repository does not keep a fleet
+active, and with `--repository` no foreign pull request is listed. The activity is the handover
+module's, so a handover's own body edit counts.
 """
 
 import contextlib
+import dataclasses
 import datetime
 import importlib.machinery
 import importlib.util
@@ -260,7 +350,8 @@ ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
 DEFAULT_RUNNING_MINUTES = 180
 REMOTE_MINUTES = 120
-HOLD_LABELS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
+HOLD_LABELS = {'needs-architect', 'needs-bench', 'needs-owner', 'held-by-lane',
+               'held-for-red-trunk'}
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
@@ -274,6 +365,10 @@ HOLD_LINE = re.compile(
     r'blocked[- ]by[*_]*:|blocked[- ](?:on|by)\b[\s:*_]*'
     r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
+PART_OF = re.compile(
+    r'^(?!(?: {4}| {0,3}\t))[ \t>*_+-]*(?:\d+[.)][ \t]+)?[*_]*Part[*_]*[ \t]+of[*_]*[ \t]+'
+    r'(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#([1-9][0-9]*)\b',
+    re.IGNORECASE | re.MULTILINE)
 EDITED_COMMENT = 'a comment was edited by another account'
 SELF_WAIT = 'a WAITING line waits on its own pull request'
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
@@ -286,6 +381,16 @@ comments(last:100){nodes{body createdAt url author{__typename login} lastEditedA
 reviews(last:100){nodes{body submittedAt url author{__typename login} lastEditedAt editor{__typename login}}}
 timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt actor{__typename login} label{name}}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
+THREADS_QUERY = (
+    'query($owner:String!,$name:String!,$number:Int!,$after:String)'
+    '{repository(owner:$owner,name:$name){pullRequest(number:$number)'
+    '{reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} '
+    'nodes{isResolved}}}}}')
+MAIN_RED_QUERY = (
+    'query($owner:String!,$name:String!)'
+    '{repository(owner:$owner,name:$name){issues(states:OPEN,labels:["main-red"],'
+    'first:100,orderBy:{field:CREATED_AT,direction:DESC})'
+    '{pageInfo{hasNextPage endCursor} nodes{number createdAt author{__typename login}}}}}')
 
 
 def parse_time(text):
@@ -437,6 +542,58 @@ def wait_author_trusted(author):
     triage, trusted = trusted_authors()
     return triage.trust.author_trusted(triage.author_login(author),
                                        triage.trust.wait_trust(trusted))
+
+
+def main_red_author_trusted(author):
+    """True when an open `main-red` issue by `author` counts: a member of a trusted organization,
+    or a bot in `[trust] bots` (`agents/repo-owner/config.toml`), the rule of
+    `agents/repo-owner/scripts/trust.py check`.
+
+    `author` is as `review_author_trusted` takes it. The member list is the one `trusted_authors`
+    already read, with `[trust] bots` in place of `review_bots`, so no further member read is
+    made. It raises `ReviewTrustUnread` as `review_author_trusted` does.
+    """
+    triage, trusted = trusted_authors()
+    bots = frozenset(login.lower() for login in trusted.settings['bots'])
+    return triage.trust.author_trusted(triage.author_login(author),
+                                       dataclasses.replace(trusted, bots=bots))
+
+
+_issue_status = []
+
+
+def repairs_main(node, repository, references):
+    """True when `node` repairs main for one of the trusted `main-red` issue `references`: it
+    closes one (`closingIssuesReferences`) or its body has a `Part of` line for one, outside code.
+
+    A bare `Part of #N` names an issue of `repository`; a full `Part of <owner>/<repo>#N` names
+    that reference. References compare without letter case. `PART_OF` matches only at a line start,
+    after optional list or quote markers and emphasis, with horizontal white space only, so
+    negated or inline prose does not exempt; fenced and inline code is removed by
+    `script/issue_status`'s `strip_code`, loaded once beside this script, and an indented code
+    line (four spaces or a tab) is not matched.
+    """
+    if not _issue_status:
+        _issue_status.append(load_beside('issue_status'))
+    status = _issue_status[0]
+    wanted = {reference.lower() for reference in references}
+    closing = node.get('closingIssuesReferences')
+    nodes = closing.get('nodes') if isinstance(closing, dict) else None
+    if isinstance(nodes, list):
+        for each in nodes:
+            if not isinstance(each, dict):
+                continue
+            where = each.get('repository')
+            number = each.get('number')
+            if (isinstance(where, dict) and isinstance(where.get('nameWithOwner'), str)
+                    and type(number) is int
+                    and f"{where['nameWithOwner']}#{number}".lower() in wanted):
+                return True
+    for match in PART_OF.finditer(status.strip_code(node.get('body') or '')):
+        ref_repo = match.group(1) or repository
+        if f'{ref_repo}#{int(match.group(2))}'.lower() in wanted:
+            return True
+    return False
 
 
 def edited_comment(node):
@@ -594,7 +751,8 @@ def parse_state_line(owner, line):
 
 def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
           hand_off=None, remote=False, stale_remote=False, arm=False, sonnet=False,
-          set_aside=None):
+          set_aside=None, fleet_idle=False, threads_open=False, threads_unread=False,
+          main_red=None, main_red_unread=False):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
@@ -604,15 +762,45 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     session whose hand-off waits for this owner and pull request, or None, and `set_aside` the
     session of this owner whose hand-off was set aside, or None. `remote` and
     `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
-    ready to arm; `sonnet` is true when it waits for a Sonnet senior.
+    ready to arm; `sonnet` is true when it waits for a Sonnet senior; `fleet_idle` is true for a
+    pull request of another fleet whose fleet is idle, which routes `release` with cause
+    `fleet idle` before every other rule. `threads_open` and `threads_unread` are the result of
+    the review-thread read that `collect` makes only for a ready pull request whose route would
+    be `arm` or `release` and which would be armed (`arm` true): `threads_open` true when any
+    thread is unresolved, `threads_unread` true when the read failed, and either withholds that
+    route in favour of `threads-open` or `orchestrator`. `main_red` is the newest trusted open
+    `main-red` issue reference of the repository when one stands, and `main_red_unread` is true
+    when the main-red issues read failed; with `arm` true either withholds that route in favour
+    of `main-red` (cause `main red <reference>`) or `orchestrator` (cause `main-red unread`).
     """
+    def withheld():
+        if main_red_unread:
+            return ('orchestrator', 'main-red unread')
+        if main_red is not None:
+            return ('main-red', f'main red {main_red}')
+        if threads_unread:
+            return ('orchestrator', 'review threads unread')
+        return ('threads-open', 'unresolved review thread')
+
+    def held_by_reads():
+        return (threads_unread or threads_open or main_red_unread
+                or main_red is not None)
+
     state, minutes, here, top_level = owner_state
+    if fleet_idle:
+        if arm and held_by_reads():
+            return withheld()
+        return ('release', 'fleet idle')
     if arm and not stale_remote:
+        if held_by_reads():
+            return withheld()
         return ('arm', 'ready clean unarmed')
     for name, (wstate, wminutes, _, _) in waited:
         if wstate == 'running' and (wminutes is None or wminutes < running_minutes):
             return ('leave', f'waits on {name} running')
     if stale_remote:
+        if arm and held_by_reads():
+            return withheld()
         return ('release', 'owner remote idle')
     if state == 'running' and (minutes is None or minutes < running_minutes):
         return ('leave', 'owner running')
@@ -711,28 +899,54 @@ def remote_owner_state(owner, node, commit, now, local_host):
     return (True, (now - idle_since).total_seconds() > REMOTE_MINUTES * 60)
 
 
-def is_held(node):
+def is_held(node, item_end=None):
     """True when `node` has a label in `HOLD_LABELS`, or a body line that `HOLD_LINE` matches. A
-    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits."""
+    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits. A
+    `Blocked-by:` or `Blocked on:` line naming only items ends when every item it names has ended;
+    `Held on` and prose hold regardless. An item that cannot be read holds the pull request and
+    prints one line on stderr naming the pull request and the item."""
     if any(label.get('name') in HOLD_LABELS
            for label in (node.get('labels') or {}).get('nodes') or []):
         return True
-    return any(HOLD_LINE.match(line) for line in (node.get('body') or '').split('\n'))
+    body = node.get('body') or ''
+    if not any(HOLD_LINE.match(line) for line in body.split('\n')):
+        return False
+    repository = node['repository']['nameWithOwner'].lower()
+    key = f'{repository}#{node["number"]}'
+    items = load_sonnet_fallback().body_items(
+        body, repository, key, types.SimpleNamespace(HOLD_LINE=HOLD_LINE, ORGS=ORGS))
+    if items is None:
+        return True
+    if items == ():
+        return False
+    if item_end is None:
+        return True
+    for item in items:
+        try:
+            if item_end(item, wait_author_trusted) is None:
+                return True
+        except ReviewTrustUnread:
+            raise
+        except (RuntimeError, KeyError, TypeError, ValueError) as error:
+            print(f'stale_lanes: {key}: {item}: {error}', file=sys.stderr)
+            return True
+    return False
 
 
-def is_armable(node):
+def is_armable(node, item_end=None):
     """True when `node` is ready, not from a fork, CLEAN, unarmed and not held."""
     return (node.get('isDraft') is False
             and node.get('isCrossRepository') is False
             and node.get('mergeStateStatus') == 'CLEAN'
             and node.get('autoMergeRequest') is None
             and node.get('mergeQueueEntry') is None
-            and not is_held(node))
+            and not is_held(node, item_end))
 
 
-def assess(node, now, minutes, local_host=None):
+def assess(node, now, minutes, local_host=None, item_end=None, fleet_time=None, foreign=False):
     """One search node judged at `now`, as None or
-    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet)`.
+    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet,
+    fleet_idle)`.
 
     A node is skipped when it carries no number, when its owner line names no owner, when it has
     no head commit, when it is armed, can still move and has a remote owner, and when its author
@@ -756,6 +970,14 @@ def assess(node, now, minutes, local_host=None):
     `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that line
     and never carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns,
     measured against the body's time for a body wait.
+
+    A `foreign` node (only `collect` passes it) is one of another fleet. It is skipped when
+    `fleet_time` is not None and under `REMOTE_MINUTES` old, when it has a merge-queue entry or
+    auto-merge, or when `is_held` is true; otherwise its idle time comes from `fleet_time`, or
+    `REMOTE_MINUTES` when that is None, it keeps the trusted-author test and the edited-comment
+    and reason rules, without the quiet, Sonnet or owner `none` rules, and its
+    `remote`, `stale_remote` and `sonnet` fields are False with `fleet_idle` true; its `arm` field
+    is true when it is ready to arm once released.
     """
     if not node.get('number'):
         return None
@@ -766,6 +988,37 @@ def assess(node, now, minutes, local_host=None):
     if not commits:
         return None
     commit = commits[0]['commit']
+    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
+    reader = None
+    if item_end is not None:
+        def reader(item, wait_trusted):
+            if not wait_author_trusted(node.get('author')):
+                return None
+            return item_end(item, wait_trusted)
+    if foreign:
+        if (fleet_time is not None
+                and now - fleet_time < datetime.timedelta(minutes=REMOTE_MINUTES)):
+            return None
+        if (node.get('mergeQueueEntry') is not None or node.get('autoMergeRequest') is not None
+                or is_held(node, reader)):
+            return None
+        last = (fleet_time if fleet_time is not None
+                else now - datetime.timedelta(minutes=REMOTE_MINUTES))
+        idle = int((now - last).total_seconds() // 60)
+        if not wait_author_trusted(node.get('author')):
+            return None
+        if edited_comment(node):
+            return (target, owner, idle, EDITED_COMMENT, [], False, False, False, False, False,
+                    True)
+        events = timed_events(node)
+        body_time = node.get('lastEditedAt') or node['createdAt']
+        line, answered = waiting_state(events, node.get('body') or '', body_time)
+        waited = waited_owners(line, owner)
+        if names_itself(line, target):
+            line, answered = SELF_WAIT, False
+        arm = is_armable(node, reader) and (answered or review_wait(line) is None)
+        reason = cut_reason(line)
+        return (target, owner, idle, reason, waited, answered, False, False, arm, False, True)
     remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
     queued = node.get('mergeQueueEntry') is not None
     moving = checks_running(commit) or node.get('mergeStateStatus') in ('CLEAN', 'UNKNOWN')
@@ -775,17 +1028,17 @@ def assess(node, now, minutes, local_host=None):
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
     quiet = not queued and not checks_running(commit) and idle >= minutes
-    arm = is_armable(node)
+    arm = is_armable(node, reader)
     if not (stale_remote or arm or quiet):
         return None
     if not wait_author_trusted(node.get('author')):
         return None
     labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
-    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
     if edited_comment(node):
         if not (stale_remote or quiet) or (owner == 'none' and 'needs-architect' in labels):
             return None
-        return target, owner, idle, EDITED_COMMENT, [], False, remote, stale_remote, False, False
+        return (target, owner, idle, EDITED_COMMENT, [], False, remote, stale_remote, False, False,
+                False)
     events = timed_events(node)
     body_time = node.get('lastEditedAt') or node['createdAt']
     line, answered = waiting_state(events, node.get('body') or '', body_time)
@@ -813,7 +1066,8 @@ def assess(node, now, minutes, local_host=None):
                     or not review_unread(newest_review_time(events), body_time, now, minutes)):
                 return None
     reason = cut_reason(line)
-    return target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet
+    return (target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet,
+            False)
 
 
 def format_line(stalled):
@@ -831,26 +1085,51 @@ def format_line(stalled):
     return line
 
 
-def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None):
+def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None,
+            item_end=None, repository=None, threads=None, main_red=None):
     """Every listed tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
     search page, or raises `RuntimeError`. The first page's `issueCount` above 1000 earns one line
-    on stderr, since only the first 1000 are read. Each node is passed to `assess`, a None node is
-    skipped, and `pageInfo` is followed until it has no next page.
+    on stderr, since only the first 1000 are read. Every page is read into a list before any node
+    is judged. A None node is skipped, and `pageInfo` is followed until it has no next page.
+
+    `local_host` is this machine's short hostname; with None no owner reads as remote and no node
+    is foreign. A node is foreign when `fleet_owner.fleet_of` of its body, with `local_host`
+    lowercased, is not that fleet. With `local_host` not None and `repository` None, the newest
+    activity of each foreign fleet is read first over all nodes of trusted authors, by
+    `orchestrator_handover.newest`, and a foreign node is passed to `assess` with that time as
+    `fleet_time` and `foreign=True`; a local node is passed neither keyword. With `repository` not
+    None no foreign node is judged and no `fleet idle` line is listed, since one repository cannot
+    tell whether a fleet is idle. All other arguments and the `states` call stay as they were.
 
     After gathering, `states(owners, now)` is called once, and not at all when nothing is listed,
     with the sorted distinct owner strings among the owners and their waited lists. It returns a
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
-    passed to `route` for rule 5, and the `sonnet` flag with them. `hand_offs()` gives the
-    hand-offs that wait on this
-    machine, a dict from `(owner string, pull request)` to the session, and those set aside there
-    from `(owner string, None)`. `local_host` is this
-    machine's short hostname; with None no owner reads as remote.
+    passed to `route` for rule 5, and the `sonnet` and `fleet_idle` flags with them. `hand_offs()`
+    gives the hand-offs that wait on this machine, a dict from `(owner string, pull request)` to
+    the session, and those set aside there from `(owner string, None)`.
+
+    `threads(target)` returns true when the pull request `target` has an unresolved review thread,
+    false when every thread is resolved, and raises when the threads cannot be read; with None
+    every route that would arm a ready pull request is withheld as unread. It is called only for a
+    ready pull request whose route would otherwise be `arm` or `release` (one the shepherd arms
+    after releasing it), once per such pull request, and a failed read routes it `orchestrator
+    (review threads unread)`.
+
+    `main_red(repository)` returns the open `main-red` issues of `repository` as dicts with
+    `number`, optional `createdAt` and `author` (GitHub's GraphQL `author`), and raises when they
+    cannot be read; with None every route that would arm a ready pull request is withheld as
+    unread. It is called at most once per repository, and only for a ready pull request whose
+    route is still `arm` or `release` after the thread read (one the shepherd arms, directly or
+    after releasing it). Only issues whose author `main_red_author_trusted` accepts count. While
+    one stands, a pull request that closes one or whose body says `Part of` one keeps its route;
+    any other is routed `main-red` (cause `main red <newest trusted reference>`) or `orchestrator
+    (main-red unread)` when the read fails or is malformed.
     """
-    stalled = []
+    nodes = []
     after = None
     first = True
     while True:
@@ -859,16 +1138,51 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
             print(f'stale_lanes: the search found {search["issueCount"]} pull requests; '
                   'only the first 1000 are read', file=sys.stderr)
         first = False
-        for node in search['nodes']:
-            if node is None:
-                continue
-            result = assess(node, now, minutes, local_host)
-            if result is not None:
-                stalled.append(result)
+        nodes.extend(search['nodes'])
         info = search['pageInfo']
         if not info['hasNextPage']:
             break
         after = info['endCursor']
+    fleet_owner = handover = None
+    local = None
+    if local_host is not None:
+        fleet_owner = load_beside('fleet_owner.py')
+        handover = load_beside('orchestrator_handover.py')
+        local = local_host.lower()
+
+    def foreign(node):
+        return (local is not None
+                and fleet_owner.fleet_of(node.get('body') or '', local) != local)
+
+    fleet_times = {}
+    if local is not None and repository is None:
+        proxy = types.SimpleNamespace(parse_time=parse_time,
+                                      parse_owner_since=parse_owner_since)
+        for node in nodes:
+            if node is None or not foreign(node):
+                continue
+            if not wait_author_trusted(node.get('author')):
+                continue
+            fleet = fleet_owner.fleet_of(node.get('body') or '', local)
+            when = handover.newest(node, proxy, wait_author_trusted)
+            if when is not None and (fleet not in fleet_times or when > fleet_times[fleet]):
+                fleet_times[fleet] = when
+    stalled = []
+    node_by_target = {}
+    for node in nodes:
+        if node is None:
+            continue
+        if foreign(node):
+            if repository is not None:
+                continue
+            fleet = fleet_owner.fleet_of(node.get('body') or '', local)
+            result = assess(node, now, minutes, local_host, item_end=item_end,
+                            fleet_time=fleet_times.get(fleet), foreign=True)
+        else:
+            result = assess(node, now, minutes, local_host, item_end=item_end)
+        if result is not None:
+            stalled.append(result)
+            node_by_target[result[0]] = node
     if not stalled:
         return []
     owners = sorted({item[1] for item in stalled}
@@ -876,17 +1190,91 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
     known = states(owners, now)
     waiting = hand_offs()
     unknown = ('unknown', None, False, False)
+    main_red_cache = {}
+
+    def main_red_of(name):
+        """`(unread, references)` for repository `name`, read once per run."""
+        if name in main_red_cache:
+            return main_red_cache[name]
+        try:
+            if main_red is None:
+                raise RuntimeError('no main-red issues read')
+            found = main_red(name)
+            if not isinstance(found, list):
+                raise RuntimeError('the main-red issue answer is malformed')
+            trusted = []
+            for issue in found:
+                if (not isinstance(issue, dict)
+                        or type(issue.get('number')) is not int or issue['number'] < 1):
+                    raise RuntimeError('the main-red issue answer is malformed')
+                if main_red_author_trusted(issue.get('author')):
+                    trusted.append(issue)
+            trusted.sort(key=lambda issue: (str(issue.get('createdAt') or ''),
+                                            issue['number']), reverse=True)
+            result = (False, [f'{name}#{issue["number"]}' for issue in trusted])
+        except ReviewTrustUnread:
+            raise
+        except Exception:
+            result = (True, [])
+        main_red_cache[name] = result
+        return result
+
     routed = []
     for (target, owner, idle, reason, waited, answered, remote, stale_remote,
-         arm, sonnet) in stalled:
+         arm, sonnet, fleet_idle) in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
+        route_args = dict(reason=reason, answered=answered, hand_off=waiting.get((owner, target)),
+                          remote=remote, stale_remote=stale_remote, arm=arm, sonnet=sonnet,
+                          set_aside=waiting.get((owner, None)), fleet_idle=fleet_idle)
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
-                                  running_minutes, reason=reason, answered=answered,
-                                  hand_off=waiting.get((owner, target)), remote=remote,
-                                  stale_remote=stale_remote, arm=arm, sonnet=sonnet,
-                                  set_aside=waiting.get((owner, None)))
+                                  running_minutes, **route_args)
+        if arm and route_name in ('arm', 'release'):
+            threads_open = threads_unread = False
+            if threads is None:
+                threads_unread = True
+            else:
+                try:
+                    threads_open = bool(threads(target))
+                except Exception:
+                    threads_unread = True
+            if threads_open or threads_unread:
+                route_name, cause = route(
+                    owner, known.get(owner, unknown), waited_states, running_minutes,
+                    threads_open=threads_open, threads_unread=threads_unread, **route_args)
+            if route_name in ('arm', 'release'):
+                repo = target.partition('#')[0]
+                unread, references = main_red_of(repo)
+                if unread:
+                    route_name, cause = route(
+                        owner, known.get(owner, unknown), waited_states, running_minutes,
+                        main_red_unread=True, **route_args)
+                elif references and not repairs_main(node_by_target[target], repo, references):
+                    route_name, cause = route(
+                        owner, known.get(owner, unknown), waited_states, running_minutes,
+                        main_red=references[0], **route_args)
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
+
+
+def live_item_end():
+    """A lazy, cached `item_end(item, wait_trusted)` reader that asks GitHub for each item once
+    per run. It reads no trust and calls no GitHub until it is called; a failed read is not
+    cached."""
+    cache = {}
+
+    def item_end(item, wait_trusted):
+        if item in cache:
+            return cache[item]
+        fallback = load_sonnet_fallback()
+        triage, trusted = trusted_authors()
+        try:
+            ended = fallback.item_end(triage.trust.gh, item, wait_trusted)
+        except triage.trust.Failure as error:
+            raise RuntimeError(str(error))
+        cache[item] = ended
+        return ended
+
+    return item_end
 
 
 def live_fetch(after, repository=None):
@@ -918,6 +1306,110 @@ def live_fetch(after, repository=None):
     if 'data' not in answer:
         raise RuntimeError(out.stderr.strip())
     return answer['data']
+
+
+def live_threads(target):
+    """True when `target` has an unresolved review thread, False when every thread is resolved,
+    or `RuntimeError` when GitHub gives no answer or a malformed one.
+
+    `target` is `<owner>/<repo>#<N>`. One `gh api graphql` call with `THREADS_QUERY` per 100
+    threads, following `pageInfo` and stopping at the first unresolved thread. A repeated cursor,
+    an error answer or a node without a boolean `isResolved` raises `RuntimeError`.
+    """
+    repository, _, number = target.partition('#')
+    owner, _, name = repository.partition('/')
+    after, seen = None, set()
+    while True:
+        cmd = ['gh', 'api', 'graphql', '-f', 'query=' + THREADS_QUERY,
+               '-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + number]
+        if after is not None:
+            cmd += ['-f', 'after=' + after]
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as error:
+            raise RuntimeError(str(error))
+        if out.returncode != 0:
+            raise RuntimeError(out.stderr.strip())
+        try:
+            answer = json.loads(out.stdout)
+        except ValueError:
+            raise RuntimeError(out.stderr.strip() or out.stdout.strip())
+        if not isinstance(answer, dict) or answer.get('errors'):
+            raise RuntimeError(str(answer.get('errors') if isinstance(answer, dict)
+                                     else answer).strip())
+        try:
+            threads = answer['data']['repository']['pullRequest']['reviewThreads']
+            info, nodes = threads['pageInfo'], threads['nodes']
+            more, cursor = info['hasNextPage'], info['endCursor']
+        except (KeyError, TypeError):
+            raise RuntimeError('the review thread answer is malformed')
+        if (not isinstance(nodes, list) or not isinstance(more, bool)
+                or (more and not isinstance(cursor, str))):
+            raise RuntimeError('the review thread answer is malformed')
+        for node in nodes:
+            if not isinstance(node, dict) or not isinstance(node.get('isResolved'), bool):
+                raise RuntimeError('the review thread answer is malformed')
+            if node['isResolved'] is False:
+                return True
+        if not more:
+            return False
+        if cursor in seen:
+            raise RuntimeError('the review thread answer repeated a cursor')
+        seen.add(cursor)
+        after = cursor
+
+
+def live_main_red(repository):
+    """The open `main-red` issues of `repository` as `{'number', 'createdAt', 'author'}` dicts,
+    or `RuntimeError` when GitHub gives no answer or a malformed one.
+
+    `repository` is `<owner>/<repo>`. One `gh api graphql` call with `MAIN_RED_QUERY` reads the
+    first 100 open issues labelled `main-red`, newest first; a truncated answer (`hasNextPage`
+    true), an error answer, a missing or malformed node, or a non-zero exit raises `RuntimeError`.
+    """
+    owner, _, name = repository.partition('/')
+    cmd = ['gh', 'api', 'graphql', '-f', 'query=' + MAIN_RED_QUERY,
+           '-f', 'owner=' + owner, '-f', 'name=' + name]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(str(error))
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip())
+    try:
+        answer = json.loads(out.stdout)
+    except ValueError:
+        raise RuntimeError(out.stderr.strip() or out.stdout.strip())
+    if not isinstance(answer, dict) or answer.get('errors'):
+        raise RuntimeError(str(answer.get('errors') if isinstance(answer, dict)
+                                 else answer).strip())
+    try:
+        issues = answer['data']['repository']['issues']
+        info, nodes = issues['pageInfo'], issues['nodes']
+        more = info['hasNextPage']
+    except (KeyError, TypeError):
+        raise RuntimeError('the main-red issue answer is malformed')
+    if not isinstance(nodes, list) or not isinstance(more, bool):
+        raise RuntimeError('the main-red issue answer is malformed')
+    if more:
+        raise RuntimeError('the main-red issue answer is truncated')
+    found = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise RuntimeError('the main-red issue answer is malformed')
+        number = node.get('number')
+        author = node.get('author')
+        created = node.get('createdAt')
+        if (type(number) is not int or number < 1
+                or not (created is None or isinstance(created, str))
+                or not (author is None
+                        or (isinstance(author, dict)
+                            and isinstance(author.get('__typename'), str)
+                            and (author.get('login') is None
+                                 or isinstance(author.get('login'), str))))):
+            raise RuntimeError('the main-red issue answer is malformed')
+        found.append({'number': number, 'createdAt': created, 'author': author})
+    return found
 
 
 def load_owner_state():
@@ -1052,7 +1544,9 @@ def main(argv):
             return live_fetch(after, repository)
     try:
         stalled = collect(fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
-                          live_states, running_minutes, live_hand_offs, live_host())
+                          live_states, running_minutes, live_hand_offs, live_host(),
+                          live_item_end(), repository=repository, threads=live_threads,
+                          main_red=live_main_red)
     except ReviewTrustUnread as error:
         print(f'stale_lanes: {error}', file=sys.stderr)
         return 2
@@ -1066,13 +1560,14 @@ def main(argv):
 
 def selftest():
     """Check `assess`, `opens_review`, `timed_events`, `waiting_state`, `route`,
-    `waiting_reason`, `main` and `collect` with no network call; 0 or 1.
+    `waiting_reason`, `main`, `collect`, `live_threads`, `live_main_red`,
+    `main_red_author_trusted` and `repairs_main` with no network call; 0 or 1.
 
     Every case runs even when an earlier one fails; each failure prints one line naming the case
     number and a few words of label, and the count of checks made prints on success. The fixture
     directory is found beside this file, so the self-test works from any working directory.
     """
-    global live_fetch, live_states, load_owner_state, load_review_trust
+    global live_fetch, live_threads, live_states, load_owner_state, load_review_trust
 
     def bytecode():
         """Each file in `script/__pycache__` with its modification time, empty when it is absent."""
@@ -1103,6 +1598,7 @@ def selftest():
                   'comments': {'nodes': []},
                   'reviews': {'nodes': []},
                   'timelineItems': {'nodes': []},
+                  'closingIssuesReferences': {'nodes': []},
                   'committedDate': '2026-12-13T11:00:00Z',
                   'rollup': None}
         fields.update(kw)
@@ -1122,6 +1618,7 @@ def selftest():
             'comments': fields['comments'],
             'reviews': fields['reviews'],
             'timelineItems': fields['timelineItems'],
+            'closingIssuesReferences': fields['closingIssuesReferences'],
             'commits': {'nodes': [{'commit': {
                 'oid': '0' * 40,
                 'committedDate': fields['committedDate'],
@@ -1154,7 +1651,7 @@ def selftest():
 
     def stalled(value, reason, waited=(), answered=False):
         return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered,
-                False, False, False, False)
+                False, False, False, False, False)
 
     def st(state_name, minutes=None, here=False, top_level=False):
         return (state_name, minutes, here, top_level)
@@ -1252,7 +1749,7 @@ def selftest():
     check(10, 'a released lane that waits on its own orchestrator', assess(node(
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
              '\nWAITING nifeos/nife#1 on orchestrator\n'), now, 20),
-        ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False))
+        ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False, False))
     check(10, 'an owner none self wait routes to the orchestrator',
           route('none', st('ended', 5), [], 180, reason=SELF_WAIT),
           ('orchestrator', SELF_WAIT))
@@ -1284,7 +1781,7 @@ def selftest():
         return {owner: known[owner] for owner in owners if owner in known}
     try:
         got_lines = [format_line(item) for item in collect(
-            fixture_fetch, now, 20, fixture_states, 180)]
+            fixture_fetch, now, 20, fixture_states, 180, threads=lambda target: False)]
     except Exception as error:
         got_lines = f'raised {error!r}'
     check(11, 'the fixtures', got_lines, want_lines)
@@ -1431,6 +1928,21 @@ def selftest():
           ({'claude-code@anvil/a1': ('unknown', None, False, False),
             'opencode@anvil/ses_x': ('unknown', None, False, False)}, 1, True))
 
+    stderr = io.StringIO()
+    saved_loader = load_owner_state
+    load_owner_state = broken_loader
+    try:
+        with contextlib.redirect_stderr(stderr):
+            got = live_host()
+    except Exception as error:
+        got = f'raised {error!r}'
+    finally:
+        load_owner_state = saved_loader
+    lines = stderr.getvalue().splitlines()
+    check(19, 'host name unavailable',
+          (got, len(lines), bool(lines) and lines[0].startswith(
+              'stale_lanes: host name unavailable')), (None, 1, True))
+
     saved_env = {name: os.environ.get(name)
                  for name in ('AGENT_WORKFLOW_OWNERS', 'XDG_STATE_HOME')}
     had_env = {name: name in os.environ for name in saved_env}
@@ -1531,11 +2043,11 @@ def selftest():
     check(27, 'owner none with an unanswered plan review', assess(node(
         body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
         ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
     check(27, 'a bare none with an unanswered plan review', assess(node(
         body=none_body.replace('`none`', 'none') + '\nWAITING plan-review on nifeos/nife#1\n'),
         now, 20), ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-                   False, False, False, False))
+                   False, False, False, False, False))
     check(27, 'owner none with another wait', assess(node(
         body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
     check(27, 'needs-architect with owner none', assess(node(
@@ -1605,7 +2117,7 @@ def selftest():
           assess(wording, now, 20),
           ('nifeos/nife#1', 'none', 60,
            'plan-review on nifeos/nife#1, round 3 findings answered', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
     check(34, 'and it still routes to a reviewer', route(
         'none', st('ended', 5), [], 180,
         reason='plan-review on nifeos/nife#1, round 3 findings answered'),
@@ -1618,7 +2130,7 @@ def selftest():
                                     '2026-12-13T10:00:00Z')]})
     check(35, 'a review older than the body edit does not answer', assess(body_wait, now, 20),
           ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
 
     body_answered = node(
         body=owner_line + '\nWAITING plan-review on nifeos/nife#1\n',
@@ -1781,7 +2293,7 @@ def selftest():
                 heading, at, stranger)]}}), now, 20)
         check(43, f'on owner none the wait still routes to a reviewer: {form}',
               unowned, ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False,
-                        False))
+                        False, False))
         check(43, f'on owner none the wait still routes to a reviewer: route, {form}',
               route('none', st('unknown'), [], 180, reason=final, answered=False),
               ('review', 'waiting final-review'))
@@ -1887,7 +2399,8 @@ def selftest():
             ('the reviewer App', app, False), ('another bot', smelter, False),
             ('a user named like the agents App', look_alike, False),
             ('a member', calef, True), ('the agents App', agents_app, True)):
-        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False,
+                   False)
         for where, got, want in (
                 ('a named owner', node(author=author), stalled(60, None)),
                 ('owner none, wait in the body', node(author=author, body=none_wait), unowned),
@@ -1927,13 +2440,20 @@ def selftest():
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
         stalled(60, final))
 
-    def listed(value):
+    def listed(value, item_end=None, threads=lambda target: False,
+               main_red=lambda repository: []):
         """The lines `collect` gives for the one node `value` on the host `anvil`."""
         page = {'search': {'issueCount': 1, 'nodes': [value], 'pageInfo': {'hasNextPage': False}}}
         return [format_line(item) for item in collect(
-            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil')]
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil', item_end,
+            threads=threads, main_red=main_red)]
 
-    remote_line = owner_line.replace('@anvil/', '@patagonia/')
+    remote_line = (owner_line.replace('**Owner:**', '**Fleet:** `anvil` · **Owner:**')
+                   .replace('@anvil/', '@patagonia/'))
+
+    def foreign_line(owner='none', fleet='patagonia', since='2026-12-13T09:00Z'):
+        return (f'**Lane:** `lane/x` · **Fleet:** `{fleet}` · **Owner:** `{owner}` '
+                f'since {since}\n')
 
     def far(body=remote_line, committed='2026-12-13T09:30:00Z', **kw):
         """A node whose owner is on another host."""
@@ -1954,12 +2474,36 @@ def selftest():
     recent = '2026-12-13T11:30:00Z'
     actions = {'__typename': 'Bot', 'login': 'github-actions'}
 
+    thread_calls = []
+
+    def threads_reader(unresolved=(), fails=False):
+        def read(target):
+            thread_calls.append(target)
+            if fails:
+                raise RuntimeError('no review threads')
+            return target in unresolved
+        return read
+
     label = 'a remote owner idle past 2 hours is released'
     check(49, label, listed(far()), by_remote(150, released))
     check(49, f'{label}, its checks running', listed(far(
         rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(150, released))
     check(49, f'{label}, ready to arm', listed(ready(
         remote_line, committedDate='2026-12-13T09:30:00Z')), by_remote(150, released))
+    check(49, f'{label}, ready to arm with an unresolved review thread', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z'),
+        threads=threads_reader({target})),
+        by_remote(150, 'threads-open (unresolved review thread)'))
+    check(49, f'{label}, ready to arm with a failed thread read', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z'),
+        threads=threads_reader(fails=True)),
+        by_remote(150, 'orchestrator (review threads unread)'))
+    check(49, f'{label}, ready to arm with an unresolved thread, direct route', route(
+        'claude-code@patagonia/a1', st('unknown'), [], 180, remote=True, stale_remote=True,
+        arm=True, threads_open=True), ('threads-open', 'unresolved review thread'))
+    check(49, f'{label}, ready to arm with unread threads, direct route', route(
+        'claude-code@patagonia/a1', st('unknown'), [], 180, remote=True, stale_remote=True,
+        arm=True, threads_unread=True), ('orchestrator', 'review threads unread'))
     check(49, f'{label}, since with seconds', listed(far(
         remote_line.replace('09:00Z', '09:00:00Z'))), by_remote(150, released))
     check(49, 'not when it is armed', listed(far(
@@ -1988,6 +2532,103 @@ def selftest():
         remote_line.replace('2026-12-13T09:00Z', '2026-99-99T99:99Z'))), by_remote(150, unread))
     check(50, "a fork's owner line is not read as remote", listed(far(isCrossRepository=True)),
           by_remote(150, unread))
+
+    def collected(values, **kw):
+        page = {'search': {'issueCount': len(values), 'nodes': values,
+                           'pageInfo': {'hasNextPage': False}}}
+        kw.setdefault('main_red', lambda repository: [])
+        return [format_line(item) for item in collect(
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil',
+            threads=lambda target: False, **kw)]
+
+    fleet_idle = 'release (fleet idle)'
+    check(60, 'a foreign lane with owner none and an idle fleet',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'a foreign lane with a remote owner and an idle fleet',
+          listed(far(body=foreign_line('claude-code@patagonia/a1'),
+                     committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 claude-code@patagonia/a1 idle 150m {fleet_idle}'])
+    other = node(number=2, body='**Lane:** `lane/y` · **Fleet:** `patagonia`\n')
+    quiet = node(number=1, body=foreign_line(), committedDate='2026-12-13T09:00:00Z')
+    check(60, 'a quiet foreign lane of a fleet active 30 minutes ago',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T11:30:00Z')]), [])
+    check(60, 'a quiet foreign lane of a fleet idle exactly 120 minutes',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T10:00:00Z')]),
+          [f'nifeos/nife#1 none idle 120m {fleet_idle}'])
+    check(60, 'a quiet foreign lane of a fleet idle 119 minutes',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T10:01:00Z')]), [])
+    check(60, 'a foreign lane of an idle fleet, armed',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                     autoMergeRequest=armed)), [])
+    check(60, 'a foreign lane of an idle fleet, in the merge queue',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                     mergeQueueEntry={'state': 'QUEUED'})), [])
+    for name in sorted(HOLD_LABELS):
+        check(60, f'a foreign lane of an idle fleet, label {name}',
+              listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                         labels={'nodes': [{'name': name}]})), [])
+    check(60, 'a foreign lane of an idle fleet, a holding body line',
+          listed(far(body=foreign_line() + 'Blocked-by: nifeos/nife#9\n',
+                     committed='2026-12-13T09:30:00Z')), [])
+    foreign_idle = node(body=foreign_line(), committedDate='2026-12-13T09:30:00Z')
+    check(60, 'with --repository a foreign lane is not listed',
+          collected([foreign_idle], repository='nifeos/nife'), [])
+    check(60, 'without --repository the same foreign lane is listed',
+          collected([foreign_idle]),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'fleet idle routes release before arm',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True),
+          ('release', 'fleet idle'))
+    check(60, 'a ready fleet idle with an unresolved thread routes threads-open',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True,
+                threads_open=True), ('threads-open', 'unresolved review thread'))
+    check(60, 'a ready fleet idle with unread threads routes the orchestrator',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True,
+                threads_unread=True), ('orchestrator', 'review threads unread'))
+    ready_foreign = far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                        isDraft=False, mergeStateStatus='CLEAN',
+                        rollup=rollup(check_runs=[('SUCCESS', 3)]))
+    check(60, 'a ready foreign lane of an idle fleet with resolved threads',
+          listed(ready_foreign, threads=threads_reader()),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'a ready foreign lane of an idle fleet with an unresolved thread',
+          listed(ready_foreign, threads=threads_reader({target})),
+          [f'nifeos/nife#1 none idle 150m threads-open (unresolved review thread)'])
+    check(60, 'a ready foreign lane of an idle fleet with a failed thread read',
+          listed(ready_foreign, threads=threads_reader(fails=True)),
+          [f'nifeos/nife#1 none idle 150m orchestrator (review threads unread)'])
+
+    check(61, 'a foreign lane whose author is not trusted',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z', author=stranger)),
+          [])
+    check(61, "an untrusted foreign lane's activity does not keep its fleet active",
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T11:30:00Z', author=stranger)]),
+          [f'nifeos/nife#1 none idle 180m {fleet_idle}'])
+    check(61, 'a foreign lane of an idle fleet with an edited comment',
+          listed(far(
+              body=foreign_line(), committed='2026-12-13T09:30:00Z',
+              comments={'nodes': [dict(
+                  comment('Pushed.', '2026-12-13T09:00:00Z'),
+                  lastEditedAt='2026-12-13T11:00:00Z',
+                  editor={'__typename': 'Bot', 'login': 'an-app'})]})),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle} waiting {EDITED_COMMENT}'])
+    check(61, 'a foreign lane with no fleet activity is idle 120 minutes',
+          assess(far(body=foreign_line(), committed='2026-12-13T09:30:00Z'),
+                 now, 20, 'anvil', fleet_time=None, foreign=True),
+          ('nifeos/nife#1', 'none', 120, None, [], False,
+           False, False, False, False, True))
+    check(61, 'a foreign lane whose WAITING line names itself',
+          listed(far(body=foreign_line() + '\nWAITING nifeos/nife#1 on orchestrator\n',
+                     committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle} waiting {SELF_WAIT}'])
+    check(61, 'a page with a None node',
+          collected([None, foreign_idle]),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
 
     to_arm = ['nifeos/nife#1 none idle 5m arm (ready clean unarmed)']
     label = 'ready, clean and unarmed is routed to arm'
@@ -2019,6 +2660,96 @@ def selftest():
         check(52, f'{label}: {line}', listed(ready(f'{none_body}\n{line}\n')), [])
     for line in ('Blocked on: nothing', 'Blocked on: the owner marking this ready'):
         check(52, f'no hold: {line!r}', listed(ready(f'{none_body}\n{line}\n')), to_arm)
+    check(52, 'no hold: Blocked-by: none',
+          listed(ready(f'{none_body}\nBlocked-by: none\n')), to_arm)
+
+    def ends_at(*ended):
+        return lambda item, wait_trusted: (
+            parse_time('2026-12-13T11:00:00Z') if item in ended else None)
+
+    blocked_by = f'{none_body}\nBlocked-by: nifeos/nife#9\n'
+    check(60, 'a ready pull request whose blocker item has merged is armed',
+          listed(ready(blocked_by), ends_at('nifeos/nife#9')), to_arm)
+    check(60, 'a ready pull request whose blocker item is open stays held',
+          listed(ready(blocked_by), ends_at()), [])
+    check(60, 'a ready pull request with one merged and one open blocker stays held',
+          listed(ready(f'{none_body}\nBlocked-by: nifeos/nife#9 and nifeos/nife#10\n'),
+                 ends_at('nifeos/nife#9')), [])
+    check(60, 'a Held on line with a merged item stays held',
+          listed(ready(f'{none_body}\nHeld on nifeos/nife#9\n'), ends_at('nifeos/nife#9')), [])
+
+    def broken_item(item, wait_trusted):
+        raise RuntimeError('item read failed')
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        got = listed(ready(blocked_by), broken_item)
+    lines = stderr.getvalue().splitlines()
+    check(60, 'an unreadable item holds the pull request and prints one line',
+          (got, len(lines), lines[0] if lines else ''),
+          ([], 1, 'stale_lanes: nifeos/nife#1: nifeos/nife#9: item read failed'))
+
+    def unread_review_trust(item, wait_trusted):
+        raise ReviewTrustUnread('no member list')
+    try:
+        got = listed(ready(blocked_by), unread_review_trust)
+    except ReviewTrustUnread as error:
+        got = ('raised', str(error))
+    check(60, 'ReviewTrustUnread from an item reader propagates', got,
+          ('raised', 'no member list'))
+
+    calls = []
+    def counting_item(item, wait_trusted):
+        calls.append(item)
+        return parse_time('2026-12-13T11:00:00Z')
+    got = listed(ready(blocked_by, author=stranger), counting_item)
+    check(60, 'an untrusted author does not call the item reader', (got, calls), ([], []))
+
+    real_triage = load_beside('opencode_junior').load_repo_script('triage')
+    def gh_fails(*args):
+        raise real_triage.trust.Failure('HTTP 502: Bad Gateway')
+    _, stand_in_trusted = member_review_trust()
+    stand_in_triage = types.SimpleNamespace(
+        trust=types.SimpleNamespace(
+            gh=gh_fails, Failure=real_triage.trust.Failure,
+            author_trusted=real_triage.trust.author_trusted,
+            wait_trust=real_triage.trust.wait_trust),
+        author_login=real_triage.author_login)
+    saved_review_trust = load_review_trust
+    load_review_trust = lambda: (stand_in_triage, stand_in_trusted)
+    _review_trust.clear()
+    stderr = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(stderr):
+            got = listed(ready(blocked_by), live_item_end())
+    finally:
+        load_review_trust = saved_review_trust
+        _review_trust.clear()
+    lines = stderr.getvalue().splitlines()
+    check(60, 'a failed read of the real item reader holds the pull request',
+          (got, len(lines), lines[0] if lines else ''),
+          ([], 1, 'stale_lanes: nifeos/nife#1: nifeos/nife#9: HTTP 502: Bad Gateway'))
+    gh_calls = []
+    def gh_ok(*args):
+        gh_calls.append(args)
+        return json.dumps({'state': 'closed',
+                           'pull_request': {'merged_at': '2026-12-13T11:00:00Z'}})
+    ok_triage = types.SimpleNamespace(
+        trust=types.SimpleNamespace(
+            gh=gh_ok, Failure=real_triage.trust.Failure,
+            author_trusted=real_triage.trust.author_trusted,
+            wait_trust=real_triage.trust.wait_trust),
+        author_login=real_triage.author_login)
+    load_review_trust = lambda: (ok_triage, stand_in_trusted)
+    _review_trust.clear()
+    try:
+        reader = live_item_end()
+        first = listed(ready(blocked_by), reader)
+        second = listed(ready(blocked_by), reader)
+    finally:
+        load_review_trust = saved_review_trust
+        _review_trust.clear()
+    check(60, 'the real item reader caches a merged item across calls',
+          (first, second, len(gh_calls)), (to_arm, to_arm, 1))
     waits = {'comments': {'nodes': [asked]}, 'committedDate': '2026-12-13T11:00:00Z'}
     check(52, 'an unanswered review wait is not armed', listed(ready(**waits)),
           [f'nifeos/nife#1 none idle 60m review (waiting final-review) waiting {final}'])
@@ -2048,6 +2779,264 @@ def selftest():
     check(54, "the agents App's own is armed", listed(ready(author=agents_app)), to_arm)
     check(54, "the agents App's own is released", listed(far(author=agents_app)),
           by_remote(150, released))
+
+    check(62, 'an arm candidate with an unresolved review thread',
+          listed(ready(), threads=threads_reader({target})),
+          ['nifeos/nife#1 none idle 5m threads-open (unresolved review thread)'])
+    check(62, 'an arm candidate with only resolved review threads',
+          listed(ready(), threads=threads_reader()), to_arm)
+    check(62, 'a failed review thread read withholds arm',
+          listed(ready(), threads=threads_reader(fails=True)),
+          ['nifeos/nife#1 none idle 5m orchestrator (review threads unread)'])
+    thread_calls.clear()
+    lines = listed(far(), threads=threads_reader())
+    check(62, 'a listed non-arm candidate reads no review threads',
+          (lines, list(thread_calls)), (by_remote(150, released), []))
+    thread_calls.clear()
+    listed(ready(), threads=threads_reader())
+    check(62, 'an arm candidate reads its review threads once', list(thread_calls), [target])
+
+    def thread_pages(pages):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            after = next((part.partition('=')[2] for part in cmd
+                          if part.startswith('after=')), None)
+            if after not in pages:
+                return subprocess.CompletedProcess(cmd, 1, '', f'gh: unexpected cursor {after}')
+            page = pages[after]
+            if page is None:
+                return subprocess.CompletedProcess(cmd, 1, '', 'gh: refused')
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps({'data': {'repository': {'pullRequest': {
+                    'reviewThreads': page}}}}), '')
+        return run, calls
+
+    def threads_page(states, more=False, cursor=None):
+        return {'pageInfo': {'hasNextPage': more, 'endCursor': cursor},
+                'nodes': [{'isResolved': state} for state in states]}
+
+    for label, pages, want, want_calls, want_afters in (
+            ('only resolved threads', {None: threads_page([True, True])}, False, 1, [None]),
+            ('an unresolved thread on the second page',
+             {None: threads_page([True], True, 'c1'),
+              'c1': threads_page([True, False])}, True, 2, [None, 'after=c1']),
+            ('a failed read', {None: None}, 'RuntimeError', 1, [None]),
+            ('a malformed answer', {None: threads_page([True], True, None)}, 'RuntimeError', 1,
+             [None]),
+            ('a repeated cursor',
+             {None: threads_page([True], True, 'c1'),
+              'c1': threads_page([True], True, 'c1')}, 'RuntimeError', 2,
+             [None, 'after=c1'])):
+        run, calls = thread_pages(pages)
+        with mock.patch.object(subprocess, 'run', run):
+            try:
+                got = live_threads(target)
+            except RuntimeError:
+                got = 'RuntimeError'
+        afters = [next((part for part in cmd if part.startswith('after=')), None)
+                  for cmd in calls]
+        check(63, f'live_threads: {label}',
+              (got, len(calls), calls[0][:3], 'query=' + THREADS_QUERY in calls[0],
+               '-F' in calls[0] and 'number=1' in calls[0], afters),
+              (want, want_calls, ['gh', 'api', 'graphql'], True, True, want_afters))
+
+    recent = (datetime.datetime.now(datetime.timezone.utc)
+              - datetime.timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    page = {'search': {'issueCount': 1, 'nodes': [ready(committedDate=recent)],
+                       'pageInfo': {'hasNextPage': False}}}
+    for label, threads, route_word in (
+            ('an unresolved review thread', lambda target: True,
+             'threads-open (unresolved review thread)'),
+            ('a failed review thread read', threads_reader(fails=True),
+             'orchestrator (review threads unread)')):
+        out = io.StringIO()
+        with mock.patch.dict(globals(), live_fetch=lambda after, page=page: page,
+                             live_threads=threads, live_states=lambda owners, when: {},
+                             live_hand_offs=dict, live_host=lambda: 'anvil'), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            got = main(['stale_lanes'])
+        check(62, f'main: {label}', (got, route_word in out.getvalue()), (1, True))
+
+    main_red_calls = []
+
+    def main_red_reader(issues=(), fails=False):
+        def read(repository):
+            main_red_calls.append(repository)
+            if fails:
+                raise RuntimeError('no main-red issues')
+            return list(issues)
+        return read
+
+    issue_ref = 'nifeos/nife#1234'
+    red_issue = {'number': 1234, 'createdAt': '2026-12-13T08:00:00Z', 'author': calef}
+    red_route = 'main-red (main red nifeos/nife#1234)'
+    label = 'a ready pull request while a trusted main-red issue stands'
+    check(64, label, listed(ready(), main_red=main_red_reader([red_issue])),
+          [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: untrusted main-red issue', listed(
+        ready(), main_red=main_red_reader([{**red_issue, 'author': stranger}])), to_arm)
+    check(64, f'{label}: the agents App is not in [trust] bots', listed(
+        ready(), main_red=main_red_reader([{**red_issue, 'author': agents_app}])), to_arm)
+    check(64, f'{label}: a bot in [trust] bots counts', listed(
+        ready(), main_red=main_red_reader([{
+            **red_issue, 'author': {'__typename': 'Bot', 'login': 'dependabot'}}])),
+        [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: closes the issue', listed(ready(closingIssuesReferences={
+        'nodes': [{'number': 1234, 'repository': {'nameWithOwner': 'nifeos/nife'}}]}),
+        main_red=main_red_reader([red_issue])), to_arm)
+    check(64, f'{label}: closes another repository issue', listed(ready(
+        closingIssuesReferences={'nodes': [{'number': 1234,
+                                             'repository': {'nameWithOwner': 'nifeos/other'}}]}),
+        main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: malformed closing references do not exempt', listed(ready(
+        closingIssuesReferences={'nodes': [None, {'number': 1234, 'repository': None}]}),
+        main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: body says Part of it', listed(ready(
+        body=none_body + '\nPart of nifeos/nife#1234\n'),
+        main_red=main_red_reader([red_issue])), to_arm)
+    check(64, f'{label}: body says bare Part of it', listed(ready(
+        body=none_body + '\nPart of #1234\n'),
+        main_red=main_red_reader([red_issue])), to_arm)
+    for text in ('- Part of #1234', '+ Part of #1234', '> Part of #1234', '**Part of** #1234'):
+        check(64, f'{label}: a Part of line {text!r}', listed(ready(
+            body=none_body + '\n' + text + '\n'),
+            main_red=main_red_reader([red_issue])), to_arm)
+    check(64, f'{label}: Part of in code does not exempt', listed(ready(
+        body=none_body + '\n`Part of #1234`\n'),
+        main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    for text in ('This is not part of #1234', 'no Part of #1234', 'not Part of #1234',
+                 'Part of\n#1234', '    Part of #1234', '\tPart of #1234'):
+        check(64, f'{label}: {text!r} does not exempt', listed(ready(
+            body=none_body + '\n' + text + '\n'),
+            main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    check(64, f'{label}: failed main-red read', listed(
+        ready(), main_red=main_red_reader(fails=True)),
+        ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+    check(64, f'{label}: malformed main-red read', listed(
+        ready(), main_red=main_red_reader(['bad'])),
+        ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+    check(64, f'{label}: no main-red reader', listed(ready(), main_red=None),
+          ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+    check(64, f'{label}: main-red reader returns no list', listed(
+        ready(), main_red=lambda repository: {'nodes': []}),
+        ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])
+
+    def unread_main_red_author(author):
+        raise ReviewTrustUnread('the trusted reviewers could not be read')
+    with mock.patch.dict(globals(), main_red_author_trusted=unread_main_red_author):
+        try:
+            got = listed(ready(), main_red=main_red_reader([red_issue]))
+        except ReviewTrustUnread:
+            got = 'ReviewTrustUnread'
+    check(64, 'a main-red author trust read failure propagates', got, 'ReviewTrustUnread')
+    check(64, f'{label}: a ready release candidate', listed(
+        ready(remote_line, committedDate='2026-12-13T09:30:00Z'),
+        main_red=main_red_reader([red_issue])),
+        [f'nifeos/nife#1 claude-code@patagonia/a1 idle 150m {red_route}'])
+    check(64, f'{label}: a ready fleet idle release', listed(
+        far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+            isDraft=False, mergeStateStatus='CLEAN',
+            rollup=rollup(check_runs=[('SUCCESS', 3)])),
+        threads=threads_reader(), main_red=main_red_reader([red_issue])),
+        [f'nifeos/nife#1 none idle 150m {red_route}'])
+    check(64, f'{label}: a non-ready release keeps release', listed(
+        far(), main_red=main_red_reader([red_issue])), by_remote(150, released))
+    check(64, f'{label}: direct arm route', route(
+        'none', st('ended', None), [], 180, arm=True, main_red=issue_ref),
+        ('main-red', 'main red nifeos/nife#1234'))
+    check(64, f'{label}: direct unread route', route(
+        'none', st('ended', None), [], 180, arm=True, main_red_unread=True),
+        ('orchestrator', 'main-red unread'))
+    main_red_calls.clear()
+    listed(far(), main_red=main_red_reader([red_issue]))
+    check(64, 'no main-red issues read when no candidate would be armed',
+          list(main_red_calls), [])
+    main_red_calls.clear()
+    listed(ready(), threads=threads_reader({target}), main_red=main_red_reader([red_issue]))
+    check(64, 'no main-red issues read when the thread read already withholds',
+          list(main_red_calls), [])
+    main_red_calls.clear()
+    collected([ready(number=1), ready(number=2)], main_red=main_red_reader([red_issue]))
+    check(64, 'at most one main-red issues read per repository', list(main_red_calls),
+          ['nifeos/nife'])
+
+    out = io.StringIO()
+    page = {'search': {'issueCount': 1, 'nodes': [ready(committedDate=recent)],
+                       'pageInfo': {'hasNextPage': False}}}
+    with mock.patch.dict(globals(), live_fetch=lambda after, page=page: page,
+                         live_threads=lambda target: False,
+                         live_main_red=lambda repository: [red_issue],
+                         live_states=lambda owners, when: {},
+                         live_hand_offs=dict, live_host=lambda: 'anvil'), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        got = main(['stale_lanes'])
+    check(64, 'main: a trusted main-red issue withholds arm',
+          (got, red_route in out.getvalue()), (1, True))
+
+    def main_red_answer(nodes, more=False, returncode=0):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if returncode != 0:
+                return subprocess.CompletedProcess(cmd, returncode, '', 'gh: refused')
+            issues = {'pageInfo': {'hasNextPage': more}, 'nodes': nodes}
+            answer = {'data': {'repository': {'issues': issues}}}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), '')
+        return run, calls
+
+    red_node = {'number': 1234, 'createdAt': '2026-12-13T08:00:00Z',
+                'author': {'__typename': 'User', 'login': 'calef'}}
+    for case, nodes, more, returncode, want in (
+            ('a list of issues', [red_node], False, 0, [red_issue]),
+            ('a failed read', [], False, 1, 'RuntimeError'),
+            ('a truncated answer', [red_node], True, 0, 'RuntimeError'),
+            ('a malformed node', [{'number': '1'}], False, 0, 'RuntimeError')):
+        run, calls = main_red_answer(nodes, more=more, returncode=returncode)
+        with mock.patch.object(subprocess, 'run', run):
+            try:
+                got = live_main_red('nifeos/nife')
+            except RuntimeError:
+                got = 'RuntimeError'
+        check(64, f'live_main_red: {case}',
+              (got, len(calls), calls[0][:3], 'query=' + MAIN_RED_QUERY in calls[0],
+               'owner=nifeos' in calls[0] and 'name=nife' in calls[0]),
+              (want, 1, ['gh', 'api', 'graphql'], True, True))
+
+    def main_red_raw(stdout=None, returncode=0, raises=None, answer=None):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if raises is not None:
+                raise raises
+            if returncode != 0:
+                return subprocess.CompletedProcess(cmd, returncode, '', 'gh: refused')
+            text = json.dumps(answer) if answer is not None else stdout
+            return subprocess.CompletedProcess(cmd, 0, text, '')
+        return run, calls
+
+    for case, kw in (
+            ('an OSError', {'raises': OSError('no gh')}),
+            ('invalid JSON', {'stdout': 'not json'}),
+            ('an error answer', {'answer': {'errors': ['boom']}}),
+            ('a non-object answer', {'stdout': '[]'}),
+            ('a missing issues record', {'answer': {'data': {'repository': {}}}}),
+            ('non-list nodes', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': False}, 'nodes': 'not a list'}}}}}),
+            ('non-boolean hasNextPage', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': 'no'}, 'nodes': []}}}}}),
+            ('a non-object node', {'answer': {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': False}, 'nodes': [None]}}}}})):
+        run, calls = main_red_raw(**kw)
+        with mock.patch.object(subprocess, 'run', run):
+            try:
+                got = live_main_red('nifeos/nife')
+            except RuntimeError:
+                got = 'RuntimeError'
+        check(64, f'live_main_red: {case}', (got, len(calls)), ('RuntimeError', 1))
 
     plan = 'plan-review on nifeos/nife#1'
     stop = 'STOP sonnet-fallback'
@@ -2130,7 +3119,7 @@ def selftest():
              review_said])), edited_line)
         check(58, "a review by the reviewer's app that another app edited", listed(none_node(
             [wait_said], [edited(review(reviewed, on('11:30'), app), smelter)])), edited_line)
-        for label in ('needs-bench', 'blocked'):
+        for label in ('needs-bench', 'needs-owner'):
             check(58, f'{label} does not park it', listed(none_node(
                 [edited(wait_said, smelter)], labels=labelled(label))), edited_line)
         check(58, 'a stale remote owner is released first', listed(far(comments={'nodes': [
@@ -2168,7 +3157,7 @@ def selftest():
                 timelineItems={'nodes': [relabel(on('10:20'))] if events is None else events},
                 **kw)
 
-        ruled = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        ruled = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False, False)
         check(59, 'a labeler relabel after a ruled Ask',
               assess(ruled_lane(), now, 20), ruled)
         check(59, 'a relabel with no ruling still holds',

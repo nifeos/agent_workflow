@@ -14,19 +14,13 @@ config key `[models.capabilities]` and entry keys
 `model`, `route`, `non_public` and `runs`; `script/model_capabilities`, its functions `settings`,
 `entries`, `first_model`, `choose`, `availability`, `provider_reason`, `listed`, `listed_models`,
 `work_non_public` and `choice_text`, and its names `Waiting`, `ADVISORY_FORK`, `CLAUDE_USAGE_HOURS`,
-`only_lasting` and the reason kinds `run-limit`, `privacy`, `snapshot` and `sonnet`; the reason kind
+`only_lasting` and the reason kinds `run-limit`, `privacy` and `snapshot`; the reason kind
 `provider`; and the words `no model can answer for`, `it may see public text only`,
 `its limit of <n> run(s) is reached`, `it is not the low-risk snapshot`,
-`it works only as the first entry of plan-review or security-plan-review-again until #876`,
 `the Claude subscription allowance is used up` and `that snapshot already ran`.
 
 BUGS:
 
-- A `claude-code/claude-sonnet-5.6` entry works only as the first entry of `plan-review` or of
-  `security-plan-review-again`; `script/model_capabilities` skips it everywhere else.
-- `script/opencode_junior`'s "THE CLAUDE LIMIT" does not yet say that a review also reads the
-  Claude usage record and skips a Claude entry when a record under 2 hours old says rejected or a
-  full week (#876).
 - `week` also counts a limit that one model has to itself, so a full Opus limit skips Sonnet too.
 - No log has been read that shows whether a Claude Code run refused at the limit writes a
   `rate_limit_event` with `status = "rejected"`; if it writes none, this check never sees the
@@ -49,10 +43,9 @@ PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 LAUNCHER_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 LOW_RISK_FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
-CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
 CLAUDE_USAGE_HOURS = 2
 CLAUDE_STATUSES = ('allowed', 'allowed_warning', 'rejected')
-LASTING_KINDS = ('run-limit', 'privacy', 'snapshot', 'sonnet')
+LASTING_KINDS = ('run-limit', 'privacy', 'snapshot')
 ADVISORY_FORK = re.compile(r'-ghsa(?:-[0-9a-z]{4}){3}$', re.IGNORECASE)
 UTC_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 
@@ -233,7 +226,8 @@ def _claude_usage_record(env=None):
 
 
 def provider_reason(model, env=None, providers=None):
-    """Why `model`'s provider cannot take calls now, or None."""
+    """Why `model`'s provider cannot take calls now, or None. A `claude-code/` model, Sonnet
+    included, is refused only while `claude-usage.json` says rejected or a full week."""
     if isinstance(providers, dict):
         if model in providers:
             return providers[model]
@@ -278,12 +272,6 @@ def availability(capability, entry, *, non_public_work=False, tried=(), provider
                 continue
             if _same_trailer(key, entry['model'], st):
                 return 'that snapshot already ran', 'run-limit'
-    if entry['model'] == CLAUDE_SONNET:
-        found = entries(capability, settings=st)
-        first = found[0] if found else None
-        if capability not in ('plan-review', 'security-plan-review-again') or entry != first:
-            return ('it works only as the first entry of plan-review or security-plan-review-again '
-                    'until #876'), 'sonnet'
     if non_public_work and not entry['non_public']:
         return 'it may see public text only', 'privacy'
     if list(tried).count(entry['key']) >= entry['runs']:
@@ -422,9 +410,9 @@ def selftest():
         # Default entries and first models.
         defaults = settings(env={})
         routes = defaults['routes']
-        for role in ('repo-owner', 'senior-engineer', 'lane', 'pull-request-reviewer',
-                     'junior-engineer', 'research-gatherer', 'shepherd', 'technical-writer',
-                     'organization-steward'):
+        for role in ('repo-owner', 'issue-triager', 'senior-engineer', 'lane',
+                     'pull-request-reviewer', 'junior-engineer', 'research-gatherer', 'shepherd',
+                     'technical-writer', 'organization-steward'):
             found = entries(role, env={})
             check(f'default entry of {role}', [(e['model'], e['route_role']) for e in found],
                   [(routes[role], role)])
@@ -510,15 +498,13 @@ def selftest():
         mixed_config = write_config(
             tmp, 'mixed.toml',
             '[[models.capabilities.mixed]]\nmodel = "gateway/pub"\nnon_public = false\n'
-            '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
-            'non_public = true\n'
             '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-opus-5.5"\n'
             'non_public = true\nruns = 1\n')
         mixed_env = {**base_env, 'REPO_OWNER_CONFIG': mixed_config}
         mixed = raises_waiting('mixed', non_public_work=True,
                                tried=['claude-code/claude-opus-5.5'], env=mixed_env)
-        check('mixed privacy, sonnet and run-limit reasons are lasting',
-              (mixed is not None, mixed.only_lasting, len(mixed.reasons)), (True, True, 3))
+        check('mixed privacy and run-limit reasons are lasting',
+              (mixed is not None, mixed.only_lasting, len(mixed.reasons)), (True, True, 2))
         privacy_only = write_config(
             tmp, 'privacy-only.toml',
             '[[models.capabilities.privacy-only]]\nmodel = "gateway/pub"\nnon_public = false\n')
@@ -583,41 +569,21 @@ def selftest():
               ('claude-code/claude-opus-5.6', ['its limit of 1 run(s) is reached',
                                                'that snapshot already ran']))
 
-        # Sonnet only as the first entry of plan-review or of security-plan-review-again.
+        # Sonnet in security-review is listed and available when the provider allows, with no
+        # special rule.
         sonnet_config = write_config(
             tmp, 'sonnet.toml',
-            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-opus-5.6"\n'
-            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
-            '[[models.capabilities.security-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n')
+            '[[models.capabilities.security-review]]\n'
+            'model = "claude-code/claude-sonnet-5.6"\n')
         sonnet_env = {**base_env, 'REPO_OWNER_CONFIG': sonnet_config}
-        plan_entries = entries('plan-review', env=sonnet_env)
-        check('Sonnet second in plan-review is skipped',
-              availability('plan-review', plan_entries[1], env=sonnet_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
         security_entries = entries('security-review', env=sonnet_env)
-        check('Sonnet first in another review is skipped',
-              availability('security-review', security_entries[0], env=sonnet_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
-        again_config = write_config(
-            tmp, 'again.toml',
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-opus-5.6"\n'
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-sonnet-5.6"\n'
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-opus-5.5"\n')
-        again_env = {**base_env, 'REPO_OWNER_CONFIG': again_config}
-        again_entries = entries('security-plan-review-again', env=again_env)
-        check('Sonnet second in security-plan-review-again is skipped',
-              availability('security-plan-review-again', again_entries[1], env=again_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
-        check('Sonnet skipped in security-plan-review-again falls to Opus 5.5',
-              choose('security-plan-review-again',
-                     tried=['claude-code/claude-opus-5.6'], env=again_env)['model'],
-              'claude-code/claude-opus-5.5')
+        check('Sonnet in security-review is listed',
+              listed('security-review', 'claude-code/claude-sonnet-5.6', env=sonnet_env), True)
+        check('Sonnet in security-review is available when the provider allows',
+              availability('security-review', security_entries[0], env=sonnet_env), None)
+        check('Sonnet in security-review is chosen when the provider allows',
+              choose('security-review', env=sonnet_env)['model'],
+              'claude-code/claude-sonnet-5.6')
 
         # Run-limited entry plus a held provider waits.
         held_config = write_config(
