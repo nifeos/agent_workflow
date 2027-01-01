@@ -3,7 +3,7 @@
 
     script/line_coverage measure <checkout> <result.json> [--units <units.json>]
     script/line_coverage shard <base-checkout> <head-checkout> <K>/<N>
-    script/line_coverage merge <result.json> <partial.json>...
+    script/line_coverage merge <result.json> <partial.json>... [--expect <N>]
     script/line_coverage compare <base.json> <head.json>
     script/line_coverage --selftest
 
@@ -32,22 +32,25 @@ the top-level functions and classes whose names contain `selftest`, which hold t
 wrappers, are left out of the can-run lines by `lines_left_out`.
 
 `shard` computes the units of <base-checkout> and <head-checkout> together, gives each a weight
-from the table `WEIGHTS` (seconds, measured on the coverage run of #1155; a script with parts
-splits its weight across its parts; a unit not named there has `DEFAULT_WEIGHT`), and places the
-units in order of decreasing weight into the lightest of N shards, ties to the lowest shard. It
-prints the JSON list of `[script, part]` of shard K (1 to N), so every runner computes the same
-assignment. A new heavy unit is one unit and sets the floor of its shard. `measure --units` reads
-such a list, runs the units that exist in the checkout (a unit missing from that side is skipped)
-and writes a partial result: the fields of a result, `python`, `failed`, `retried` and `scripts`,
-plus `units`, the list of `{script, part, status, first}` for each unit run. Without `--units`,
-`measure` runs all units and writes the result alone, without `units`.
+from the table `WEIGHTS` (seconds; whole-script values are from the coverage run of #1155, the
+larger of base and head, and the two scripts with parts carry conservative upper bounds above the
+observed part-time sums; a script with parts splits its weight across its parts; a unit not named
+there has `DEFAULT_WEIGHT`), and places the units in order of decreasing weight into the lightest
+of N shards, ties to the lowest shard. It prints the JSON list of `[script, part]` of shard K (1 to
+N), so every runner computes the same assignment. A new heavy unit is one unit and sets the floor
+of its shard. `measure --units` reads such a list, runs the units that exist in the checkout (a
+unit missing from that side is skipped) and writes a partial result: the fields of a result,
+`python`, `failed`, `retried` and `scripts`, plus `units`, the list of
+`{script, part, status, first}` for each unit run. Without `--units`, `measure` runs all units and
+writes the result alone, without `units`.
 
 `merge` joins the partial results of one side into one result in the form of a result: the `run`
 lines of each script are joined, the `lines` of a script must be the same in every partial, a
 script is in `failed` when any of its units failed (the status of the first failed unit in sorted
 order), and is in `retried` when none failed and a unit failed once and passed on its second run.
-It exits 2 on differing `python` versions, on inconsistent `lines`, on a unit measured twice, or
-on a wrong call.
+With `--expect N` it exits 2 unless it receives exactly N partials, so the workflow fails when a
+shard partial is missing. It exits 2 on differing `python` versions, on inconsistent `lines`, on a
+unit measured twice, or on a wrong call.
 
 A self-test that exits with a failure is run once more, and counts as failed only when the second
 run fails too; one that runs out of time is not repeated. This is per unit. The lines of both runs
@@ -58,7 +61,9 @@ the `coverage` workflow runs `measure` on this repository, so `lint` and `rehear
 twice. It exits 0 when the result is written, even when a self-test failed, since `compare`
 decides, and 2 on a wrong call or a Python without `sys.monitoring`. The workflow runs 12 measure
 jobs, one per shard, each measuring its shard for base and head at once and uploading both partial
-results, and then the job `coverage` merges the partials and runs `compare`.
+results, and then the job `coverage` merges the partials (requiring all 12 of each side) and runs
+`compare`. A measure job's timeout is 30 minutes, above the 1,500-second unit limit plus setup, so
+a hanging unit is recorded as out of time instead of the job being killed.
 
 `compare` prints a Markdown table of the scripts whose numbers differ, the totals, and every
 script's share on the head, and appends the same text to the file `GITHUB_STEP_SUMMARY` names when
@@ -102,9 +107,10 @@ import time
 LIMIT = 1500
 NOISE = 3
 JOBS = 2
-# Seconds of a unit, from the coverage run of #1155 (the larger of base and head). The two scripts
-# with parts carry the sum of their parts under the recorder, so their parts share the whole. A
-# unit not listed has DEFAULT_WEIGHT, the average measured unit.
+# Seconds of a unit. Whole-script values are from the coverage run of #1155 (the larger of base and
+# head). The two scripts with parts carry conservative upper bounds, not whole-script times from
+# that run and above the part-time sums in the sharded runs, so their parts share the whole. A unit
+# not listed has DEFAULT_WEIGHT, the average measured unit.
 WEIGHTS = {
     "script/opencode_junior": 1900.0,
     "script/canary": 587.8,
@@ -530,8 +536,12 @@ def shard(base, head, spec):
     return 0
 
 
-def merge(out_path, partial_paths):
+def merge(out_path, partial_paths, expect=None):
     """Join the partial results of one side into one result, or return 2 on a mismatch."""
+    if expect is not None and len(partial_paths) != expect:
+        print(f"line_coverage: expected {expect} shard partials, got {len(partial_paths)}",
+              file=sys.stderr)
+        return 2
     partials = []
     try:
         for path in partial_paths:
@@ -888,6 +898,31 @@ def selftest_order(cases):
                   order(units, weights)))
 
 
+def selftest_shard(cases):
+    split = [("script/opencode_junior", "part-a"), ("script/opencode_junior", "part-b"),
+             ("script/canary", None), ("script/unlisted", None)]
+    wanted_weights = {("script/opencode_junior", "part-a"): 950.0,
+                      ("script/opencode_junior", "part-b"): 950.0,
+                      ("script/canary", None): 587.8,
+                      ("script/unlisted", None): 20.0}
+    got_weights = weights_of(split)
+    cases.append(("weights split a script's weight across its parts and default unknown units",
+                  got_weights == wanted_weights, got_weights))
+    units = [("script/canary", None), ("script/orchestrator", None),
+             ("script/helper", None), ("script/review_wait", None)]
+    wanted_placement = ([("script/canary", None), ("script/review_wait", None)],
+                        [("script/helper", None), ("script/orchestrator", None)])
+    got_placement = (shard_of(units, 1, 2), shard_of(units, 2, 2))
+    cases.append(("shard placement is longest-processing-time first",
+                  got_placement == wanted_placement, got_placement))
+    tied = [(f"script/{name}", None) for name in ("d", "b", "a", "c")]
+    wanted_tied = ([("script/a", None), ("script/c", None)],
+                   [("script/b", None), ("script/d", None)])
+    got_tied = (shard_of(tied, 1, 2), shard_of(tied, 2, 2))
+    cases.append(("weight and bin ties break by unit key and lowest shard",
+                  got_tied == wanted_tied, got_tied))
+
+
 def selftest_result(run, lines=100, failed=None, python="3.12.0", retried=None):
     entry = {"lines": list(range(1, lines + 1)), "run": list(range(1, run + 1))}
     return {"python": python, "failed": failed or {}, "retried": retried or {},
@@ -1034,6 +1069,55 @@ def selftest_parts(top, cases):
                   (done.returncode, done.stderr)))
 
 
+def selftest_parts_sides(top, cases):
+    base = selftest_checkout(top, "part-side-base",
+                             {"script/withparts": SELFTEST_PARTS_MAIN},
+                             {"script/withparts": ["part-a"]})
+    head = selftest_checkout(top, "part-side-head",
+                             {"script/withparts": SELFTEST_PARTS_MAIN},
+                             {"script/withparts": ["part-b"]})
+    listed = selftest_call("shard", base, head, "1/1")
+    try:
+        units = json.loads(listed.stdout) if listed.returncode == 0 else None
+    except ValueError:
+        units = None
+    wanted = [["script/withparts", "part-a"], ["script/withparts", "part-b"]]
+    cases.append(("shard joins parts present on only one side",
+                  units == wanted, (listed.returncode, listed.stdout, listed.stderr)))
+    units_path = os.path.join(top, "part-side-units.json")
+    with open(units_path, "w") as handle:
+        json.dump(units or [], handle)
+    base_partial = os.path.join(top, "part-side-base.json")
+    head_partial = os.path.join(top, "part-side-head.json")
+    done_base = selftest_call("measure", base, base_partial, "--units", units_path)
+    done_head = selftest_call("measure", head, head_partial, "--units", units_path)
+    base_result, head_result = {}, {}
+    if os.path.exists(base_partial):
+        with open(base_partial) as handle:
+            base_result = json.load(handle)
+    if os.path.exists(head_partial):
+        with open(head_partial) as handle:
+            head_result = json.load(handle)
+    cases.append(("measure skips a part missing on its side",
+                  done_base.returncode == 0 and done_head.returncode == 0
+                  and [(unit["script"], unit["part"]) for unit in base_result.get("units", [])]
+                  == [("script/withparts", "part-a")]
+                  and [(unit["script"], unit["part"]) for unit in head_result.get("units", [])]
+                  == [("script/withparts", "part-b")],
+                  (done_base.returncode, done_head.returncode,
+                   base_result.get("units"), head_result.get("units"))))
+    base_merged = os.path.join(top, "part-side-base-merged.json")
+    head_merged = os.path.join(top, "part-side-head-merged.json")
+    done_base_merge = selftest_call("merge", base_merged, base_partial)
+    done_head_merge = selftest_call("merge", head_merged, head_partial)
+    compared = selftest_call("compare", base_merged, head_merged)
+    cases.append(("compare accepts a part present on one side only",
+                  done_base_merge.returncode == 0 and done_head_merge.returncode == 0
+                  and compared.returncode == 0 and "`script/withparts`" in compared.stdout,
+                  (done_base_merge.returncode, done_head_merge.returncode,
+                   compared.returncode, compared.stdout, compared.stderr)))
+
+
 def selftest_merge(top, cases):
     base = selftest_checkout(top, "side-base", {"script/old": SELFTEST_PLAIN})
     head = selftest_checkout(top, "side-head", {"script/new": SELFTEST_PLAIN})
@@ -1156,6 +1240,23 @@ def selftest_merge(top, cases):
     cases.append(("merge refuses a missing partial",
                   done.returncode == 2 and "cannot read partial" in done.stderr,
                   (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, first, "--expect", "2")
+    cases.append(("merge refuses fewer partials than --expect",
+                  done.returncode == 2 and "expected 2 shard partials, got 1" in done.stderr,
+                  (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, first, second, "--expect", "2")
+    cases.append(("merge accepts the expected number of partials",
+                  done.returncode == 0, (done.returncode, done.stderr)))
+    for arguments in (("--expect", "x"), ("--expect", "²"), ("--expect",)):
+        done = selftest_call("merge", out, first, *arguments)
+        cases.append((f"merge refuses --expect {' '.join(arguments)}",
+                      done.returncode == 2 and "wants a number" in done.stderr
+                      and "Traceback" not in done.stderr,
+                      (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, first, second, "--expect", "2", "--expect", "2")
+    cases.append(("merge refuses a repeated --expect",
+                  done.returncode == 2 and "more than once" in done.stderr,
+                  (done.returncode, done.stderr)))
 
 
 def selftest():
@@ -1164,8 +1265,10 @@ def selftest():
         selftest_measure(top, cases)
         selftest_compare(top, cases)
         selftest_parts(top, cases)
+        selftest_parts_sides(top, cases)
         selftest_merge(top, cases)
     selftest_order(cases)
+    selftest_shard(cases)
     done = selftest_call("nonsense")
     cases.append(("a wrong call exits 2 with the commands",
                   done.returncode == 2 and "line_coverage shard" in done.stderr,
@@ -1192,7 +1295,20 @@ def main(argv):
     if len(argv) == 5 and argv[1] == "shard":
         return shard(argv[2], argv[3], argv[4])
     if len(argv) >= 4 and argv[1] == "merge":
-        return merge(argv[2], argv[3:])
+        arguments = argv[3:]
+        expect = None
+        if arguments.count("--expect") > 1:
+            print("line_coverage: merge --expect given more than once", file=sys.stderr)
+            return 2
+        if "--expect" in arguments:
+            index = arguments.index("--expect")
+            value = arguments[index + 1] if index + 1 < len(arguments) else ""
+            if not value.isascii() or not value.isdigit():
+                print("line_coverage: merge --expect wants a number", file=sys.stderr)
+                return 2
+            expect = int(value)
+            arguments = arguments[:index] + arguments[index + 2:]
+        return merge(argv[2], arguments, expect)
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2
 

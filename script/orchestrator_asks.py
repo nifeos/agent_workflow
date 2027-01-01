@@ -90,7 +90,8 @@ ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot st
              'engineer?')
 ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
 NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'ordinary'}
-REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
+REFUSED = ('sonnet senior refused: ', 'opus senior refused: ',
+           'senior-fallback senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
     'worktree': 'the host that runs the pass has no worktree of the lane',

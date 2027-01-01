@@ -18,7 +18,6 @@ orchestrator refuses per_owner text
 orchestrator refuses floor negative
 orchestrator refuses reserve text
 orchestrator refuses prune a number
-orchestrator refuses order other
 orchestrator refuses cap 14 limit negative
 orchestrator refuses cap 14 limit a bool
 orchestrator refuses cap 14 limit text
@@ -101,32 +100,23 @@ orchestrator drain on an empty queue
 orchestrator drain starts the oldest request
 drain line
 orchestrator drain leaves a blocked queue
-orchestrator old risk order refused
-orchestrator deadline order loads
-orchestrator unknown order refused
-orchestrator bad minutes_per_rank refused
-orchestrator deadline order drains by deadline
-orchestrator oldest order unchanged
-orchestrator deadline order keeps rank order in a deep backlog
-orchestrator deadline order starts an old rank-3 request before a newer rank-0
-orchestrator deadline order starts a rank-0 request with the earlier deadline
-orchestrator deadline order reads minutes_per_rank
-orchestrator deadline tie starts the oldest request
-orchestrator deadline reads an unparsed time as the epoch
-orchestrator deadline caps a huge rank
-orchestrator deadline order skips a capped owner
-orchestrator deadline order names the best refusal
-orchestrator deadline order queues behind an earlier deadline
-orchestrator deadline order skips a capped queued owner
-orchestrator deadline order queues behind an equal deadline
-orchestrator deadline order admits ahead of a later deadline
-orchestrator deadline order queues behind an old rank-3 request
-orchestrator deadline admit reads minutes_per_rank
-orchestrator oldest order admits ahead of the queue
+orchestrator old queue settings ignored
+orchestrator queue order drains red before urgent before high
+orchestrator queue order next_index picks the red request
+orchestrator queue order drains started before not started
+orchestrator queue order drains a stored urgent level before older medium
+orchestrator queue order drains a stored started flag before not started
+orchestrator queue order refuses a new request behind a queued ref
+orchestrator queue order refuses a new request behind a queued lane
+orchestrator queue order counts only queued owners under the cap
+orchestrator queue order admits when behind_queue is false
+orchestrator queue order admits ahead of a later queued entry
 orchestrator repo-owner start queues by repository
 orchestrator repo-owner start ignores the launcher's cap
 a top-level reviewer at full slots is refused, not queued
-a passed deadline does not hold a reviewer back
+a queued start does not hold a reviewer back
+a start without --chosen is refused behind the queue
+a start with --chosen is admitted behind the queue
 status counts no reviews and no hand-offs
 status lists the reviews, the waiting one first, without the brief
 status prints a damaged review beside a good one

@@ -292,13 +292,13 @@ trusted as the launcher's queue is.
 
 ## The Sonnet senior
 
-A lane whose pull request carries `STOP sonnet-fallback` moves to a Claude Sonnet senior.
-`script/orchestrator pass` starts it, or the session that runs the orchestrator, or a shell on the
-host, from a checkout of nifeos/agent_workflow:
+A pull request with `STOP sonnet-fallback` goes to a Claude Sonnet senior, on the first
+answering `senior-fallback` entry in `[models.capabilities]`. `script/orchestrator pass` starts it,
+or an orchestrator session, or a host shell, from a nifeos/agent_workflow checkout:
 
 ```
 script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> \
-  --model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>
+  --detach --pull-request <owner>/<repo>#<N>
 ```
 
 The brief gives the event and, on a first start, the URLs of the two send-backs. The starter reads
@@ -1089,11 +1089,10 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 
 `script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
-ready or an untriaged issue only when the launcher would start its lane
+ready issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats. A repository's best startable issue takes the effective Priority from the issues
-behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
-"THE SEATS").
+when it seats. A pass seats by the one order of work, whose terms are in
+`skills/queue/order-of-work.md` (`script/orchestrator_pass.py`, "THE SEATS").
 While the status `[pass] new_work_status` names says start no new work, a pass starts no issue
 and seats only for a red `main` ("NEW WORK" there).
 
@@ -1113,7 +1112,7 @@ lines after the others, with the issues of its own repository in the line's orde
 
 ```
 The directions file orders these issues: put them first in Next, in this order, after a main-red
-issue, the issues that open pull requests wait for and a high-severity escaped defect. This lifts
+issue and the issues that open pull requests wait for. This lifts
 no test, hold or limit: <issues>
 ```
 
@@ -1189,9 +1188,7 @@ test says: close it, or file the work that is left.
 <issues>
 ```
 
-When tests 1 and 2 hold and a repository has none of these,
-`script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
-author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
+`script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) instead of seating an owner for them.
 
 A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
 
