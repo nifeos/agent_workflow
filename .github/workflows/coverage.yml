@@ -11,7 +11,9 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Above LIMIT in script/line_coverage (1500s) plus setup, so a hanging unit writes an
+    # out of time partial and compare reports it instead of the job being killed.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +65,6 @@ jobs:
           path: partials
           merge-multiple: true
       - run: |
-          python3 head/script/line_coverage merge base.json partials/base-*.json
-          python3 head/script/line_coverage merge head.json partials/head-*.json
+          python3 head/script/line_coverage merge base.json partials/base-*.json --expect 12
+          python3 head/script/line_coverage merge head.json partials/head-*.json --expect 12
           python3 head/script/line_coverage compare base.json head.json
