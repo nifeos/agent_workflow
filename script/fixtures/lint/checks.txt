@@ -60,6 +60,7 @@ agents/repo-owner/scripts/trust.py --selftest
 script/owners check
 script/opencode_junior --selftest base
 script/opencode_junior --selftest busy
+script/opencode_junior --selftest capabilities
 script/opencode_junior --selftest chain
 script/opencode_junior --selftest claude-1
 script/opencode_junior --selftest claude-2

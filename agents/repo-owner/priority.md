@@ -1,5 +1,7 @@
 # Priority levels
 
+What starts next follows the one order of work in `skills/queue/order-of-work.md`.
+
 An issue's Priority says what happens if the work waits. When in doubt, take the lower one.
 
 - `urgent`: a repository's `main` is red (it carries an issue labelled `main-red`), or it

@@ -101,7 +101,8 @@ with ` (shutdown)` when the host's shutdown closed it;
 then what `script/opencode_junior status --line` prints, its
 stderr with it, through `run_status`, but with the kept launchable count and its age, however old,
 and `launchable unread` when none is kept: only `status --refresh` reads the count when it is due
-(nifeos/agent_workflow#774); then, while a hold on the provider stands for the host that
+(nifeos/agent_workflow#774); then `start wait <target> <waiting>` for each start that waits for a
+model; then, while a hold on the provider stands for the host that
 `flash_host` names, the `provider` line of `script/opencode_junior status`; then when the next sweep
 of a pass is due, as `next sweep due <time>` or `next sweep due now`, or why that cannot be said, as
 `next sweep: <word>` with the word `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep:
@@ -133,7 +134,10 @@ the host's files on every call (`script/orchestrator_silent.py`). Then it prints
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more. Beside the findings lines it prints the untriaged record of
+or more. After those it prints the order lines of `order_lines` of `script/orchestrator_pass.py`:
+`order at <time>`, then `order <n> <ref> status=<status> level=<level> reason=<reason>` for each
+stored item, or `order: no pass has read the order` or `order: unread`. Beside the findings lines
+it prints the untriaged record of
 `script/orchestrator_triage.py` from `untriaged.json`: `untriaged <n>, oldest <hours>h, read <at>`,
 or `untriaged 0, read <at>`, or `untriaged: no pass has read them` when the file is absent, or
 `untriaged: unread` when it is malformed. It also prints `security: <n> open, oldest <days>d` for
@@ -708,9 +712,12 @@ def use_session_gh(junior):
 
 
 def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
-    """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line,
-    a line for each review waiting for a model (`review wait <pull request> <waiting>`), when the
-    next sweep is due, each run going and each run that was cut short."""
+    """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line
+    and its `start wait <target> <waiting>` lines, one `slot` line for each row and one `waiting`
+    line for each outside wait, a line for each review waiting for a model (`review wait <pull
+    request> <waiting>`), when the next sweep is due, each run going and each run that was cut
+    short. The `slot` and `waiting` lines use `junior.slot_line` and `module.wait_text` and read
+    no GitHub."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -739,6 +746,14 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
         shutdown_runner = shutdown.get('command', shutting.run_command)
     print(f'shutdown {shutting.word(shutdown_path, shutdown_runner)}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count, refresh=refresh)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    helper_rows = module.helpers(state)
+    for row in state['rows']:
+        print(junior.slot_line(module, row, helper_rows, junior.read_state, lambda: now))
+    for record in module.waiting(state):
+        words = module.wait_text(record.get('wait'))
+        print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
+              f"since={record.get('since')} session={record.get('session')}")
     for entry in module.reviews(state):
         waiting = entry.get('waiting')
         if isinstance(waiting, str) and waiting:
@@ -747,7 +762,6 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     if held is not None:
         print(held)
     passes = load_pass()
-    now = datetime.datetime.now(datetime.timezone.utc)
     try:
         # no `pass.json`: a damaged one must not stop this line
         word = passes.sweep_word(junior, module, state, {'sweep': {}}, now,
@@ -776,6 +790,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_wake().status_lines(passes.folder(module)):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in passes.order_lines(passes.folder(module)):
         print(line)
     for line in load_triage().status_lines(passes.folder(module), now):
         print(line)
@@ -915,7 +931,7 @@ SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
                   'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-claude-login', 'pass-idle',
                   'pass-reviews', 'pass-standing', 'pass-blockers', 'pass-asks',
-                  'pass-security-steps', 'pass-new-work')
+                  'pass-security-steps', 'pass-new-work', 'pass-waits')
 # All parts at once took the lint to 1.97 GB of its 2 GB.
 SELFTEST_JOBS = 4
 
@@ -1078,8 +1094,7 @@ def selftest_cases(part):
             policy = os.path.join(home, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
-                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
-                        '[queue]\norder = "oldest-waiting-first"\n')
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
             os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
@@ -1160,6 +1175,43 @@ def selftest_cases(part):
                    (0, ['started', 'last pass none', 'timer off', 'shutdown off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
 
+        with scratch():
+            path = module.default_state_path()
+            slot = 'ses_' + 'q' * 26
+            helper = 'ses_' + 'h' * 26
+            started = '2026-12-01T00:00:00Z'
+            module.save_state(path, empty(
+                rows=[row(slot, os.getpid(), 'o', 'l', started=started)],
+                helpers=[dict(row(helper, os.getpid(), 'o', 'l', started=started),
+                              slot=slot)],
+                waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
+                          'worktree': '/w', 'pull_request': None,
+                          'wait': {'kind': 'architect', 'target': None, 'date': None},
+                          'since': started}]))
+            _junior.write_state(_junior.session_path(slot, '.json'),
+                                {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                                 'step': 'build'})
+            _junior.write_state(_junior.session_path(helper, '.json'),
+                                {'session': helper, 'step': 'plan-review'})
+            code, out, _err = say('status', count=lambda: 0, **person)
+            lines = out.split('\n')
+            slot_lines = [line for line in lines if line.startswith('slot ')]
+            waiting_lines = [line for line in lines if line.startswith('waiting ')]
+            expect('status prints slot and waiting lines from the orchestrator',
+                   (code, len(slot_lines),
+                    slot_lines[0].startswith(
+                        f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
+                        f'since={started} held='),
+                    waiting_lines),
+                   (0, 1, True,
+                    [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
+
+        with scratch():
+            code, out, _err = say('status', count=lambda: 0, **person)
+            expect('status prints no waiting line without records',
+                   (code, [line for line in out.split('\n') if line.startswith('waiting ')]),
+                   (0, []))
+
         with scratch() as home:
             message_file = os.path.join(home, 'executive-message.md')
             missing = say('status', count=lambda: 0, **person)
@@ -1210,6 +1262,21 @@ def selftest_cases(part):
             expect('status names a waiting review', (told[0], waits),
                    (0, ['review wait o/r#1 no entry for code-review can answer: x: its limit of '
                         '1 run(s) is reached']))
+
+        with scratch():
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '1' * 26
+            at = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            with open(os.path.join(sessions, session + '.waiting'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'agent': 'senior-engineer', 'target': 'o/r#1',
+                           'capability': 'code-review',
+                           'waiting': 'no entry for code-review can answer: x', 'at': at}, f)
+            told = say('status', count=lambda: 0, **person)
+            waits = [line for line in told[1].split('\n') if line.startswith('start wait ')]
+            expect('status names a waiting start', (told[0], waits),
+                   (0, ['start wait o/r#1 no entry for code-review can answer: x']))
 
         with scratch():
             path = module.default_state_path()
@@ -1768,10 +1835,11 @@ def selftest_cases(part):
             previous = 'ses_' + 'd' * 26
 
             def next_line():
-                """The exit code and the line that follows the launcher's status line."""
+                """The exit code and the `next sweep` line, after any slot and waiting lines."""
                 told = say('status', count=lambda: 0, **person)
-                lines = told[1].split('\n')
-                return (told[0], lines[5] if len(lines) > 5 else None)
+                line = next((line for line in told[1].split('\n')
+                             if line.startswith('next sweep')), None)
+                return (told[0], line)
 
             never = next_line()
             began = minutes_ago(10)
@@ -2453,6 +2521,34 @@ def selftest_cases(part):
             passes = load_pass()
             directory = passes.folder(module)
             os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'order.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            missing = (code, 'order: no pass has read the order' in out.split('\n'))
+            items = [{'ref': f'o/r#{n}', 'status': 'Todo', 'level': 'medium',
+                      'reason': 'not started medium'} for n in range(1, 12)]
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'at': at, 'items': items}, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            lines = out.split('\n')
+            listed = [line for line in lines if line.startswith('order ')
+                      and not line.startswith('order at ')]
+            good = (code, f'order at {at}' in lines, len(listed), listed[:2])
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'order: unread' in out.split('\n'))
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'at': at, 'items': [{'ref': 1, 'reason': 'x'}]}, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            malformed = (code, 'order: unread' in out.split('\n'))
+            expect('status order lines', (missing, good, unread, malformed),
+                   ((0, True), (0, True, 10,
+                    [f'order 1 o/r#1 status=Todo level=medium reason=not started medium',
+                     f'order 2 o/r#2 status=Todo level=medium reason=not started medium']),
+                    (0, True), (0, True)))
+
             path = os.path.join(directory, 'untriaged.json')
             now = datetime.datetime.now(datetime.timezone.utc)
             at = now.strftime(TIME_FORMAT)
@@ -3591,7 +3687,7 @@ def helper_selftest(expect, module, scratch, empty, row):
             return str(err).split(': ', 1)[1]
 
     base = ('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
-            '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
+            '[remediate]\nprune_command = ""\n')
     with scratch():
         expect('helpers_per_slot policy key',
                (value_of(base), value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 2\n')),
@@ -3648,6 +3744,145 @@ def helper_selftest(expect, module, scratch, empty, row):
                 list(space)),
                (('Error', 'disk below floor'), {'admitted': True}, ['h2'], []))
 
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-01T00:00:00Z'
+        module.save_state(path, empty(rows=[row(slot, os.getpid(), 'o', 'l', started=started)]))
+        record = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                  'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                 'date': None}, 'since': started}
+        module.add_waiting(path, record)
+        state = module.snapshot(path)
+        expect('waiting add removes the slot row and keeps the record',
+               (state['rows'], module.waiting(state), module.wait_text(record['wait'])),
+               ([], [record], 'architect'))
+        expect('waiting_for matches an issue, pull request or session without case',
+               (module.waiting_for(state, issue='O/R#1'),
+                module.waiting_for(state, pull_request='o/r#9'),
+                module.waiting_for(state, sessions=[slot]),
+                module.waiting_for(state, issue='o/r#9')),
+               (record, None, record, None))
+        try:
+            module.waiting({'waiting': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('waiting refuses a value that is not a list of objects', malformed,
+               "the state's waiting records are not a list of objects")
+        kinds = [
+            {'kind': 'architect', 'target': None, 'date': None},
+            {'kind': 'bench', 'target': None, 'date': None},
+            {'kind': 'date', 'target': None, 'date': '2027-01-02'},
+            {'kind': 'issue', 'target': 'o/r#9', 'date': None},
+        ]
+        try:
+            unknown = module.wait_text({'kind': 'checks', 'target': None, 'date': None})
+        except module.Error as err:
+            unknown = str(err)
+        expect('wait_text names each kind and refuses an unknown one',
+               ([module.wait_text(each) for each in kinds], unknown),
+               (['architect', 'bench', 'date 2027-01-02', 'issue o/r#9'],
+                "unknown wait kind 'checks'"))
+        bad_waits = []
+        for value in (None, {'kind': 'date'}, {'kind': 'issue'}):
+            try:
+                module.wait_text(value)
+                bad_waits.append(None)
+            except module.Error as err:
+                bad_waits.append(str(err))
+        expect('wait_text refuses a missing wait, date or target', bad_waits,
+               ['a waiting record has no wait object', 'a date wait names no date',
+                'an issue wait names no target'])
+        base_waiting = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                        'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                       'date': None}, 'since': started}
+        invalid = [
+            {'issue': 'o/r#1'},
+            dict(base_waiting, issue='bad'),
+            dict(base_waiting, owner=''),
+            dict(base_waiting, session=''),
+            dict(base_waiting, worktree=''),
+            dict(base_waiting, pull_request='bad'),
+            dict(base_waiting, since=''),
+            dict(base_waiting, wait={'kind': 'checks'}),
+            dict(base_waiting, wait={'kind': 'issue', 'target': 3, 'date': None}),
+        ]
+        problems = []
+        for bad_record in invalid:
+            try:
+                module.add_waiting(path, bad_record)
+                problems.append(None)
+            except module.Error as err:
+                problems.append(str(err))
+        expect('waiting validation names each bad field and add_waiting refuses it', problems,
+               ['a waiting record needs the keys issue, owner, session, worktree, pull_request, '
+                'wait, since', "a waiting record names no issue: 'bad'",
+                'a waiting record names no owner', 'a waiting record names no session',
+                'a waiting record names no worktree',
+                "a waiting record names a bad pull request: 'bad'",
+                'a waiting record names no time',
+                "a waiting record names a bad wait: {'kind': 'checks'}",
+                'a waiting record names a bad target: 3'])
+        expect('remove_waiting needs the session when given',
+               (module.remove_waiting(path, 'o/r#1', 'ses_' + 'z' * 26),
+                module.waiting(module.snapshot(path)),
+                module.remove_waiting(path, 'o/r#1', slot),
+                module.waiting(module.snapshot(path))),
+               (None, [record], record, []))
+
+    with scratch():
+        path = module.default_state_path()
+        first, second = 'ses_' + 'a' * 26, 'ses_' + 'b' * 26
+        started = '2026-12-01T00:00:00Z'
+        module.save_state(path, empty(rows=[
+            row(first, os.getpid(), 'o', 'l', started=started),
+            row(second, os.getpid(), 'o', 'l', started=started)]))
+        first_record = {'issue': 'o/r#1', 'owner': 'o', 'session': first, 'worktree': '/w',
+                        'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                       'date': None}, 'since': started}
+        second_record = dict(first_record, issue='O/R#1', session=second)
+        module.add_waiting(path, first_record)
+        module.add_waiting(path, second_record)
+        state = module.snapshot(path)
+        expect('waiting add replaces the same issue in another case and removes its row',
+               (len(module.waiting(state)), module.waiting(state)[0]['issue'],
+                module.waiting(state)[0]['session'], state['rows']),
+               (1, 'O/R#1', second, []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-31T11:30:00Z'
+        at = datetime.datetime(2026, 12, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        module.save_state(path, empty(
+            rows=[row(slot, os.getpid(), 'o', 'l', started=started)],
+            helpers=[dict(row(helper_sid, os.getpid(), 'o', 'l', started=started),
+                          slot=slot)],
+            waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                      'pull_request': None,
+                      'wait': {'kind': 'architect', 'target': None, 'date': None},
+                      'since': started}]))
+        junior = load_junior()
+        junior.write_state(junior.session_path(slot, '.json'),
+                           {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                            'step': 'build'})
+        junior.write_state(junior.session_path(helper_sid, '.json'),
+                           {'session': helper_sid, 'step': 'plan-review'})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = junior.run_status(junior.parse(['status'])[1], count=lambda: 0,
+                                     now=lambda: at)
+        lines = out.getvalue().split('\n')
+        expect('status prints one slot line and one waiting line',
+               (code, [line for line in lines if line.startswith('slot ')],
+                [line for line in lines if line.startswith('waiting ')]),
+               (0, [f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper_sid} '
+                    f'since={started} held=30m'],
+                [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
+
 
 def review_selftest(expect, module, scratch, empty):
     """The review queue's waiting order and its waiting `rest_until`."""
@@ -3699,104 +3934,112 @@ def review_selftest(expect, module, scratch, empty):
     with scratch():
         path = module.default_state_path()
         module.save_state(path, empty(reviews=[
-            review('o/r#1', '2026-12-01T00:00:00Z', rank=1),
-            review('o/r#2', '2026-12-01T00:01:00Z', rank=2),
+            review('o/r#1', '2026-12-01T00:00:00Z', level='medium'),
+            review('o/r#2', '2026-12-01T00:01:00Z', level='urgent'),
         ]))
         started = []
         result = module.start_reviews(
             {'slots': 2, 'per_owner': 2},
             lambda pull_request: started.append(pull_request) or 4242, path)
-        expect('start_reviews starts the higher rank first',
+        expect('start_reviews starts the urgent review first',
                (result, started), ((['o/r#2', 'o/r#1'], [], 0, None), ['o/r#2', 'o/r#1']))
 
     with scratch():
         path = module.default_state_path()
         module.save_state(path, empty(reviews=[
-            review('o/r#1', '2026-12-01T00:00:00Z', rank=1),
-            review('o/r#2', '2026-12-01T00:01:00Z', rank=1),
+            review('o/r#1', '2026-12-01T00:00:00Z', level='medium'),
+            review('o/r#2', '2026-12-01T00:01:00Z', level='medium'),
         ]))
         started = []
         result = module.start_reviews(
             {'slots': 2, 'per_owner': 2},
             lambda pull_request: started.append(pull_request) or 4242, path)
-        expect('start_reviews starts the older queued first at one rank',
+        expect('start_reviews starts the older review first at one level',
                (result, started), ((['o/r#1', 'o/r#2'], [], 0, None), ['o/r#1', 'o/r#2']))
 
     with scratch():
         path = module.default_state_path()
         module.save_state(path, empty(reviews=[
-            review('o/r#1', '2026-12-01T00:00:00Z', owner='a', rank=0),
-            review('o/r#2', '2026-12-01T00:01:00Z', owner='b', rank='bogus'),
-            review('o/r#3', '2026-12-01T00:02:00Z', owner='c', rank=2),
+            review('o/r#1', '2026-12-01T00:00:00Z', owner='a', level='low'),
+            review('o/r#2', '2026-12-01T00:01:00Z', owner='b', level='bogus'),
+            review('o/r#3', '2026-12-01T00:02:00Z', owner='c', level='urgent'),
         ]))
         started = []
         result = module.start_reviews(
             {'slots': 3, 'per_owner': 1},
             lambda pull_request: started.append(pull_request) or 4242, path)
-        expect('start_reviews reads a damaged rank as medium',
+        expect('start_reviews reads a damaged level as medium',
                (result, started),
                ((['o/r#3', 'o/r#2', 'o/r#1'], [], 0, None), ['o/r#3', 'o/r#2', 'o/r#1']))
 
-    expect('review_rank reads a damaged value as medium',
-           [module.review_rank(entry) for entry in (
-               {}, {'rank': None}, {'rank': True}, {'rank': -1}, {'rank': 4},
-               {'rank': 'bogus'}, None)],
-           [1] * 7)
-    expect('review_rank gives the four valid ranks',
-           [module.review_rank({'rank': value}) for value in range(4)], [0, 1, 2, 3])
-
-    for new_rank, want_rank in ((None, 2), (0, 0)):
-        with scratch():
-            path = module.default_state_path()
-            pid = os.getpid()
-            module.save_state(path, empty(reviews=[
-                review('o/r#1', '2026-12-01T00:00:00Z', rank=2, pid=pid,
-                       held=module.utc_now()),
-            ]))
-            new = {'pull_request': 'o/r#1', 'owner': 'o',
-                   'requested': '2026-12-01T00:01:00Z',
-                   'queued': '2026-12-01T00:01:00Z', 'accepted': False,
-                   'failures': 0, 'timeout': 3000}
-            if new_rank is not None:
-                new['rank'] = new_rank
-            position = module.return_review('o/r#1', pid, entry=new, path=path)
-            after = module.reviews(module.load_state(path))[0]
-            expect(f'return_review keeps a stored rank for new rank {new_rank}',
-                   (position, after.get('rank'), after.get('accepted')),
-                   (1, want_rank, True))
+    expect('review_item reads the stored level and created time',
+           (module.review_item({'pull_request': 'O/R#1', 'level': 'urgent',
+                                'created': '2026-12-01T00:00:00Z'}),
+            module.review_item({'pull_request': 'o/r#2', 'level': 'bogus',
+                                'queued': '2026-12-01T00:01:00Z'}),
+            module.review_item({'pull_request': 42, 'queued': 'x'})),
+           ({'ref': 'o/r#1', 'status': None, 'level': 'urgent',
+             'created': '2026-12-01T00:00:00Z', 'red': False, 'started': True,
+             'open_pull_request': True},
+            {'ref': 'o/r#2', 'status': None, 'level': None,
+             'created': '2026-12-01T00:01:00Z', 'red': False, 'started': True,
+             'open_pull_request': True},
+            {'ref': '', 'status': None, 'level': None, 'created': 'x',
+             'red': False, 'started': True, 'open_pull_request': True}))
 
     with scratch():
         path = module.default_state_path()
+        pid = os.getpid()
+        fields = {'level': 'urgent', 'status': 'In progress',
+                  'created': '2026-12-01T00:00:00Z', 'red': True, 'started': True}
         module.save_state(path, empty(reviews=[
-            review('O/R#1', '2026-12-01T00:00:00Z'),
-            review('o/r#2', '2026-12-01T00:01:00Z'),
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=pid, held=module.utc_now(),
+                   **fields),
         ]))
-        first = module.set_review_ranks({'o/r#1': 2, 'o/r#2': 1}, path)
-        entries = module.reviews(module.load_state(path))
+        new = {'pull_request': 'o/r#1', 'owner': 'o',
+               'requested': '2026-12-01T00:01:00Z',
+               'queued': '2026-12-01T00:01:00Z', 'accepted': False,
+               'failures': 0, 'timeout': 3000, 'level': 'low'}
+        position = module.return_review('o/r#1', pid, entry=new, path=path)
+        after = module.reviews(module.load_state(path))[0]
+        expect('return_review keeps the stored order fields',
+               (position, after.get('level'),
+                {key: after.get(key) for key in fields if key != 'level'},
+                after.get('accepted')),
+               (1, 'low',
+                {key: value for key, value in fields.items() if key != 'level'}, True))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(
+            queue=[{'requested': '2026-12-01T00:00:00Z', 'owner': 'o', 'lane': 'o/r#1',
+                    'args': {'issue': 'O/R#1'}}],
+            reviews=[review('O/R#2', '2026-12-01T00:00:00Z')]))
+        first = module.set_order_fields({'o/r#1': {'level': 'urgent', 'status': 'Todo'}},
+                                        {'o/r#2': {'level': 'high'}}, path)
+        state = module.load_state(path)
         before = os.stat(path).st_ino
-        second = module.set_review_ranks({'o/r#1': 2, 'o/r#2': 1}, path)
+        second = module.set_order_fields({'o/r#1': {'level': 'urgent', 'status': 'Todo'}},
+                                         {'o/r#2': {'level': 'high'}}, path)
         after = os.stat(path).st_ino
-        expect('set_review_ranks sets the ranks and writes only once',
-               (first, [entry.get('rank') for entry in entries], second, before == after),
-               (2, [2, 1], 0, True))
+        expect('set_order_fields writes the stored fields once',
+               (first, state['queue'][0].get('level'), state['queue'][0].get('status'),
+                state['reviews'][0].get('level'), second, before == after),
+               (2, 'urgent', 'Todo', 'high', 0, True))
 
     with scratch():
         path = module.default_state_path()
-        module.save_state(path, empty(reviews=[
-            review('O/R#1', '2026-12-01T00:00:00Z'),
-            review('o/r#2', '2026-12-01T00:01:00Z'),
-        ]))
-        got = [module.set_review_ranks({key: value}, path)
-               for value in (9, 'high', True) for key in ('o/r#1', 'o/r#2')]
-        entries = module.reviews(module.load_state(path))
-        expect('set_review_ranks ignores an invalid value',
-               (got, [entry.get('rank') for entry in entries]), ([0] * 6, [None, None]))
+        module.save_state(path, empty(
+            queue=[{'requested': '2026-12-01T00:00:00Z', 'owner': 'o', 'lane': 'l',
+                    'args': {}}],
+            reviews=[]))
+        expect('set_order_fields ignores an entry without a ref',
+               module.set_order_fields({'': {'level': 'urgent'}}, {}, path), 0)
 
 
 def prune_selftest(expect, module, scratch, empty, row):
     """The prune command and its dry run run without the state's lock, and one at a time."""
-    policy = {'slots': 4, 'per_owner': 4, 'disk_floor_gb': 20, 'prune_command': 'prune --remove',
-              'order': module.ORDER, 'minutes_per_rank': 60}
+    policy = {'slots': 4, 'per_owner': 4, 'disk_floor_gb': 20, 'prune_command': 'prune --remove'}
 
     def free():
         """Whether nobody holds the state's lock, asked without waiting for it."""
@@ -3823,7 +4066,8 @@ def prune_selftest(expect, module, scratch, empty, row):
         try:
             return module.admit(dict(policy, **changed), module.default_state_path(),
                                 {'session': session}, session, 'o', 'l', os.getpid(),
-                                measure=lambda _path: disk.pop(0), run_shell=run_shell, out=out)
+                                measure=lambda _path: disk.pop(0), run_shell=run_shell, out=out,
+                                behind_queue=False)
         except module.Error as err:
             return type(err).__name__, str(err)
 
