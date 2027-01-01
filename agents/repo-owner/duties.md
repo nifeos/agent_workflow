@@ -28,7 +28,7 @@ removes the role.
 | Handle asks and rulings with `ruling.py asks`/`pending`, apply and record a ruling. | One-way asks: the pass ask labeler, the architect, and a **new pass job** for `ruling.py pending`/`apply`; a lane or writer records the decision. Two-way doors: the lane's senior rules provisionally; its reviewer checks it. Labeler holds stay his alone. |
 | Check hold labels, ask whether each wait is still true, and release one that is over with `triage.py release`. | The issue-state step classifies waits; a **new pass job** releases an over hold with `triage.py hold`/`release`. Part 5 removes `needs-owner` and gives each issue its real wait. |
 | Run `deps.py migrate` for the repository. | **New pass job** (with the issue-state or triage job) runs `deps.py migrate` per repository, or the lane's senior runs it. |
-| Run `triage.py migrate`: the dry run each turn, and `--write` only under a non-provisional `Ruling:` on `#314` or a later issue. | The triage job runs the dry run each turn; a live write waits for that ruling. |
+| Run `triage.py migrate`: dry run each turn; `--write` only under a non-provisional `Ruling:` on `#314` or later. | **New work** of the triage job: it runs the dry run each turn; a live write waits for that ruling. |
 | Top up with lanes for launchable issues, and request a start when slots are full. | The pass `THE ISSUE STARTS` (`#943`), order of work (`#853`), slot model (`#772`), queued starts and `opencode_junior drain`. |
 | Follow the executive's temporary directions in a brief; leave undone and report one that goes against the definition, names no end, or whose end has come. | Every role that receives the brief; the brief's limits remain. |
 | Drain the inbox and release the seat. | The triage job drains the inbox. Releasing the seat is gone in part 5. |
@@ -39,7 +39,7 @@ removes the role.
 |---|---|
 | Every request becomes an issue; sources include roadmap, checks, users, the decision-maker, security and other repositories. | Whoever files uses the Work or escaped-defect form; the triage job labels and fills it; the lane's senior writes the brief. |
 | Triage an issue and set its level; add the ready label. | `issue-triager` (`#1035`) with `triage.py`; `Priority` is the level. |
-| Keep Priority true at triage and when an issue changes with `triage.py set-priority`; run `triage.py text-priority` each turn; a trusted `main-red` label makes it urgent. | The triage job and issue-state step; `triage.py` stays. |
+| Keep Priority true at triage and when it changes with `triage.py set-priority`; run `text-priority` each turn; a trusted `main-red` label makes it urgent. | **New work** of the triage job and issue-state step; `triage.py` stays. |
 | Record-shaped work goes to the repository's own record. | The lane's senior or `technical-writer` edits the owning record; no other record is edited. |
 | Keep the ledger's seven sections: `Now`, `Next`, `Blocked`, `Requests from`, `Dependencies`, `Not doing` and `Health`. | Gone. `ledger.py render` prints what GitHub records; `Not doing` reasons become issue comments; standing orders become `Priority`, a dependency or `Not before:`. |
 | `ledger.py render --write`, its counts and its body edits. | `ledger.py render` alone, with no write. |
@@ -57,7 +57,7 @@ removes the role.
 | Close, rewrite or hold a stale fleet-filed issue; comment with evidence on one that cannot be closed. | **New work** of the existing triage job (`issue-triager`, pass triage step); a person's, outside, or `needs-architect`/`architect-ruled` issue gets a comment. |
 | `triage.py revisit`: up to three old open issues each run. | **New work** of the same triage job. |
 | Act within the triage budget; skip an issue with a trusted `Triage: missing` comment; fill a fleet-agent issue's missing fields. | The triage job's budget, `triage.py missing` and `issue-triager` (`#1035`, `#1158`). |
-| When a field cannot be filled without inventing a fact, do not guess: ask on the issue and hold it; fill only what the text and trusted links support. | The triage job and `issue-triager`; the wait becomes an `Ask:` hold. |
+| When a field cannot be filled without inventing a fact, do not guess: ask and hold; fill only what the text and trusted links support. | **New work** of the triage job and `issue-triager`; the wait becomes an `Ask:` hold. |
 | Report lapsed claims (`triage.py claimed`) and release a lane claim. | The issue-state step settles a lapsed claim (`#1148`, part 1 of `#1136`); `#1149` (part 2) removes the pass's second-round claim seating. A hand assignment stays. |
 | Report `triage.py pieces`. | The triage job and lane's senior. |
 | Open the release tag and soak issues before a release pull request. | The lane's senior opens them as issues in the list; a release step is an issue or a job in the list. |
@@ -129,7 +129,7 @@ removes the role.
 
 ## The new jobs part 4 builds
 
-The rows marked **new** are seven jobs: daily `app_installations report`; `ruling.py
+The **new** places name seven jobs: daily `app_installations report`; `ruling.py
 pending`/`apply`; hold release; `deps.py migrate`; triage close, rewrite and revisit; findings
 into issues; and settings/labels checks. Lapsed-claim settlement: `#1148` and `#1149` (parts 1 and
 2 of `#1136`).
