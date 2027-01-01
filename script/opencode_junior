@@ -1007,8 +1007,7 @@ fields of untriaged issues, and `senior-engineer`, `lane`, `pull-request-reviewe
 for design, specification, judging finished work, a review that is neither a plan nor a final
 review, and the ownership of a repository. A senior lane is
 bracketed: a senior writes the specification, a junior carries it out and a fresh senior judges the
-result. The exception is a small change that a DeepSeek senior makes itself in the trial of
-nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
+result.
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start
 names the model with `--model` or the capability choice names it. The class of a lane

@@ -76,8 +76,8 @@ whose finding is not answered, and the pull request is not armed while one is op
 event `threads-open`, take the lane, then answer each open thread and resolve each one whose
 finding is answered. The pull request is armed, so resolving its last open thread can merge it at
 once. When a finding needs a change to a file, first disarm it and make it a draft, as "A fix to a
-ready pull request" says, send the change to a junior, or, on a lane you make yourself, make it
-yourself, and cite its pushed commit in the reply; arm it again by step 9.
+ready pull request" says, send the change to a junior, and cite its pushed commit in the reply;
+arm it again by step 9.
 
 ## Ready and arm
 

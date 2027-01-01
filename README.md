@@ -239,9 +239,8 @@ lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`stand
 lane gets the engineer of every other lane, its first plan review and final reviews run on Claude
 Opus, and a repeat plan review on Claude Sonnet 5.6.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
-out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
-the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
-itself"). A Flash lane's plan and final reviews and the Sonnet takeover are in
+out, and a fresh senior judges the result. A Flash lane's plan and final reviews and the Sonnet
+takeover are in
 `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/answer-a-review.md`,
 "Review wait and send-back", and `agents/senior-engineer.md`, "The bracket". `script/lane_tokens`
 measures
@@ -1263,15 +1262,6 @@ launches a fresh senior with the waiter's output: the returning senior on `done`
 senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the
 specification, runs the code review, and finishes the lane
 (`agents/tasks/senior-engineer/judge.md`, `agents/tasks/senior-engineer/ready-and-arm.md`).
-
-The trial of #768 lets a senior that runs on DeepSeek V4.1 Flash 1214 make a small change itself,
-without a junior: the specification and its plan review stay as they are, and once the plan is
-approved the senior that returns makes the change itself, edits, commits, gates, push and ready
-included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
-itself"). If the
-work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
-one. Its final review stays with Claude in a session of its own, and its body says that the senior
-made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
