@@ -1,12 +1,3 @@
-cap rest
-cap rest
-cap rest
-cap rest
-cap rest once
-capped seats are recorded
-capped seats are recorded
-capped seats are recorded
-capped seats are recorded
 directions absent
 directions after main red
 directions after seat_first
@@ -94,7 +85,6 @@ pass hand-offs before seats
 pass keeps a slot for each seat
 pass leaves a handed finding alone
 pass main red already has a pull request
-pass main red at the cap
 pass main red brief is the skill's
 pass main red by a stranger
 pass main red comes first
@@ -177,7 +167,7 @@ remainder: an open one alone
 remainder: an untrusted author
 remainder: another organization
 remainder: before an ask
-remainder: its place is that of the newer merge
+remainder: the one order places it by its issue age
 remainder: its seat ended with exit 1, with exit 0
 remainder: only a merged part
 remainder: seated and not due
@@ -186,22 +176,11 @@ remainder: seated, then a blocker that opened and closed
 remainder: seated, then a hold that came off
 remainder: seated, then a newer merge
 remainder: seated, then an edge of the graph into it
-remainder: the cap refuses its lane
 remainder: the cleanup issue
 remainder: the read of the refusals fails
 remainder: the start fails
 remainder: the start is queued
 remainder: two remainders
-seat at the cap
-seat at the cap
-seat cap exceptions
-seat cap exempt
-seat cap exempt
-seat cap memory
-seat cap memory
-seat cap memory
-seat cap unread
-seat cap unread
 seat first
 seat first
 seat first
@@ -222,8 +201,6 @@ seat text refused
 seat text refused
 seat text refused
 seat text refused
-seat under the cap
-seat values dry run
 seat values dry run
 seats max
 seats max

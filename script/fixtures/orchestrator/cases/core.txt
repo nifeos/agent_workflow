@@ -86,6 +86,8 @@ handover usage
 helpers refuses a value that is not a list of objects
 helpers_per_slot policy key
 helpers_per_slot policy key refused
+help_waits policy key is off when absent and true or false when set
+help_waits policy key refused
 interrupted in the grace period
 interrupted while the runs end
 is_stopping
@@ -190,14 +192,12 @@ resume slot: the row of the run that was cut short
 resume: the lock of a pass
 resume: the look after the slot finds nothing else
 resume: the look after the slot finds the program of a killed foreground launcher
-return_review keeps a stored rank for new rank 0
-return_review keeps a stored rank for new rank None
-review_rank gives the four valid ranks
-review_rank reads a damaged value as medium
+return_review keeps the stored order fields
+review_item reads the stored level and created time
 run_command limits
 selftest: the lists of cases are those of the parts
-set_review_ranks ignores an invalid value
-set_review_ranks sets the ranks and writes only once
+set_order_fields ignores an entry without a ref
+set_order_fields writes the stored fields once
 set_shutdown from no gate, from a pause and from a stop
 set_stopped from no gate, from a pause and twice
 shutdown inside a session: a launched environment
@@ -214,19 +214,21 @@ start reports an unreadable fleet list
 start usage
 start with no gate says started and writes nothing
 start with no reader given reads through fleet_read
-start_reviews reads a damaged rank as medium
+start_reviews reads a damaged level as medium
 start_reviews starts the entry without a waiting text before a waiting one
-start_reviews starts the higher rank first
-start_reviews starts the older queued first at one rank
+start_reviews starts the urgent review first
+start_reviews starts the older review first at one level
 started again in the grace period
 started again while the runs end
 started again, then interrupted in the grace period
 status alone reads no count
 status deadline
 status deadline after standing
+status decision lines
 status findings
 status issue states
 status last pass
+status order lines
 status last pass none
 status names a hold on the provider while it stands
 status names a waiting review
@@ -246,6 +248,7 @@ status standing
 status takes --refresh alone
 status timer unread with no configuration folder
 status timer word
+status untriaged
 status with a damaged pass.json
 status with an unreadable ledger
 status with one live row and one dead one lists the live one alone
@@ -427,3 +430,22 @@ word on
 word unread for a failure
 word unread with no ActiveState
 word unread with no UnitFileState
+waiting add removes the slot row and keeps the record
+waiting add replaces the same issue in another case and removes its row
+waiting_for matches an issue, pull request or session without case
+waiting refuses a value that is not a list of objects
+waiting validation names each bad field and add_waiting refuses it
+wait_text names each kind and refuses an unknown one
+wait_text refuses a missing wait, date or target
+remove_waiting needs the session when given
+taken add records an item and taken_for finds it
+taken refuses a value that is not a list of objects
+taken validation names each bad field and add_taken refuses it
+taken add replaces the same item in another case
+remove_taken needs the session when given
+status prints one slot line, one waiting line and one taken line
+status prints slot, waiting and taken lines from the orchestrator
+status prints no waiting line without records
+start marks a person's lost slot manual only after it starts
+status prints a lost line
+start reports a failure to mark lost slots manual

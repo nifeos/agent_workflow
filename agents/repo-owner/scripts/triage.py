@@ -27,8 +27,8 @@
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
 `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings` and `batching`) keep it out of
-the ready list; `hold` refuses `blocked`, which is retired on issues and stays in use on pull
-requests. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+the ready list; `hold` refuses `blocked`, which is retired on issues and pull requests. An
+assignee means a lane has claimed it. `list` and `untriaged` exclude a
 claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
 issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
 `outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
@@ -113,6 +113,15 @@ when unset) and the count of its open sub-issues (`open_sub_issues`), adding one
 `subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open. It
 also carries the count of all its sub-issues (`sub_issue_count`).
 
+`untriaged_search_text(org, settings)` builds the search text for one organization, `org:<org>
+is:issue is:open archived:false no:assignee` followed by `-label:"<name>"` for each name in the
+configured ready, closed, ignore and ledger labels, deduplicated and sorted; holds are not excluded.
+`untriaged_search(settings, run=gh)` sends one GraphQL search (`UNTRIAGED_QUERY`) per organization
+in sorted `[trust] organizations`, with private repositories included, and returns each issue as
+`number`, `repository`, `createdAt`, `updatedAt` and `private`, sorted by repository and number.
+It raises `Failure` on malformed JSON, a missing search, a non-integer `issueCount`, an
+`issueCount` over 1,000, or a distinct `(repository, number)` count that differs from `issueCount`.
+
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
 `Triage: missing` comment is at least `[triage] host_days` days before now. A role App is
@@ -139,7 +148,12 @@ the age past which an untriaged issue is stale for `stale`, and `host_days`, the
 host-account issue's oldest trusted `Triage: missing` comment after which it is fleet-agent-filed;
 the shipped values remain 10, 24 and 7, and all three are integers at least 1. `inbox` reads the
 untriaged issues oldest first and
-stops after the configured budget. An issue is acted on when its author is trusted under `[trust]`
+stops after the configured budget. Before the pending loop, it makes one pass over the accepted
+open issues carrying `main-red`, in number order: when `main_red_in_force` holds,
+`set_main_red_priority` raises a missing or lower native `Priority` field to `urgent` (in a dry
+run it prints the line and writes nothing). That pass counts against neither the budget nor the
+triaged or missing counts, and `inbox` posts no comment and never edits a body. An issue is acted
+on when its author is trusted under `[trust]`
 or `trust.py` accepts it (`trust.acceptance`); an issue that is not accepted is printed as
 `#<number> untrusted intake`, with no title, body or comment, is neither labelled nor commented on,
 and does not count against the budget. An acceptance check that raises `config.Failure` withholds
@@ -161,19 +175,21 @@ Origin, Should have caught, Customer, Driver, Scope, Acceptance, Dependencies.
 
 An escaped defect with no field takes its first level from its Severity (`high`, `medium` or `low`):
 `urgent` for `high`, else the Severity. No level comes from the body, and a set field is never
-raised or lowered, even below the Severity. GitHub shows the same login for an owner's write and a
-person's, so `inbox` never lowers a set field, whoever set it, and a level set later by a person or
+raised or lowered, even below the Severity, save that a trusted `main-red` label raises a missing
+or lower field to `urgent`. GitHub shows the same login for an owner's write and a person's, so
+`inbox` never lowers a set field, whoever set it, and a level set later by a person or
 `set-priority` is kept.
 
 For each complete, accepted issue, directly before the ready label, `inbox` reads the issue again
-and writes the native `Priority` field when it is unset and `initial_priority` derives a level, and
-the issue type when the issue has none: `Bug` for an escaped defect, else `Task`. A set type is
-never changed, and a field holding an option that is not a level is never written over. It posts
-no comment and never edits a body. An organization without the field, the option or an enabled type
-of that name is left as it is, and so is a repository owned by a user. A read or write that fails
-prints `#<number> native <field|type> not written: <reason>`, and the issue is labelled all the
-same. After the `#<N> triaged: <primary>` line, when the field is unset and `initial_priority` is
-None, `inbox` also prints `#<N> no priority`.
+and writes the native `Priority` field when it is unset and `initial_priority` derives a level, or
+when a trusted `main-red` label raises a missing or lower field to `urgent`, and the issue type
+when the issue has none: `Bug` for an escaped defect, else `Task`. A set type is never changed, and
+a field holding an option that is not a level is never written over. It posts no comment and never
+edits a body. An organization without the field, the option or an enabled type of that name is left
+as it is, and so is a repository owned by a user. A read or write that fails prints `#<number>
+native <field|type> not written: <reason>`, and the issue is labelled all the same. After the
+`#<N> triaged: <primary>` line, when the field is unset and `initial_priority` is None and no
+trusted `main-red` label raises it, `inbox` also prints `#<N> no priority`.
 
 `migrate` fills in the native `Priority` field and the type of the issues that are triaged already,
 which `inbox` does not revisit. It takes each open issue that carries a ready label and no closed,
@@ -195,7 +211,9 @@ written stays, and a field written before a refused type is printed first. To go
 `set-priority` sets the native `Priority` field of one open issue to `--priority <word>` (`low`,
 `medium`, `high` or `urgent`), higher or lower, and needs `--reason <why>` with non-empty stripped
 text. `urgent` is accepted for work that meets the definition and is not an escaped defect; an
-escaped defect takes it only with Severity `high`. It takes held, claimed and untriaged issues
+escaped defect takes it only with Severity `high`. While a trusted `main-red` label stands it
+refuses any word other than `urgent`, and it accepts `urgent` there even for an escaped defect of
+Severity not `high` and a field set by hand. It takes held, claimed and untriaged issues
 too. It comments `Priority set to <word>:
 <reason>` on the issue as the record of the level it set; a level with no such trusted comment, and
 no older `Priority raised from <old> to <new>:` comment, is read as set by hand when it differs
@@ -213,6 +231,16 @@ level set later is kept.
 When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
 Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
 <word>`. It writes no type, label or body.
+
+`inbox` also takes `comment=False` to label and print without posting a `Triage: missing`
+comment, `trusted` to use trust lists already read, and a `result` dict that it fills with
+`triaged` (the count of labelled issues), `missing` (the count of issues printed missing), `stopped`
+(true when the loop ended at the budget with `len(pending) > triaged`), `issues` (the pending
+untriaged list it read, before processing) and `unread` (the numbers of the issues whose
+acceptance could not be read). With `comment=False`, an issue printed as missing does not count
+against `budget`: only a labelled issue does; with the default `comment=True` the count is
+unchanged. `issue_accepted` takes `unread=None`: when it is a list and `trust.acceptance` raises
+`Failure`, it appends the issue's number; it still returns False.
 
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
@@ -248,10 +276,11 @@ on its own line of the form
 `<!-- issue-claim: claim holder=<login> lane=<lane> pull=<owner>/<repo>#<N> -->` or
 `<!-- issue-claim: release holder=<login> -->`. `standing_claim` walks comments oldest first, trusts
 only one that passes `own_words` and is not `trust.outside_report`, clears the standing claim on a
-release, and sets one on a claim only when none stands; its `at` is the comment's `createdAt`. A
-pull reference is read with `gh pr view` for its `state` and `closedAt`: `OPEN` is live, and
-`CLOSED` or `MERGED` reports after `CLAIM_QUIET_HOURS` from `closedAt` (a missing or malformed
-`closedAt` reports). `CLAIM_QUIET_HOURS` is 6 and applies to a lane claim with no pull request and
+release, and sets one on a claim only when none stands; its `at` is the comment's `createdAt`,
+and it adds the flags `ready` (`ready=yes`) and `assigned` (`assigned=yes`). A pull reference is
+read with `gh pr view` for its `state`, `closedAt` and `body`: `OPEN` is live, and `CLOSED` or
+`MERGED` reports after `CLAIM_QUIET_HOURS` from `closedAt` (a missing or malformed `closedAt`
+reports). `CLAIM_QUIET_HOURS` is 6 and applies to a lane claim with no pull request and
 to an assignment with no claim comment; `CLAIM_PERSON_DAYS` is 14 and applies to a person's claim
 with no lane and no pull request. Before printing any detail `claim_lapsed` knows no open pull
 request holds the issue: `OPEN` among `issue['closed_by']` returns no detail, and
@@ -265,6 +294,16 @@ the exit code 0.
 `lapsed_claims` reads the assigned issues of an already-read list in one GraphQL read and makes
 none when there is no candidate; it falls back to one read per candidate when GitHub refuses the
 batch.
+
+`settle_lapsed_claim` settles a lapsed lane claim of an assigned issue that has no live lane or
+open pull request: it adds the configured ready label when the claim had `ready=yes` and the issue
+lacks it, posts the release comment with the release marker, and removes the assignee unless the
+claim had `assigned=yes`. It never closes an issue. A claim pull closed or merged less than
+`CLAIM_QUIET_HOURS` ago, or a merged refusal line newer than that, writes nothing and returns
+`{'pending': True}`; a claim pull of another fleet writes nothing and returns
+`{'other_fleet': True}`; a `closedBy` refusal line (a closing pull request, open or merged) holds
+the claim and returns None. A person's claim with no lane and an assignment with no claim comment
+are left alone.
 
 `revisit` prints up to three open issues that nobody has looked at for 14 days, each as
 `#<number> <title>`, oldest creation first. It takes each accepted issue, held and claimed ones
@@ -336,8 +375,11 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
-`script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
-triage-only run.
+`for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
+for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
+issues included, and the pass starts one `issue-triager` for the issues its triage step read with
+`inbox` (`script/orchestrator_triage.py`). Its triage step runs `inbox` with `comment=False`, and
+starts an `issue-triager`, never a full owner run or a triage-only run.
 
 Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `set-priority`
 refuses, 2 on bad usage.
@@ -373,12 +415,12 @@ BUGS.
     reads as set by hand. Posting `Priority set to <word>: <reason>` on the issue restores the
     record.
 14. A set field is never raised by Severity, so a level set below an escaped defect's Severity is
-    kept.
+    kept; a trusted `main-red` label still raises it to `urgent`.
 15. A level that a person sets by hand to `initial_priority`, or to the last recorded level, is not
     told from an agent's.
 16. A body Priority line or `### Priority` section is ignored.
 17. An assignment that a person keeps, with no claim comment, reads as lapsed, so the pass seats an
-    owner for it `UNTRIAGED_SEATS` times in each `UNTRIAGED_HOURS` while it stands.
+    owner for it `CLAIM_SEATS` times in each `CLAIM_HOURS` while it stands.
 18. The waiting graph search reads at most 1000 open issues, since GitHub search returns no more.
 19. An edge to or from a pull request is ignored, so a chain through a pull request is not followed,
     and a `Blocks:` line in a pull request body is not read.
@@ -390,6 +432,24 @@ BUGS.
 23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
     hides a later `Not before:` line. So does a code block that opens on a list item's own line,
     such as `- ```sh`, since only its closing marker is seen.
+24. A level raised by `inbox` for a `main-red` label or set by the record follow-up has no
+    `Priority set to <word>: <reason>` record comment, so after the label is removed
+    `set-priority` reads it as set by hand; posting the comment on the issue restores the record.
+25. A `main-red` label whose timeline fills `TIMELINE_PAGES` pages reads as not trusted, and a
+    timeline read failure ends `inbox` with exit 1.
+26. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
+    bots`; see nifeos/agent_workflow#1117.
+27. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
+28. A label changed between the search and `inbox` is still passed to `inbox`.
+29. `result['issues']` is the list before `inbox` labelled any of it.
+30. An acceptance read that keeps failing makes its repository be read at every pass, since
+    `result['unread']` keeps its `triage_seen` entry `more` true.
+31. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
+    issue assigned with no standing claim; nothing retries it, so it raises the `claimed` alarm and
+    that alarm's engineer unassigns it. Any other failed write leaves the claim standing and the
+    next pass retries.
+32. A merged closing pull request that left the issue open holds the claim.
+33. A claim with no pull request names no fleet, so any fleet's pass may release it.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -418,9 +478,15 @@ are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 `backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
-`_load_orchestrator` is private. The command `pieces`, the constants `AFTER_MERGE`, `MEASUREMENT`
-and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`, and the field
-`sub_issue_count` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1028.
+`_load_orchestrator` is private. `UNTRIAGED_QUERY`, `untriaged_search_text`, `untriaged_search`,
+the keywords `comment`, `trusted` and `result` of `inbox`, and `needs_fields` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035. The command `pieces`, the constants `AFTER_MERGE`,
+`MEASUREMENT` and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`,
+and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
+provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
+`release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
+nifeos/agent_workflow#1136; `_load_fleet_owner` is private.
 """
 
 import argparse
@@ -457,8 +523,8 @@ FIELDS = (
 BLOCKED_NAMES = ('blocked-by', 'blocked by')
 # The label that no longer holds an issue, and what `hold` answers to it.
 RETIRED_HOLD = 'blocked'
-RETIRED_ANSWER = ('the label blocked is retired on issues: record the issue it waits for with '
-                  '`gh issue edit <N> --add-blocked-by <URL>`, or hold it with needs-owner, '
+RETIRED_ANSWER = ('the label blocked is retired on issues and pull requests: record the wait '
+                  'with a `Blocked-by:` line or a native dependency, or hold it with needs-owner, '
                   'needs-settings, needs-bench or batching (agents/repo-owner.md, "What holds '
                   'an issue")')
 HOLD_DESCRIPTIONS = {
@@ -502,6 +568,7 @@ PRIORITIES = ('low', 'medium', 'high')
 # Severity of `high` gives it.
 LEVELS = (*PRIORITIES, 'urgent')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
+MAIN_RED_LABEL = 'main-red'
 PRIORITY_SET_COMMENT = 'Priority set to {level}: {reason}'
 PRIORITY_RECORD = re.compile(
     r'^Priority (?:set to (low|medium|high|urgent)|raised from \S+ to '
@@ -594,6 +661,18 @@ SET_PRIORITY_MUTATION = '''mutation($issue: ID!, $field: ID!, $option: ID!) {
 SET_TYPE_MUTATION = '''mutation($issue: ID!, $type: ID!) {
   updateIssueIssueType(input: {issueId: $issue, issueTypeId: $type}) { issue { id } }
 }'''
+UNTRIAGED_QUERY = '''
+query($search: String!, $endCursor: String) {
+  search(query: $search, type: ISSUE, first: 100, after: $endCursor) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on Issue {
+      number createdAt updatedAt
+      repository { nameWithOwner isPrivate }
+    } }
+  }
+}
+'''
 
 
 def gh(*args, input_text=None):
@@ -646,6 +725,81 @@ def open_issues(repo):
     if not isinstance(found, list):
         raise Failure(f'{repo}: the issue list is malformed')
     return found
+
+
+def untriaged_search_text(org, settings):
+    """The search text for the untriaged issues of `org`: open, unassigned issues without a
+    configured ready, closed, ignore or ledger label; holds are not excluded."""
+    labels = settings['labels']
+    excluded = (set(labels['ready']) | set(labels['closed'])
+                | set(labels.get('ignore', ())) | {labels['ledger']})
+    parts = [f'org:{org}', 'is:issue', 'is:open', 'archived:false', 'no:assignee']
+    parts += [f'-label:"{name}"' for name in sorted(excluded)]
+    return ' '.join(parts)
+
+
+def untriaged_search(settings, run=gh):
+    """The untriaged issues of the trusted organizations, one search per organization.
+
+    Returns a list of `{'number', 'repository', 'createdAt', 'updatedAt', 'private'}` sorted by
+    repository and number. Raises `Failure` on malformed JSON, a missing search, a non-integer
+    `issueCount`, an `issueCount` over 1,000, or a distinct `(repository, number)` count that
+    differs from `issueCount`."""
+    def malformed(org):
+        return Failure(f'{org}: the untriaged search is malformed')
+
+    found = {}
+    for org in sorted(settings['trust']['organizations']):
+        text = untriaged_search_text(org, settings)
+        out = run('api', 'graphql', '--paginate', '--slurp', '-f', f'search={text}',
+                  '-f', 'query=' + UNTRIAGED_QUERY)
+        try:
+            pages = json.loads(out or '[]')
+        except ValueError:
+            raise Failure(f'{org}: the untriaged search is not JSON')
+        if not isinstance(pages, list):
+            raise malformed(org)
+        seen = set()
+        count = None
+        for page in pages:
+            if not isinstance(page, dict) or not isinstance(page.get('data'), dict):
+                raise malformed(org)
+            search = page['data'].get('search')
+            if not isinstance(search, dict):
+                raise malformed(org)
+            page_count = search.get('issueCount')
+            if type(page_count) is not int or page_count < 0:
+                raise malformed(org)
+            if page_count > 1000:
+                raise Failure(f'{org}: the untriaged search has more open issues than GitHub '
+                              'search returns')
+            nodes = search.get('nodes')
+            if not isinstance(nodes, list):
+                raise malformed(org)
+            count = page_count
+            for node in nodes:
+                if not isinstance(node, dict):
+                    raise malformed(org)
+                number = node.get('number')
+                created = node.get('createdAt')
+                updated = node.get('updatedAt')
+                repository = node.get('repository')
+                if (type(number) is not int or number < 1
+                        or comment_time(created) is None or comment_time(updated) is None
+                        or not isinstance(repository, dict)
+                        or not isinstance(repository.get('nameWithOwner'), str)
+                        or not repository['nameWithOwner']
+                        or not isinstance(repository.get('isPrivate'), bool)):
+                    raise malformed(org)
+                name = repository['nameWithOwner']
+                seen.add((name, number))
+                found[(name, number)] = {
+                    'number': number, 'repository': name, 'createdAt': created,
+                    'updatedAt': updated, 'private': repository['isPrivate']}
+        if pages and count is not None and len(seen) != count:
+            raise Failure(f'{org}: the untriaged search is incomplete: '
+                          f'{len(seen)} of {count} open issues')
+    return [found[key] for key in sorted(found)]
 
 
 def native_priority(node):
@@ -1108,8 +1262,33 @@ def issue_author_trusted(issue, trusted):
     return trust.author_trusted(author_login(issue.get('author')), trusted)
 
 
-def issue_accepted(repo, issue, trusted, run=gh):
-    """True when the author is trusted or `trust.acceptance` accepts the issue."""
+def main_red_in_force(repo, issue, trusted, run=None):
+    """True when `issue`'s `main-red` label is in force: its newest `main-red` label event is a
+    `labeled` event by a trusted account. A `Failure` of the timeline read propagates."""
+    run = run or gh
+    if MAIN_RED_LABEL not in names(issue):
+        return False
+    events = trust.timeline(repo, issue['number'], run=run)
+    if events is None:
+        return False
+    newest = None
+    for event in events:
+        if event.get('label') == MAIN_RED_LABEL and event.get('event') in (
+                'labeled', 'unlabeled'):
+            newest = event
+    if newest is None or newest['event'] != 'labeled':
+        return False
+    actor = newest.get('actor') or {}
+    login = author_login({'login': actor.get('login'),
+                          '__typename': 'Bot' if actor.get('type') == 'Bot' else 'User'})
+    return trust.author_trusted(login, trusted)
+
+
+def issue_accepted(repo, issue, trusted, run=gh, unread=None):
+    """True when the author is trusted or `trust.acceptance` accepts the issue.
+
+    When `unread` is a list and `trust.acceptance` raises `Failure`, it appends the issue's number
+    and the result is False."""
     login = author_login(issue.get('author'))
     if trust.author_trusted(login, trusted):
         return True
@@ -1123,6 +1302,8 @@ def issue_accepted(repo, issue, trusted, run=gh):
     try:
         verdict = trust.acceptance(repo, item, trusted, run=run)
     except Failure:
+        if isinstance(unread, list):
+            unread.append(issue['number'])
         return False
     return isinstance(verdict, trust.Verdict) and verdict.accepted
 
@@ -1217,7 +1398,10 @@ def is_fleet_agent(issue, trusted, settings, repo=None, current=None):
 
 
 def standing_claim(issue, trusted):
-    """The standing claim marker on an issue, or None, reading trusted comments oldest first."""
+    """The standing claim marker on an issue, or None, reading trusted comments oldest first.
+
+    The dict carries `holder`, `lane`, `pull`, `at`, and the flags `ready` (`ready=yes`) and
+    `assigned` (`assigned=yes`)."""
     claim = None
     for comment in issue.get('comments') or []:
         if not own_words(comment, trusted):
@@ -1237,6 +1421,8 @@ def standing_claim(issue, trusted):
                     'lane': values.get('lane'),
                     'pull': values.get('pull'),
                     'at': comment_time(comment.get('createdAt')),
+                    'ready': 'ready' in values,
+                    'assigned': 'assigned' in values,
                 }
     return claim
 
@@ -1252,12 +1438,12 @@ def pull_ref_parts(ref):
 
 
 def pull_state(ref, run=None):
-    """The `(state, closedAt)` of a pull reference, or a `Failure` when it cannot be read."""
+    """The `(state, closedAt, body)` of a pull reference, or a `Failure` when it cannot be read."""
     parts = pull_ref_parts(ref)
     if parts is None:
         raise Failure(f'{ref!r}: expected <owner>/<repo>#<N>')
     repo, _, _, number = parts
-    out = (run or gh)('pr', 'view', str(number), '-R', repo, '--json', 'state,closedAt')
+    out = (run or gh)('pr', 'view', str(number), '-R', repo, '--json', 'state,closedAt,body')
     try:
         answer = json.loads(out)
     except (ValueError, TypeError):
@@ -1267,7 +1453,7 @@ def pull_state(ref, run=None):
     state = answer.get('state')
     if state not in ('OPEN', 'CLOSED', 'MERGED'):
         raise Failure(f'{ref}: the pull request state is malformed')
-    return state, answer.get('closedAt')
+    return state, answer.get('closedAt'), answer.get('body')
 
 
 def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=None):
@@ -1281,9 +1467,9 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
         if pull is not None:
             if isinstance(pull, Failure):
                 raise pull
-            state, closed_at = pull
+            state, closed_at, _body = pull
         else:
-            state, closed_at = pull_state(ref, run)
+            state, closed_at, _body = pull_state(ref, run)
         if state == 'OPEN':
             return None
         closed = comment_time(closed_at)
@@ -1418,7 +1604,7 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         for alias, number in group['issues']:
             fields.append(f'{alias}:issue(number:{number}){{{timeline_fields}}}')
         for alias, number in group['pulls']:
-            fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt}}')
+            fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt body}}')
         parts.append(
             f'{ralias_of[key]}:repository(owner:' + json.dumps(group['owner']) +
             ',name:' + json.dumps(group['name']) + '){' + ' '.join(fields) + '}')
@@ -1468,7 +1654,7 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         repository = data.get(ralias)
         node = repository.get(alias) if isinstance(repository, dict) else None
         if isinstance(node, dict) and node.get('state') in ('OPEN', 'CLOSED', 'MERGED'):
-            pull_results[ref] = (node['state'], node.get('closedAt'))
+            pull_results[ref] = (node['state'], node.get('closedAt'), node.get('body'))
         else:
             pull_results[ref] = Failure(f'{ref}: the pull request state is malformed')
     found, unread = [], []
@@ -1489,6 +1675,94 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         if detail is not None:
             found.append((number, detail))
     return found, unread
+
+
+def release_comment(claim, state):
+    """The body of the release comment for a settled lane claim."""
+    holder = claim['holder']
+    lane = claim['lane']
+    if claim.get('pull'):
+        text = (f'Released by the pass: lane `{lane}` pull {claim["pull"]} {state}. '
+                'The label and assignee are as the claim found them.')
+    else:
+        text = (f'Released by the pass: lane `{lane}` has no pull request after '
+                f'{CLAIM_QUIET_HOURS} hours. The label and assignee are as the claim found them.')
+    return f'{text}\n\n<!-- issue-claim: release holder={holder} -->'
+
+
+def _load_fleet_owner():
+    """`script/fleet_owner.py` loaded by path, with no `__pycache__` left."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        '..', '..', '..', 'script', 'fleet_owner.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('fleet_owner', path)
+        spec = importlib.util.spec_from_loader('fleet_owner', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def settle_lapsed_claim(repo, issue, labels, trusted, current, dry=False, run=None):
+    """Settle a lapsed lane claim on `issue` and return `{'claim', 'state', 'refusals'}`, or None.
+
+    It returns None when the issue carries an ignored, closed or ledger label, has no standing
+    claim, has a claim with no lane or holder, has an open claim pull request, has a `closedBy`
+    refusal line, or has a refusal line whose second word is `OPEN`. It returns `{'pending': True}`
+    when the claim pull or a merged refusal line is newer than `CLAIM_QUIET_HOURS`, or a claim with
+    no pull request is younger than that, and `{'other_fleet': True}` when the claim pull names
+    another fleet. Otherwise, unless `dry`, it writes the ready label when the claim had
+    `ready=yes` and the issue lacks it, posts the release comment, and removes the holder unless
+    the claim had `assigned=yes`. It never closes an issue. A `Failure` propagates."""
+    run = run or gh
+    found = names(issue)
+    if (found & set(labels.get('ignore', ())) or found & set(labels['closed'])
+            or labels['ledger'] in found):
+        return None
+    claim = standing_claim(issue, trusted)
+    if claim is None:
+        return None
+    if not claim.get('lane') or not claim.get('holder'):
+        return None
+    if claim.get('pull'):
+        state, closed_at, body = pull_state(claim['pull'], run)
+        if state == 'OPEN':
+            return None
+        fleet = _load_fleet_owner()
+        if fleet.fleet_of(body or '', fleet.local_fleet()) != fleet.local_fleet():
+            return {'other_fleet': True}
+        closed = comment_time(closed_at)
+        if closed is not None and current - closed < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+    else:
+        at = claim.get('at')
+        if at is not None and current - at < datetime.timedelta(hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+        state = None
+    import deps  # here, since deps imports this module
+    refusals = deps.read_refusals(repo, issue['number'], run=run, trusted=trusted)
+    for line, merged_at in refusals:
+        words = line.split()
+        if line == 'closedBy' or (len(words) >= 2 and words[1] == 'OPEN'):
+            return None
+        merged = comment_time(merged_at)
+        if merged is not None and current - merged < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+    if not dry:
+        if claim['ready'] and labels['primary_ready'] not in found:
+            run('issue', 'edit', str(issue['number']), '-R', repo, '--add-label',
+                labels['primary_ready'])
+        run('issue', 'comment', str(issue['number']), '-R', repo, '--body',
+            release_comment(claim, state))
+        if not claim['assigned']:
+            run('issue', 'edit', str(issue['number']), '-R', repo, '--remove-assignee',
+                claim['holder'])
+    return {'claim': claim, 'state': state, 'refusals': refusals}
 
 
 def is_held(issue, labels):
@@ -1531,6 +1805,20 @@ def for_owner(repo, items, labels, trusted, settings, current=None):
                 and not is_fleet_agent(issue, trusted, settings, repo=repo, current=current)):
             continue
         kept.append(issue)
+    return kept
+
+
+def needs_fields(repo, items, labels, trusted, settings=None, current=None):
+    """The accepted untriaged issues of `items` that lack a field, in the order of `items`, held
+    issues included and issues waiting on their author included. Malformed issues raise Failure
+    through `missing_fields` where the caller does not catch it."""
+    kept = []
+    for issue in untriaged(items, labels):
+        if not issue_accepted(repo, issue, trusted):
+            continue
+        if missing_fields(issue.get('body'), names(issue),
+                          created=issue.get('createdAt')):
+            kept.append(issue)
     return kept
 
 
@@ -1640,23 +1928,26 @@ def read_native(repo, number, run=None):
         raise Failure('the answer is malformed')
 
 
-def native_writes(issue, found):
+def native_writes(issue, found, main_red=False):
     """`(level, option, type_name, type_id)`: what is to be written to an issue, given what
     `read_native` found. `issue` carries the `priority` just read. Sends nothing.
 
     `level` is None when the field needs no write, and `option`, the field's and the option's ID,
     is then None too, as it is when the organization lacks either. A set field is never written
-    over, raised or lowered, even when it is an option outside `LEVELS`. `type_name` is None when
-    the issue has a type, and `type_id` is None when no enabled type has that name."""
+    over, raised or lowered, even when it is an option outside `LEVELS`, save that `main_red`
+    raises a missing or lower field to `urgent`. `type_name` is None when the issue has a type,
+    and `type_id` is None when no enabled type has that name."""
     value = found['value']
     level = None
     option = None
-    if value is None:
+    if main_red and (value is None or (value in LEVELS and value != 'urgent')):
+        level = 'urgent'
+    elif value is None:
         level = initial_priority(issue)
-        if level is not None and found['field'] is not None:
-            field, options = found['field']
-            if level in options:
-                option = (field, options[level])
+    if level is not None and found['field'] is not None:
+        field, options = found['field']
+        if level in options:
+            option = (field, options[level])
     type_name = None
     if found['type'] is None:
         type_name = 'Bug' if ESCAPED_DEFECT_LABEL in names(issue) else 'Task'
@@ -1669,6 +1960,35 @@ def set_priority(issue_id, option, run=None):
     field, option_id = option
     run('api', 'graphql', '-f', f'issue={issue_id}', '-f', f'field={field}',
         '-f', f'option={option_id}', '-f', 'query=' + SET_PRIORITY_MUTATION)
+
+
+def set_main_red_priority(repo, issue, dry_run=False):
+    """Raise the native `Priority` field of one accepted open issue whose trusted `main-red` label
+    is in force to `urgent`, when it is unset or below. A dry run prints the line and writes
+    nothing. It never lowers a level and posts no comment."""
+    number = issue['number']
+    if dry_run:
+        old = priority_for(issue)
+        if old is None or old != 'urgent':
+            print(f'#{number} Priority {old or "unset"} to urgent')
+        return
+    try:
+        found = read_native(repo, number)
+    except Failure as err:
+        first = next(iter(str(err).strip().splitlines()), '')
+        print(f'#{number} native field not written: {first}')
+        return
+    value = found['value']
+    option = found['field']
+    if (value is None or (value in LEVELS and value != 'urgent')) \
+            and option is not None and 'urgent' in option[1]:
+        try:
+            set_priority(found['id'], (option[0], option[1]['urgent']))
+        except Failure as err:
+            first = next(iter(str(err).strip().splitlines()), '')
+            print(f'#{number} native field not written: {first}')
+            return
+        print(f'#{number} Priority {value or "unset"} to urgent')
 
 
 def set_filed_priority(repo, number, word, reason, run=None):
@@ -1694,7 +2014,7 @@ def set_type(issue_id, type_id):
        '-f', 'query=' + SET_TYPE_MUTATION)
 
 
-def write_native(repo, issue):
+def write_native(repo, issue, main_red=False):
     """Write the native `Priority` field and the issue type of an issue being triaged.
 
     A failure is printed, not raised."""
@@ -1711,7 +2031,7 @@ def write_native(repo, issue):
         return
     value = found['value']
     fresh = dict(issue, priority=value if value in LEVELS else None)
-    _, option, _, type_id = native_writes(fresh, found)
+    _, option, _, type_id = native_writes(fresh, found, main_red=main_red)
     if option is not None:
         try:
             set_priority(found['id'], option)
@@ -1724,20 +2044,34 @@ def write_native(repo, issue):
             not_written('type', err)
 
 
-def inbox(repo, settings, dry_run=False):
+def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None):
     labels = settings['labels']
     budget = settings['triage']['budget']
-    trusted = trust.load_trust(settings, run=gh)
-    pending = sorted(untriaged(issues(repo), labels),
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=gh)
+    items = issues(repo)
+    pending = sorted(untriaged(items, labels),
                      key=lambda i: (i.get('createdAt') or '', i['number']))
+    main_red = set()
+    for issue in sorted(items, key=lambda i: i['number']):
+        if MAIN_RED_LABEL not in names(issue):
+            continue
+        if not issue_accepted(repo, issue, trusted):
+            continue
+        if main_red_in_force(repo, issue, trusted):
+            main_red.add(issue['number'])
+            set_main_red_priority(repo, issue, dry_run=dry_run)
     acted = 0
     triaged = 0
     missing = 0
+    unread = []
+    stopped = False
     for issue in pending:
         if acted >= budget:
+            stopped = True
             break
         number = issue['number']
-        if not issue_accepted(repo, issue, trusted):
+        if not issue_accepted(repo, issue, trusted, unread=unread):
             print(f'#{number} untrusted intake')
             continue
         absent = missing_fields(issue.get('body'), names(issue),
@@ -1746,10 +2080,11 @@ def inbox(repo, settings, dry_run=False):
             if dry_run:
                 primary = labels['primary_ready']
             else:
-                write_native(repo, issue)
+                write_native(repo, issue, main_red=number in main_red)
                 primary = apply_ready_label(repo, number, labels, current=issue)
             print(f'#{number} triaged: {primary}')
-            if issue.get('priority') is None and initial_priority(issue) is None:
+            if (issue.get('priority') is None and initial_priority(issue) is None
+                    and number not in main_red):
                 print(f'#{number} no priority')
             triaged += 1
             acted += 1
@@ -1757,14 +2092,21 @@ def inbox(repo, settings, dry_run=False):
         if has_triage_comment(issue, trusted):
             continue
         text = ', '.join(absent)
-        if not dry_run:
+        if not dry_run and comment:
             gh('issue', 'comment', str(number), '-R', repo, '--body',
                f'{TRIAGE_MISSING_PREFIX} {text}.')
         print(f'#{number} missing: {text}')
         missing += 1
-        acted += 1
+        if comment:
+            acted += 1
     print(f'inbox: triaged {triaged}, missing {missing}, '
           f'untriaged remaining {len(pending) - triaged}')
+    if isinstance(result, dict):
+        result['triaged'] = triaged
+        result['missing'] = missing
+        result['stopped'] = stopped and len(pending) > triaged
+        result['issues'] = list(pending)
+        result['unread'] = list(unread)
     return 0
 
 
@@ -1887,6 +2229,10 @@ def set_priority_level(repo, number, word, reason, settings):
     value = found['value']
     if value is not None and value not in LEVELS:
         raise Failure(f'#{number} Priority is set to an option that is not a level')
+    red = main_red_in_force(repo, issue, trusted)
+    if red and word != 'urgent':
+        raise Failure(f'#{number} Priority cannot be set to {word} while '
+                      f'{MAIN_RED_LABEL} stands')
     escaped = ESCAPED_DEFECT_LABEL in names(issue)
     severity = severity_word(issue.get('body') or '') if escaped else None
     needed, refs = waiting_behind(repo, number, settings, items, trusted)
@@ -1902,10 +2248,10 @@ def set_priority_level(repo, number, word, reason, settings):
     if value == word:
         print(f'#{number} Priority is {word}')
         return 0
-    if hand_set(issue, value, trusted):
+    if hand_set(issue, value, trusted) and not red:
         raise Failure(f'#{number} Priority {value} was set by hand, so it is left; comment on '
                       'the issue instead')
-    if word == 'urgent' and escaped and severity != 'high':
+    if word == 'urgent' and escaped and severity != 'high' and not red:
         raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
     if found['field'] is None or word not in found['field'][1]:
         raise Failure(f'#{number} the organization has no Priority option {word}')
@@ -2943,10 +3289,12 @@ def selftest():
                           'issueType': None if kind is None else {'name': kind},
                           'issueFieldValues': {'nodes': values}}}}}
 
-        def fake_inbox(fixture, page_size=None, raw=None, fail=None, repository='o/r', **native):
+        def fake_inbox(fixture, page_size=None, raw=None, fail=None, repository='o/r',
+                       timelines=None, **native):
             """`raw` is the text of the answer to `NATIVE_QUERY`, `fail` maps a step (`read`,
-            `field`, `type` or `comment`) to the message its call is refused with, and `native`
-            goes to `native_answer`."""
+            `field`, `type` or `comment`) to the message its call is refused with, `timelines`
+            maps an issue number to its projected timeline events, and `native` goes to
+            `native_answer`."""
             recorded = []
             fail = fail or {}
 
@@ -2975,6 +3323,11 @@ def selftest():
 
             def fake(*args, input_text=None):
                 recorded.append(args)
+                if args[:1] == ('api',) and len(args) > 1 and '/timeline?' in args[1]:
+                    number = int(args[1].split('/issues/')[1].split('/')[0])
+                    events = (timelines or {}).get(number, [])
+                    return '\n'.join(
+                        [json.dumps(len(events)), *(json.dumps(e) for e in events)]) + '\n'
                 if args[:2] == ('api', 'graphql'):
                     if 'query=' + NATIVE_QUERY in args:
                         refuse('read')
@@ -3780,6 +4133,33 @@ def selftest():
                 (0, ['#71 issue 71 [low]'], '',
                  0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
 
+            with tempfile.TemporaryDirectory() as policy_dir:
+                policy_file = os.path.join(policy_dir, 'orchestrator.toml')
+                before_policy = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+                try:
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = false\n')
+                    os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy_file
+                    gate_file_on = backlog_gate()
+                    fake_on, _ = ready_fixture(backlog_fixture)
+                    rc_file_on, out_file_on, err_file_on = run_main(['ready', 'o/r'], fake_on)
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = true\n')
+                    gate_file_off = backlog_gate()
+                    fake_off, _ = ready_fixture(backlog_fixture)
+                    rc_file_off, out_file_off, err_file_off = run_main(['ready', 'o/r'], fake_off)
+                finally:
+                    if before_policy is None:
+                        os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+                    else:
+                        os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = before_policy
+            cases.append((
+                'ready policy file start_backlog gates a Backlog issue',
+                (gate_file_on, rc_file_on, out_file_on.splitlines(), err_file_on,
+                 gate_file_off, rc_file_off, out_file_off.splitlines(), err_file_off),
+                (True, 0, ['#71 issue 71 [low]'], '',
+                 False, 0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
+
             blocker_fixture = [
                 issue(10, '2026-12-18T00:00:00Z', '', priority='high'),
                 issue(11, '2026-12-18T00:00:00Z', '', priority='high', assignees=('calef',)),
@@ -4381,6 +4761,265 @@ def selftest():
                 'lapsed_claims lists a malformed node as unread',
                 got, ([], [1, 2, 3])))
 
+            settle_claim = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 ready=yes -->')
+            settle_claim_assigned = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 '
+                'assigned=yes -->')
+            settle_claim_nopull = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a ready=yes -->')
+            settle_claim_person = '\n\n<!-- issue-claim: claim holder=calef -->'
+            fleet_body_local = (
+                '**Lane:** `lane/a` · **Fleet:** `'
+                + _load_fleet_owner().local_fleet()
+                + '` · **Owner:** `opencode@host/agent` since 2026-12-30T00:00Z')
+            fleet_body_other = '**Lane:** `lane/a` · **Fleet:** `elsewhere`'
+            settle_now = claim_now()
+            settle_old = '2026-12-19T17:00:00Z'
+            settle_recent = '2026-12-19T23:00:00Z'
+            settle_release_merged = (
+                'Released by the pass: lane `lane/a` pull o/r#24 MERGED. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+            settle_release_closed = (
+                'Released by the pass: lane `lane/a` pull o/r#24 CLOSED. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+            settle_release_nopull = (
+                'Released by the pass: lane `lane/a` has no pull request after 6 hours. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+
+            def lane_event(number, state, merged_at):
+                return {
+                    '__typename': 'CrossReferencedEvent',
+                    'source': {
+                        'number': number, 'state': state,
+                        'body': '**Lane:** `lane/a`\n\nPart of o/r#7',
+                        'headRefName': 'lane/7-x', 'mergedAt': merged_at,
+                        'isCrossRepository': False,
+                        'repository': {'nameWithOwner': 'o/r'},
+                        'author': {'__typename': 'User', 'login': 'member'}}}
+
+            def settle_fake(states, refusals=None, calls=None, fail_remove=False):
+                refusals = refusals or {}
+
+                def fake(*args, input_text=None):
+                    calls.append(args)
+                    if args[:2] == ('pr', 'view'):
+                        key = f'{args[4]}#{args[2]}'
+                        if key not in states:
+                            raise Failure('gh refused')
+                        state, closed_at, body = states[key]
+                        return json.dumps({'state': state, 'closedAt': closed_at,
+                                           'body': body})
+                    if args[:2] == ('api', 'graphql'):
+                        number = int(next(a for a in args
+                                          if a.startswith('number='))[7:])
+                        issue_data = {
+                            'blockedBy': {'nodes': []},
+                            'closedByPullRequestsReferences': {'nodes': []},
+                            'timelineItems': {'nodes': []},
+                        }
+                        issue_data.update(refusals.get(number, {}))
+                        return json.dumps({'data': {'repository': {
+                            'issue': issue_data}}})
+                    if (fail_remove and args[:2] == ('issue', 'edit')
+                            and '--remove-assignee' in args):
+                        raise Failure('gh refused')
+                    return ''
+
+                return fake
+
+            def settle_case(item, states, refusals=None, fail_remove=False):
+                calls = []
+                got = settle_lapsed_claim(
+                    'o/r', item, labels, fleet_trust, settle_now,
+                    run=settle_fake(states, refusals, calls, fail_remove))
+                settle_writes = [call for call in calls if call[:1] == ('issue',)]
+                return got, settle_writes, calls
+
+            def settle_issue(claim_body, created=None):
+                return issue(7, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                             comments=[comment(claim_body, login='calef',
+                                               created=created)])
+
+            cases.append((
+                'pull_state returns state, closedAt and body',
+                pull_state('o/r#24', lambda *args, **kwargs: json.dumps({
+                    'state': 'MERGED', 'closedAt': settle_old,
+                    'body': fleet_body_local})),
+                ('MERGED', settle_old, fleet_body_local)))
+            cases.append((
+                'pull_state missing body is None',
+                pull_state('o/r#24', lambda *args, **kwargs: json.dumps({
+                    'state': 'OPEN', 'closedAt': None})),
+                ('OPEN', None, None)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(24, 'MERGED', settle_old)]}}})
+            cases.append((
+                'settle_lapsed_claim settles a merged lane claim with no blocker',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls),
+                 got['claim']['ready'], got['claim']['assigned']),
+                ('MERGED', [('o/r#24 MERGED', settle_old)],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False, True, False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {
+                    'blockedBy': {'nodes': [{'state': 'OPEN'}]},
+                    'timelineItems': {'nodes': [
+                        lane_event(24, 'MERGED', settle_old)]}}})
+            cases.append((
+                'settle_lapsed_claim settles a merged lane claim with a blockedBy refusal',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls)),
+                ('MERGED', [('blockedBy', None), ('o/r#24 MERGED', settle_old)],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('CLOSED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim settles a closed lane claim',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls)),
+                ('CLOSED', [],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_closed),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_nopull, created=settle_old), {})
+            cases.append((
+                'settle_lapsed_claim settles a lane claim with no pull request',
+                (got['state'], got['refusals'], settle_writes),
+                (None, [],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_nopull),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_assigned),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim leaves an assigned claim and adds no label without ready',
+                (got['claim']['assigned'], got['claim']['ready'], settle_writes),
+                (True, False,
+                 [('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged)])))
+
+            got, settle_writes, calls = settle_case(
+                issue(7, '2026-12-01T00:00:00Z', '', assignees=('calef',)), {})
+            cases.append((
+                'settle_lapsed_claim leaves a hand assignment alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_person), {})
+            cases.append((
+                'settle_lapsed_claim leaves a person claim alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('OPEN', None, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim leaves an open claim pull alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(25, 'OPEN', None)]}}})
+            cases.append((
+                'settle_lapsed_claim leaves an open refusal line alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_recent, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim waits for a claim pull closed an hour ago',
+                (got, settle_writes), ({'pending': True}, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(24, 'MERGED', settle_recent)]}}})
+            cases.append((
+                'settle_lapsed_claim waits for a merged refusal line an hour ago',
+                (got, settle_writes), ({'pending': True}, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_other)})
+            cases.append((
+                'settle_lapsed_claim skips another fleet claim pull',
+                (got, settle_writes), ({'other_fleet': True}, [])))
+
+            closed_by_results = []
+            for node in (
+                    {'state': 'MERGED', 'repository': {'nameWithOwner': 'o/r'},
+                     'mergedAt': settle_old},
+                    {'state': 'OPEN', 'repository': {'nameWithOwner': 'o/r'},
+                     'isCrossRepository': False}):
+                got, settle_writes, calls = settle_case(
+                    settle_issue(settle_claim),
+                    {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                    refusals={7: {'closedByPullRequestsReferences': {'nodes': [node]}}})
+                closed_by_results.append((got, settle_writes))
+            cases.append((
+                'settle_lapsed_claim leaves a closedBy refusal line alone',
+                closed_by_results, [(None, []), (None, [])]))
+
+            failing_calls = []
+            failing = error_of(lambda: settle_lapsed_claim(
+                'o/r', settle_issue(settle_claim), labels, fleet_trust, settle_now,
+                run=settle_fake(
+                    {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                    calls=failing_calls, fail_remove=True)))
+            comment_index = next((index for index, call in enumerate(failing_calls)
+                                  if call[:2] == ('issue', 'comment')), None)
+            remove_index = next((index for index, call in enumerate(failing_calls)
+                                 if call[:2] == ('issue', 'edit')
+                                 and '--remove-assignee' in call), None)
+            cases.append((
+                'settle_lapsed_claim raises when remove-assignee fails after the comment',
+                (failing,
+                 comment_index is not None and remove_index is not None
+                 and comment_index < remove_index),
+                ('gh refused', True)))
+            retry_item = issue(
+                7, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                comments=[comment(settle_claim, login='calef'),
+                          comment(settle_release_merged, login='calef')])
+            got, settle_writes, calls = settle_case(
+                retry_item,
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim does not retry from a release comment',
+                (got, settle_writes), (None, [])))
+
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(
                     [issue(91, '2026-12-19T00:00:00Z', all_fields),
@@ -4506,6 +5145,213 @@ def selftest():
                  'is not JSON' in not_json_error,
                  'malformed' in malformed_error),
                 (True, True, True)))
+
+            search_text = untriaged_search_text('nifeos', settings)
+            quoted_settings = {
+                'labels': {'ready': ('go', 'go'), 'closed': ('nope',),
+                           'ignore': ('ignore me',), 'ledger': 'ledger',
+                           'holds': ('needs-bench',)},
+                'trust': {'organizations': ['o']}}
+            cases += [
+                ('untriaged search text excludes labels, deduplicates and sorts',
+                 (search_text,
+                  untriaged_search_text('o', quoted_settings)),
+                 ('org:nifeos is:issue is:open archived:false no:assignee '
+                  '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                  '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                  '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                  'org:o is:issue is:open archived:false no:assignee -label:"go" '
+                  '-label:"ignore me" -label:"ledger" -label:"nope"')),
+                ('untriaged search text excludes archived repositories',
+                 'archived:false' in search_text, True),
+                ('untriaged search text keeps holds out of the exclusions',
+                 ('-label:"needs-bench"' in search_text, '-label:"needs-architect"'
+                  in search_text),
+                 (False, False)),
+            ]
+
+            def search_node(number, repo='nifeos/r', private=False,
+                            created='2026-12-01T00:00:00Z', updated='2026-12-02T00:00:00Z'):
+                return {'number': number, 'createdAt': created, 'updatedAt': updated,
+                        'repository': {'nameWithOwner': repo, 'isPrivate': private}}
+
+            def search_pages(pages, count=None):
+                total = sum(len(nodes) for nodes in pages) if count is None else count
+                return json.dumps([{'data': {'search': {
+                    'issueCount': total, 'nodes': nodes,
+                    'pageInfo': {'hasNextPage': index < len(pages) - 1,
+                                 'endCursor': None}}}}
+                    for index, nodes in enumerate(pages)])
+
+            search_calls = []
+
+            def search_fake(*args, input_text=None):
+                search_calls.append(args)
+                text = next(arg[len('search='):] for arg in args
+                            if arg.startswith('search='))
+                if 'org:nifeos' in text:
+                    return search_pages([
+                        [search_node(2), search_node(1, private=True)],
+                        [search_node(1, repo='nifeos/s')]])
+                return search_pages([[]])
+
+            searched = untriaged_search(settings, run=search_fake)
+            cases += [
+                ('untriaged search sends two searches and sorts the issues',
+                 (len(search_calls), search_calls[0][:4],
+                  'query=' + UNTRIAGED_QUERY in search_calls[0],
+                  'search=' + untriaged_search_text('nifeos', settings)
+                  in search_calls[0],
+                  'search=' + untriaged_search_text('partsfoundry', settings)
+                  in search_calls[1],
+                  sorted(arg for call in search_calls for arg in call
+                         if arg.startswith('search='))),
+                 (2, ('api', 'graphql', '--paginate', '--slurp'), True, True, True,
+                  ['search=org:nifeos is:issue is:open archived:false no:assignee '
+                   '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                   'search=org:partsfoundry is:issue is:open archived:false no:assignee '
+                   '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"'])),
+                ('untriaged search returns the issues in repository and number order',
+                 [(item['repository'], item['number'], item['private'])
+                  for item in searched],
+                 [('nifeos/r', 1, True), ('nifeos/r', 2, False),
+                  ('nifeos/s', 1, False)]),
+            ]
+
+            search_refusals = [
+                ('not JSON', 'not json', 'not JSON'),
+                ('not a list', '{}', 'malformed'),
+                ('page without data', json.dumps([{}]), 'malformed'),
+                ('missing search', json.dumps([{'data': {}}]), 'malformed'),
+                ('non-integer issueCount',
+                 json.dumps([{'data': {'search': {
+                     'issueCount': '1', 'nodes': []}}}]), 'malformed'),
+                ('over 1000',
+                 search_pages([[]], count=1001), 'more open issues'),
+                ('nodes not a list',
+                 json.dumps([{'data': {'search': {
+                     'issueCount': 0, 'nodes': 'x'}}}]), 'malformed'),
+                ('node not an object', search_pages([[1]]), 'malformed'),
+                ('node missing repository', search_pages([[
+                    {'number': 1, 'createdAt': '2026-12-01T00:00:00Z',
+                     'updatedAt': '2026-12-02T00:00:00Z'}]]), 'malformed'),
+                ('incomplete', search_pages([[search_node(1)]], count=2), 'incomplete'),
+            ]
+            search_errors = []
+            for label, reply, word in search_refusals:
+                error = error_of(lambda reply=reply: untriaged_search(
+                    settings, run=lambda *a, input_text=None, reply=reply: reply))
+                search_errors.append((label, error is not None and word in error))
+            cases.append(('untriaged search refuses malformed, over-limit and incomplete reads',
+                          search_errors, [(label, True)
+                                          for label, _reply, _word in search_refusals]))
+
+            def inbox_direct(fixture, inbox_settings=None, **options):
+                fake, recorded = fake_inbox(fixture)
+                saved = globals()['gh']
+                globals()['gh'] = fake
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        rc = inbox('o/r', settings if inbox_settings is None else inbox_settings,
+                                   **options)
+                finally:
+                    globals()['gh'] = saved
+                return rc, out.getvalue().splitlines(), recorded
+
+            fixture_no_comment = [
+                issue(60, '2026-12-18T00:00:00Z', all_fields),
+                issue(61, '2026-12-19T00:00:00Z', half_fields),
+            ]
+            result = {}
+            rc, lines, recorded = inbox_direct(fixture_no_comment, comment=False,
+                                               result=result)
+            cases += [
+                ('inbox comment=False labels complete, prints missing and posts no comment',
+                 (rc, called(recorded, 'issue', 'edit', '60', '-R', 'o/r',
+                             '--add-label', 'triaged'),
+                  [call for call in recorded if call[:2] == ('issue', 'comment')],
+                  lines),
+                 (0, True, [], ['#60 triaged: triaged', '#60 no priority',
+                                '#61 missing: Acceptance',
+                                'inbox: triaged 1, missing 1, untriaged remaining 1'])),
+                ('inbox comment=False fills result',
+                 (result.get('triaged'), result.get('missing'), result.get('stopped'),
+                  [item['number'] for item in result.get('issues', [])]),
+                 (1, 1, False, [60, 61])),
+            ]
+            low_budget = dict(settings, triage=dict(settings['triage'], budget=1))
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(62, '2026-12-18T00:00:00Z', all_fields),
+                 issue(63, '2026-12-19T00:00:00Z', all_fields)],
+                inbox_settings=low_budget, comment=False, result=result)
+            cases.append((
+                'inbox comment=False stops at the budget with more left',
+                (called(recorded, 'issue', 'edit', '63', '-R', 'o/r',
+                        '--add-label', 'triaged'),
+                 result.get('triaged'), result.get('stopped'),
+                 len(result.get('issues', []))),
+                (False, 1, True, 2)))
+
+            older_incomplete = [issue(number, f'2026-12-{10 + number:02d}T00:00:00Z',
+                                      half_fields)
+                                for number in range(1, 11)]
+            fixture_complete_last = older_incomplete + [
+                issue(11, '2026-12-29T00:00:00Z', all_fields)]
+            result = {}
+            rc, lines, recorded = inbox_direct(fixture_complete_last, comment=False,
+                                               result=result)
+            cases += [
+                ('inbox comment=False labels a newer complete issue past ten older missing '
+                 'ones in one call',
+                 (rc, called(recorded, 'issue', 'edit', '11', '-R', 'o/r',
+                             '--add-label', 'triaged'),
+                  [call for call in recorded if call[:2] == ('issue', 'comment')],
+                  result.get('triaged'), result.get('stopped')),
+                 (0, True, [], 1, False)),
+            ]
+
+            fixture_comment = [issue(64, '2026-12-18T00:00:00Z', half_fields)]
+            rc, lines, recorded = inbox_direct(fixture_comment, trusted=fleet_trust)
+            cases += [
+                ('inbox default comment=True posts the missing comment with a given trusted',
+                 (rc, called(recorded, 'issue', 'comment', '64', '-R', 'o/r', '--body',
+                             'Triage: missing Acceptance.'),
+                  [call for call in recorded if call[:2] == ('api', '--paginate')],
+                  lines),
+                 (0, True, [],
+                  ['#64 missing: Acceptance',
+                   'inbox: triaged 0, missing 1, untriaged remaining 1'])),
+            ]
+
+            failing_numbers.add(65)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(65, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            failing_numbers.discard(65)
+            cases.append((
+                'inbox result unread names an issue whose acceptance read failed',
+                (rc, result.get('unread'), result.get('triaged'), lines),
+                (0, [65], 0, ['#65 untrusted intake',
+                              'inbox: triaged 0, missing 0, untriaged remaining 1'])))
+            accepted_numbers.add(66)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(66, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            accepted_numbers.discard(66)
+            cases.append((
+                'inbox result unread is empty when the acceptance read succeeds',
+                (rc, result.get('unread'), result.get('triaged'),
+                 called(recorded, 'issue', 'edit', '66', '-R', 'o/r',
+                        '--add-label', 'triaged')),
+                (0, [], 1, True)))
 
             budget_one = write('budget-one.toml', '[triage]\nbudget = 1\n')
             fixture_b = [
@@ -4822,12 +5668,14 @@ def selftest():
             def done_lines(number, *before):
                 return [*before, done[0].format(number), done[1]]
 
-            def triage(number, body, priority=None, label_names=(), author=None, **native):
+            def triage(number, body, priority=None, label_names=(), author=None,
+                       timelines=None, **native):
                 """One `inbox` run over one issue: its mutations, its comments' texts, its output,
                 whether it was labelled, and its calls."""
                 fake, recorded = fake_inbox(
                     [issue(number, '2026-12-19T00:00:00Z', body, priority=priority,
-                           label_names=label_names, author=author)], **native)
+                           label_names=label_names, author=author)],
+                    timelines=timelines, **native)
                 rc, out, _ = run_main(['inbox', 'o/r'], fake)
                 return (writes(recorded),
                         [call[-1] for call in recorded if call[:2] == ('issue', 'comment')],
@@ -4844,6 +5692,11 @@ def selftest():
 
             def type_writes(found):
                 return [write for write in found if write[0] == 'type']
+
+            def red_event(event='labeled', login='member', kind='User',
+                          created='2026-12-19T01:00:00Z'):
+                return {'event': event, 'created_at': created, 'label': 'main-red',
+                        'actor': {'login': login, 'type': kind}, 'app': False}
 
             low_fields = all_fields.replace('**Priority:** high', '**Priority:** low')
             defect = ('escaped-defect',)
@@ -5315,10 +6168,10 @@ def selftest():
                 [unwritten('the answer is malformed')] * 3))
 
             def set_priority_run(word, fixture, number=140, reason='because', fail=None,
-                                 repo='o/r', **native):
+                                 repo='o/r', timelines=None, **native):
                 if isinstance(fixture, dict):
                     fixture = [fixture]
-                fake, recorded = fake_inbox(fixture, fail=fail, **native)
+                fake, recorded = fake_inbox(fixture, fail=fail, timelines=timelines, **native)
                 rc, out, err = run_main(
                     ['set-priority', repo, str(number), '--priority', word, '--reason', reason],
                     fake)
@@ -5698,8 +6551,183 @@ def selftest():
                 got[:4],
                 refusal('Priority medium is below high needed by o/r#150, o/r#151, which '
                         'wait behind it')))
+            red_refusal = refusal('Priority cannot be set to high while main-red stands')
+            got = set_priority_run(
+                'high', target(low_fields, 'low', ('main-red',)),
+                timelines={140: [red_event()]})
+            cases.append((
+                'set-priority: a trusted main-red label refuses a non-urgent word',
+                (got[:4], issue_comments(got)), (red_refusal, [])))
+            got = set_priority_run(
+                'urgent', target(severe('medium'), label_names=defect + ('main-red',)),
+                timelines={140: [red_event()]})
+            cases.append((
+                'set-priority: a trusted main-red label accepts urgent for an escaped defect '
+                'of Severity medium',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            got = set_priority_run(
+                'high', target(low_fields, label_names=('main-red',)),
+                timelines={140: [red_event(login='outsider')]})
+            cases.append((
+                'set-priority: an untrusted main-red label does not stop a change',
+                (got[:4], issue_comments(got)),
+                (wrote('high', 'unset'), [record_call()])))
             deps.graph = saved_graph
             cases.append(('set-priority: restores deps graph', deps.graph is saved_graph, True))
+
+            got = triage(150, all_fields, label_names=('main-red',),
+                         timelines={150: [red_event()]})
+            cases.append((
+                'a trusted main-red label makes an untriaged issue urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#150 Priority unset to urgent', '#150 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
+            got = triage(151, all_fields,
+                         author={'login': 'app/nife-smelter', 'is_bot': True},
+                         label_names=('main-red',),
+                         timelines={151: [red_event(login='nife-smelter[bot]', kind='Bot')]})
+            cases.append((
+                'an App-filed issue with a trusted bot main-red label is urgent without a '
+                'comment',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#151 Priority unset to urgent', '#151 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
+            got = triage(152, all_fields, priority='low', label_names=('main-red',),
+                         timelines={152: [red_event()]})
+            cases.append((
+                'a main-red label raises a low field to urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[2]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 ['#152 Priority low to urgent', '#152 triaged: triaged',
+                  'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(153, all_fields, priority='urgent', label_names=('main-red',),
+                         timelines={153: [red_event()]})
+            cases.append((
+                'a main-red label does not write a field already urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[2]),
+                ([], [('type', 'T_Task')],
+                 ['#153 triaged: triaged',
+                  'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(154, all_fields, label_names=('main-red',),
+                         timelines={154: [red_event()]},
+                         values=[{'name': 'Someday', 'field': {'name': 'Priority'}}])
+            cases.append((
+                'a main-red label does not write over an option outside the levels',
+                (field_writes(got[0]), got[2]),
+                ([], ['#154 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(155, all_fields, label_names=('main-red',),
+                         timelines={155: [red_event(login='outsider')]})
+            cases.append((
+                'a main-red label by an untrusted account changes nothing',
+                (field_writes(got[0]), got[2]),
+                ([], ['#155 triaged: triaged', '#155 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(156, all_fields, label_names=('main-red',),
+                         timelines={156: [red_event(created='2026-12-19T01:00:00Z'),
+                                          red_event('unlabeled',
+                                                    created='2026-12-19T02:00:00Z')]})
+            cases.append((
+                'a main-red label followed by its removal changes nothing',
+                (field_writes(got[0]), got[2]),
+                ([], ['#156 triaged: triaged', '#156 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(157, all_fields)
+            cases.append((
+                'an issue without a main-red label changes nothing',
+                (field_writes(got[0]), got[2],
+                 [call for call in got[4] if '/timeline?' in ' '.join(call)]),
+                ([], ['#157 triaged: triaged', '#157 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], [])))
+
+            fake, recorded = fake_inbox(
+                [issue(158, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={158: [red_event()]})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox raises an already triaged issue for a trusted main-red label',
+                (rc, field_writes(writes(recorded)), out.splitlines(),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, [priority_write('Urgent')],
+                 ['#158 Priority low to urgent',
+                  'inbox: triaged 0, missing 0, untriaged remaining 0'], [])))
+            fake, recorded = fake_inbox(
+                [issue(158, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={158: [red_event()]})
+            rc, out, _ = run_main(['inbox', 'o/r', '--dry-run'], fake)
+            cases.append((
+                'inbox --dry-run prints the main-red raise and writes nothing',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))
+                  or 'query=' + NATIVE_QUERY in call]),
+                (0, ['#158 Priority low to urgent',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
+
+            got = triage(159, all_fields, label_names=('main-red',),
+                         timelines={159: [red_event()] * 100})
+            cases.append((
+                'a main-red timeline filling TIMELINE_PAGES reads as not trusted',
+                (field_writes(got[0]), got[2],
+                 len([call for call in got[4] if '/timeline?' in ' '.join(call)])),
+                ([], ['#159 triaged: triaged', '#159 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], 5)))
+            fake, recorded = fake_inbox(
+                [issue(160, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={160: [red_event()]}, fail={'read': 'read refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a failed native read',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#160 native field not written: read refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
+            fake, recorded = fake_inbox(
+                [issue(161, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={161: [red_event()]}, fail={'field': 'field refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a refused Priority write',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#161 native field not written: field refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'],
+                 [priority_write('Urgent')], [])))
+            fake, recorded = fake_inbox(
+                [issue(162, '2026-12-19T00:00:00Z', all_fields,
+                       author={'login': 'stranger'}, label_names=('main-red',))])
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox skips a main-red issue that is not accepted',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded if '/timeline?' in ' '.join(call)]),
+                (0, ['#162 untrusted intake',
+                     'inbox: triaged 0, missing 0, untriaged remaining 1'], [], [])))
+
+            def native_found(value):
+                return {'id': 'I_150', 'value': value, 'type': None,
+                        'field': ('F_priority', {'urgent': 'F_priority_Urgent',
+                                                 'low': 'F_priority_Low'}),
+                        'types': {'Task': 'T_Task', 'Bug': 'T_Bug'}}
+
+            plain = issue(150, '2026-12-19T00:00:00Z', all_fields)
+            cases.append((
+                'native_writes with main_red raises a missing or lower field to urgent',
+                [native_writes(plain, native_found(value), main_red=True)[:2]
+                 for value in (None, 'low', 'urgent')],
+                [('urgent', ('F_priority', 'F_priority_Urgent')),
+                 ('urgent', ('F_priority', 'F_priority_Urgent')),
+                 (None, None)]))
 
             fixture_ob = [
                 issue(111, '2026-12-19T00:00:00Z', half_fields,

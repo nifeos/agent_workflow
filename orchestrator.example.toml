@@ -6,12 +6,6 @@ per_owner = 2
 disk_floor_gb = 20
 reserve_usd = 1.0
 
-# The launcher refuses a new lane while this many pull requests are unfinished (24 when absent), and
-# `unfinished_exempt` names the issues and repositories it does not refuse ([] when absent).
-# A launcher from a checkout older than these two keys refuses a file that has either
-# ("unknown key"), so add them only after the checkout that the fleet runs from has them.
-unfinished_limit = 24
-unfinished_exempt = ["o/r", "o/r#7"]
 # Over 0, a pass rests its Claude Sonnet starts for 60 minutes after the Claude subscription
 # refused one; it bounds nothing else until nifeos/agent_workflow#867. 0 when absent.
 # A checkout older than this key refuses the file ("unknown key"), so add it only once every
@@ -36,15 +30,14 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # once, 2 when absent; set it to 0 to turn helper servers off. A checkout older than this key
 # refuses the file ("unknown key"), so every checkout of the host needs this code first.
 # helpers_per_slot = 2
+# `help_waits` is false when absent; true lets `script/helper help` take the item that the issue
+# of a slot waits for, by the rules of nifeos/agent_workflow#896. A checkout older than the key
+# refuses the file ("unknown key"), so add it only once every checkout on the host that starts
+# runs has this code.
+# help_waits = false
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
-
-[queue]
-order = "oldest-waiting-first"
-
-# Under order = "earliest-deadline-first", each rank adds this many minutes to a request's deadline.
-minutes_per_rank = 60
 
 # How many runs `script/orchestrator pass` and the chains may start in 24 hours; 0 means
 # that neither starts anything, and 200 is used when the key is absent. It counts only the starts
@@ -56,6 +49,8 @@ minutes_per_rank = 60
 # part of it. For seats all day, set the value above the day's starts divided by 0.8. A launcher
 # from a checkout older than this section refuses a file that has it ("unknown section"), so add it
 # only after the checkout that the fleet runs from has it.
+# The order of work is fixed in skills/queue/order-of-work.md; an old [queue] order or
+# minutes_per_rank is ignored with one line.
 [pass]
 starts_per_day = 200
 # The next three say where passes seat repository owners. A checkout older than these keys refuses
@@ -64,7 +59,8 @@ starts_per_day = 200
 # `main-red` issue, which comes first, and one with an issue that open pull requests wait for,
 # which comes after it; [] when absent.
 seat_first = ["o/r"]
-# Repositories that a pass never seats; [] when absent. The issue-start step ignores it.
+# Repositories that a pass seats only for a due `main-red` issue; [] when absent. The
+# issue-start step ignores it.
 seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4
@@ -77,6 +73,10 @@ seats_max = 4
 # (the switch for #853 part 6 once open issues are sorted). A checkout older than the key refuses
 # the file ("unknown key"), so add it only once each checkout that starts runs has it.
 # start_backlog = true
+# `start_blockers_in_seat_skip` is false when absent; true lets a pass start directly, as a blocker
+# of open work, an issue in a repository that `seat_skip` lists (#872). A checkout older than the
+# key refuses the file ("unknown key").
+# start_blockers_in_seat_skip = false
 
 # The most weighted input-equivalent tokens that one opencode session and the sessions below it
 # may use before the launcher ends the run and refuses to continue it; 150000000 when absent.

@@ -293,8 +293,9 @@ def slot(record, junior, module, passes, policy):
         # the row of the run that was cut short: another process may have its pid after a boot
         module.release(session)
         # the policy's order is one of new starts, and an interrupted run comes before those
-        answer = module.admit(dict(policy, order=module.ORDER), path, {}, session, owner,
-                              os.path.basename(record['worktree']), os.getpid(), queue=False)
+        answer = module.admit(policy, path, {}, session, owner,
+                              os.path.basename(record['worktree']), os.getpid(), queue=False,
+                              behind_queue=False)
         why = None if answer['admitted'] else answer['reason']
         if why is None:
             junior.claim_directory(path, session, record['worktree'], True, True)

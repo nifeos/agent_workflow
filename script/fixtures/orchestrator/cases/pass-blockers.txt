@@ -1,5 +1,3 @@
-blocker at the cap
-blocker at the cap names the third issue
 blocker at the end of a chain
 blocker before a new issue
 blocker blockers of another shape
