@@ -70,7 +70,8 @@ orchestrator launchable tests raise a read failure
 orchestrator launchable test 4 reads
 orchestrator launchable test 4 sends the refusals query
 orchestrator launchable test 4 refuses a malformed read
-orchestrator ledger repositories
+orchestrator organization repositories
+orchestrator organization repositories malformed
 orchestrator gh read times out
 orchestrator gh read failure
 orchestrator status line with a stalled read

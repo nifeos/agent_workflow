@@ -129,6 +129,7 @@ pass seats a launchable repository
 pass seats a launchable repository
 pass seats a repository for a finding
 pass seats every qualifying repository
+pass seats a repository without a ledger
 pass slots filled during the reads
 pass stopped hand-off seats nobody
 pass test 1 leased

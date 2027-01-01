@@ -1047,13 +1047,8 @@ the free slots fills a seat's lanes only that far. A seat's lane can also be ref
 it starts from the queue, outlives the seat, and counts under the seat's owner string for
 `per_owner` (`agents/repo-owner.md`, "Requested starts").
 
-A seating pass reads the repositories that have a ledger issue, in name order:
-
-```
-gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state open --limit 200 --json repository --jq '.[].repository.nameWithOwner' | sort -u
-```
-
-It seats an owner for a repository when all four tests hold, from a checkout of
+A seating pass reads the active repositories of both organizations from GitHub, in name order. It
+seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
 0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
@@ -1246,8 +1241,9 @@ It writes the line:
 
 The slots and queued counts are those `script/opencode_junior status` prints: the runs
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
-issues, across every repository with a ledger issue except those in `seat_skip` of the host's
-policy, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The top-up"). The
+issues, across the active repositories of both organizations except those in `seat_skip` of the
+host's policy, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The
+top-up"). The
 script counts them, not the session, so the line is never written by hand. The count may carry its
 age, `launchable <n> (<m> min old)`, and is read at most once every 5 minutes for the whole host.
 The line comes after every `WAITING` line of the report, so it is last at the end of a
@@ -1302,7 +1298,7 @@ After the standing lines, `deadline` lines name each pull request open over six 
 
 The repo-owner role spreads one repository at a time: one seat for one repository, one session per
 seat, and the next repository is named only after the previous seat's first report shows the gate
-below. Once a repository has a ledger, the seating pass in "Seating owners" seats its owners.
+below. The seating pass in "Seating owners" seats the active repositories of both organizations.
 
 ### The order
 

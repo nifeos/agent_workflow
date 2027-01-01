@@ -9031,10 +9031,15 @@ if args[:2] == ['search', 'issues']:
     print('\\n'.join(REPOSITORIES))
     sys.exit(0)
 if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
-    if STALL:
-        time.sleep(30)
-    print('calef')
-    sys.exit(0)
+    if '/members?' in args[2]:
+        if STALL:
+            time.sleep(30)
+        print('calef')
+        sys.exit(0)
+    if '/repos?' in args[2]:
+        for name in sorted(REPOSITORIES):
+            print(name + '\\tfalse\\ttrue\\tfalse')
+        sys.exit(0)
 if args[:2] == ['api', 'graphql']:
     repository = fields.get('owner', '') + '/' + fields.get('name', '')
     if 'issues(first:' in query:
@@ -9977,21 +9982,32 @@ def selftest_orchestrator(expect):
                                             trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
-            ledger_calls = []
+            org_calls = []
 
-            def ledger_run(*a):
-                ledger_calls.append(a)
-                return 'o/b\no/a\no/b\n\n'
+            def org_run(*args):
+                org_calls.append(args)
+                if 'nifeos' in args[2]:
+                    return ('nifeos/a\tfalse\ttrue\tfalse\n'
+                            'nifeos/archived\ttrue\ttrue\tfalse\n'
+                            'nifeos/no-issues\tfalse\tfalse\tfalse\n'
+                            'nifeos/disabled\tfalse\ttrue\ttrue\n')
+                return ('partsfoundry/b\tfalse\ttrue\tfalse\n'
+                        'nifeos/a\tfalse\ttrue\tfalse\n')
 
-            def pair_in(first, second):
-                args = ledger_calls[0]
-                return any(args[k] == first and args[k + 1] == second
-                           for k in range(len(args) - 1))
-
-            names = ledger_repositories('repo-ledger', run=ledger_run)
-            expect('orchestrator ledger repositories',
-                   (names, pair_in('--owner', 'nifeos'), pair_in('--owner', 'partsfoundry'),
-                    pair_in('--label', 'repo-ledger')), (['o/a', 'o/b'], True, True, True))
+            expect('orchestrator organization repositories',
+                   (organization_repositories(org_run),
+                    len(org_calls),
+                    all('--paginate' in call and call[2].startswith('orgs/')
+                        and call[-2:] == ('--jq', '.[] | [.full_name, .archived, '
+                                                  '.has_issues, .disabled] | @tsv')
+                        for call in org_calls)),
+                   (['nifeos/a', 'partsfoundry/b'], 2, True))
+            expect('orchestrator organization repositories malformed',
+                   (failure_of(lambda: organization_repositories(
+                        lambda *a: 'o/r\tfalse\n')) is not None,
+                    failure_of(lambda: organization_repositories(
+                        lambda *a: 'bad\tfalse\ttrue\tfalse\n')) is not None),
+                   (True, True))
 
             saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
             try:
@@ -10040,7 +10056,12 @@ def selftest_orchestrator(expect):
 
             stalled = with_stand_in_gh(
                 'stalled-read',
-                '#!/bin/sh\n[ "$1" = search ] && { echo o/r; exit 0; }\nexec sleep 5\n',
+                '#!/bin/sh\n'
+                'if [ "$1" = api ] && [ "$2" = --paginate ]; then\n'
+                "  printf 'o/r\\tfalse\\ttrue\\tfalse\\n'\n"
+                '  exit 0\n'
+                'fi\n'
+                'exec sleep 5\n',
                 lambda: with_repo_timeout(
                     0.2, lambda: line_run(None, folder='status-stalled')))
             expect('orchestrator status line with a stalled read',
@@ -10094,7 +10115,7 @@ def selftest_orchestrator(expect):
 
             def member_reads(calls):
                 return sum(1 for args in calls if args[1:2] == ['--paginate']
-                           and args[2].startswith('orgs/'))
+                           and args[2].startswith('orgs/') and '/members?' in args[2])
 
             value, calls = counted(
                 'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
@@ -18295,12 +18316,12 @@ def selftest_helpers(expect):
     script = os.path.abspath(__file__)
     q = shlex.quote
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN', 'CLAUDE_BIN', 'HOME',
-             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'REPO_OWNER_CONFIG',
-             'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_RUN_DONE',
-             'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT', 'FAKE_OPENCODE_EXPORT',
-             'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_RUN',
-             'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN',
+             'CLAUDE_BIN', 'HOME', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'REPO_OWNER_CONFIG', 'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN',
+             'FAKE_OPENCODE_RUN_DONE', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT',
+             'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS',
+             'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
     previous = {name: os.environ.get(name) for name in names}
     original_path = os.environ.get('PATH') or os.defpath
     procs, handles, watched = [], [], []
@@ -18374,6 +18395,11 @@ def selftest_helpers(expect):
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
                         '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
+                        '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')
             os.chmod(gh_plain, 0o755)
@@ -18409,6 +18435,11 @@ def selftest_helpers(expect):
                         '        sys.stdout.write(f.read())\n'
                         '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['issue', 'list']:\n"
+                        "    print('[]')\n"
                         '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
                         'sys.exit(1)\n')

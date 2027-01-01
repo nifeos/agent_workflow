@@ -571,16 +571,6 @@ def filed_to_merged(scenario, tmp, out, env):
     scenario.expect('slots 0/4 with one launchable issue before the seat', first_line(status.stdout),
                     'slots 0/4 \u00b7 launchable 1 \u00b7 queued 0')
 
-    # from skills/queue/SKILL.md: gh search issues --owner nifeos --owner partsfoundry
-    # --label repo-ledger --state open --limit 200 --json repository
-    # --jq '.[].repository.nameWithOwner' | sort -u
-    search = run(['gh', 'search', 'issues', '--owner', 'nifeos', '--owner', 'partsfoundry',
-                  '--label', 'repo-ledger', '--state', 'open', '--limit', '200',
-                  '--json', 'repository', '--jq', '.[].repository.nameWithOwner'], env)
-    scenario.write(out, 'search', search.stdout + search.stderr)
-    scenario.expect('the search lists nifeos/example',
-                    [line for line in search.stdout.splitlines() if line], ['nifeos/example'])
-
     # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
     lease = run([LEASE, 'status', 'nifeos/example'], env)
     scenario.write(out, 'lease-status-before', lease.stdout + lease.stderr)
