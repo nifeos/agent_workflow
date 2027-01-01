@@ -178,6 +178,8 @@ def taker_of(reason):
         return 'that run'
     if reason == 'it has the label `needs-architect`':
         return 'the architect'
+    if reason == 'it has the label `needs-owner`':
+        return 'the repository owner'
     if reason in ('an `Ask:` has no ruling', 'an Ask: waits for its ruling'):
         return 'the repository owner'
     if reason == 'it has the label `needs-bench`':

@@ -24,7 +24,7 @@ A pull request, draft or ready, is stalled when all five hold:
    `needs-architect`: a person has to look at the comment before anyone reads the lane again. A
    pull request with owner `none` whose reason names itself (`names_itself`, below) is listed too,
    whatever its other labels are, except `needs-architect`, save a draft for which
-   `ruled_labeler_hold(node, wait_author_trusted)` is true; `needs-bench` and `blocked` do not
+   `ruled_labeler_hold(node, wait_author_trusted)` is true; `needs-bench` and `needs-owner` do not
    leave it out. A ready pull request with the label still stays out of `arm`, and an edited
    comment still holds. Any other pull request with owner `none` and any other waiting reason, an
    answered review wait, or no waiting reason stays skipped;
@@ -47,7 +47,9 @@ its checks do, in two more cases:
   the newest run of each check and the branch's other rules), not held, not armed, and not waiting
   for a review nobody has answered. Held means a label in `HOLD_LABELS`, or a body line that opens
   `Do not mark this pull request ready`, `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by`
-  and an issue or a pull request, even one inside a fenced code block. Such a pull request is
+  and an issue or a pull request, even one inside a fenced code block. A body line holds while its
+  wait stands, and a `Blocked-by:` or `Blocked on:` line naming only items holds nothing once every
+  item has ended. Such a pull request is
   listed whatever its review threads hold: when it would be armed (`arm`, or a `release` after
   which the shepherd arms it), the route is `arm` or `release` only when the thread read finds
   none unresolved, `threads-open` when any is unresolved, and `orchestrator` with cause `review
@@ -226,6 +228,7 @@ route word: provisional, minted 2026-12-31 (UTC) by lane/prose-to-code-stale-lan
 `main_red` parameter of `collect`, the `main_red` and `main_red_unread` parameters of `route` and
 the `main-red` route word: provisional, minted 2026-12-31 (UTC) by
 lane/prose-to-code-stale-lanes-main-red.
+`live_item_end` is provisional, minted 2026-12-30 (UTC) by lane/1036-blocked-label.
 
 # THE API CONTRACT
 
@@ -248,7 +251,10 @@ It shares one API budget with every agent and script on the account, so:
    `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
    --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
-   makes one member-list read for each trusted organization, once per run.
+   makes one member-list read for each trusted organization, once per run. For a ready pull request
+   whose body has a blocker line naming items, it makes one REST read per unique item named,
+   cached per run, and may make the trust read that `item_end` makes; a failed item read holds the
+   pull request and prints one line on stderr.
    The fleet activity that `fleet idle` reads comes from those same nodes, with no further GitHub
    read. After the routes are chosen, each ready pull request whose route would arm it (`arm`, or a
    `release` after which the shepherd arms it) costs one more GraphQL read, `THREADS_QUERY`,
@@ -280,8 +286,9 @@ by its pull request alone, never by asking that machine, so a remote owner that 
 two hours without a push, an edit or a comment is released, and any trusted author's comment, a
 sweep's included, keeps a dead one for two hours more. A remote owner whose line has no readable
 `since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
-orchestrator. A hold line still holds after its item closes, and prose or an example that opens a
-line with `Held on` holds too, inside a fenced code block as well. Review threads are read only for
+orchestrator. A blocker line whose target is unreadable holds the pull request and prints one line
+on stderr naming the pull request and the item; `Held on` and prose still hold after their item
+closes, inside a fenced code block as well. Review threads are read only for
 a ready pull request whose route would arm it (`arm`, or a `release` after which the shepherd arms
 it), one `reviewThreads(first:100,after:$after)` page at a time and stopping at the first unresolved
 thread; a pull request that is not ready to arm costs no thread read. Only `isResolved` is read, so
@@ -343,7 +350,8 @@ ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
 DEFAULT_RUNNING_MINUTES = 180
 REMOTE_MINUTES = 120
-HOLD_LABELS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
+HOLD_LABELS = {'needs-architect', 'needs-bench', 'needs-owner', 'held-by-lane',
+               'held-for-red-trunk'}
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
@@ -891,26 +899,51 @@ def remote_owner_state(owner, node, commit, now, local_host):
     return (True, (now - idle_since).total_seconds() > REMOTE_MINUTES * 60)
 
 
-def is_held(node):
+def is_held(node, item_end=None):
     """True when `node` has a label in `HOLD_LABELS`, or a body line that `HOLD_LINE` matches. A
-    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits."""
+    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits. A
+    `Blocked-by:` or `Blocked on:` line naming only items ends when every item it names has ended;
+    `Held on` and prose hold regardless. An item that cannot be read holds the pull request and
+    prints one line on stderr naming the pull request and the item."""
     if any(label.get('name') in HOLD_LABELS
            for label in (node.get('labels') or {}).get('nodes') or []):
         return True
-    return any(HOLD_LINE.match(line) for line in (node.get('body') or '').split('\n'))
+    body = node.get('body') or ''
+    if not any(HOLD_LINE.match(line) for line in body.split('\n')):
+        return False
+    repository = node['repository']['nameWithOwner'].lower()
+    key = f'{repository}#{node["number"]}'
+    items = load_sonnet_fallback().body_items(
+        body, repository, key, types.SimpleNamespace(HOLD_LINE=HOLD_LINE, ORGS=ORGS))
+    if items is None:
+        return True
+    if items == ():
+        return False
+    if item_end is None:
+        return True
+    for item in items:
+        try:
+            if item_end(item, wait_author_trusted) is None:
+                return True
+        except ReviewTrustUnread:
+            raise
+        except (RuntimeError, KeyError, TypeError, ValueError) as error:
+            print(f'stale_lanes: {key}: {item}: {error}', file=sys.stderr)
+            return True
+    return False
 
 
-def is_armable(node):
+def is_armable(node, item_end=None):
     """True when `node` is ready, not from a fork, CLEAN, unarmed and not held."""
     return (node.get('isDraft') is False
             and node.get('isCrossRepository') is False
             and node.get('mergeStateStatus') == 'CLEAN'
             and node.get('autoMergeRequest') is None
             and node.get('mergeQueueEntry') is None
-            and not is_held(node))
+            and not is_held(node, item_end))
 
 
-def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
+def assess(node, now, minutes, local_host=None, item_end=None, fleet_time=None, foreign=False):
     """One search node judged at `now`, as None or
     `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet,
     fleet_idle)`.
@@ -956,12 +989,18 @@ def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
         return None
     commit = commits[0]['commit']
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
+    reader = None
+    if item_end is not None:
+        def reader(item, wait_trusted):
+            if not wait_author_trusted(node.get('author')):
+                return None
+            return item_end(item, wait_trusted)
     if foreign:
         if (fleet_time is not None
                 and now - fleet_time < datetime.timedelta(minutes=REMOTE_MINUTES)):
             return None
         if (node.get('mergeQueueEntry') is not None or node.get('autoMergeRequest') is not None
-                or is_held(node)):
+                or is_held(node, reader)):
             return None
         last = (fleet_time if fleet_time is not None
                 else now - datetime.timedelta(minutes=REMOTE_MINUTES))
@@ -977,7 +1016,7 @@ def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
         waited = waited_owners(line, owner)
         if names_itself(line, target):
             line, answered = SELF_WAIT, False
-        arm = is_armable(node) and (answered or review_wait(line) is None)
+        arm = is_armable(node, reader) and (answered or review_wait(line) is None)
         reason = cut_reason(line)
         return (target, owner, idle, reason, waited, answered, False, False, arm, False, True)
     remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
@@ -989,7 +1028,7 @@ def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
     quiet = not queued and not checks_running(commit) and idle >= minutes
-    arm = is_armable(node)
+    arm = is_armable(node, reader)
     if not (stale_remote or arm or quiet):
         return None
     if not wait_author_trusted(node.get('author')):
@@ -1047,7 +1086,7 @@ def format_line(stalled):
 
 
 def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None,
-            repository=None, threads=None, main_red=None):
+            item_end=None, repository=None, threads=None, main_red=None):
     """Every listed tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
@@ -1137,10 +1176,10 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
             if repository is not None:
                 continue
             fleet = fleet_owner.fleet_of(node.get('body') or '', local)
-            result = assess(node, now, minutes, local_host,
+            result = assess(node, now, minutes, local_host, item_end=item_end,
                             fleet_time=fleet_times.get(fleet), foreign=True)
         else:
-            result = assess(node, now, minutes, local_host)
+            result = assess(node, now, minutes, local_host, item_end=item_end)
         if result is not None:
             stalled.append(result)
             node_by_target[result[0]] = node
@@ -1215,6 +1254,27 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
                         main_red=references[0], **route_args)
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
+
+
+def live_item_end():
+    """A lazy, cached `item_end(item, wait_trusted)` reader that asks GitHub for each item once
+    per run. It reads no trust and calls no GitHub until it is called; a failed read is not
+    cached."""
+    cache = {}
+
+    def item_end(item, wait_trusted):
+        if item in cache:
+            return cache[item]
+        fallback = load_sonnet_fallback()
+        triage, trusted = trusted_authors()
+        try:
+            ended = fallback.item_end(triage.trust.gh, item, wait_trusted)
+        except triage.trust.Failure as error:
+            raise RuntimeError(str(error))
+        cache[item] = ended
+        return ended
+
+    return item_end
 
 
 def live_fetch(after, repository=None):
@@ -1485,7 +1545,7 @@ def main(argv):
     try:
         stalled = collect(fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
                           live_states, running_minutes, live_hand_offs, live_host(),
-                          repository=repository, threads=live_threads,
+                          live_item_end(), repository=repository, threads=live_threads,
                           main_red=live_main_red)
     except ReviewTrustUnread as error:
         print(f'stale_lanes: {error}', file=sys.stderr)
@@ -2380,11 +2440,12 @@ def selftest():
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
         stalled(60, final))
 
-    def listed(value, threads=lambda target: False, main_red=lambda repository: []):
+    def listed(value, item_end=None, threads=lambda target: False,
+               main_red=lambda repository: []):
         """The lines `collect` gives for the one node `value` on the host `anvil`."""
         page = {'search': {'issueCount': 1, 'nodes': [value], 'pageInfo': {'hasNextPage': False}}}
         return [format_line(item) for item in collect(
-            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil',
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil', item_end,
             threads=threads, main_red=main_red)]
 
     remote_line = (owner_line.replace('**Owner:**', '**Fleet:** `anvil` · **Owner:**')
@@ -2599,6 +2660,96 @@ def selftest():
         check(52, f'{label}: {line}', listed(ready(f'{none_body}\n{line}\n')), [])
     for line in ('Blocked on: nothing', 'Blocked on: the owner marking this ready'):
         check(52, f'no hold: {line!r}', listed(ready(f'{none_body}\n{line}\n')), to_arm)
+    check(52, 'no hold: Blocked-by: none',
+          listed(ready(f'{none_body}\nBlocked-by: none\n')), to_arm)
+
+    def ends_at(*ended):
+        return lambda item, wait_trusted: (
+            parse_time('2026-12-13T11:00:00Z') if item in ended else None)
+
+    blocked_by = f'{none_body}\nBlocked-by: nifeos/nife#9\n'
+    check(60, 'a ready pull request whose blocker item has merged is armed',
+          listed(ready(blocked_by), ends_at('nifeos/nife#9')), to_arm)
+    check(60, 'a ready pull request whose blocker item is open stays held',
+          listed(ready(blocked_by), ends_at()), [])
+    check(60, 'a ready pull request with one merged and one open blocker stays held',
+          listed(ready(f'{none_body}\nBlocked-by: nifeos/nife#9 and nifeos/nife#10\n'),
+                 ends_at('nifeos/nife#9')), [])
+    check(60, 'a Held on line with a merged item stays held',
+          listed(ready(f'{none_body}\nHeld on nifeos/nife#9\n'), ends_at('nifeos/nife#9')), [])
+
+    def broken_item(item, wait_trusted):
+        raise RuntimeError('item read failed')
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        got = listed(ready(blocked_by), broken_item)
+    lines = stderr.getvalue().splitlines()
+    check(60, 'an unreadable item holds the pull request and prints one line',
+          (got, len(lines), lines[0] if lines else ''),
+          ([], 1, 'stale_lanes: nifeos/nife#1: nifeos/nife#9: item read failed'))
+
+    def unread_review_trust(item, wait_trusted):
+        raise ReviewTrustUnread('no member list')
+    try:
+        got = listed(ready(blocked_by), unread_review_trust)
+    except ReviewTrustUnread as error:
+        got = ('raised', str(error))
+    check(60, 'ReviewTrustUnread from an item reader propagates', got,
+          ('raised', 'no member list'))
+
+    calls = []
+    def counting_item(item, wait_trusted):
+        calls.append(item)
+        return parse_time('2026-12-13T11:00:00Z')
+    got = listed(ready(blocked_by, author=stranger), counting_item)
+    check(60, 'an untrusted author does not call the item reader', (got, calls), ([], []))
+
+    real_triage = load_beside('opencode_junior').load_repo_script('triage')
+    def gh_fails(*args):
+        raise real_triage.trust.Failure('HTTP 502: Bad Gateway')
+    _, stand_in_trusted = member_review_trust()
+    stand_in_triage = types.SimpleNamespace(
+        trust=types.SimpleNamespace(
+            gh=gh_fails, Failure=real_triage.trust.Failure,
+            author_trusted=real_triage.trust.author_trusted,
+            wait_trust=real_triage.trust.wait_trust),
+        author_login=real_triage.author_login)
+    saved_review_trust = load_review_trust
+    load_review_trust = lambda: (stand_in_triage, stand_in_trusted)
+    _review_trust.clear()
+    stderr = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(stderr):
+            got = listed(ready(blocked_by), live_item_end())
+    finally:
+        load_review_trust = saved_review_trust
+        _review_trust.clear()
+    lines = stderr.getvalue().splitlines()
+    check(60, 'a failed read of the real item reader holds the pull request',
+          (got, len(lines), lines[0] if lines else ''),
+          ([], 1, 'stale_lanes: nifeos/nife#1: nifeos/nife#9: HTTP 502: Bad Gateway'))
+    gh_calls = []
+    def gh_ok(*args):
+        gh_calls.append(args)
+        return json.dumps({'state': 'closed',
+                           'pull_request': {'merged_at': '2026-12-13T11:00:00Z'}})
+    ok_triage = types.SimpleNamespace(
+        trust=types.SimpleNamespace(
+            gh=gh_ok, Failure=real_triage.trust.Failure,
+            author_trusted=real_triage.trust.author_trusted,
+            wait_trust=real_triage.trust.wait_trust),
+        author_login=real_triage.author_login)
+    load_review_trust = lambda: (ok_triage, stand_in_trusted)
+    _review_trust.clear()
+    try:
+        reader = live_item_end()
+        first = listed(ready(blocked_by), reader)
+        second = listed(ready(blocked_by), reader)
+    finally:
+        load_review_trust = saved_review_trust
+        _review_trust.clear()
+    check(60, 'the real item reader caches a merged item across calls',
+          (first, second, len(gh_calls)), (to_arm, to_arm, 1))
     waits = {'comments': {'nodes': [asked]}, 'committedDate': '2026-12-13T11:00:00Z'}
     check(52, 'an unanswered review wait is not armed', listed(ready(**waits)),
           [f'nifeos/nife#1 none idle 60m review (waiting final-review) waiting {final}'])
@@ -2968,7 +3119,7 @@ def selftest():
              review_said])), edited_line)
         check(58, "a review by the reviewer's app that another app edited", listed(none_node(
             [wait_said], [edited(review(reviewed, on('11:30'), app), smelter)])), edited_line)
-        for label in ('needs-bench', 'blocked'):
+        for label in ('needs-bench', 'needs-owner'):
             check(58, f'{label} does not park it', listed(none_node(
                 [edited(wait_said, smelter)], labels=labelled(label))), edited_line)
         check(58, 'a stale remote owner is released first', listed(far(comments={'nodes': [
