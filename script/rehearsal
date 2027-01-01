@@ -117,6 +117,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -272,7 +273,8 @@ def one_example_state():
 
 
 def helper_state():
-    BODY = ('**Lane:** `lane/helper` · **Fleet:** `anvil` · **Owner:** `none` since '
+    host = socket.gethostname().split('.')[0].lower()
+    BODY = (f'**Lane:** `lane/helper` · **Fleet:** `{host}` · **Owner:** `none` since '
             '2026-01-01T00:00Z\n\nText.\n\nSecurity: no\n')
     pull = item(3, 'pull_request', 'a helper-path pull request', BODY, [],
                 created='2026-12-22T00:00:00Z')
