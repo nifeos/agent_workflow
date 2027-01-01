@@ -59,6 +59,12 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
 `waiting_rest`, `REVIEW_WAIT_MINUTES`, `low_risk_entry_models`, `trailer_name`, `noted_brief_many`,
 `work_private` and `review wait`, minted 2026-12-28 (UTC) by lane/858-capability-models.
 
+Name: provisional, `CONTINUE_MINUTES`, `CONTINUE_SECONDS`, `RESUME_FAILED`, `CONTINUE_LOG`,
+`NEW_LOG`, `CONTINUED_FINAL_NOTE`, `CONTINUED_PLAN_NOTE`, `brief_kind`, `review_sessions_path`,
+`load_review_sessions`, `save_review_session`, `plan_reviews`, `continuation`,
+`record_review_session` and `selftest_continuation`, minted 2026-12-30 (UTC) by
+lane/767-repeat-review-session.
+
 Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fleet`, minted
 2026-12-30 (UTC) by lane/919-fleet-scope.
 
@@ -232,6 +238,35 @@ keeps a named Claude model, replacing any other with the first listed model.
 `low_risk_entry_models` is the non-`claude-code/` models of `low-risk-review`; a low-risk run is
 a run whose capability is `low-risk-review` and whose model is in that set.
 
+# THE CONTINUATION
+
+The trial of nifeos/agent_workflow#767 continues the Claude Code session of an earlier review when
+all of these hold: the same kind of review (plan with plan, final with final), the same model, a
+session that ended under `CONTINUE_MINUTES` (55) minutes ago and can be resumed on this host, and
+a lane that is not a security lane. For a final review, `kind` must also print `short:`; every
+exception of nifeos/agent_workflow#692 that asks for a full review starts a new reviewer. A plan
+reviewer never becomes the final reviewer. No author reviews its own work: the launcher's
+`refuse_resume` accepts only a ledger row of a `pull-request-reviewer` on the same model, and
+GitHub logins are not compared because every agent posts under one login.
+
+`continuation` makes the choice and gives `(session, why, earlier_url)`: the Claude Code session
+UUID, the reason the run is continued or new, and the earlier review's URL when it continues.
+`plan_reviews` finds the newest plan review that counts. Each landed review's record is kept in
+`review_sessions/<owner>-<repo>-<number>.json` beside the orchestrator state, as
+`{'reviews': {<review URL>: {'kind', 'model', 'session', 'ended', 'host', 'continued', 'why'}}}`
+(`review_sessions_path`, `load_review_sessions`, `save_review_session`,
+`record_review_session`). The decision line is printed on stderr before each launcher run and, when
+`log_to_file` is true, appended with its UTC time to `reviews.log` beside the state:
+`review_wait: <pr> review continued in <uuid>: <why>` or `review_wait: <pr> review new: <why>`.
+
+A continued run passes `--resume <uuid>` to the launcher and a note (`CONTINUED_FINAL_NOTE` or
+`CONTINUED_PLAN_NOTE`) to the reviewer. A refused resume, or a continued run that leaves no review,
+is retried once as a new reviewer on the same model: a refused resume retries unless the time
+left is under `REVIEW_SECONDS` (with no `--timeout` it retries and changes no option), and a run
+that left no review retries only when the time left is at least `REVIEW_SECONDS`; otherwise the
+model stays in `tried` and the loop goes on as today. A fallback run on another model is never
+resumed.
+
 # THE QUEUE
 
 A review that the launcher refuses as `not admitted` is kept in the `reviews` list of the
@@ -371,6 +406,10 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
 
 # BUGS
 
+- A review session's record is lost when `review_wait` is killed after the review posts and before
+  `record_review_session` writes the record, so the next review starts a new reviewer.
+- `continuation` compares two times of this host's clock: when the clock is set back between them,
+  the session can seem to end in the future, and a new reviewer starts.
 - `kind` tests an old commit with today's rules for files. When those become narrower, a review of a
   commit that was low-risk under the old ones counts as a review of the whole change.
 - While a pull request has low-risk files and is not low-risk for another reason, such as a senior
@@ -533,6 +572,31 @@ LOW_RISK_NOTE = (
 # The wait after no model can answer, in minutes. Name: provisional, minted 2026-12-28 (UTC) in
 # nifeos/agent_workflow#858.
 REVIEW_WAIT_MINUTES = 60
+# How long after a review ends its Claude Code session may be continued, the refusal text of a
+# resumed run, and the decision lines of a review run. Names: provisional, minted 2026-12-30 (UTC)
+# by lane/767-repeat-review-session.
+CONTINUE_MINUTES = 55
+CONTINUE_SECONDS = CONTINUE_MINUTES * 60
+RESUME_FAILED = 'cannot resume Claude Code session'
+CONTINUE_LOG = 'review_wait: {pr} review continued in {session}: {why}'
+NEW_LOG = 'review_wait: {pr} review new: {why}'
+CONTINUED_FINAL_NOTE = (
+    'Launcher note (script/review_wait): this final review continues the session of {url}. Do what '
+    'agents/tasks/pull-request-reviewer/repeat-review.md says for a later final review after '
+    'short, with what {url} names as left when it was cut short, and answer each Blocking and '
+    'should-fix item of {url}: fixed, answered with a reason that holds, or neither. When that '
+    'file asks you to read the whole change, which it never does in a repository that rule 2 of '
+    'the stopping rules names, post no review and end; a new reviewer then starts. In every '
+    'repository, do the same when the pull request became a security lane. This is a new run: use '
+    'the Agent line and the TMPDIR of this message, work out the two clock times of "Time limit" '
+    'again, fetch the base and the head again, and do not use a file, clone or start file of the '
+    'earlier run.')
+CONTINUED_PLAN_NOTE = (
+    'Launcher note (script/review_wait): this plan review continues the session of {url}. Read the '
+    'changes to the specification since that review and check each finding of {url}: answered, or '
+    'not. You may still raise a new finding. This is a new run: use the Agent line and the TMPDIR '
+    'of this message, work out the two clock times of "Time limit" again, fetch the base and the '
+    'head again, and do not use a file, clone or start file of the earlier run.')
 
 
 class Failure(Exception):
@@ -863,6 +927,16 @@ def earlier_plan_review(data):
                    for line in (item.get('body') or '').split('\n')[:3]) \
                     and author_counts(item.get('user')):
                 return item.get('html_url') or '-'
+    return None
+
+
+def brief_kind(brief):
+    """`'plan'` for a plan brief, `'final'` for a final brief, else None. Name: provisional, minted
+    2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    if PLAN_BRIEF.fullmatch(brief):
+        return 'plan'
+    if FINAL_BRIEF.fullmatch(brief):
+        return 'final'
     return None
 
 
@@ -1297,16 +1371,17 @@ _kind_sources = {}
 
 @contextlib.contextmanager
 def with_kind(pr, launcher_args):
-    """Gives `launcher_args`, for a brief whose first word is `final` with a copy of the brief that
-    ends with `KIND_LINE`, holding what `kind` says of `pr`, or `KIND_UNREAD` when it fails. The
-    copy is removed at the end. Arguments whose brief cannot be read are given as they are."""
+    """Gives `(launcher_args, line)`: for a brief whose first word is `final`, a copy of the brief
+    that ends with `KIND_LINE`, holding what `kind` says of `pr`, or `KIND_UNREAD` when it fails,
+    and that line; for any other brief, `launcher_args` and None. The copy is removed at the end.
+    Arguments whose brief cannot be read are given as they are, with None."""
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
             text = f.read()
     except (IndexError, OSError, UnicodeError):
         text = ''
     if text.split()[:1] != ['final']:
-        yield launcher_args
+        yield launcher_args, None
         return
     try:
         line = one_line(kind(pr))
@@ -1319,7 +1394,7 @@ def with_kind(pr, launcher_args):
                    + '\n')
     _kind_sources[copy.name] = launcher_args[2]
     try:
-        yield [*launcher_args[:2], copy.name, *launcher_args[3:]]
+        yield [*launcher_args[:2], copy.name, *launcher_args[3:]], line
     finally:
         _kind_sources.pop(copy.name, None)
         with contextlib.suppress(OSError):
@@ -1387,6 +1462,163 @@ def noted_brief_many(path, notes):
         copy.write(text + ('' if text.endswith('\n') else '\n') + '\n'
                    + '\n\n'.join(notes) + '\n')
     return copy.name
+
+
+def plan_reviews(data):
+    """The plan reviews in `data`, what `fetch_pull_request` gives, oldest first, each a mapping
+    of `at`, `url`, `body` and `own` (`own_text`), whose body has a line among its first three
+    that starts with a heading in `PLAN_HEADERS` and whose author `author_counts` accepts and
+    whose `own_text` is true. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/767-repeat-review-session."""
+    found = []
+    for field, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at')):
+        for item in data.get(field) or []:
+            at, body = item.get(stamp), item.get('body') or ''
+            if not at or not any(line.lstrip().startswith(PLAN_HEADERS)
+                                 for line in body.split('\n')[:3]):
+                continue
+            if author_counts(item.get('user')) and own_text(item):
+                found.append({'at': at, 'url': item.get('html_url') or '-',
+                              'body': body, 'own': True})
+    return sorted(found, key=lambda review: review['at'])
+
+
+def review_sessions_path(pr):
+    """The path of the review-session record of `pr` beside the orchestrator state. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
+    return os.path.join(os.path.dirname(load_orchestrator().default_state_path()),
+                        'review_sessions', f'{owner}-{repo}-{number}.json')
+
+
+def load_review_sessions(pr):
+    """The review-session mapping `{url: record}` of `pr`, or `{}` when the file is missing or
+    invalid. Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    try:
+        with open(review_sessions_path(pr), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError, UnicodeError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get('reviews'), dict):
+        return {}
+    reviews = data['reviews']
+    if any(not isinstance(url, str) or not isinstance(record, dict)
+           for url, record in reviews.items()):
+        return {}
+    return dict(reviews)
+
+
+def save_review_session(pr, url, record):
+    """Store `record` for the review at `url` of `pr` in the review-session file, atomically.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    path = review_sessions_path(pr)
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    reviews = load_review_sessions(pr)
+    reviews[url] = record
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.review-sessions-', suffix='.tmp')
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump({'reviews': reviews}, f, sort_keys=True)
+            f.write('\n')
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _utc_time(text):
+    """`text` as an aware UTC datetime, or None when it is not `YYYY-MM-DDTHH:MM:SSZ`."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def continuation(pr, brief, model, worktree, capability, capability_why=None, kind_line=None,
+                 data=None, sessions=None, now=None, resumable=None, host=None):
+    """`(session or None, why, earlier_url)` for a review of `brief`: the session of the earlier
+    review to continue, or None for a new reviewer with the reason. Name: provisional, minted
+    2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    review_type = brief_kind(brief)
+    if review_type is None:
+        return None, 'the brief is not one plan or final line', None
+    if capability in ('security-review', 'security-plan-review-again'):
+        return None, 'it is a security lane: ' + (capability_why or capability), None
+    launcher = load_launcher()
+    if review_type == 'final':
+        if kind_line is None:
+            try:
+                kind_line = kind(pr)
+            except Failure:
+                return None, 'the kind of the final review cannot be read', None
+        if not isinstance(kind_line, str) or not kind_line.startswith('short:'):
+            return None, 'a full review asks for a new reviewer: ' + str(kind_line), None
+        found = re.fullmatch(r'short: since (\S+) \(([^()]+)\)', kind_line)
+        if found is None:
+            return None, 'the earlier review cannot be read', None
+        url = found.group(2)
+    else:
+        if sessions is None:
+            sessions = load_review_sessions(pr)
+        if not sessions:
+            return None, 'no session is recorded for the earlier plan review', None
+        if data is None:
+            data = fetch_pull_request(pr)
+        plans = plan_reviews(data)
+        if not plans:
+            return None, 'no earlier plan review that counts', None
+        url = plans[-1]['url']
+    if sessions is None:
+        sessions = load_review_sessions(pr)
+    record = sessions.get(url)
+    if record is None:
+        return None, 'no session is recorded for ' + url, None
+    if record.get('kind') != review_type:
+        return None, 'the earlier review was a ' + str(record.get('kind')) + ' review', None
+    if record.get('model') != model:
+        return None, 'the earlier review ran on ' + str(record.get('model')), None
+    session = record.get('session')
+    if not isinstance(session, str) or not re.fullmatch(launcher.CLAUDE_SESSION_FORM, session):
+        return None, 'the earlier review has no resumable Claude Code session', None
+    if host is None:
+        host = launcher.local_host()
+    if record.get('host') != host:
+        return None, 'the session ended on ' + str(record.get('host')) + ', another host', None
+    ended = _utc_time(record.get('ended'))
+    if ended is None:
+        return None, 'the end of the session cannot be read', None
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    age = (now - ended).total_seconds()
+    if age < 0:
+        return None, 'the session has not ended', None
+    if age >= CONTINUE_SECONDS:
+        return None, f'the session ended {int(age // 60)} minutes ago', None
+    minutes = int(age // 60)
+    if resumable is None:
+        resumable = launcher.claude_transcript
+    if not resumable(session, worktree):
+        return None, 'the session is gone or cannot be resumed on this host', None
+    return session, f'the session ended {minutes} minutes ago', url
+
+
+def record_review_session(pr, url, review_type, model, session, continued, why):
+    """Write the session record of a landed review; a failure is one line on stderr and changes
+    nothing. Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    try:
+        record = {'kind': review_type, 'model': model, 'session': session,
+                  'ended': utc_now(), 'host': load_launcher().local_host(),
+                  'continued': bool(continued), 'why': why}
+        save_review_session(pr, url, record)
+    except Exception as error:
+        print(f'review_wait: the review session was not recorded: {one_line(str(error))}',
+              file=sys.stderr)
 
 
 def next_second(data, url):
@@ -1548,7 +1780,7 @@ def _declined_by(line, model):
     return found is not None and found.group(1) == model
 
 
-def run_reviewer(pr, launcher_args, entry=None, choice=None):
+def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log_to_file=True):
     """Run the reviewer, and the next entry while one can answer.
 
     Gives `(code, line, lines, brief, later)` as the contract says. `entry` is this run's queue
@@ -1567,11 +1799,34 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
         if current_choice.get('capability') is not None:
             entry['capability'] = current_choice['capability']
     original_args = list(launcher_args)
+    brief = _brief_text(original_args)
+    review_type = brief_kind(brief)
     transition_note, transition_said = None, None
     current_model = current_choice.get('model') or option_value(original_args, '--model')
     current_timeout = None
     landed_said = []
     url, data, lines = None, None, []
+    skip_decision = False
+    why_text = None
+
+    def log_decision(line):
+        print(line, file=sys.stderr)
+        if not log_to_file:
+            return
+        try:
+            directory = os.path.dirname(load_orchestrator().default_state_path())
+            os.makedirs(directory, exist_ok=True)
+            path = os.path.join(directory, 'reviews.log')
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                os.write(fd, f'{utc_now()} {line}\n'.encode('utf-8'))
+            finally:
+                os.close(fd)
+        except OSError as error:
+            print(f'review_wait: the review log was not written: {one_line(str(error))}',
+                  file=sys.stderr)
+
     while True:
         model = current_model
         capability = current_choice.get('capability')
@@ -1593,6 +1848,25 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
                 args += ['--model', model]
         if current_timeout is not None and '--timeout' in args:
             args[args.index('--timeout') + 1] = str(current_timeout)
+        resume, earlier_url = None, None
+        if skip_decision:
+            skip_decision = False
+        else:
+            try:
+                resume, why_text, earlier_url = continuation(
+                    pr, brief, model, args[1], capability,
+                    capability_why=current_choice.get('why'), kind_line=kind_line)
+            except Exception as error:
+                resume, earlier_url = None, None
+                why_text = 'the choice could not be made: ' + one_line(str(error))
+            if resume is not None:
+                log_decision(CONTINUE_LOG.format(pr=pr, session=resume, why=why_text))
+            else:
+                log_decision(NEW_LOG.format(pr=pr, why=why_text))
+        if resume is not None:
+            args += ['--resume', resume]
+            note = CONTINUED_FINAL_NOTE if review_type == 'final' else CONTINUED_PLAN_NOTE
+            notes.append(note.format(url=earlier_url))
         copy_path = None
         if notes:
             copy_path = noted_brief_many(original_args[2], notes)
@@ -1608,6 +1882,40 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
                     os.unlink(copy_path)
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines or not RESULT.match(lines[0]):
+            if resume is not None and any(RESUME_FAILED in line for line in lines):
+                data = fetch_pull_request(pr)
+                url = newest_review(data, since)
+                if url is not None:
+                    model = option_value(args, '--model') or model
+                    post_choice(pr, mc.choice_text(current_choice))
+                    entry_data = current_choice.get('entry')
+                    key = entry_data['key'] if isinstance(entry_data, dict) else model
+                    for index in range(len(tried) - 1, -1, -1):
+                        if tried[index] == key:
+                            del tried[index]
+                            break
+                    if entry is not None:
+                        entry['tried'] = list(tried)
+                    landed_said = list(said_lines)
+                    if review_type is not None:
+                        record_review_session(pr, url, review_type, model, resume, True, why_text)
+                    break
+                elapsed = time.monotonic() - began
+                if option_value(original_args, '--timeout') is not None:
+                    current_timeout = seconds_left(original_args, elapsed)
+                if (isinstance(current_timeout, (int, float))
+                        and not isinstance(current_timeout, bool)
+                        and current_timeout < REVIEW_SECONDS):
+                    message = one_line(lines[0] if lines else 'no output')
+                    return 3, f'event {pr} review-refused {message}', lines, None, None
+                why_text = ('the continued session could not be resumed: '
+                            + one_line(lines[0] if lines else 'no output'))
+                log_decision(NEW_LOG.format(pr=pr, why=why_text))
+                if '--resume' in args:
+                    at = args.index('--resume')
+                    del args[at:at + 2]
+                skip_decision = True
+                continue
             message = one_line(lines[0] if lines else 'no output')
             return 3, f'event {pr} review-refused {message}', lines, None, None
         post_choice(pr, mc.choice_text(current_choice))
@@ -1631,6 +1939,17 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
             if entry is not None:
                 entry['tried'] = list(tried)
             landed_said = list(said_lines)
+            if review_type is not None:
+                launcher = load_launcher()
+                if resume is not None:
+                    recorded_session = resume
+                elif model in launcher.CLAUDE_CODE_MODELS \
+                        and re.fullmatch(launcher.SESSION_FORM, lines[0].split()[1]):
+                    recorded_session = launcher.claude_session_id(lines[0].split()[1])
+                else:
+                    recorded_session = None
+                record_review_session(pr, url, review_type, model, recorded_session,
+                                      bool(resume), why_text)
             break
         if url is not None and why is not None:
             print(f'review_wait: {url} does not count, the pull request is not low-risk now: '
@@ -1638,6 +1957,25 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
             since, url = next_second(data, url), None
             if entry is not None:
                 entry['requested'] = since
+        if resume is not None and url is None \
+                and not _declined_by(lines[0], model) and why is None:
+            elapsed = time.monotonic() - began
+            left = seconds_left(original_args, elapsed)
+            current_timeout = left
+            if left is not None and left >= REVIEW_SECONDS:
+                for index in range(len(tried) - 1, -1, -1):
+                    if tried[index] == key:
+                        del tried[index]
+                        break
+                if entry is not None:
+                    entry['tried'] = list(tried)
+                why_text = 'the continued review left no review'
+                log_decision(NEW_LOG.format(pr=pr, why=why_text))
+                if '--resume' in args:
+                    at = args.index('--resume')
+                    del args[at:at + 2]
+                skip_decision = True
+                continue
         elapsed = time.monotonic() - began
         if (capability in ('plan-review', 'security-plan-review-again')
                 and _is_first_entry(capability, current_choice)) or low_risk_run:
@@ -1648,12 +1986,11 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
                              else 'the pull request is not low-risk now')
                 break
         left = seconds_left(original_args, elapsed)
-        brief_text = _brief_text(original_args)
         if option_value(original_args, '--model') is not None \
                 and option_value(original_args, '--timeout') is not None \
-                and left is not None and left >= LEAST_SECONDS and brief_text:
+                and left is not None and left >= LEAST_SECONDS and brief:
             try:
-                next_choice = review_choice(brief_text, pr=pr, tried=tried)
+                next_choice = review_choice(brief, pr=pr, tried=tried)
             except mc.Waiting as waiting:
                 if waiting.only_lasting:
                     break
@@ -1676,6 +2013,8 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
             transition_said = line_t.format(model=model, fallback=next_model)
             print(f'review_wait: {model} {what} {original_args[1]}; once more on {next_model}',
                   file=sys.stderr)
+            why_text = f'the review runs on {next_model}'
+            log_decision(NEW_LOG.format(pr=pr, why=why_text))
             current_choice = next_choice
             current_model = next_model
             current_timeout = left
@@ -1683,18 +2022,22 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
                 entry['model'] = next_model
                 entry['capability'] = next_choice['capability']
                 entry['tried'] = list(tried)
+            if '--resume' in args:
+                at = args.index('--resume')
+                del args[at:at + 2]
+            skip_decision = True
             continue
         break
     if url is None:
         return 2, f'event {pr} review-missing {one_line(lines[0] if lines else "no output")}', \
             lines, f'review-ended {pr} missing', later
-    brief = f'review-ended {pr} landed {url}'
+    result_brief = f'review-ended {pr} landed {url}'
     for said_line in landed_said:
         if said_line is not None and not says_declined(data, since, said_line):
             said = f'review_wait: the review does not say: {said_line}'
             print(said, file=sys.stderr)
-            brief += '\n' + said
-    return 0, f'event {pr} review-landed {url}', lines, brief, None
+            result_brief += '\n' + said
+    return 0, f'event {pr} review-landed {url}', lines, result_brief, None
 
 
 def _claude_limit_refusal(lines, started):
@@ -1866,8 +2209,9 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
     settled = False
     error = None
     try:
-        with with_kind(pr, launcher_args) as args:
-            code, line, lines, brief, later = run_reviewer(pr, args, entry, choice)
+        with with_kind(pr, launcher_args) as (args, kind_line):
+            code, line, lines, brief, later = run_reviewer(
+                pr, args, entry, choice, kind_line=kind_line, log_to_file=carried is None)
         if brief is None:
             code, line = settle_refusal(pr, line, lines, entry, held, moved())
         elif later is not None and (position := orchestrator.return_review(
@@ -5542,10 +5886,197 @@ def selftest():
                     os.environ[name] = value
 
 
-def selftest_cases(home):
-    global run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body
+def selftest_continuation(check):
+    """The cases of `continuation`, the session record and `plan_reviews`, with no network."""
     pr = 'nifeos/nife#9'
-    real = (run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body)
+    url = 'https://github.com/nifeos/nife/pull/9#pullrequestreview-1'
+    plan_url = 'https://github.com/nifeos/nife/pull/9#issuecomment-1'
+    session = '01234567-89ab-4cde-8f01-234567890000'
+    model = 'claude-code/claude-opus-5.6'
+    host = 'anvil'
+    now = datetime.datetime(2026, 12, 30, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    plan_brief = 'plan https://github.com/nifeos/nife/pull/9\n'
+    final_brief = 'final https://github.com/nifeos/nife/pull/9\n'
+    short = f'short: since {"1" * 40} ({url})'
+    member = {'login': 'calef', 'type': 'User'}
+    stranger = {'login': 'stranger', 'type': 'User'}
+    plan_data = {'comments': [{'created_at': '2026-12-30T11:00:00Z',
+                               'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
+                               'html_url': plan_url, 'user': member}],
+                 'reviews': []}
+
+    def record(**fields):
+        base = {'kind': 'plan', 'model': model, 'session': session,
+                'ended': '2026-12-30T11:50:00Z', 'host': host, 'continued': False, 'why': ''}
+        base.update(fields)
+        return base
+
+    def plan(sessions, **more):
+        return continuation(pr, plan_brief, model, '/w', 'plan-review', data=plan_data,
+                            sessions=sessions, now=now, resumable=lambda s, t: True,
+                            host=host, **more)
+
+    def final(sessions, kind_line=short, **more):
+        return continuation(pr, final_brief, model, '/w', 'code-review', kind_line=kind_line,
+                            sessions=sessions, now=now, resumable=lambda s, t: True,
+                            host=host, **more)
+
+    check('continuation: a plan review continues',
+          plan({plan_url: record()}), (session, 'the session ended 10 minutes ago', plan_url))
+    check('continuation: a plan review with the same login still continues',
+          plan({plan_url: record()}), (session, 'the session ended 10 minutes ago', plan_url))
+    check('continuation: a final short review continues',
+          final({url: record(kind='final')}),
+          (session, 'the session ended 10 minutes ago', url))
+    check('continuation: a different kind',
+          plan({plan_url: record(kind='final')}),
+          (None, 'the earlier review was a final review', None))
+    check('continuation: a plan record for a final brief',
+          final({url: record(kind='plan')}),
+          (None, 'the earlier review was a plan review', None))
+    check('continuation: a different model',
+          plan({plan_url: record(model='claude-code/claude-opus-5.5')}),
+          (None, 'the earlier review ran on claude-code/claude-opus-5.5', None))
+    check('continuation: ended 55 minutes ago',
+          plan({plan_url: record(ended='2026-12-30T11:05:00Z')}),
+          (None, 'the session ended 55 minutes ago', None))
+    check('continuation: ended in the future',
+          plan({plan_url: record(ended='2026-12-30T12:01:00Z')}),
+          (None, 'the session has not ended', None))
+    check('continuation: another host',
+          plan({plan_url: record(host='other')}),
+          (None, 'the session ended on other, another host', None))
+    check('continuation: a security review',
+          continuation(pr, plan_brief, model, '/w', 'security-review', data=plan_data,
+                       sessions={plan_url: record()}, now=now,
+                       resumable=lambda s, t: True, host=host),
+          (None, 'it is a security lane: security-review', None))
+    check('continuation: a security plan re-review',
+          continuation(pr, plan_brief, model, '/w', 'security-plan-review-again',
+                       capability_why='r/1 reviewed it already', data=plan_data,
+                       sessions={plan_url: record()}, now=now,
+                       resumable=lambda s, t: True, host=host),
+          (None, 'it is a security lane: r/1 reviewed it already', None))
+    check('continuation: a session that is gone',
+          continuation(pr, plan_brief, model, '/w', 'plan-review', data=plan_data,
+                       sessions={plan_url: record()}, now=now,
+                       resumable=lambda s, t: False, host=host),
+          (None, 'the session is gone or cannot be resumed on this host', None))
+    check('continuation: no session is recorded',
+          plan({}), (None, 'no session is recorded for the earlier plan review', None))
+    check('continuation: no record for the review',
+          plan({'https://other': record()}),
+          (None, 'no session is recorded for ' + plan_url, None))
+    check('continuation: a record with no resumable session',
+          plan({plan_url: record(session=None)}),
+          (None, 'the earlier review has no resumable Claude Code session', None))
+    check('continuation: a full final review',
+          final({}, kind_line='full: no final review that counts is on it'),
+          (None, 'a full review asks for a new reviewer: full: no final review that counts is '
+           'on it', None))
+    check('continuation: an unreadable short line',
+          final({}, kind_line='short: broken'),
+          (None, 'the earlier review cannot be read', None))
+    not_plan_data = {'comments': [
+        {'created_at': '2026-12-30T11:00:00Z', 'body': 'A comment without a plan heading.',
+         'html_url': 'https://example/c/1', 'user': member},
+        {'created_at': '2026-12-30T11:10:00Z',
+         'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
+         'html_url': 'https://example/c/2', 'user': stranger},
+    ], 'reviews': [{'submitted_at': '2026-12-30T11:20:00Z',
+                    'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
+                    'html_url': 'https://example/r/3', 'user': stranger}]}
+    check('plan_reviews: a comment without a heading and a stranger are skipped',
+          plan_reviews(not_plan_data), [])
+    check('continuation: no earlier plan review that counts',
+          continuation(pr, plan_brief, model, '/w', 'plan-review', data=not_plan_data,
+                       sessions={plan_url: record()}, now=now,
+                       resumable=lambda s, t: True, host=host),
+          (None, 'no earlier plan review that counts', None))
+    missing_ended = record()
+    del missing_ended['ended']
+    for label, ended in (('missing', missing_ended), ('not in the form', record(ended='yesterday'))):
+        check(f'continuation: an ended that is {label}',
+              plan({plan_url: ended}),
+              (None, 'the end of the session cannot be read', None))
+    real_kind = globals()['kind']
+    try:
+        globals()['kind'] = lambda _pr: short  # noqa: E731
+        check('continuation: a final brief calls kind when kind_line is None',
+              continuation(pr, final_brief, model, '/w', 'code-review', kind_line=None,
+                           sessions={url: record(kind='final')}, now=now,
+                           resumable=lambda s, t: True, host=host),
+              (session, 'the session ended 10 minutes ago', url))
+
+        def failing_kind(_pr):
+            raise Failure('no kind')
+
+        globals()['kind'] = failing_kind
+        check('continuation: a kind that fails',
+              continuation(pr, final_brief, model, '/w', 'code-review', kind_line=None,
+                           sessions={url: record(kind='final')}, now=now,
+                           resumable=lambda s, t: True, host=host),
+              (None, 'the kind of the final review cannot be read', None))
+    finally:
+        globals()['kind'] = real_kind
+
+    other = 'nifeos/nife#10'
+    other_url = 'https://github.com/nifeos/nife/pull/10#pullrequestreview-1'
+    saved = record(kind='final', model=model, session=session, continued=True, why='ended')
+    save_review_session(other, other_url, saved)
+    check('review sessions: save and load round trip',
+          (load_review_sessions(other), load_review_sessions('nifeos/nife#11')),
+          ({other_url: saved}, {}))
+    bad_pr = 'nifeos/nife#12'
+    bad_path = review_sessions_path(bad_pr)
+    os.makedirs(os.path.dirname(bad_path), exist_ok=True)
+    for label, text in (
+            ('not JSON', 'not json'),
+            ('reviews that is not a mapping', json.dumps({'reviews': []})),
+            ('a record that is not a mapping',
+             json.dumps({'reviews': {'https://example/r/1': 'not a record'}}))):
+        with open(bad_path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        check(f'load_review_sessions: a file that is {label}', load_review_sessions(bad_pr), {})
+    with contextlib.suppress(OSError):
+        os.unlink(bad_path)
+
+    failed_pr = 'nifeos/nife#13'
+    failed_path = review_sessions_path(failed_pr)
+    failed_url = 'https://github.com/nifeos/nife/pull/13#pullrequestreview-1'
+    real_replace = os.replace
+
+    def failing_replace(*_args):
+        raise OSError('replace failed')
+
+    os.replace = failing_replace
+    try:
+        try:
+            save_review_session(failed_pr, failed_url, record())
+            raised = None
+        except OSError as error:
+            raised = str(error)
+        leftovers = [name for name in os.listdir(os.path.dirname(failed_path))
+                     if name.startswith('.review-sessions-')]
+        check('save_review_session: a failed replace raises and leaves no temporary file',
+              (raised, os.path.exists(failed_path), leftovers),
+              ('replace failed', False, []))
+    finally:
+        os.replace = real_replace
+        with contextlib.suppress(OSError):
+            os.unlink(failed_path)
+        with contextlib.suppress(OSError):
+            os.unlink(review_sessions_path(other))
+
+
+def selftest_cases(home):
+    global run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body, \
+        record_review_session, kind
+    pr = 'nifeos/nife#9'
+    real = (run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body,
+            record_review_session)
+    real_record = record_review_session
+    record_review_session = lambda *args, **kwargs: None  # noqa: E731
     own_text = lambda item: not item.get('altered')  # noqa: E731
     chosen_comments = []
     post_choice = lambda _pr, text: chosen_comments.append((_pr, text)) or True  # noqa: E731
@@ -5689,6 +6220,7 @@ def selftest_cases(home):
                           'comments': []}
         check('older review', review(pr, arguments)[0], 2)
 
+        selftest_continuation(check)
         selftest_kind(check, posted, member, stranger)
         selftest_model(check, posted, member, stranger)
         selftest_class(check)
@@ -5823,6 +6355,271 @@ def selftest_cases(home):
             check('a queued second run: the copy is gone', os.path.exists(copy_path), False)
 
         selftest_kind_line(check, planned, starts, ran, session, pr)
+
+        # The faked launcher cases of the continuation: a transcript is present, a final short
+        # review may continue, and the records are written by the real function.
+        launcher = load_launcher()
+        real_transcript = launcher.claude_transcript
+        real_kind = kind
+        stand_in_record = record_review_session
+        resume_uuid = '01234567-89ab-4cde-8f01-234567890000'
+        final_url = 'https://github.com/nifeos/nife/pull/9#pullrequestreview-1'
+        plan_url = 'https://github.com/nifeos/nife/pull/9#issuecomment-1'
+        landed_url = 'https://github.com/nifeos/nife/pull/9#pullrequestreview-2'
+        landed_data = {'reviews': [review_of(future, review_body, landed_url)], 'comments': []}
+        done = (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')
+        ended = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
+        continuation_choice = {'capability': 'code-review', 'entry': None,
+                               'model': launcher.CLAUDE_OPUS, 'skipped': [], 'why': None,
+                               'tried': []}
+        launcher.claude_transcript = lambda _session, _tree: True  # noqa: E731
+        kind = lambda _pr: f'short: since {"1" * 40} ({final_url})'  # noqa: E731
+
+        @contextlib.contextmanager
+        def recording():
+            global record_review_session
+            record_review_session = real_record
+            try:
+                yield
+            finally:
+                record_review_session = stand_in_record
+
+        def clear_record():
+            with contextlib.suppress(OSError):
+                os.unlink(review_sessions_path(pr))
+
+        def save_record(url_value, **fields):
+            base = {'kind': 'final', 'model': launcher.CLAUDE_OPUS, 'session': resume_uuid,
+                    'ended': utc_now(), 'host': launcher.local_host(), 'continued': False,
+                    'why': ''}
+            base.update(fields)
+            save_review_session(pr, url_value, base)
+
+        def carried_entry():
+            return {'pull_request': pr, 'worktree': ctmp, 'parent': 'u', 'owner': 'u',
+                    'model': launcher.CLAUDE_OPUS, 'timeout': 3000,
+                    'brief': 'final https://github.com/nifeos/nife/pull/9\n',
+                    'requested': utc_now(), 'queued': utc_now(), 'accepted': True,
+                    'pid': None, 'held': None, 'failures': 0, 'tried': [],
+                    'capability': 'code-review'}
+
+        def planned_choice(runs, reads, case_args, case_choice=None, carried=None):
+            plan['runs'], plan['reads'] = list(runs), list(reads)
+            ran.clear()
+            capture = io.StringIO()
+            with contextlib.redirect_stderr(capture):
+                result = review(pr, case_args, carried=carried, choice=case_choice)
+            return result, capture.getvalue()
+
+        try:
+            with tempfile.TemporaryDirectory() as ctmp:
+                final_brief = os.path.join(ctmp, 'brief.md')
+                with open(final_brief, 'w', encoding='utf-8') as f:
+                    f.write('final https://github.com/nifeos/nife/pull/9\n')
+                base_args = ['start', ctmp, final_brief, '--agent', 'pull-request-reviewer',
+                             '--parent', 'u', '--model', launcher.CLAUDE_OPUS, '--line',
+                             '--timeout', '3000']
+
+                save_record(final_url)
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [(1, f'opencode_junior: cannot resume Claude Code session '
+                                  f'{resume_uuid}: gone\n'), done],
+                            [{}, landed_data], base_args, continuation_choice)
+                    record = load_review_sessions(pr).get(landed_url)
+                    check('continued resume refused: retry new and record',
+                          (code, option_value(starts()[0], '--resume'),
+                           '--resume' in starts()[1], 'review new' in said,
+                           'could not be resumed' in said, 'cannot resume' in said,
+                           record.get('session') if record else None),
+                          (0, resume_uuid, False, True, True, True,
+                           launcher.claude_session_id(session)))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [done], [landed_data], base_args, continuation_choice)
+                    record = load_review_sessions(pr).get(landed_url)
+                    check('continued final review landed',
+                          (code, option_value(starts()[0], '--resume'),
+                           CONTINUED_FINAL_NOTE.format(url=final_url) in ran[0][2],
+                           f'review continued in {resume_uuid}' in said,
+                           record.get('continued') if record else None,
+                           record.get('session') if record else None),
+                          (0, resume_uuid, True, True, True, resume_uuid))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    short_args = list(base_args)
+                    short_args[short_args.index('--timeout') + 1] = '1000'
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [ended, done], [{}, landed_data], short_args, continuation_choice)
+                    starts_list = starts()
+                    left = int(option_value(starts_list[1], '--timeout')) \
+                        if len(starts_list) > 1 else None
+                    record = load_review_sessions(pr).get(landed_url)
+                    check('continued review left no review: retry new with time left',
+                          (code, len(starts_list), '--resume' in starts_list[0],
+                           '--resume' in starts_list[1],
+                           isinstance(left, int) and REVIEW_SECONDS <= left <= 1000,
+                           'the continued review left no review' in said, 'review new' in said,
+                           record.get('continued') if record else None,
+                           record.get('session') if record else None),
+                          (0, 2, True, False, True, True, True, False,
+                           launcher.claude_session_id(session)))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    tiny_args = list(base_args)
+                    tiny_args[tiny_args.index('--timeout') + 1] = '59'
+                    (code, line), said = planned_choice(
+                        [ended], [{}], tiny_args, continuation_choice)
+                    check('continued review with too little time left',
+                          (code, len(starts()), 'the continued review left no review' in said),
+                          (2, 1, False))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    refused_resume = (1, f'opencode_junior: cannot resume Claude Code session '
+                                         f'{resume_uuid}: gone\n')
+                    landed_choice = dict(continuation_choice, tried=[launcher.CLAUDE_OPUS])
+                    entry = carried_entry()
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [refused_resume], [landed_data], base_args, landed_choice,
+                            carried=entry)
+                    record = load_review_sessions(pr).get(landed_url)
+                    check('a refused resume after a review landed',
+                          (code, line, len(starts()), option_value(starts()[0], '--resume'),
+                           record.get('continued') if record else None, entry['tried']),
+                          (0, f'event {pr} review-landed {landed_url}', 1, resume_uuid, True, []))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    refused_resume = (1, f'opencode_junior: cannot resume Claude Code session '
+                                         f'{resume_uuid}: gone\n')
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [refused_resume], [{}], tiny_args, continuation_choice)
+                    check('a refused resume with too little time left',
+                          (code, line, len(starts()), 'review-refused' in line),
+                          (3, f'event {pr} review-refused opencode_junior: cannot resume Claude '
+                              f'Code session {resume_uuid}: gone', 1, True))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                entry = carried_entry()
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [ended, done], [{}, landed_data], base_args, continuation_choice,
+                            carried=entry)
+                    check('a continued carried review left no review: retry new and tried cleared',
+                          (code, len(starts()), '--resume' in starts()[0],
+                           '--resume' in starts()[1], entry['tried']),
+                          (0, 2, True, False, []))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [(1, declined_56), done], [{}, landed_data], base_args,
+                            continuation_choice)
+                    check('a continued review that declined falls back without --resume',
+                          (code, len(starts()), '--resume' in starts()[0],
+                           '--resume' in starts()[1], len(starts()) == 2 and
+                           option_value(starts()[1], '--model') != launcher.CLAUDE_OPUS),
+                          (0, 2, True, False, True))
+                finally:
+                    clear_record()
+
+                real_failed_replace = os.replace
+                failed_record_url = 'https://example/r/failed-record'
+
+                def fail_replace(*_args):
+                    raise OSError('replace failed')
+
+                os.replace = fail_replace
+                try:
+                    with recording():
+                        capture = io.StringIO()
+                        with contextlib.redirect_stderr(capture):
+                            recorded = record_review_session(
+                                pr, failed_record_url, 'final', launcher.CLAUDE_OPUS, None, False,
+                                'why')
+                        said = capture.getvalue()
+                finally:
+                    os.replace = real_failed_replace
+                    clear_record()
+                check('record_review_session: a failed write prints and raises nothing',
+                      (recorded, said),
+                      (None, 'review_wait: the review session was not recorded: replace '
+                       'failed\n'))
+
+                plan_brief = os.path.join(ctmp, 'plan.md')
+                with open(plan_brief, 'w', encoding='utf-8') as f:
+                    f.write('plan https://github.com/nifeos/nife/pull/9\n')
+                plan_args = ['start', ctmp, plan_brief, '--agent', 'pull-request-reviewer',
+                             '--parent', 'u', '--model', launcher.CLAUDE_OPUS, '--line',
+                             '--timeout', '3000']
+                save_record(plan_url, kind='plan')
+                real_fetch = fetch_pull_request
+                calls = {'n': 0}
+
+                def failing_first(_pr):
+                    calls['n'] += 1
+                    if calls['n'] == 1:
+                        raise Failure('the pull request could not be read')
+                    return fake_fetch(_pr)
+
+                fetch_pull_request = failing_first
+                try:
+                    (code, line), said = planned_choice(
+                        [done], [landed_data], plan_args,
+                        {'capability': 'plan-review', 'entry': None,
+                         'model': launcher.CLAUDE_OPUS, 'skipped': [], 'why': None, 'tried': []})
+                finally:
+                    fetch_pull_request = real_fetch
+                    clear_record()
+                check('a failed choice starts a new reviewer',
+                      (code, '--resume' in starts()[0], 'review new' in said,
+                       'the choice could not be made' in said, calls['n']),
+                      (0, False, True, True, 2))
+
+                log_path = os.path.join(
+                    os.path.dirname(load_orchestrator().default_state_path()), 'reviews.log')
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(log_path)
+                os.makedirs(log_path, exist_ok=True)
+                try:
+                    (code, line), said = planned_choice(
+                        [done], [landed_data], base_args, continuation_choice)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.rmdir(log_path)
+                    clear_record()
+                check('a failed log write leaves the review landed',
+                      (code, 'the review log was not written' in said), (0, True))
+        finally:
+            launcher.claude_transcript = real_transcript
+            kind = real_kind
+            record_review_session = stand_in_record
 
         # The saved real read: comments and reviews from the two REST endpoints, whose pages are
         # joined; a failed or odd answer of either is a Failure.
@@ -6038,7 +6835,8 @@ def selftest_cases(home):
             except Failure:
                 pass
     finally:
-        run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body = real
+        run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body, \
+            record_review_session = real
         trust_module.gh = real_gh
         plan['runs'], plan['reads'] = None, None
     selftest_queue(check, home)

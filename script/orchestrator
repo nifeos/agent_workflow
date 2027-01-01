@@ -135,12 +135,15 @@ days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `fin
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
 or more. After those it prints the order lines of `order_lines` of `script/orchestrator_pass.py`:
 `order at <time>`, then `order <n> <ref> status=<status> level=<level> reason=<reason>` for each
-stored item, or `order: no pass has read the order` or `order: unread`. It also prints
-`security: <n> open, oldest <days>d` for the security findings of
-`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
-not be read, and `security: unread` when its state cannot be read. When the state is more than 3
-hours old, the line ends with `; last checked <checked_at>`. Beside the findings lines it prints the
-issue states of
+stored item, or `order: no pass has read the order` or `order: unread`. Beside the findings lines
+it prints the untriaged record of
+`script/orchestrator_triage.py` from `untriaged.json`: `untriaged <n>, oldest <hours>h, read <at>`,
+or `untriaged 0, read <at>`, or `untriaged: no pass has read them` when the file is absent, or
+`untriaged: unread` when it is malformed. It also prints `security: <n> open, oldest <days>d` for
+the security findings of `agents/repo-owner/scripts/security_findings.py`, with `; <n> sources
+unread` when a source could not be read, and `security: unread` when its state cannot be read.
+When the state is more than 3 hours old, the line ends with `; last checked <checked_at>`. Beside
+the findings lines it prints the issue states of
 `script/orchestrator_issue_states.py` from `issue-states.json`: `issue states working <n> free <n>
 waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
 each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
@@ -320,7 +323,8 @@ in nifeos/agent_workflow#966.
 line `security: unread`: provisional, minted 2026-12-30 (UTC) by lane/1025-security-findings
 (#1025).
 `load_issue_states` and `ISSUE_STATES_PATH`: provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#998. `load_issue_status` and `ISSUE_STATUS_PATH`: provisional, minted
+nifeos/agent_workflow#998. `load_triage` and `TRIAGE_PATH`: provisional, minted 2026-12-30 (UTC)
+in nifeos/agent_workflow#1035. `load_issue_status` and `ISSUE_STATUS_PATH`: provisional, minted
 2026-12-30 (UTC) in nifeos/agent_workflow#980.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
@@ -387,6 +391,7 @@ WAKE_PATH = os.path.join(ROOT, 'script', 'orchestrator_wake.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 SECURITY_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'security_findings.py')
 ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
+TRIAGE_PATH = os.path.join(ROOT, 'script', 'orchestrator_triage.py')
 ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
@@ -520,6 +525,13 @@ def load_issue_states():
     if 'issue_states' not in _MODULES:
         _MODULES['issue_states'] = load_file('orchestrator_issue_states', ISSUE_STATES_PATH)
     return _MODULES['issue_states']
+
+
+def load_triage():
+    """`script/orchestrator_triage.py` as a module, read once."""
+    if 'triage' not in _MODULES:
+        _MODULES['triage'] = load_file('orchestrator_triage', TRIAGE_PATH)
+    return _MODULES['triage']
 
 
 def load_issue_status():
@@ -769,6 +781,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_findings().status_lines(passes.folder(module), now):
         print(line)
     for line in passes.order_lines(passes.folder(module)):
+        print(line)
+    for line in load_triage().status_lines(passes.folder(module), now):
         print(line)
     for line in load_security_findings().status_lines(passes.folder(module), now):
         print(line)
@@ -2471,6 +2485,32 @@ def selftest_cases(part):
                      f'order 2 o/r#2 status=Todo level=medium reason=not started medium']),
                     (0, True), (0, True)))
 
+            path = os.path.join(directory, 'untriaged.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+            oldest = (now - datetime.timedelta(hours=3, minutes=10)).strftime(TIME_FORMAT)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'at': at, 'count': 4, 'oldest': oldest}, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            with_oldest = (code, f'untriaged 4, oldest 3h, read {at}' in out.split('\n'))
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'at': at, 'count': 0, 'oldest': None}, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            zero = (code, f'untriaged 0, read {at}' in out.split('\n'))
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'untriaged: unread' in out.split('\n'))
+            os.unlink(path)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            missing = (code, 'untriaged: no pass has read them' in out.split('\n'))
+            expect('status untriaged', (with_oldest, zero, unread, missing),
+                   ((0, True), (0, True), (0, True), (0, True)))
+
+        with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
             path = os.path.join(directory, 'status-check.json')
             now = datetime.datetime.now(datetime.timezone.utc)
             at = now.strftime(TIME_FORMAT)

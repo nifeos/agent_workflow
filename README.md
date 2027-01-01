@@ -96,10 +96,13 @@ and checks that each refuses what its script refuses and refuses every call when
 run.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
-A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
+The `coverage` workflow reports on each pull request the share of each Python script's lines that
 its self-tests run, on the base and on the head, and fails when a script's share falls while more
 than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
-the base. It sets no target percentage. The job `lint` runs `script/line_coverage --selftest`.
+the base. It sets no target percentage. The workflow measures the self-test units in 12 shards in
+parallel, each shard measuring its share of the units for the base and the head, and the final job
+`coverage`, the required check, merges the partial results and compares them. The job `lint` runs
+`script/line_coverage --selftest`.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
@@ -1304,13 +1307,20 @@ Some work stays on Claude:
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
-  Claude Sonnet 5.6
-  for a plan review of a lane that is not security work or a repeat plan review of a security lane,
-  and refuses it for every other review. A
-  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
-  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
-  full and, for a short one, the commit that the last review read; the reviewer still runs
-  `script/review_wait kind` itself, since commits can land in between. A launched senior
+  Claude Sonnet 5.6 for a plan review of a lane that is not security work or a repeat plan review
+  of a security lane, and refuses it for every other review. A review that Opus 5.6 declines runs
+  once more on Opus 5.5 (`script/review_wait`). The brief of a final review gets a last line,
+  `Review kind: <line>`, that says whether the review is short or full and, for a short one, the
+  commit that the last review read; the reviewer still runs `script/review_wait kind` itself, since
+  commits can land in between. During the trial of nifeos/agent_workflow#767, `script/review_wait`
+  continues the Claude Code session of the earlier review of the same kind and model when it ended
+  under 55 minutes ago, can be resumed on this host and the lane is not a security lane, and starts
+  a new reviewer in every other case, including the full-review exceptions of #692; it passes
+  `--resume <uuid>` to the launcher, which accepts it only for a foreground `pull-request-reviewer`
+  on a Claude Code model whose transcript is on this host and whose ledger row is that reviewer.
+  Each landed review's session record is kept in `review_sessions` beside the orchestrator state,
+  and the log line `review continued in <uuid>: <why>` or `review new: <why>` says which ran and
+  why. The trial's 30-pull-request acceptance is in nifeos/agent_workflow#1083. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
@@ -1657,6 +1667,9 @@ unread` when that file cannot be read. It also prints a `finding <days>d <text>`
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
 days after it was first seen, and `findings: unread` when its state cannot be read, and
 `findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
+prints the untriaged record from `untriaged.json`: `untriaged <n>, oldest <hours>h, read <at>`, or
+`untriaged 0, read <at>`, or `untriaged: no pass has read them` when the file is absent, or
+`untriaged: unread` when it is malformed (`script/orchestrator_triage.py`). Beside those lines it
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
@@ -1689,6 +1702,20 @@ RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts 
 for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
 and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
+
+A pass also runs the mechanical triage of every repository after the issue starts and before the
+seats: it searches both organizations once each for open, unassigned issues that carry no ready,
+closed, ignore or ledger label, in repositories that are not archived, writes `untriaged.json`
+with their count and oldest creation, runs `triage.py inbox` with `comment=False` once for each
+repository whose `(number, updatedAt)` digest changed or whose last run stopped at its budget or
+had an unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or
+` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
+`triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
+`pass.json`. A pass that ends before that step (for example for slots, the daily limit, a credit
+word, GitHub low, or a stopped word of an earlier step) triages nothing
+(`script/orchestrator_triage.py`). The triage step and its names
+`untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -2379,7 +2406,12 @@ out. `--repository <owner>/<repo>` reads that repository only.
 A pull request whose lane line names another fleet is skipped unless no open pull request of that
 fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
 (`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
-never when armed, in its merge queue or held. With `--repository` no `fleet idle` line is listed.
+never when armed, in its merge queue or held. A ready one whose review threads are unresolved or
+unread is listed `threads-open` or `orchestrator (review threads unread)` instead; a ready one
+while a trusted open `main-red` issue stands in its repository is listed `main-red` (provisional)
+with cause `main red <issue>` unless it closes the issue or its body says `Part of` it, and
+`orchestrator (main-red unread)` when the main-red issues cannot be read. With `--repository` no
+`fleet idle` line is listed.
 On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
 <owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
 
@@ -2391,16 +2423,29 @@ its pull request does not exist, or for an owner `none` whose review wait is
 answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
-ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`) or for a pull request of another fleet whose fleet is idle (`fleet idle`),
-and `orchestrator` for everything else, including an owner running for
-longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
-wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
-`none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the
-script.
+ready pull request nobody armed, `threads-open` for a ready pull request with an unresolved review
+thread, `main-red` for a ready pull request while a trusted open `main-red` issue stands in its
+repository and it does not close the issue or say `Part of` it, `release` for an owner on another
+host that has gone stale (a live one there reads `leave`)
+or for a pull request of another fleet whose fleet is idle (`fleet idle`), and `orchestrator` for
+everything else, including a ready pull request whose review threads cannot be read (`review
+threads unread`), a ready pull request whose main-red issues cannot be read (`main-red unread`),
+and an owner running for longer than `--running-minutes` (default 180), since an
+end event can be lost. A ready pull request whose route would arm it (`arm`, or a `release` the
+shepherd arms after releasing) has its review threads read before that route is printed, then its
+repository's open `main-red` issues when the route is still `arm` or `release`; only issues by a
+trusted author count, by the `trust.py check` rule (a member of a trusted organization or a bot in
+`[trust] bots`), and the read fails closed. An
+answered review wait prints `answered` before `waiting` and routes `new-lane` when its owner has
+ended or is `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at
+the top of the script.
 
-It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
-for each trusted organization, reads the owner state from this machine's files, and changes nothing.
+It runs one GraphQL search, about 3 points per 50 pull requests, one `THREADS_QUERY` GraphQL read
+per ready pull request it would arm (one call per 100 review threads, stopping at the first
+unresolved), one `MAIN_RED_QUERY` GraphQL read per repository with a ready pull request still to
+arm after that (at most one per repository, none for a repository with no arm candidate), and at
+most one member-list read for each trusted organization, reads the owner state from this machine's
+files, and changes nothing.
 
 ## The ownership table
 

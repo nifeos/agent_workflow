@@ -11885,14 +11885,11 @@ def selftest_claude_1(expect):
             else ''
         if len(got) == len(f.wanted):
             exact[f.wanted.index('<uuid>')] = '<uuid>'
-        try:
-            uuid.UUID(session_value)
-            session_is_uuid = True
-        except ValueError:
-            session_is_uuid = False
+        launcher_session = session_of_text(r.stdout)
+        expected_session = claude_session_id(launcher_session) if launcher_session else None
         stdin_text = f.text('stdin')
         expect('claude reviewer is started',
-               (r.returncode, exact, session_is_uuid,
+               (r.returncode, exact, session_value == expected_session,
                 stdin_text.endswith('\n' + trailer_note(
                     'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
                     + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
@@ -12326,6 +12323,151 @@ def selftest_claude_5(expect):
              'a Claude Code session is not continued; start a new one'),
         ]
         expect('claude refusals',
+               [(label, r.returncode, message in r.stderr, f.empty_state())
+                for label, r, message in refusals],
+               [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
+
+
+def selftest_claude_6(expect):
+    """Resuming a reviewer's Claude Code session (#767), and its refusals."""
+    with selftest_claude_fixtures() as f:
+        def transcript(uuid_value, tree=f.tmp):
+            for project in claude_project_name(tree):
+                folder = os.path.join(f.env['HOME'], '.claude', 'projects', project)
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, uuid_value + '.jsonl'), 'w') as out_file:
+                    out_file.write('{}\n')
+
+        opus_resume = claude_session_id(f.claude_session)
+        transcript(opus_resume)
+        missing_session = 'ses_' + '1' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=missing_session, model=CLAUDE_OPUS,
+                 agent_type=REVIEW_ROLE)
+        senior_session = 'ses_' + '2' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=senior_session, model=CLAUDE_OPUS,
+                 agent_type='senior-engineer')
+        transcript(claude_session_id(senior_session))
+        sonnet_session = 'ses_' + 'f' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=sonnet_session, model=CLAUDE_SONNET,
+                 agent_type=REVIEW_ROLE)
+        sonnet_resume = claude_session_id(sonnet_session)
+        transcript(sonnet_resume)
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_OUT=f.result())
+        got = f.text('args').splitlines()
+        expect('claude reviewer resumes its session',
+               (r.returncode, '--resume' in got, '--session-id' in got,
+                got[got.index('--resume') + 1] if '--resume' in got else None),
+               (0, True, False, opus_resume))
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1')
+        expect('a resumed claude run that exits 1 with no result object',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr),
+               (1, True))
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1',
+                     FAKE_CLAUDE_OUT=f.result(is_error=True,
+                                            subtype='error_during_execution',
+                                            num_turns=0, total_cost_usd=0, result=''))
+        expect('a resumed claude run that exits 1 with an error result before its first turn',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr),
+               (1, True))
+
+        login = load_claude_login()
+        login_path = login.path(f.module.default_state_path())
+
+        def clear_login_hold():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(login_path)
+
+        clear_login_hold()
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='Failed to authenticate'))
+        held = login.read(login_path)
+        first_ok = (held is not None and login.parse_time(held.get('since')) is not None
+                    and isinstance(held.get('session'), str))
+        clear_login_hold()
+        r2 = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1',
+                        FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "Failed to authenticate" >&2')
+        held2 = login.read(login_path)
+        second_ok = (held2 is not None and login.parse_time(held2.get('since')) is not None
+                     and isinstance(held2.get('session'), str))
+        clear_login_hold()
+        expect('a resumed claude run whose login is refused writes the hold',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr, first_ok,
+                r2.returncode, f.load_review_wait().RESUME_FAILED in r2.stderr, second_ok),
+               (1, True, True, 1, True, True))
+
+        many = {'totalCount': 0, 'nodes': []}
+        node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': many, 'files': many, 'closingIssuesReferences': many,
+                'comments': {'nodes': []}, 'reviews': {'nodes': []}}
+        fake_gh = os.path.join(f.tmp, 'fake-gh')
+        with open(fake_gh, 'w') as out_file:
+            out_file.write(f'#!{sys.executable}\n'
+                    'import json, sys\n'
+                    'args = sys.argv[1:]\n'
+                    'if "graphql" in args:\n'
+                    f'    print(json.dumps({{"data": {{"repository": {{"pullRequest": '
+                    f'{node!r}}}}}}}))\n'
+                    'elif "--slurp" in args:\n'
+                    '    print("[[]]")\n'
+                    'else:\n'
+                    '    print("calef")\n')
+        os.chmod(fake_gh, 0o755)
+        ghdir = os.path.join(f.tmp, 'ghbin')
+        os.makedirs(ghdir, exist_ok=True)
+        os.symlink(fake_gh, os.path.join(ghdir, 'gh'))
+        gh_path = ghdir + os.pathsep + f.env['PATH']
+        sonnet_brief = os.path.join(f.tmp, 'sonnet-brief.md')
+        with open(sonnet_brief, 'w', encoding='utf-8') as out_file:
+            out_file.write('plan https://github.com/o/r/pull/9\n\n'
+                    + f.load_review_wait().CONTINUED_PLAN_NOTE.format(
+                        url='https://github.com/o/r/pull/9#pullrequestreview-1'))
+        sonnet_args = ['start', f.tmp, sonnet_brief, '--agent', 'pull-request-reviewer',
+                       '--model', CLAUDE_SONNET, '--parent', 'none']
+        r = f.launcher(*sonnet_args, '--resume', sonnet_resume, FAKE_CLAUDE_OUT=f.result(),
+                     PATH=gh_path)
+        got = f.text('args').splitlines()
+        expect('a Sonnet plan brief with the continued note runs with --resume',
+               (r.returncode, '--resume' in got, '--session-id' in got,
+                got[got.index('--resume') + 1] if '--resume' in got else None),
+               (0, True, False, sonnet_resume))
+        before_args = f.text('args')
+        r = f.launcher(*sonnet_args, FAKE_CLAUDE_OUT=f.result(), PATH=gh_path)
+        expect('a Sonnet plan brief with the continued note is refused without --resume',
+               (r.returncode, 'a review on Claude Sonnet is refused: the brief is not one plan '
+                'line; start it with --model claude-code/claude-opus-5.6' in r.stderr,
+                f.text('args') == before_args),
+               (1, True, True))
+
+        refusals = [
+            ('resume with a missing transcript',
+             f.launcher(*f.start, '--resume', claude_session_id(missing_session),
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {claude_session_id(missing_session)}'),
+            ('resume a ledger row that is not a reviewer',
+             f.launcher(*f.start, '--resume', claude_session_id(senior_session),
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {claude_session_id(senior_session)}'),
+            ('resume on a different model',
+             f.launcher('start', f.tmp, f.brief, '--agent', 'pull-request-reviewer', '--model',
+                      CLAUDE_OPUS_FALLBACK, '--parent', 'none', '--resume', opus_resume,
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {opus_resume}'),
+            ('resume a detached start',
+             f.launcher(*f.start, '--resume', opus_resume, '--detach', '--pull-request',
+                      'o/r#1', FAKE_CLAUDE_OUT=f.result()),
+             '--resume needs a foreground pull-request-reviewer start on a Claude Code '
+             'model'),
+            ('resume with a bad UUID',
+             f.launcher(*f.start, '--resume', 'not-a-uuid', FAKE_CLAUDE_OUT=f.result()),
+             "bad --resume 'not-a-uuid'"),
+        ]
+        expect('claude resume refusals',
                [(label, r.returncode, message in r.stderr, f.empty_state())
                 for label, r, message in refusals],
                [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
@@ -17697,6 +17839,8 @@ def selftest_parts_listed(expect):
 # minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts. The parts `detach-1` to `detach-7`,
 # `seat-lanes-1` to `seat-lanes-5`, `provider-1` to `provider-5` and `claude-1` to `claude-5` are
 # provisional, minted 2026-12-30 (UTC) by lane/1049-seat-lanes-claude-provider-detach.
+# The part `claude-6` and `selftest_claude_6` are provisional, minted 2026-12-31 (UTC) by
+# lane/767-repeat-review-session.
 # The parts `hand-off-1` to `hand-off-12` and `sonnet-senior-1` to `sonnet-senior-10` are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
@@ -17779,6 +17923,7 @@ SELFTEST_PARTS = (
     ('claude-3', selftest_claude_3),
     ('claude-4', selftest_claude_4),
     ('claude-5', selftest_claude_5),
+    ('claude-6', selftest_claude_6),
     ('claude-login', selftest_claude_login),
     ('sonnet-senior-1', selftest_sonnet_senior_1),
     ('sonnet-senior-2', selftest_sonnet_senior_2),

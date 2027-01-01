@@ -245,6 +245,7 @@ status standing
 status takes --refresh alone
 status timer unread with no configuration folder
 status timer word
+status untriaged
 status with a damaged pass.json
 status with an unreadable ledger
 status with one live row and one dead one lists the live one alone
