@@ -976,7 +976,7 @@ def status_lines(folder, now):
 
 
 def _safe_pull(node):
-    """A copy of a board node with comment fields `unfinished_cap.waited_items` reads defaulted."""
+    """A copy of a board node with comment fields `waited_items` reads defaulted."""
     pull = dict(node)
     raw = node.get('comments')
     nodes = raw.get('nodes') if isinstance(raw, dict) else []
@@ -1088,7 +1088,9 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
         issue_status = round_.junior.load_beside(
             'issue_status', os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          'issue_status'))
-        unfinished = round_.junior.load_unfinished_cap()
+        waits = round_.junior.load_beside(
+            'orchestrator_waits', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                               'orchestrator_waits.py'))
         fallback = round_.junior.load_sonnet_fallback()
         pr_refs = set()
         pr_display = {}
@@ -1108,8 +1110,8 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                            and wait_trusted(node.get('author')))
                 if counted:
                     counted_refs.add(ref)
-                    waited = unfinished.waited_items(_safe_pull(node), wait_trusted,
-                                                    scripts.deps.refs)
+                    waited = waits.waited_items(_safe_pull(node), wait_trusted,
+                                                scripts.deps.refs)
                     pr_waits[ref] = {str(target).lower() for target in waited}
                     for each in ((node.get('closingIssuesReferences') or {}).get('nodes')
                                  or ()):
@@ -1300,7 +1302,7 @@ def selftest():
     trust_mod = _load_beside('repo_owner_trust', os.path.join(repo_scripts, 'trust.py'))
     findings = _load_beside('repo_owner_findings', os.path.join(repo_scripts, 'findings.py'))
     issue_status = _load_beside('issue_status', os.path.join(here, 'issue_status'))
-    unfinished = _load_beside('unfinished_cap', os.path.join(here, 'unfinished_cap.py'))
+    waits = _load_beside('orchestrator_waits', os.path.join(here, 'orchestrator_waits.py'))
     fallback = _load_beside('sonnet_fallback', os.path.join(here, 'sonnet_fallback.py'))
 
     settings = {
@@ -1768,10 +1770,9 @@ def selftest():
                     ReviewTrustUnread=type('ReviewTrustUnread', (RuntimeError,), {}))
             if name == 'issue_status':
                 return issue_status
+            if name == 'orchestrator_waits':
+                return waits
             raise AssertionError(name)
-
-        def load_unfinished_cap(self):
-            return unfinished
 
         def load_sonnet_fallback(self):
             return fallback

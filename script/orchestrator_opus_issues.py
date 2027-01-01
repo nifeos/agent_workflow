@@ -16,8 +16,8 @@ Backlog`, unless it carries `main-red`; such an issue runs the tests below on a 
 `Todo` and, when they all pass, is moved to `Todo` just before the start proof. No Claude model is
 read. Before a real start it claims the issue for this
 fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`). One issue rests
-`HAND_OFF_MINUTES` after it was tried or refused by the proof, is left while a senior runs or waits
-on it, and is left while the cap on unfinished pull requests would refuse its lane. An issue with
+`HAND_OFF_MINUTES` after it was tried or refused by the proof, and is left while a senior runs or
+waits on it. An issue with
 `ISSUE_RUNS` runs since its ready label was set, none of them `launcher error`, or with
 `START_TRIES` refused starts, is held, and the pass asks on the issue and adds `needs-owner`
 (`script/orchestrator_asks.py`). Setting the ready label anew frees it.
@@ -33,8 +33,8 @@ beside `pass.json`; a repository of `seat_skip` is left out unless
 It starts the ordinary engineer (`start <worktree> <brief> --agent senior-engineer --parent none
 --detach --issue <issue>`, with no `--model`) from the checkout that `run_root` gives, in it, and
 writes the brief `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` holding no text of GitHub. It
-starts as many as free slots, the cap on unfinished pull requests, the seats' share of the day's
-starts and credit allow after the lanes under way, reviews and kept slots. Five proofs in one pass
+starts as many as free slots, the seats' share of the day's starts and credit allow after the lanes
+under way, reviews and kept slots. Five proofs in one pass
 that end in a refusal or a failed read bound it (`proof-limit`). The proofs of one pass read the
 issues of a repository, its edges and test 4 of the issues they will come to once (`Reads`), so an
 answer can be as old as the pass; the launcher reads all of it again.
@@ -68,8 +68,7 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this mo
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `COMMENTS_QUERY`, `brief_text`,
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`. Those
 names and the Opus spelling are provisional and keep it after nifeos/agent_workflow#943;
-nifeos/agent_workflow#867 must keep or rename them. `blocking_nodes` is a provisional name minted
-by this change (nifeos/agent_workflow#943). `issue-claimed` and `Round.claim_issue` are provisional
+nifeos/agent_workflow#867 must keep or rename them. `issue-claimed` and `Round.claim_issue` are provisional
 names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920. `Reads`: provisional, minted
 2026-12-28 (UTC) by lane/774-app-reads. `blocker-held`, `waited`, `blockers.json` and
 `start_blockers_in_seat_skip`: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
@@ -94,40 +93,6 @@ START_TRIES = 3
 COMMENTS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){'
                   'repository(owner:$owner,name:$name){issue(number:$number){'
                   'comments(last:100){nodes{body author{__typename login}}}}}}')
-
-
-def blocking_nodes(reference, edges):
-    """The `'nodes'` list of the `blocking` key of `reference` that `cap.waiting_behind` reads
-    (`script/unfinished_cap.py`): the issues that `reference` blocks through native edges, up to
-    three links deep, each with its own `blocking`. It does not repeat an issue in a call."""
-    claimed = {}
-    for blocker, blocked, native in edges:
-        if native:
-            claimed.setdefault(blocker.lower(), []).append(blocked)
-    seen = {reference.lower()}
-
-    def parts(ref):
-        repository, _sep, digits = ref.rpartition('#')
-        return repository, int(digits)
-
-    def build(ref, depth):
-        if depth <= 0:
-            return []
-        found = []
-        for blocked in claimed.get(ref.lower(), ()):
-            key = blocked.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            repository, number = parts(blocked)
-            found.append({
-                'number': number, 'state': 'OPEN',
-                'repository': {'nameWithOwner': repository},
-                'blocking': {'nodes': build(blocked, depth - 1)},
-            })
-        return found
-
-    return build(reference, 3)
 
 
 def brief_text(issue, may_arm, waited=False):
@@ -227,8 +192,8 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
     finish)`."""
     junior = round_.junior
     noop = lambda free, allowed: None
-    counters = {'started': 0, 'own_starts': 0, 'proofs': 0, 'closed': False,
-                'start_failed': False, 'free_reason': None, 'reason': None}
+    counters = {'started': 0, 'proofs': 0, 'closed': False,
+                'start_failed': False, 'reason': None}
 
     def make_finish(fixed_reason=None):
         def finish(free, allowed):
@@ -239,8 +204,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     why = fixed_reason
                 elif counters['reason'] is not None:
                     why = counters['reason']
-                elif counters['free_reason'] is not None:
-                    why = counters['free_reason']
                 elif counters['start_failed']:
                     why = 'start-failed'
                 elif counters['closed']:
@@ -459,13 +422,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                 if junior.senior_present(issue_ref, ''):
                     skip(issue_ref, 'a senior runs or waits there')
                     return 'settled'
-                for_cap = {**work_issue, 'blocking': {'nodes': blocking_nodes(issue_ref, triples)}}
-                if not round_.lane_starts(scripts, issue_ref, for_cap,
-                                          extra=counters['own_starts']):
-                    round_.count('issue-unfinished')
-                    skip(issue_ref, 'the cap on unfinished pull requests')
-                    counters['free_reason'] = 'unfinished-cap'
-                    return 'settled'
                 if issue.get('private'):
                     reason = junior.private_reason(issue_ref, issue=True, read=round_.gh_read)
                     if reason is not None:
@@ -584,9 +540,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                         round_.notes.append(
                             f'unblocks {issue_ref} for {blocker_info[1]}')
                     counters['started'] += 1
-                    if not round_.cap().exempt(issue_ref,
-                                               round_.policy['unfinished_exempt']):
-                        counters['own_starts'] += 1
                     return 'started'
                 name = 'opus-issue--' + issue_ref.replace('/', '--').replace('#', '--') + '.md'
                 brief = round_.write_brief(
@@ -604,9 +557,6 @@ def candidates(round_, passing, sonnets_step, asks, scripts_of, free, limit, all
                     round_.save()
                 if said == 'started':
                     counters['started'] += 1
-                    if not round_.cap().exempt(issue_ref,
-                                               round_.policy['unfinished_exempt']):
-                        counters['own_starts'] += 1
                     return 'started'
                 if said == 'queued':
                     counters['reason'] = 'queued'

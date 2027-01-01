@@ -32,16 +32,13 @@ issue start: a repository in seat_skip is started
 issue start: a security issue starts the ordinary engineer
 issue start: a senior already on the issue is left
 issue start: a slot taken during the proof gives no start
-issue start: an exempt issue behind a capped one starts
 issue start: as many as slots allow
-issue start: at a full cap a native blocker chain starts
 issue start: dry run
 issue start: dry run holds back new work
 issue start: per_owner bounds each start
 issue start: run and refused-start limits
 issue start: the proof limit
 issue start: the seats' share of the day's starts is kept
-issue start: the unfinished cap counts this pass's own starts
 issue start: three refused starts hold the issue
 issue start: two passes do not start one issue twice
 loose worktree changed before the switch
