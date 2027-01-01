@@ -1,0 +1,6 @@
+wait over takes up the issue ahead of new work
+a wait that stands starts nothing and keeps its record
+a session that cannot be resumed is replaced once
+a waiting issue closed is dropped
+a kept slot does not refuse a waiting issue
+a waiting lane is held from idle and sonnet steps

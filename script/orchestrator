@@ -920,7 +920,7 @@ SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
                   'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-claude-login', 'pass-idle',
                   'pass-reviews', 'pass-standing', 'pass-blockers', 'pass-asks',
-                  'pass-security-steps', 'pass-new-work')
+                  'pass-security-steps', 'pass-new-work', 'pass-waits')
 # All parts at once took the lint to 1.97 GB of its 2 GB.
 SELFTEST_JOBS = 4
 
@@ -3679,6 +3679,86 @@ def helper_selftest(expect, module, scratch, empty, row):
                (no_prune, pruned, [entry['session'] for entry in module.snapshot()['helpers']],
                 list(space)),
                (('Error', 'disk below floor'), {'admitted': True}, ['h2'], []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-01T00:00:00Z'
+        module.save_state(path, empty(rows=[row(slot, os.getpid(), 'o', 'l', started=started)]))
+        record = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                  'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                 'date': None}, 'since': started}
+        module.add_waiting(path, record)
+        state = module.snapshot(path)
+        expect('waiting add removes the slot row and keeps the record',
+               (state['rows'], module.waiting(state), module.wait_text(record['wait'])),
+               ([], [record], 'architect'))
+        expect('waiting_for matches an issue, pull request or session without case',
+               (module.waiting_for(state, issue='O/R#1'),
+                module.waiting_for(state, pull_request='o/r#9'),
+                module.waiting_for(state, sessions=[slot]),
+                module.waiting_for(state, issue='o/r#9')),
+               (record, None, record, None))
+        try:
+            module.waiting({'waiting': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('waiting refuses a value that is not a list of objects', malformed,
+               "the state's waiting records are not a list of objects")
+        kinds = [
+            {'kind': 'architect', 'target': None, 'date': None},
+            {'kind': 'bench', 'target': None, 'date': None},
+            {'kind': 'date', 'target': None, 'date': '2027-01-02'},
+            {'kind': 'issue', 'target': 'o/r#9', 'date': None},
+        ]
+        try:
+            unknown = module.wait_text({'kind': 'checks', 'target': None, 'date': None})
+        except module.Error as err:
+            unknown = str(err)
+        expect('wait_text names each kind and refuses an unknown one',
+               ([module.wait_text(each) for each in kinds], unknown),
+               (['architect', 'bench', 'date 2027-01-02', 'issue o/r#9'],
+                "unknown wait kind 'checks'"))
+        expect('remove_waiting needs the session when given',
+               (module.remove_waiting(path, 'o/r#1', 'ses_' + 'z' * 26),
+                module.waiting(module.snapshot(path)),
+                module.remove_waiting(path, 'o/r#1', slot),
+                module.waiting(module.snapshot(path))),
+               (None, [record], record, []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-31T11:30:00Z'
+        at = datetime.datetime(2026, 12, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        module.save_state(path, empty(
+            rows=[row(slot, os.getpid(), 'o', 'l', started=started)],
+            helpers=[dict(row(helper_sid, os.getpid(), 'o', 'l', started=started),
+                          slot=slot)],
+            waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                      'pull_request': None,
+                      'wait': {'kind': 'architect', 'target': None, 'date': None},
+                      'since': started}]))
+        junior = load_junior()
+        junior.write_state(junior.session_path(slot, '.json'),
+                           {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                            'step': 'build'})
+        junior.write_state(junior.session_path(helper_sid, '.json'),
+                           {'session': helper_sid, 'step': 'plan-review'})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = junior.run_status(junior.parse(['status'])[1], count=lambda: 0,
+                                     now=lambda: at)
+        lines = out.getvalue().split('\n')
+        expect('status prints one slot line and one waiting line',
+               (code, [line for line in lines if line.startswith('slot ')],
+                [line for line in lines if line.startswith('waiting ')]),
+               (0, [f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper_sid} '
+                    f'since={started} held=30m'],
+                [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
 
 
 def review_selftest(expect, module, scratch, empty):
