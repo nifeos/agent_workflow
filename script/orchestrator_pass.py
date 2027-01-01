@@ -27407,24 +27407,25 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         tmux_log = os.path.join(home, 'tmux.log')
                         screen_lines = ['  \u2503', '  \u2503 Orchestrator',
                                         '  \u2579' + '\u2580' * 80]
+                        screen_args = ' '.join(shlex.quote(line) for line in screen_lines)
                         tmux_script = (
-                            f'#!{sys.executable}\n'
-                            'import json, sys\n'
-                            f'with open({tmux_log!r}, "a") as handle:\n'
-                            '    handle.write(json.dumps(sys.argv[1:]) + "\\n")\n'
-                            'args = sys.argv[1:]\n'
-                            'if "list-clients" in args:\n'
-                            '    print("client")\n'
-                            'elif "display-message" in args and "-p" in args:\n'
-                            '    print("0")\n'
-                            'elif "capture-pane" in args:\n'
-                            + ''.join(f'    print({line!r})\n' for line in screen_lines))
+                            '#!/bin/sh\n'
+                            f"printf '%s\\n' \"$*\" >> {shlex.quote(tmux_log)}\n"
+                            'case "$*" in\n'
+                            '  *list-clients*) printf \'%s\\n\' client ;;\n'
+                            '  *"display-message -p"*) printf \'%s\\n\' 0 ;;\n'
+                            f'  *capture-pane*) printf \'%s\\n\' {screen_args} ;;\n'
+                            'esac\n')
                         tmux_path = os.path.join(bin_dir, 'tmux')
                         with open(tmux_path, 'w', encoding='utf-8') as handle:
                             handle.write(tmux_script)
                         os.chmod(tmux_path, 0o755)
                         old_path = os.environ.get('PATH')
                         os.environ['PATH'] = bin_dir + os.pathsep + (old_path or '')
+                        wake_step = junior.load_beside(
+                            'orchestrator_wake',
+                            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         'orchestrator_wake.py'))
                         child = subprocess.Popen(
                             ['opencode', '-c', 'import time; time.sleep(120)', '--standalone',
                              '--session', wake_session],
@@ -27432,9 +27433,31 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             env={**os.environ, 'TMUX': '/sock,1,0', 'TMUX_PANE': '%5'},
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         try:
+                            def ready():
+                                try:
+                                    with open(f'/proc/{child.pid}/cmdline', 'rb') as handle:
+                                        cmdline = handle.read()
+                                    with open(f'/proc/{child.pid}/environ', 'rb') as handle:
+                                        environ = handle.read()
+                                except OSError:
+                                    return False
+                                return (wake_session.encode() in cmdline
+                                        and b'TMUX_PANE=%5' in environ)
+
+                            deadline = time.monotonic() + 30
+                            while (not ready() and child.poll() is None
+                                   and time.monotonic() < deadline):
+                                time.sleep(0.01)
                             r = passing(Board())
                             pass_log = read('pass.log') or ''
-                            got = (r.code, f'woke {wake_session} {stamp(now)}' in pass_log)
+                            try:
+                                with open(tmux_log, encoding='utf-8') as handle:
+                                    tmux_text = handle.read()
+                            except FileNotFoundError:
+                                tmux_text = ''
+                            got = (r.code,
+                                   f'woke {wake_session} {stamp(now)}' in pass_log,
+                                   f'send-keys -t %5 -l {wake_step.WAKE_LINE}' in tmux_text)
                         finally:
                             child.kill()
                             child.wait()
@@ -27442,7 +27465,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                 os.environ.pop('PATH', None)
                             else:
                                 os.environ['PATH'] = old_path
-                        expect('wake real module wakes a live orchestrator session', got, (0, True))
+                        expect('wake real module wakes a live orchestrator session', got,
+                               (0, True, True))
 
                 # -- the security tests of the passes --
 
