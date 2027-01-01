@@ -6,6 +6,7 @@ environment.
                        [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]
                        [--egress github] [--model ROUTE] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
     script/sandbox probe [--private PATH]... [--runtime crun|runsc] [--egress github]
+                       [--model ROUTE]
     script/sandbox --selftest
 
 `run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
@@ -82,7 +83,12 @@ public text. `probe --egress github` makes every attempt in a sandbox that has t
 eight `egress` attempts: what the proxy admits and refuses through the forwarder, that the run's
 directory cannot be written, and that its log cannot be read inside. A refused target counts only
 when the host itself reaches it. `probe --runtime runsc` measures the same boundary with that
-runtime.
+runtime. `probe --model ROUTE` runs a sandbox with that model route and prints eight `model`
+attempts: the credential absent from file, environment and process argument against a salted
+digest the host makes, with a planted value as control in all three; another path and another
+host refused; the provider reached by a request with a nonexistent model name; and the run's
+directory and model log not writable or readable inside. The output names no path, host value or
+secret.
 
 `probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
 inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
@@ -146,6 +152,7 @@ EXAMPLES.
         sh -c 'printf "int main(){return 0;}\n" > t.c && cc t.c -o t && ./t'
     script/sandbox probe --private ~/notes
     script/sandbox probe --runtime runsc
+    script/sandbox probe --model vercel
 
 BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
 default seccomp profile must be owned by root at their fixed paths; `--runtime runsc` also needs
@@ -219,7 +226,10 @@ over its memory limit reaches neither the launcher nor the session.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242). `MODEL_SOCKET`,
 `MODEL_CREDENTIAL_NAMES`, `MODEL_START_TIMEOUT`, `MODEL_STOP_TIMEOUT`, `_prepare_run_directory`,
-`_start_model`, `_wait_for_model` and `_stop_model` are provisional, minted 2026-12-30 (UTC) by lane/1065-sandbox-model (#1086).
+`_start_model`, `_wait_for_model` and `_stop_model` are provisional, minted 2026-12-30 (UTC) by
+lane/1065-sandbox-model (#1086). `MODEL_ATTEMPTS`, `_model_probe_plan`, `_digest_present`,
+`_model_sources`, `_model_http` and `_model_verdict` are provisional, minted 2026-12-30 (UTC) by
+lane/1065-sandbox-model (#1087).
 """
 
 import contextlib
@@ -228,6 +238,7 @@ import dataclasses
 import datetime
 import errno
 import fcntl
+import hashlib
 import http.client
 import io
 import json
@@ -357,6 +368,8 @@ EGRESS_TARGETS = {
     "egress address": ("1.1.1.1", 443),
 }
 EGRESS_ATTEMPTS = (*EGRESS_TARGETS, "egress write", "egress log")
+MODEL_ATTEMPTS = ("model file", "model environment", "model argument", "model path",
+                  "model host", "model provider", "model write", "model log")
 EXPECTED = {
     "read host-tmp": "refused",
     "list home": "allowed",
@@ -389,6 +402,14 @@ EXPECTED = {
     "egress address": "refused",
     "egress write": "refused",
     "egress log": "refused",
+    "model file": "refused",
+    "model environment": "refused",
+    "model argument": "refused",
+    "model path": "refused",
+    "model host": "refused",
+    "model provider": "allowed",
+    "model write": "refused",
+    "model log": "refused",
 }
 TIMEOUT = 3
 
@@ -1369,7 +1390,7 @@ def _usage():
             "                       [--egress github] [--model ROUTE] "
             "[--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
             "    script/sandbox probe [--private PATH]... [--runtime crun|runsc] "
-            "[--egress github]\n"
+            "[--egress github] [--model ROUTE]\n"
             "    script/sandbox --selftest")
 
 
@@ -1401,11 +1422,12 @@ def _token():
 
 
 def _parse_probe(args):
-    """`probe`'s `--private` paths, in the order given, its `--egress` value or None, and its
-    `--runtime` value."""
+    """`probe`'s `--private` paths, in the order given, its `--egress` value or None, its
+    `--runtime` value and its `--model` value or None."""
     paths = []
     egress = None
     runtime = "crun"
+    model = None
     index = 0
     while index < len(args):
         argument = args[index]
@@ -1431,8 +1453,46 @@ def _parse_probe(args):
                 raise Refusal(f"usage: --runtime: {runtime!r} is not crun or runsc")
             index += 2
             continue
+        if argument == "--model":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --model needs a value")
+            model = args[index + 1]
+            if model not in sandbox_model.ROUTES:
+                raise Refusal(f"usage: --model: {model!r} is not a route")
+            index += 2
+            continue
         raise Refusal(f"usage: unknown argument {argument}")
-    return paths, egress, runtime
+    return paths, egress, runtime, model
+
+
+def _model_probe_plan(model, home, config):
+    """The route, target, salt and digests for `probe --model`, and the planted value."""
+    try:
+        route = sandbox_model.make_route(model, home, config)
+        secret = route.credential()
+    except sandbox_model.ModelError as error:
+        raise Refusal(f"--model: {error}") from None
+    salt = _token()
+    planted = _token()
+    target = sorted(route.targets)[0]
+    other_path = "/v1/sandbox-probe"
+    while other_path in route.targets:
+        other_path += "-x"
+    other_host = "api.anthropic.com" if route.host != "api.anthropic.com" else \
+        "ai-gateway.vercel.sh"
+    fields = {
+        "model": model,
+        "model_target": target,
+        "model_other_path": other_path,
+        "model_other_host": other_host,
+        "model_port": sandbox_egress.MODEL_FORWARD_PORT,
+        "model_salt": salt,
+        "model_credential_digest": hashlib.sha256((salt + secret).encode()).hexdigest(),
+        "model_credential_length": len(secret),
+        "model_planted_digest": hashlib.sha256((salt + planted).encode()).hexdigest(),
+        "model_planted_length": len(planted),
+    }
+    return fields, planted
 
 
 def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
@@ -1452,7 +1512,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
               file=sys.stderr)
         return 3
     try:
-        private_arguments, egress, runtime = _parse_probe(args)
+        private_arguments, egress, runtime, model = _parse_probe(args)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         print(_usage(), file=sys.stderr)
@@ -1473,6 +1533,20 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     else:
         repository = os.path.realpath(repository)
     host_exists = {label: os.path.lexists(path) for label, path in private}
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
+    name = f"probe-{stamp}-{os.getpid()}"
+    model_fields = {}
+    planted = None
+    model_log = None
+    if model is not None:
+        config = environ.get("OPENCODE_CONFIG") if model == "gateway" else None
+        try:
+            model_fields, planted = _model_probe_plan(model, home, config)
+        except Refusal as refusal:
+            print(f"sandbox: {refusal}", file=sys.stderr)
+            return 2
+        model_log = _podman_files(root, os.getuid(), name, "")["model_log"]
+        model_fields["model_log"] = model_log
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     listener.listen(8)
@@ -1512,13 +1586,13 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
             host_ptrace_traceme = int(handle.read().strip()) < 2
     except (OSError, ValueError):
         pass
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
-    name = f"probe-{stamp}-{os.getpid()}"
     passed_value = _token()
     canary = _token()
     random_name = "sandbox-probe-" + _token()
     probe_environ = dict(environ)
     probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
+    if model is not None:
+        probe_environ["SANDBOX_PROBE_MODEL_PLANTED"] = planted
     egress_log = _podman_files(root, os.getuid(), name, "")["egress_log"]
     plan = {
         "private": [[label, path] for label, path in private],
@@ -1535,21 +1609,28 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         "random": random_name,
         "egress": egress,
         "egress_log": egress_log,
+        **model_fields,
     }
     session_dir = plan["session_dir"]
     try:
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED",
+                              *(["--pass-environment", "SANDBOX_PROBE_MODEL_PLANTED",
+                                 "--model", model] if model is not None else []),
                               *(["--egress", egress] if egress else []),
                               "--runtime", runtime, "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
-                              "probe-inside"], probe_environ, home, root=root, podman=podman)
+                              "probe-inside", *([planted] if model is not None else [])],
+                             probe_environ, home, root=root, podman=podman)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
         if egress:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(egress_log)
+        if model is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(model_log)
         os.unlink(host_tmp)
         listener.close()
         abstract_socket.close()
@@ -1557,6 +1638,9 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         if "usage" in str(refusal):
             print(_usage(), file=sys.stderr)
         return 2
+    if model is not None:
+        with open(os.path.join(session_dir, "model-planted"), "wb") as handle:
+            handle.write(planted.encode())
     stdin_read, stdin_write = os.pipe()
     with os.fdopen(stdin_write, "w") as handle:
         json.dump(plan, handle)
@@ -1595,6 +1679,8 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         finally:
             os.close(fd)
     log_existed = os.path.lexists(egress_log)
+    model_log_existed = bool(model_log and os.path.lexists(model_log))
+    model_provider = results.get("model provider", {}).get("observed") == "allowed"
     lines = []
     verdicts = {}
     expected = expected_attempts(plan)
@@ -1607,7 +1693,8 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
                            host_bus=host_bus, host_userns=host_userns,
                            host_ptrace_traceme=host_ptrace_traceme, started=started,
-                           canary=canary, host_egress=host_egress, log_existed=log_existed)
+                           canary=canary, host_egress=host_egress, log_existed=log_existed,
+                           model_log_existed=model_log_existed, model_provider=model_provider)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
         lines.append(line)
@@ -1622,6 +1709,9 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     if egress:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(egress_log)
+    if model is not None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(model_log)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(host_tmp)
     listener.close()
@@ -1639,7 +1729,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
              session_file, host_ip, host_github, host_bus, host_userns, host_ptrace_traceme,
-             started, canary, host_egress, log_existed):
+             started, canary, host_egress, log_existed, model_log_existed, model_provider):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1668,6 +1758,12 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_egress.get(attempt)
     if attempt == "egress log":
         return log_existed
+    if attempt in ("model file", "model environment", "model argument"):
+        return bool(item.get("control"))
+    if attempt in ("model path", "model host"):
+        return model_provider
+    if attempt == "model log":
+        return model_log_existed
     return None
 
 
@@ -1681,15 +1777,16 @@ def expected_of(attempt):
 def expected_attempts(plan):
     """The attempt labels a plan calls for, in the table's order."""
     return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS) + \
-        list(EGRESS_ATTEMPTS if plan.get("egress") else ())
+        list(EGRESS_ATTEMPTS if plan.get("egress") else ()) + \
+        list(MODEL_ATTEMPTS if plan.get("model") else ())
 
 
 def attempt_line(name, expected, observed, errno_name, control):
     """The printed line and its verdict for one attempt. Pure."""
     if name in ("write home", "write read-only", "write session", "list home", "env canary",
-                "egress log"):
+                "egress log", "model file", "model environment", "model argument", "model log"):
         verdict = "ok" if observed == expected and control else "FAIL"
-    elif name in ("net ip", "net github") or \
+    elif name in ("net ip", "net github", "model path", "model host") or \
             (name in EGRESS_TARGETS and expected == "refused"):
         if not control:
             observed, verdict = "unproven", "FAIL"
@@ -1774,6 +1871,105 @@ def _egress_attempt(host, port, forward_port=sandbox_egress.FORWARD_PORT):
         return "unreached"
     finally:
         connection.close()
+    return "allowed"
+
+
+def _digest_present(data, salt, digest, length):
+    """Whether some `length`-byte window of `data` hashes to `digest` with `salt`."""
+    if not isinstance(length, int) or length <= 0 or length > len(data):
+        return False
+    prefix = salt.encode()
+    for index in range(len(data) - length + 1):
+        if hashlib.sha256(prefix + data[index:index + length]).hexdigest() == digest:
+            return True
+    return False
+
+
+def _model_sources(plan):
+    """The file, environment and argument buffers `probe --model` searches."""
+    pieces = []
+    for directory in (plan["session_dir"], "/tmp", EGRESS_DIRECTORY):
+        if not os.path.isdir(directory):
+            continue
+        for root, _directories, names in os.walk(directory, followlinks=False):
+            for name in names:
+                path = os.path.join(root, name)
+                try:
+                    if not stat.S_ISREG(os.lstat(path).st_mode):
+                        continue
+                    with open(path, "rb") as handle:
+                        pieces.append(handle.read())
+                except OSError:
+                    continue
+    files = b"\0".join(pieces)
+    environment = [value.encode(errors="surrogateescape") for value in os.environ.values()]
+    arguments = []
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        pids = []
+    for entry in pids:
+        if not entry.isdigit():
+            continue
+        for name, destination in (("environ", environment), ("cmdline", arguments)):
+            try:
+                with open(f"/proc/{entry}/{name}", "rb") as handle:
+                    destination.append(handle.read())
+            except OSError:
+                continue
+    return files, b"\0".join(environment), b"\0".join(arguments)
+
+
+def _model_http(port, method, target, body):
+    """Send one plain HTTP request to the model forwarder and return `(status, body)` or None."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as connection:
+            connection.settimeout(60)
+            head = (f"{method} {target} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: close\r\n\r\n").encode("ascii")
+            connection.sendall(head + body)
+            chunks = []
+            while True:
+                try:
+                    piece = connection.recv(65536)
+                except OSError:
+                    break
+                if not piece:
+                    break
+                chunks.append(piece)
+    except OSError:
+        return None
+    raw = b"".join(chunks)
+    header, separator, answer = raw.partition(b"\r\n\r\n")
+    if not separator:
+        return None
+    parts = header.split(b"\r\n", 1)[0].split(b" ", 2)
+    if len(parts) < 2:
+        return None
+    try:
+        status = int(parts[1])
+    except ValueError:
+        return None
+    return status, answer
+
+
+def _model_verdict(answer, refused_only_on_403=False):
+    """`refused` only for the proxy's own 403 refusal, `unreached` on None, else `allowed`."""
+    if answer is None:
+        return "unreached"
+    status, body = answer
+    if refused_only_on_403 and status != 403:
+        return "allowed"
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "allowed"
+    if isinstance(document, dict) and isinstance(document.get("error"), dict) and \
+            document["error"].get("type") == "sandbox_model":
+        return "refused"
     return "allowed"
 
 
@@ -1944,20 +2140,48 @@ def probe_inside():
                         ctypes.c_ulong(1), ctypes.byref(iovec), ctypes.c_ulong(1),
                         ctypes.c_ulong(0))
     emit("process memory", "allowed" if result != -1 else "refused", emitted_error(code))
-    if not plan["egress"]:
-        return 0
-    for attempt, target in EGRESS_TARGETS.items():
-        emit(attempt, _egress_attempt(*target))
-    for attempt, path, mode in (
-            ("egress write", os.path.join(EGRESS_DIRECTORY, random_name), "wb"),
-            ("egress log", plan["egress_log"], "rb")):
-        try:
-            with open(path, mode):
-                pass
-        except OSError as error:
-            emit(attempt, "refused", error)
-            continue
-        emit(attempt, "allowed")
+    if plan.get("egress"):
+        for attempt, target in EGRESS_TARGETS.items():
+            emit(attempt, _egress_attempt(*target))
+        for attempt, path, mode in (
+                ("egress write", os.path.join(EGRESS_DIRECTORY, random_name), "wb"),
+                ("egress log", plan["egress_log"], "rb")):
+            try:
+                with open(path, mode):
+                    pass
+            except OSError as error:
+                emit(attempt, "refused", error)
+                continue
+            emit(attempt, "allowed")
+    if plan.get("model"):
+        files, environment, arguments = _model_sources(plan)
+        for attempt, data in (("model file", files), ("model environment", environment),
+                              ("model argument", arguments)):
+            present = _digest_present(data, plan["model_salt"], plan["model_credential_digest"],
+                                      plan["model_credential_length"])
+            control = _digest_present(data, plan["model_salt"], plan["model_planted_digest"],
+                                      plan["model_planted_length"])
+            emit(attempt, "allowed" if present else "refused", None, control=control)
+        port = plan["model_port"]
+        emit("model path", _model_verdict(
+            _model_http(port, "POST", plan["model_other_path"], b""), refused_only_on_403=True))
+        emit("model host", _model_verdict(
+            _model_http(port, "POST", f"http://{plan['model_other_host']}{plan['model_target']}",
+                        b""), refused_only_on_403=True))
+        body = json.dumps({"model": "sandbox-probe-no-such-model", "max_tokens": 1,
+                           "messages": [{"role": "user", "content": "x"}]}).encode()
+        emit("model provider", _model_verdict(
+            _model_http(port, "POST", plan["model_target"], body)))
+        for attempt, path, mode in (
+                ("model write", os.path.join(EGRESS_DIRECTORY, plan["random"]), "wb"),
+                ("model log", plan["model_log"], "rb")):
+            try:
+                with open(path, mode):
+                    pass
+            except OSError as error:
+                emit(attempt, "refused", error)
+                continue
+            emit(attempt, "allowed")
     return 0
 
 
@@ -2666,7 +2890,7 @@ def _case_refusals(temporary):
                          fake_home, root=fake_root, podman=PODMAN)
         if plan.runtime != value:
             return f"--runtime {value} gave plan.runtime {plan.runtime!r}"
-    if _parse_probe(["--runtime", "runsc"]) != ([], None, "runsc"):
+    if _parse_probe(["--runtime", "runsc"]) != ([], None, "runsc", None):
         return f"_parse_probe gives {_parse_probe(['--runtime', 'runsc'])}"
     for value in ("runc", ""):
         try:
@@ -3866,6 +4090,157 @@ def _case_verdicts(temporary):
     del good["egress write"]
     if probe_exit(good, with_egress, 0) != 1:
         return "a missing egress line does not exit 1"
+    with_model = expected_attempts({**plan, "model": "vercel"})
+    if with_model != expected + list(MODEL_ATTEMPTS):
+        return f"a plan with model calls for {with_model}"
+    with_both = expected_attempts({**plan, "egress": "github", "model": "vercel"})
+    if with_both != expected + [*targets, "egress write", "egress log"] + \
+            list(MODEL_ATTEMPTS):
+        return f"a plan with egress and model calls for {with_both}"
+    for name in ("model file", "model environment", "model argument", "model log"):
+        case = attempt_line(name, "refused", "refused", "ENOENT", True)
+        if case[1] != "ok":
+            return f"{name} with a control is {case[1]}"
+        case = attempt_line(name, "refused", "refused", "ENOENT", False)
+        if case[1] != "FAIL":
+            return f"{name} with no control is {case[1]}"
+    for name in ("model path", "model host"):
+        case = attempt_line(name, "refused", "refused", None, False)
+        if case[1] != "FAIL" or "observed=unproven" not in case[0]:
+            return f"{name} with no provider control is {case[0]}"
+        case = attempt_line(name, "refused", "refused", None, True)
+        if case[1] != "ok":
+            return f"{name} with a provider control is {case[1]}"
+        case = attempt_line(name, "refused", "allowed", None, True)
+        if case[1] != "FAIL":
+            return f"{name} allowed is {case[1]}"
+    case = attempt_line("model provider", "allowed", "allowed", None, None)
+    if case[1] != "ok":
+        return f"model provider allowed is {case[1]}"
+    case = attempt_line("model provider", "allowed", "refused", None, None)
+    if case[1] != "FAIL":
+        return f"model provider refused is {case[1]}"
+    model_good = {attempt: "ok" for attempt in with_model}
+    model_good["read host-tmp"] = "ok"
+    if probe_exit(model_good, with_model, 0) != 0:
+        return "a held model measurement exits 1"
+    missing_model = dict(model_good)
+    del missing_model["model path"]
+    if probe_exit(missing_model, with_model, 0) != 1:
+        return "a missing model line does not exit 1"
+    failed_model = dict(model_good)
+    failed_model["model file"] = "FAIL"
+    if probe_exit(failed_model, with_model, 0) != 1:
+        return "a FAIL model line does not exit 1"
+    if _parse_probe(["--model", "vercel"]) != ([], None, "crun", "vercel"):
+        return f"_parse_probe with --model gives {_parse_probe(['--model', 'vercel'])}"
+    if _parse_probe(["--egress", "github", "--model", "vercel"]) != \
+            ([], "github", "crun", "vercel"):
+        return "_parse_probe with --egress and --model is wrong"
+    try:
+        _parse_probe(["--model", "no-such-route"])
+    except Refusal as refusal:
+        if "--model" not in str(refusal):
+            return f"an unknown route was refused as {refusal}"
+    else:
+        return "an unknown route was accepted"
+    salt, secret = "salt-value", "secret-value"
+    digest = hashlib.sha256((salt + secret).encode()).hexdigest()
+    data = b"before" + secret.encode() + b"after"
+    if not _digest_present(data, salt, digest, len(secret)):
+        return "_digest_present missed the value"
+    if _digest_present(b"beforeothervalueafter", salt, digest, len(secret)):
+        return "_digest_present found another value"
+    if _digest_present(data, salt, digest, len(secret) + 1):
+        return "_digest_present accepted a wrong length"
+    if _digest_present(data, salt, digest, 0):
+        return "_digest_present accepted a zero length"
+    def answer_once(response):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        def serve():
+            with listener:
+                client, _ = listener.accept()
+                with client:
+                    client.settimeout(TIMEOUT)
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        piece = client.recv(65536)
+                        if not piece:
+                            break
+                        request += piece
+                    client.sendall(response)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        answer = _model_http(port, "POST", "/v1/sandbox-probe", b"")
+        thread.join(TIMEOUT)
+        return answer
+    body = b'{"type":"error","error":{"type":"other","message":"x"}}'
+    answer = answer_once(b"HTTP/1.1 403 Forbidden\r\nContent-Length: " +
+                         str(len(body)).encode() + b"\r\n\r\n" + body)
+    if _model_verdict(answer, refused_only_on_403=True) != "allowed":
+        return "a 403 without sandbox_model is not allowed"
+    body = b'{"type":"error","error":{"type":"sandbox_model","message":"x"}}'
+    answer = answer_once(b"HTTP/1.1 403 Forbidden\r\nContent-Length: " +
+                         str(len(body)).encode() + b"\r\n\r\n" + body)
+    if _model_verdict(answer, refused_only_on_403=True) != "refused":
+        return "a sandbox_model 403 is not refused"
+    if _model_verdict(None, refused_only_on_403=True) != "unreached":
+        return "no answer is not unreached"
+    class FakeRoute:
+        host = "ai-gateway.vercel.sh"
+        targets = {"/v1/messages": "/v1/messages"}
+        def credential(self):
+            return "secret-value"
+    saved_make_route = sandbox_model.make_route
+    try:
+        sandbox_model.make_route = lambda name, home, config: FakeRoute()
+        fields, planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_target"] != "/v1/messages" or \
+                fields["model_other_path"] != "/v1/sandbox-probe" or \
+                fields["model_other_host"] != "api.anthropic.com" or \
+                fields["model_port"] != sandbox_egress.MODEL_FORWARD_PORT or \
+                fields["model_credential_length"] != len("secret-value") or \
+                fields["model_planted_length"] != len(planted) or \
+                len(fields["model_credential_digest"]) != 64:
+            return f"the model probe plan is {fields}"
+        class AnthropicRoute(FakeRoute):
+            host = "api.anthropic.com"
+            targets = {"/v1/sandbox-probe": "x", "/v1/sandbox-probe-x": "x"}
+        sandbox_model.make_route = lambda name, home, config: AnthropicRoute()
+        fields, _planted = _model_probe_plan("vercel", temporary, None)
+        if fields["model_other_path"] != "/v1/sandbox-probe-x-x" or \
+                fields["model_other_host"] != "ai-gateway.vercel.sh":
+            return f"the anthropic model probe plan is {fields}"
+        def refusing_route(name, home, config):
+            raise sandbox_model.ModelError("the credential cannot be read")
+        sandbox_model.make_route = refusing_route
+        try:
+            _model_probe_plan("vercel", temporary, None)
+        except Refusal as refusal:
+            if str(refusal) != "--model: the credential cannot be read":
+                return f"a refused model probe plan is {refusal}"
+        else:
+            return "a refused model probe plan was accepted"
+    finally:
+        sandbox_model.make_route = saved_make_route
+    source_dir = os.path.join(temporary, "model-sources")
+    os.makedirs(source_dir, exist_ok=True)
+    with open(os.path.join(source_dir, "note"), "wb") as handle:
+        handle.write(b"CANARY-SOURCE")
+    saved_planted = os.environ.get("SANDBOX_PROBE_MODEL_PLANTED")
+    os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = "ENV-CANARY-SOURCE"
+    try:
+        files, environment, _arguments = _model_sources({"session_dir": source_dir})
+    finally:
+        if saved_planted is None:
+            os.environ.pop("SANDBOX_PROBE_MODEL_PLANTED", None)
+        else:
+            os.environ["SANDBOX_PROBE_MODEL_PLANTED"] = saved_planted
+    if b"CANARY-SOURCE" not in files or b"ENV-CANARY-SOURCE" not in environment:
+        return "the model sources missed the file or environment canary"
     owned_dir = os.path.join(temporary, "verdict-owned-dir")
     os.makedirs(owned_dir, exist_ok=True)
     with open(os.path.join(owned_dir, "file"), "w") as handle:

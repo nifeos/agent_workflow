@@ -69,10 +69,11 @@ store is its own, and a new version can change it. Reading it can leave SQLite's
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
 sends something. A session can make the proxy hold `CONNECTION_LIMIT` bodies of `BODY_LIMIT` at
-once, up to `MEMORY_LIMIT`, and over the limit a request can end with no answer and no log line. A
-provider that answers and closes before it has read the whole body can reach the client as a 502,
-without its status or `retry-after`. A request still running when the proxy ends may have no log
-line. A log grows and nothing trims it. `serve` takes the trust store from its environment
+once, up to `MEMORY_LIMIT`, and over the limit a request can end with no answer and no log line.
+Measured on 2027-01-01 (UTC) on route `vercel`: a request body of `32 * 1024 * 1024 - 1024` bytes
+for a nonexistent model reached the provider and the log held `forwarded 404`, so the provider read
+the body and answered. A request still running when the proxy ends may have no log line. A log
+grows and nothing trims it. `serve` takes the trust store from its environment
 (`SSL_CERT_FILE`), so a launcher that a session starts must give it one of its own. `serve` runs on
 Linux alone, because of `prctl`.
 
