@@ -2,6 +2,7 @@
 """Measure how lanes perform, from what GitHub shows and what only a lane knows.
 
     script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+                         [--claude-dir DIR] [--opencode-db PATH] [--ledger PATH]
     script/lane_measures record <owner>/<repo>#<N> --junior-stops STOPS
                          --senior UUID [--junior UUID]... [--ledger PATH] [--dry-run]
     script/lane_measures check [FILE]
@@ -13,9 +14,21 @@ over 31 days is refused), reads each one's `Lane measures:` line from its body, 
 comment by the pull request's author, and prints one paragraph and a Markdown table of five rows
 (plan review, no plan review, lane without measures, not a lane, all). Per pull request it counts
 pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. Its paragraph and
-table call the review finding counts `useful` rather than `real`. The orchestrator brings the
-output to the architect each week. A body whose line is malformed counts as having no measures, and
-one line on stderr names the pull request and the problem.
+table call the review finding counts `useful` rather than `real`. After that table it prints a
+per-step table: one row for each of `script/agent_id`'s steps, `no run row` and `no step`, with
+columns `step`, `sessions`, `tokens`, `share`, `blocking`, `should fix`, `nit`, `question`,
+`unclassified` and `escaped`, then a `total` row. `tokens` are input-equivalent tokens with the
+weights of `script/lane_tokens` (`script/step_report.py`), and `share` is of the table's total.
+Finding cells are `useful/findings` for `plan-review` and `code-review`, by severity for a new-form
+line and under `unclassified` for an old-form line, and `-` for other steps. Escaped defects come
+from a GraphQL search for issues labelled `escaped-defect` created in the window: each issue's
+`Should have caught` field names the step, else it counts in `no step`. The token rows come from
+the Claude Code directory (`--claude-dir`, default `~/.claude/projects`), the opencode store
+(`--opencode-db`, default `$OPENCODE_DB` or `~/.local/share/opencode/opencode.db`) and the agent
+ledger (`--ledger`, default `script/agent_id`'s `default_ledger()`); a missing or unreadable store
+prints one line on stderr and counts as empty. The orchestrator brings the output to the architect
+each week. A body whose line is malformed counts as having no measures, and one line on stderr
+names the pull request and the problem.
 
 The comment is a fallback, read under four rules. The body wins: a comment is read only when the
 body's header run holds no `Lane measures: ` line at all, so a malformed line in the body still
@@ -132,7 +145,9 @@ around the removal. A reply on a thread whose first comment does not begin
 `<Severity> (finding <N>):` is not read. Findings answered before these forms were required count
 as not useful. A commit named in an answer must be in the pull request and change at least one
 file. Two review items of one kind with the same findings (for example a review posted twice at the
-same head) count each copy's findings.
+same head) count each copy's findings. Old-form lines have no severity and count in `unclassified`.
+Escaped defects are counted only from issues labelled `escaped-defect` created in the window, not
+from advisories or cleanup lines. The pull request search returns at most 1000 a day.
 """
 
 import argparse
@@ -161,6 +176,7 @@ HEADER = ('group', 'merged', 'closed', 'pushes before green', 'failed runs', 'dr
 MAX_DAYS = 31
 UUID_FORM = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
+STEP_REPORT_PATH = os.path.join(ROOT, 'script', 'step_report.py')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 
 SEVERITIES = ('blocking', 'should_fix', 'nit', 'question')
@@ -201,6 +217,12 @@ SEARCH_QUERY = '''query($q:String!,$after:String){
    commits(last:40){nodes{commit{oid statusCheckRollup{state} checkSuites(first:50){nodes{conclusion}}}}}
    timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
  }}}}'''
+
+ESCAPED_QUERY = '''query($q:String!,$after:String){
+ rateLimit{cost remaining}
+ search(query:$q,type:ISSUE,first:100,after:$after){issueCount pageInfo{hasNextPage endCursor}
+  nodes{... on Issue{repository{nameWithOwner} number body}}
+ }}'''
 
 def parse_target(text):
     m = re.fullmatch(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)', text)
@@ -504,8 +526,33 @@ def fetch_pages(fetch, since, until):
     return nodes
 
 
-def summarize(fetch, since, until):
-    """The summary text: a paragraph, a blank line, the table; ends with a newline."""
+def fetch_escaped(fetch, since, until):
+    """Every escaped-defect issue created in the range, a search over the whole range, a query a
+    page."""
+    nodes, queries, cost, remaining = [], 0, 0, None
+    text = (f'is:issue label:escaped-defect org:nifeos org:partsfoundry '
+            f'created:{since}..{until}')
+    after = None
+    while True:
+        data = fetch({'query': ESCAPED_QUERY, 'q': text, 'after': after})
+        queries += 1
+        cost += data['rateLimit']['cost']
+        remaining = data['rateLimit']['remaining']
+        search = data['search']
+        if after is None and search['issueCount'] > 1000:
+            print(f'lane_measures: {search["issueCount"]} escaped defects; '
+                  'the search returns the first 1000', file=sys.stderr)
+        nodes += [n for n in search['nodes'] if n and 'number' in n]
+        if not search['pageInfo']['hasNextPage']:
+            break
+        after = search['pageInfo']['endCursor']
+    print(f'lane_measures: {queries} queries, cost {cost}, {remaining} remaining', file=sys.stderr)
+    return nodes
+
+
+def summarize(fetch, since, until, token_rows=None, ledger=None, claude_dir=None, opencode_db=None):
+    """The summary text: a paragraph, a blank line, the table, a blank line, the per-step table;
+    ends with a newline."""
     prs = [measure(n) for n in fetch_pages(fetch, since, until)]
     lanes = [p for p in prs if p['lane'] or p['measures']]
     recorded = [p['measures'] for p in prs if p['measures']]
@@ -530,12 +577,62 @@ def summarize(fetch, since, until):
             for name in ROWS]
     table = ['| ' + ' | '.join(HEADER) + ' |', '|' + '---|' * len(HEADER)]
     table += ['| ' + ' | '.join(r) + ' |' for r in rows]
-    return paragraph + '\n\n' + '\n'.join(table) + '\n'
+    step = loaded_step_report()
+    if token_rows is None:
+        start = datetime.datetime.combine(since, datetime.time(0, 0, 0, tzinfo=datetime.timezone.utc))
+        end = datetime.datetime.combine(
+            until, datetime.time(23, 59, 59, 999999, tzinfo=datetime.timezone.utc))
+        if ledger is None:
+            ledger = loaded_agent_id().default_ledger()
+        index = ({}, {})
+        if not os.path.isfile(ledger):
+            print(f'lane_measures: no agent ledger at {ledger}', file=sys.stderr)
+        else:
+            try:
+                index = step.ledger_index(ledger)
+            except OSError as err:
+                print(f'lane_measures: cannot read the agent ledger {ledger}: {err}',
+                      file=sys.stderr)
+                index = ({}, {})
+        if claude_dir is None:
+            claude_dir = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
+        claude_steps = {}
+        if not os.path.isdir(claude_dir):
+            print(f'lane_measures: no Claude Code store at {claude_dir}', file=sys.stderr)
+        else:
+            try:
+                _, _, claude_steps = step.claude_scan(claude_dir, start, end, index)
+            except OSError as err:
+                print(f'lane_measures: cannot read the Claude Code store {claude_dir}: {err}',
+                      file=sys.stderr)
+                claude_steps = {}
+        if opencode_db is None:
+            opencode_db = os.environ.get('OPENCODE_DB') or os.path.join(
+                os.path.expanduser('~'), '.local', 'share', 'opencode', 'opencode.db')
+        opencode_step_rows = {}
+        if not os.path.isfile(opencode_db):
+            print(f'lane_measures: no opencode store at {opencode_db}', file=sys.stderr)
+        else:
+            opencode_step_rows, problem = step.opencode_steps(opencode_db, start, end, index)
+            if problem is not None:
+                print(f'lane_measures: cannot read the opencode store: {problem}',
+                      file=sys.stderr)
+                opencode_step_rows = {}
+        token_rows = step.merge_token_rows(claude_steps, opencode_step_rows)
+    findings = step.finding_rows(recorded)
+    issues = fetch_escaped(fetch, since, until)
+    escaped = step.escaped_rows(issues)
+    data = step.step_table_data(token_rows, findings, escaped)
+    per_step = step.step_table_text(data)
+    return paragraph + '\n\n' + '\n'.join(table) + '\n\n' + per_step
 
 
 def live_fetch(variables):
-    cmd = ['gh', 'api', 'graphql', '-f', f'query={SEARCH_QUERY}', '-f', f'q={variables["q"]}']
-    if variables['after'] is not None:
+    document = variables.get('query', SEARCH_QUERY)
+    cmd = ['gh', 'api', 'graphql', '-f', f'query={document}']
+    if variables.get('q') is not None:
+        cmd += ['-f', f'q={variables["q"]}']
+    if variables.get('after') is not None:
         cmd += ['-f', f'after={variables["after"]}']
     out = subprocess.run(cmd, capture_output=True, text=True)
     if out.returncode != 0:
@@ -552,6 +649,20 @@ def loaded_agent_id():
     try:
         loader = importlib.machinery.SourceFileLoader('agent_id', AGENT_ID_PATH)
         spec = importlib.util.spec_from_loader('agent_id', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def loaded_step_report():
+    """`script/step_report.py` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('step_report', STEP_REPORT_PATH)
+        spec = importlib.util.spec_from_loader('step_report', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     finally:
@@ -871,6 +982,9 @@ def make_parser():
     summary = sub.add_parser('summary', add_help=False)
     summary.add_argument('--since')
     summary.add_argument('--until')
+    summary.add_argument('--claude-dir')
+    summary.add_argument('--opencode-db')
+    summary.add_argument('--ledger')
     record = sub.add_parser('record', add_help=False)
     record.add_argument('target')
     record.add_argument('--junior-stops', required=True)
@@ -900,8 +1014,12 @@ def run_summary(args):
         raise Usage(f'--since {since} is after --until {until}')
     if (until - since).days + 1 > MAX_DAYS:
         raise Usage(f'the range is over {MAX_DAYS} days; the cost grows with the range')
+    claude_dir = os.path.expanduser(args.claude_dir) if args.claude_dir else None
+    opencode_db = os.path.expanduser(args.opencode_db) if args.opencode_db else None
+    ledger = os.path.expanduser(args.ledger) if args.ledger else None
     try:
-        text = summarize(live_fetch, since, until)
+        text = summarize(live_fetch, since, until, ledger=ledger, claude_dir=claude_dir,
+                         opencode_db=opencode_db)
     except (RuntimeError, ValueError, KeyError) as err:
         print(f'lane_measures: the summary failed: {err}', file=sys.stderr)
         return 1
@@ -1436,9 +1554,25 @@ def selftest():
                                                                  None), None)
 
     calls = []
+    escaped_calls = []
+    escaped_nodes = []
     served = {}
+    escaped_served = {}
 
     def fake(variables):
+        if 'escaped-defect' in variables.get('q', ''):
+            k = escaped_served.get('page', 0) + 1
+            want_after = None if k == 1 else escaped_served['cursor']
+            if variables.get('after') != want_after:
+                raise AssertionError(f'escaped page {k}: after {variables.get("after")!r}, '
+                                     f'want {want_after!r}')
+            escaped_served['page'] = k
+            escaped_calls.append(variables.get('query'))
+            with open(os.path.join(FIXTURES, f'escaped_{k}.json')) as f:
+                data = json.load(f)
+            escaped_served['cursor'] = data['search']['pageInfo']['endCursor']
+            escaped_nodes.append(len(data['search']['nodes']))
+            return data
         day = re.search(r'closed:(\S+)\.\.', variables['q']).group(1)
         k = served.get(day, 0) + 1
         want_after = None if k == 1 else served[day + ' cursor']
@@ -1455,7 +1589,8 @@ def selftest():
     err = io.StringIO()
     try:
         with contextlib.redirect_stderr(err):
-            got = summarize(fake, datetime.date(2026, 12, 7), datetime.date(2026, 12, 8))
+            got = summarize(fake, datetime.date(2026, 12, 7), datetime.date(2026, 12, 8),
+                            token_rows={})
     except (AssertionError, OSError, KeyError, ValueError) as e:
         got = f'summarize raised {e!r}\n'
     with open(os.path.join(FIXTURES, 'expected_summary.md')) as f:
@@ -1465,7 +1600,11 @@ def selftest():
         failures.append('summarize: the summary differs from expected_summary.md:\n' + ''.join(
             difflib.unified_diff(want.splitlines(True), got.splitlines(True),
                                  'expected_summary.md', 'got')))
-    expect('summarize: three queries', len(calls), 3)
+    expect('summarize: three day-search calls', len(calls), 3)
+    expect('summarize: two escaped calls', len(escaped_calls), 2)
+    expect('summarize: an issue from each escaped page', escaped_nodes, [1, 1])
+    expect('summarize: the escaped query is made',
+           all(query == ESCAPED_QUERY for query in escaped_calls), True)
     warnings = [l for l in err.getvalue().split('\n')
                 if l.startswith('lane_measures: nifeos/record#30: ')]
     expect('summarize: one warning for nifeos/record#30', len(warnings), 1)
