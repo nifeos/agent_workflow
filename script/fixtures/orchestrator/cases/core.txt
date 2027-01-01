@@ -438,3 +438,6 @@ remove_waiting needs the session when given
 status prints one slot line and one waiting line
 status prints slot and waiting lines from the orchestrator
 status prints no waiting line without records
+start marks a person's lost slot manual only after it starts
+status prints a lost line
+start reports a failure to mark lost slots manual

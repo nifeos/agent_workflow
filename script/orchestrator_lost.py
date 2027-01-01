@@ -16,11 +16,15 @@ server and a pass counts once.
 `recover_slot` claims the loss in the host state under the lock, so of two starters of one lost
 slot only one starts an owner. It resumes the same session with `script/opencode_junior continue
 <worktree> <session> <brief> --detach --recover <ref>`; when the launcher answers `no session`
-(exit 2), it starts one new senior from the record on the pull request (or issue) with `start
-<root> <brief> --agent senior-engineer --parent <parent|none> --detach --pull-request <pr> (or
+(exit 2), or the session ran a Claude Code model that `continue` cannot resume, it starts one new
+senior in the slot's worktree from the record on the pull request (or issue) with `start
+<worktree> <brief> --agent senior-engineer --parent <parent|none> --detach --pull-request <pr> (or
 --issue <issue>) --recover <ref>`. The brief of a resumed session names any helper call that was
 running when the session was lost: the helper server goes on and the owner that comes back calls
 the same command again to read its result. A replacement brief names the helper result files too.
+A limit refusal is held for a later try; any other failure is recorded failed and not retried. A
+failed maintainer notice is held and tried again. The pass rechecks before a start that the loss
+still stands and the gate is open.
 
 THE GATE. A lost slot is picked up only while the gate is open. While the gate is closed by the
 shutdown service (`reason == 'shutdown'`), `script/helper`'s server waits for the fleet to start
@@ -44,8 +48,8 @@ THE WORDS. `lost <session> <ref>`, `lost-held <ref> <reason>`, `lost-failed <ref
 Names: the module, `LOSS_LIMIT`, `CLAIM_SECONDS`, `lost_slots`, `lost_lines`, `gate_word`, `claim`,
 `finish`, `mark_manual`, `recover_slot`, `default_notify`, `resume_brief`, `replacement_brief`,
 `helper_pending`,
-`lost_key`, `lane_live`, `launcher_message`, `session_of` and the words above are provisional,
-minted 2027-01-01 (UTC) by lane/894-lost-sessions.
+`lost_key`, `lane_live`, `launcher_message`, `session_of`, `TRANSIENT` and the words above are
+provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 """
 
 import contextlib
@@ -133,7 +137,12 @@ def lane_live(junior, module, state, record, ref):
                 or str(other.get('pull_request') or '').lower() in wanted):
             return True
     for entry in state.get('queue') or []:
-        if isinstance(entry, dict) and str(entry.get('lane') or '').lower() in wanted:
+        if not isinstance(entry, dict):
+            continue
+        args = entry.get('args') if isinstance(entry.get('args'), dict) else {}
+        names = (entry.get('lane'), args.get('pull_request'), args.get('issue'),
+                 args.get('waiting'), args.get('recover'))
+        if any(str(name or '').lower() in wanted for name in names):
             return True
     return False
 
@@ -170,7 +179,7 @@ def lost_slots(junior, module, state, now):
         keys = issue_record.get('keys') if isinstance(issue_record, dict) else None
         entry = keys.get(key) if isinstance(keys, dict) else None
         if isinstance(entry, dict) and entry.get('outcome') in (
-                'started', 'notified', 'manual'):
+                'started', 'notified', 'manual', 'failed'):
             continue
         if lane_live(junior, module, state, record, ref):
             continue
@@ -196,8 +205,14 @@ def lost_lines(state):
             continue
         if record.get('notified'):
             lines.append(f'lost {ref} lost={count} given up: a person must start it again')
-        else:
-            lines.append(f'lost {ref} lost={count}')
+            continue
+        keys = record.get('keys') if isinstance(record.get('keys'), dict) else {}
+        active = [entry for entry in keys.values()
+                  if isinstance(entry, dict) and entry.get('outcome') in ('held', 'failed')]
+        if active:
+            detail = active[-1].get('detail')
+            suffix = f' ({detail})' if detail else ''
+            lines.append(f'lost {ref} lost={count}{suffix}')
     return lines
 
 
@@ -221,7 +236,7 @@ def claim(module, path, slot, now, pid):
         key = slot['loss']
         entry = keys.get(key)
         if isinstance(entry, dict) and entry.get('outcome') in (
-                'started', 'notified', 'manual'):
+                'started', 'notified', 'manual', 'failed'):
             return 'done', None
         active = record.get('claim')
         if isinstance(active, dict):
@@ -236,8 +251,7 @@ def claim(module, path, slot, now, pid):
             entry = keys[key] = {'at': utc_now(now), 'session': slot['session'],
                                  'outcome': 'new'}
         if count >= LOSS_LIMIT:
-            if entry.get('outcome') == 'notified' or record.get('notified'):
-                entry['outcome'] = 'notified'
+            if entry.get('outcome') == 'notified':
                 module.save_state(path, state)
                 return 'done', None
             record['claim'] = {'loss': key, 'pid': pid, 'at': utc_now(now)}
@@ -286,7 +300,7 @@ def finish(module, path, slot, outcome, detail=None, now=None):
         active = record.get('claim')
         if isinstance(active, dict) and active.get('loss') == slot['loss']:
             del record['claim']
-        if outcome in ('started', 'notified', 'manual'):
+        if outcome in ('started', 'notified', 'manual', 'failed'):
             entry['outcome'] = outcome
         else:
             entry['outcome'] = 'held'
@@ -428,6 +442,15 @@ def default_notify(junior, slot, count, text, gh=_gh):
     return '; '.join(problems) if problems else None
 
 
+TRANSIENT = ('not admitted', 'no start on ', 'remaining credit ',
+             'Claude Code login is held', 'the fleet is paused')
+
+
+def _transient(message):
+    """Whether a launcher refusal is one that a later try can pass."""
+    return any(message.startswith(prefix) for prefix in TRANSIENT)
+
+
 def recover_slot(junior, module, slot, root, run, write_brief, notify=None, now=None, pid=None,
                  count_start=None, uncount=None, count=None):
     """Pick up the lost `slot`: resume its session, else start a replacement. Returns a dict with
@@ -456,10 +479,56 @@ def recover_slot(junior, module, slot, root, run, write_brief, notify=None, now=
                 note = notify(slot, detail, text)
             except Exception as err:
                 note = f'{type(err).__name__}: {err}'
+        if note is not None:
+            reason = f'notification failed: {note}'
+            finish(module, path, slot, 'held', reason, now)
+            return {'outcome': 'failed', 'detail': reason}
         finish(module, path, slot, 'notified', f'owner lost {detail} times', now)
         if count is not None:
             count('lost-given-up', slot['ref'])
-        return {'outcome': 'given_up', 'reason': f'owner lost {detail} times', 'note': note}
+        return {'outcome': 'given_up', 'reason': f'owner lost {detail} times'}
+
+    def failed_or_held(message, code):
+        reason = message or f'exit {code}'
+        if _transient(reason):
+            finish(module, path, slot, 'held', reason, now)
+            return {'outcome': 'held', 'reason': reason}
+        finish(module, path, slot, 'failed', reason, now)
+        return {'outcome': 'failed', 'detail': reason}
+
+    def replacement():
+        try:
+            ids = junior.load_agent_id()
+            old = junior.ledger_record(ids, slot['session'])
+        except Exception:
+            old = None
+        parent = old.get('parent') if isinstance(old, dict) else None
+        helpers = helper_pending(junior, slot['session'])
+        brief = write_brief(slot, replacement_brief(slot, helpers), 'replace')
+        target = (['--pull-request', slot['pull_request']] if slot.get('pull_request')
+                  else ['--issue', slot.get('issue') or slot['ref']])
+        words = ['start', slot['worktree'], brief, '--agent', 'senior-engineer', '--parent',
+                 parent or 'none', '--detach', *target, '--recover', slot['ref']]
+        at2 = count_start() if count_start is not None else None
+        code2, out2, err2, timed_out2 = run(words)
+        if timed_out2:
+            finish(module, path, slot, 'held', 'timeout', now)
+            return {'outcome': 'timeout', 'detail': 'timeout'}
+        message2 = launcher_message(err2) or ''
+        if code2 == 0:
+            found = session_of(out2)
+            if found is not None:
+                finish(module, path, slot, 'started', f'replaced {slot["session"]}', now)
+                return {'outcome': 'started', 'session': found, 'kind': 'start'}
+            message2 = message2 or 'the launcher named no session'
+        if uncount is not None and at2 is not None:
+            uncount(at2)
+        return failed_or_held(message2, code2)
+
+    record = slot.get('record') if isinstance(slot.get('record'), dict) else {}
+    claude_models = getattr(junior, 'CLAUDE_CODE_MODELS', ())
+    if record.get('model') in claude_models:
+        return replacement()
     helpers = helper_pending(junior, slot['session'])
     brief_path = write_brief(slot, resume_brief(slot, helpers), 'resume')
     at = count_start() if count_start is not None else None
@@ -477,52 +546,15 @@ def recover_slot(junior, module, slot, root, run, write_brief, notify=None, now=
             return {'outcome': 'started', 'session': found, 'kind': 'continue'}
         if uncount is not None and at is not None:
             uncount(at)
-        reason = message or 'the launcher named no session'
-        finish(module, path, slot, 'held', reason, now)
-        return {'outcome': 'failed', 'detail': reason}
-    if code == 2 and message.startswith('no session'):
+        return failed_or_held(message or 'the launcher named no session', code)
+    if ((code == 2 and message.startswith('no session'))
+            or 'a Claude Code session is not continued' in message):
         if uncount is not None and at is not None:
             uncount(at)
-        try:
-            ids = junior.load_agent_id()
-            old = junior.ledger_record(ids, slot['session'])
-        except Exception:
-            old = None
-        parent = old.get('parent') if isinstance(old, dict) else None
-        helpers = helper_pending(junior, slot['session'])
-        replacement = write_brief(slot, replacement_brief(slot, helpers), 'replace')
-        target = (['--pull-request', slot['pull_request']] if slot.get('pull_request')
-                  else ['--issue', slot.get('issue') or slot['ref']])
-        words = ['start', root, replacement, '--agent', 'senior-engineer', '--parent',
-                 parent or 'none', '--detach', *target, '--recover', slot['ref']]
-        at2 = count_start() if count_start is not None else None
-        code2, out2, err2, timed_out2 = run(words)
-        if timed_out2:
-            finish(module, path, slot, 'held', 'timeout', now)
-            return {'outcome': 'timeout', 'detail': 'timeout'}
-        message2 = launcher_message(err2) or ''
-        if code2 == 0:
-            found = session_of(out2)
-            if found is not None:
-                finish(module, path, slot, 'started', f'replaced {slot["session"]}', now)
-                return {'outcome': 'started', 'session': found, 'kind': 'start'}
-            message2 = message2 or 'the launcher named no session'
-        if uncount is not None and at2 is not None:
-            uncount(at2)
-        if code2 == 1 and message2.startswith('not admitted'):
-            finish(module, path, slot, 'held', message2, now)
-            return {'outcome': 'held', 'reason': message2}
-        reason = message2 or f'exit {code2}'
-        finish(module, path, slot, 'held', reason, now)
-        return {'outcome': 'failed', 'detail': reason}
-    if uncount is not None and at is not None and code != 0:
+        return replacement()
+    if uncount is not None and at is not None:
         uncount(at)
-    if code == 1 and message.startswith('not admitted'):
-        finish(module, path, slot, 'held', message, now)
-        return {'outcome': 'held', 'reason': message}
-    reason = message or f'exit {code}'
-    finish(module, path, slot, 'held', reason, now)
-    return {'outcome': 'failed', 'detail': reason}
+    return failed_or_held(message, code)
 
 
 def candidates(round_, passing, free, limit, allowed):
@@ -550,8 +582,20 @@ def candidates(round_, passing, free, limit, allowed):
                     continue
                 round_.count('lost-held', f"{slot['ref']} {reason}")
 
+    def still_there(slot):
+        try:
+            current = round_.module.snapshot()
+            if gate_word(round_.module, current) != 'open':
+                return False
+            return any(other.get('session') == slot['session']
+                       and other.get('loss') == slot['loss']
+                       for other in lost_slots(round_.junior, round_.module, current,
+                                               round_.clock()))
+        except Exception:
+            return False
+
     def can_start(free, slot=None):
-        return not stopped[0]
+        return not stopped[0] and still_there(slot)
 
     def make_start(slot):
         def start(free):
@@ -614,5 +658,6 @@ def candidates(round_, passing, free, limit, allowed):
         item = {'ref': str(slot['ref']).lower(), 'status': 'In progress', 'level': None,
                 'created': str(slot.get('started') or ''), 'red': False, 'started': True,
                 'open_pull_request': bool(slot.get('pull_request'))}
-        candidates.append(passing.candidate(item, make_start(slot), can_start, kind='lost'))
+        candidates.append(passing.candidate(
+            item, make_start(slot), lambda free, slot=slot: can_start(free, slot), kind='lost'))
     return candidates, False, finish

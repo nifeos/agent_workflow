@@ -664,17 +664,8 @@ def command_start(module, confirm_second=False, fleet_read=None):
     that were cut short; refuse first when another fleet was active."""
     before = module.snapshot()
     _word, old_since = module.gate(before)
-    if (_word == module.PAUSED
-            and module.stopped_reason(before) != module.SHUTDOWN_REASON):
-        try:
-            junior, _orchestrator = modules()
-            lost = load_lost()
-            now = datetime.datetime.now(datetime.timezone.utc)
-            for slot in lost.lost_slots(junior, module, before, now):
-                lost.mark_manual(module, module.default_state_path(), slot,
-                                 'a person stopped or paused the fleet', now)
-        except Exception:
-            pass
+    manual = (_word == module.PAUSED
+              and module.stopped_reason(before) != module.SHUTDOWN_REASON)
     start = load_start()
     read = start.fleet_read if fleet_read is None else fleet_read
     try:
@@ -697,6 +688,16 @@ def command_start(module, confirm_second=False, fleet_read=None):
         print(notice)
     _word, since, _changed = module.set_gate(module.STARTED)
     print('started' if old_since is None else f'started since {since}')
+    if manual:
+        try:
+            junior, _orchestrator = modules()
+            lost = load_lost()
+            now = datetime.datetime.now(datetime.timezone.utc)
+            for slot in lost.lost_slots(junior, module, before, now):
+                lost.mark_manual(module, module.default_state_path(), slot,
+                                 'a person stopped or paused the fleet', now)
+        except Exception as err:
+            print(f'orchestrator: could not mark lost slots manual: {err}', file=sys.stderr)
     state = module.snapshot()
     if state['queue']:
         print(f"queued {len(state['queue'])}; script/opencode_junior drain starts the next one")
@@ -1622,6 +1623,69 @@ def selftest_cases(part):
                    (1, '', 'orchestrator: another fleet could not be read: no network\n', True,
                     0, 'orchestrator: another fleet could not be read: no network; '
                         'confirmed second\n', True, module.STARTED))
+
+        with scratch() as home:
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '7' * 26
+            tree = os.path.join(home, 'tree')
+            os.makedirs(tree)
+            started_at = '2027-01-01T00:00:00Z'
+            with open(os.path.join(sessions, session + '.json'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'owner': 'o', 'agent': 'senior-engineer',
+                           'model': None, 'issue': 'o/r#7', 'pull_request': 'o/r#7',
+                           'worktree': tree, 'status': 'running', 'started': started_at,
+                           'runs': 1, 'launcher_pid': 999999}, f)
+            refused = say('start', fleet_read=lambda: [
+                ('elsewhere', start.parse_time(minutes_ago(5)))], **person)
+            before_lost = module.snapshot().get('lost')
+            accepted = say('start', fleet_read=lambda: [], **person)
+            lost = module.snapshot().get('lost') or {}
+            key = f'{session}:1:{started_at}:999999'
+            outcome = (lost.get('o/r#7') or {}).get('keys', {}).get(key, {}).get('outcome')
+            expect('start marks a person\'s lost slot manual only after it starts',
+                   (refused[0], before_lost, accepted[0], outcome),
+                   (1, None, 0, 'manual'))
+            state = module.load_state(path)
+            state['lost'] = {'o/r#7': {'count': 3, 'keys': {}, 'notified': True}}
+            module.save_state(path, state)
+            told = say('status', count=lambda: 0, **person)
+            lines = [line for line in told[1].split('\n') if line.startswith('lost ')]
+            expect('status prints a lost line',
+                   (told[0], lines),
+                   (0, ['lost o/r#7 lost=3 given up: a person must start it again']))
+
+        with scratch() as home:
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '8' * 26
+            tree = os.path.join(home, 'tree')
+            os.makedirs(tree)
+            with open(os.path.join(sessions, session + '.json'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'owner': 'o', 'agent': 'senior-engineer',
+                           'model': None, 'issue': 'o/r#8', 'pull_request': 'o/r#8',
+                           'worktree': tree, 'status': 'running',
+                           'started': '2027-01-01T00:00:00Z', 'runs': 1,
+                           'launcher_pid': 999999}, f)
+            real_load_lost = globals()['load_lost']
+
+            def broken_lost():
+                raise RuntimeError('lost boom')
+
+            globals()['load_lost'] = broken_lost
+            try:
+                told = say('start', fleet_read=lambda: [], **person)
+            finally:
+                globals()['load_lost'] = real_load_lost
+            expect('start reports a failure to mark lost slots manual',
+                   (told[0], 'could not mark lost slots manual: lost boom' in told[2]),
+                   (0, True))
 
         with scratch():
             path = module.default_state_path()

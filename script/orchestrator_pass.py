@@ -28478,6 +28478,53 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             'step that is not done.',
                             [], 'started'))
 
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    r = once(gh=Allowance(world=wait_world(issues=(1,))), dry=True)
+                    expect('a lost slot dry run says what it would recover',
+                           (r.code, f'would recover {old_session} o/a#1' in r.out,
+                            module.snapshot().get('lost')),
+                           (0, True, None))
+
+                with scratch() as home:
+                    set_policy(slots=2, per_owner=3)
+                    tree = os.path.join(home, 'worktree')
+                    os.makedirs(tree)
+                    os.makedirs(os.path.dirname(junior.session_path('x', '.json')),
+                                exist_ok=True)
+                    lost_started = ago(minutes=20)
+                    state_with()
+                    junior.write_state(junior.session_path(old_session, '.json'), {
+                        'session': old_session, 'owner': 'o', 'agent': 'senior-engineer',
+                        'model': None, 'pull_request': 'o/a#1', 'issue': 'o/a#1',
+                        'worktree': tree, 'status': 'running', 'started': lost_started,
+                        'ended': None, 'exit': None, 'runs': 1, 'launcher_pid': 999999})
+                    commands = Commands({
+                        ('continue', tree): lambda argv: (
+                            1, '', 'opencode_junior: not admitted (slots full 2/2); a lost slot '
+                            'is never queued\n', False)})
+                    r = once(commands=commands, gh=Allowance(world=wait_world(issues=(1,))))
+                    key = f'{old_session}:1:{lost_started}:999999'
+                    outcome = (module.snapshot().get('lost', {}).get('o/a#1', {})
+                               .get('keys', {}).get(key, {}).get('outcome'))
+                    expect('a held lost slot leaves its loss for a later pass',
+                           (r.code,
+                            any(part.startswith('lost-held 1 (o/a#1')
+                                for part in r.parts),
+                            memory()['starts'], outcome),
+                           (0, True, [], 'held'))
+
         finally:
             junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)

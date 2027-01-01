@@ -455,7 +455,8 @@ accepted on a detached `start` or `continue` of a slot whose owner session was l
 issue as existing work, never queues, gives the resumed session its helper server, and keeps the
 session's issue and pull request. `status` also prints the `lost` lines of
 `script/orchestrator_lost.py`. The name `--recover` and the `lost` lines are provisional, minted
-2027-01-01 (UTC) by lane/894-lost-sessions. The disk floor runs the policy's `prune_command`
+2027-01-01 (UTC) by lane/894-lost-sessions. `helper_server_alive` checks the process table so a
+stale pid file does not stop a new helper server. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -4726,6 +4727,22 @@ def hand_on(state, again):
         'requested': utc_now(), 'by': session, 'role': AGENT}, again['text'])
 
 
+def helper_server_alive(session, pid):
+    """Whether `pid` is this session's helper server, from the process table. Name: provisional,
+    minted 2027-01-01 (UTC) by lane/894-lost-sessions."""
+    if not alive(pid):
+        return False
+    try:
+        entry = process_arguments().get(pid)
+        if entry is None:
+            return False
+        words = entry[1]
+        return (any(os.path.basename(word) == 'helper' for word in words)
+                and 'serve' in words and session in words)
+    except Exception:
+        return alive(pid)
+
+
 def start_helper_server(state):
     """Start the helper server beside this detached senior; swallow every failure and print it on
     stderr. A server already alive for the session is left serving, so a resumed owner shares it.
@@ -4735,7 +4752,8 @@ def start_helper_server(state):
         pid_path = session_path(state['session'], '.helper.pid')
         with open(pid_path, encoding='utf-8') as f:
             recorded = int(f.read().strip())
-        if recorded > 0 and recorded != os.getpid() and alive(recorded):
+        if recorded > 0 and recorded != os.getpid() \
+                and helper_server_alive(state['session'], recorded):
             return
     except (OSError, ValueError):
         pass
@@ -7223,16 +7241,12 @@ def run_continue(args):
         request = {'worktree': os.path.realpath(args.worktree),
                    'pull_request': state.get('pull_request'), 'agent': role,
                    'parent': parent}
-        if recover_issue is not None:
-            try:
-                orchestrator.release(args.session, state_path)
-            except orchestrator.Error as err:
-                raise Failure(str(err))
         target_issue = waiting_issue if waiting_issue is not None else recover_issue
         try:
-            decision = orchestrator.admit(policy, state_path, request, args.session, row_owner,
-                                          target_issue, pid=os.getpid(), queue=False,
-                                          behind_queue=False)
+            decision = orchestrator.admit(
+                policy, state_path, request, args.session, row_owner, target_issue,
+                pid=os.getpid(), queue=False, behind_queue=False,
+                replace_session=args.session if recover_issue is not None else None)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -8713,8 +8727,6 @@ def parse(argv):
                 raise Failure('--recover must name the --issue it takes up')
             if ns.issue is None and ns.pull_request is None:
                 raise Failure('--recover needs --issue or --pull-request on a start')
-        elif command != 'continue':
-            raise Failure('--recover needs start or continue')
     if command == 'continue' and ns.pull_request is not None and ns.slot is None:
         raise Failure('--pull-request on a continue needs --slot')
     if ns.slot is not None:

@@ -60,7 +60,7 @@ gone. When the slot's owner session is lost, the server calls `script/orchestrat
 start the issue again: it waits while the shutdown service's gate is closed, starts nothing while a
 person's gate is closed, and resumes the same session or starts a replacement from the record.
 The server writes its pid in `<session>.helper.pid`, so a resumed owner's launcher leaves a live
-server serving instead of starting a second one. The names `SLOT_LAUNCHER`, `helper_pid_path`,
+server serving instead of starting a second one. The names `SLOT_LAUNCHER`, `RETRY_SECONDS`, `helper_pid_path`,
 `run_slot_launcher`, `write_lost_brief` and `recover_lost_slot` are
 provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 
@@ -209,6 +209,7 @@ import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -229,6 +230,8 @@ PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 JUNIOR_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 # Name: provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
 SLOT_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
+# Seconds before a held lost-slot recovery is tried again by the server.
+RETRY_SECONDS = 30
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 LAUNCH_SECONDS = 120
 # Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
@@ -1551,11 +1554,11 @@ def recover_lost_slot(junior, session, attempted):
         if gate == 'shutdown':
             return False, True
         if gate == 'person':
-            attempted.add(slot['loss'])
+            attempted[slot['loss']] = float('inf')
             return False, False
-        if slot['loss'] in attempted:
+        until = attempted.get(slot['loss'])
+        if until is not None and time.monotonic() < until:
             return False, False
-        attempted.add(slot['loss'])
         result = lost.recover_slot(
             junior, orchestrator, slot, ROOT,
             run=lambda words: run_slot_launcher(junior, words),
@@ -1573,6 +1576,10 @@ def recover_lost_slot(junior, session, attempted):
         elif outcome in ('held', 'failed', 'timeout'):
             print(f"helper: lost slot {slot['ref']} not picked up: "
                   f"{result.get('reason') or result.get('detail')}", file=sys.stderr)
+        if outcome in ('held', 'timeout'):
+            attempted[slot['loss']] = time.monotonic() + RETRY_SECONDS
+        else:
+            attempted[slot['loss']] = float('inf')
         return junior.launcher_running(session), False
     except Exception as err:
         print(f'helper: lost slot check failed: {type(err).__name__}: {err}', file=sys.stderr)
@@ -1645,7 +1652,7 @@ def serve(session):
             server.close()
             os._exit(1)
         children = {}
-        attempted = set()
+        attempted = {}
         while True:
             reap_children(junior, children)
             reap_juniors(junior, session)
@@ -1683,6 +1690,9 @@ def serve(session):
     finally:
         with contextlib.suppress(OSError):
             os.close(writer)
+        for name in (f'{session}.helper', helper_pid_path(session)):
+            with contextlib.suppress(OSError):
+                os.unlink(name)
         os._exit(code)
 
 
@@ -3977,19 +3987,200 @@ def selftest():
                        lost.lost_lines(orchestrator.snapshot(state_path))),
                       ('started', 'skipped', 1, 2, 'started', 'given_up', 1,
                        ['lost o/r#1 lost=3 given up: a person must start it again']))
+                claude_slot = dict(slot, ref='o/r#2', issue='o/r#2', pull_request='o/r#2',
+                                   session='ses_' + 'c' * 26, loss='claude-1',
+                                   record={'model': 'claude-code/claude-sonnet-5.6'})
+                claude_calls = []
+
+                def claude_run(words):
+                    claude_calls.append(list(words))
+                    if words[0] == 'start':
+                        return 0, f'session {"ses_" + "d" * 26}\n', '', False
+                    return 1, '', ('opencode_junior: a Claude Code session is not continued; '
+                                   'start a new one\n'), False
+
+                claude_result = lost.recover_slot(
+                    junior, orchestrator, claude_slot, ROOT, claude_run, brief, now=now,
+                    pid=os.getpid())
+                check(failures, 'helper 36 a Claude session is replaced in the slot worktree',
+                      (claude_result.get('outcome'), [call[0] for call in claude_calls],
+                       claude_calls[0][1] if claude_calls else None),
+                      ('started', ['start'], worktree))
+                bad_slot = dict(slot, ref='o/r#3', issue='o/r#3', pull_request=None,
+                                session='ses_' + 'e' * 26, loss='bad-1')
+                bad_calls = []
+
+                def bad_run(words):
+                    bad_calls.append(list(words))
+                    return 1, '', ('opencode_junior: the brief does not say which step this '
+                                   'senior-engineer is for\n'), False
+
+                bad_first = lost.recover_slot(
+                    junior, orchestrator, bad_slot, ROOT, bad_run, brief, now=now,
+                    pid=os.getpid())
+                bad_second = lost.recover_slot(
+                    junior, orchestrator, bad_slot, ROOT, bad_run, brief, now=now,
+                    pid=os.getpid())
+                check(failures, 'helper 36 a permanent failure is not retried',
+                      (bad_first.get('outcome'), bad_second.get('outcome'), len(bad_calls)),
+                      ('failed', 'skipped', 1))
+                note_slot = dict(slot, ref='o/r#4', issue='o/r#4', pull_request=None,
+                                 session='ses_' + 'f' * 26, loss='note-1')
+                current = orchestrator.load_state(state_path)
+                current.setdefault('lost', {})['o/r#4'] = {
+                    'count': 2, 'keys': {}, 'notified': False}
+                orchestrator.save_state(state_path, current)
+                note_first = lost.recover_slot(
+                    junior, orchestrator, note_slot, ROOT, run, brief, now=now,
+                    pid=os.getpid(), notify=lambda _s, _c, _t: 'gh failed')
+                note_second = lost.recover_slot(
+                    junior, orchestrator, note_slot, ROOT, run, brief, now=now,
+                    pid=os.getpid(), notify=lambda _s, _c, _t: None)
+                current = orchestrator.snapshot(state_path)
+                check(failures, 'helper 36 a failed maintainer notice is tried again',
+                      (note_first.get('outcome'), note_second.get('outcome'),
+                       current.get('lost', {}).get('o/r#4', {}).get('notified')),
+                      ('failed', 'given_up', True))
+                check(failures, 'helper 36 a recovered slot leaves no lost line',
+                      any(line.startswith('lost o/r#2') for line in
+                          lost.lost_lines(orchestrator.snapshot(state_path))), False)
+                wait_session = 'ses_' + '5' * 26
+                wait_started = '2027-01-01T00:00:00Z'
+                junior.write_state(junior.session_path(wait_session, '.json'), {
+                    'session': wait_session, 'owner': 'o', 'agent': 'senior-engineer',
+                    'model': None, 'issue': 'o/r#5', 'pull_request': 'o/r#5',
+                    'worktree': worktree, 'status': 'running', 'started': wait_started,
+                    'runs': 1, 'launcher_pid': 999999})
+                _loaded.pop('orchestrator', None)
+                _loaded.pop('lost', None)
+                early = recover_lost_slot(
+                    junior, wait_session,
+                    {f'{wait_session}:1:{wait_started}:999999': float('inf')})
+                check(failures, 'helper 36 a held loss waits for its retry time',
+                      early, (False, False))
             finally:
                 for name, value in (('XDG_STATE_HOME', old_state), ('XDG_CACHE_HOME', old_cache)):
                     if value is None:
                         os.environ.pop(name, None)
                     else:
                         os.environ[name] = value
+
+            # 37: the server records a given-up loss and a held one.
+            world = World(box, scripts)
+            try:
+                started = '2027-01-01T00:00:00Z'
+                row = {'session': world.session, 'owner': world.owner, 'lane': 'o/r#1',
+                       'started': started, 'heartbeat': started, 'pid': 999999}
+                world.hold_lock()
+                world.write_state(worktree=world.worktree, issue='o/r#1',
+                                  pull_request='o/r#1', runs=1, started=started)
+                world.write_orchestrator({
+                    'rows': [row], 'queue': [], 'last_prune': None,
+                    'lost': {'o/r#1': {'count': 2, 'keys': {}, 'notified': False}}})
+                world.start_server()
+                world.release_lock()
+                deadline = time.monotonic() + 8
+                notified = False
+                while time.monotonic() < deadline:
+                    notified = bool(world.orchestrator().get('lost', {}).get(
+                        'o/r#1', {}).get('notified'))
+                    if notified:
+                        break
+                    time.sleep(0.05)
+                check(failures, 'helper 37 the server gives up a third loss and comments on it',
+                      (notified, len(world.slots()),
+                       [call['args'][1] for call in world.gh_calls() if call['args'][:2]
+                        == ['issue', 'comment']]),
+                      (True, 0, ['comment']))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                started = '2027-01-01T00:00:00Z'
+                row = {'session': world.session, 'owner': world.owner, 'lane': 'o/r#1',
+                       'started': started, 'heartbeat': started, 'pid': 999999}
+                world.hold_lock()
+                world.write_state(worktree=world.worktree, issue='o/r#1',
+                                  pull_request='o/r#1', runs=1, started=started)
+                world.write_orchestrator({'rows': [row], 'queue': [], 'last_prune': None})
+                world.set_slots([{'launcher_exit': 1,
+                                  'stderr': ('opencode_junior: not admitted (slots full 1/1); '
+                                             'a lost slot is never queued\n')}])
+                world.start_server()
+                world.release_lock()
+                deadline = time.monotonic() + 8
+                held = False
+                while time.monotonic() < deadline:
+                    keys = world.orchestrator().get('lost', {}).get('o/r#1', {}).get('keys', {})
+                    held = any(entry.get('outcome') == 'held' for entry in keys.values())
+                    if held:
+                        break
+                    time.sleep(0.05)
+                check(failures, 'helper 37 the server records a held recovery',
+                      (held, len(world.slots())), (True, 1))
+            finally:
+                world.close()
+
+            # 38: the slot launcher paths and a failed lost-slot check.
+            home38 = tempfile.mkdtemp(dir=box)
+            slot_script = os.path.join(home38, 'slot.py')
+            with open(slot_script, 'w', encoding='utf-8') as f:
+                f.write('import sys, time\n'
+                        'if "sleep" in sys.argv:\n'
+                        '    time.sleep(2)\n'
+                        'print("session ses_" + "a" * 26)\n')
+            saved_slot = (SLOT_LAUNCHER, LAUNCH_SECONDS, subprocess.run)
+            try:
+                globals()['SLOT_LAUNCHER'] = slot_script
+                globals()['LAUNCH_SECONDS'] = 0.2
+                ok = run_slot_launcher(load_launcher(), ['ok'])
+
+                def slow(*_args, **_kwargs):
+                    raise subprocess.TimeoutExpired(['x'], 0.2, output=b'late', stderr=b'err')
+
+                subprocess.run = slow
+                timed = run_slot_launcher(load_launcher(), ['sleep'])
+
+                def boom(*_args, **_kwargs):
+                    raise OSError('no exec')
+
+                subprocess.run = boom
+                failed = run_slot_launcher(load_launcher(), ['ok'])
+            finally:
+                globals()['SLOT_LAUNCHER'] = saved_slot[0]
+                globals()['LAUNCH_SECONDS'] = saved_slot[1]
+                subprocess.run = saved_slot[2]
+            check(failures, 'helper 38 the slot launcher reports success, timeout and error',
+                  (ok[0], ok[1].startswith('session '), timed, failed[0], failed[2]),
+                  (0, True, (None, 'late', 'err', True), 1, 'no exec'))
+
+            saved_loaded = dict(_loaded)
+
+            class BadLauncher:
+                def launcher_running(self, _session):
+                    return False
+
+                def load_orchestrator(self):
+                    raise RuntimeError('boom')
+
+            try:
+                _loaded.clear()
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    bad = recover_lost_slot(BadLauncher(), 'ses_' + 'a' * 26, {})
+            finally:
+                _loaded.clear()
+                _loaded.update(saved_loaded)
+            check(failures, 'helper 38 a lost-slot check failure is reported',
+                  (bad, 'lost slot check failed' in err.getvalue()), ((False, False), True))
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 36 cases pass')
+    print('helper selftest: 37 cases pass')
     return 0
 
 
