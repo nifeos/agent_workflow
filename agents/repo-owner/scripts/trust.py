@@ -227,6 +227,18 @@ def author_trusted(login, trust):
     return login in trust.members or login in trust.bots
 
 
+def trusted_by(lists, trust, author_login):
+    """The function of a GraphQL author that is true when `author_trusted` accepts its login in
+    `lists` or in `wait_trust(lists)`. `author_login` is `triage.author_login`."""
+    both = (lists, wait_trust(lists))
+
+    def trusted(author):
+        login = author_login(author)
+        return any(author_trusted(login, one) for one in both)
+
+    return trusted
+
+
 def closer_trusted(login, repository, trust):
     """Whether the account that closed an issue of `repository` is trusted to have closed it, and
     whether a pull request of `repository` counts in test 4 of `deps.py`.

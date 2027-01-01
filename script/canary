@@ -449,7 +449,6 @@ class Canary:
                 f'disk_floor_gb = {self.disk_floor}\n'
                 # the canary starts and stops each session itself
                 'helpers_per_slot = 0\n'
-                f'unfinished_exempt = [{json.dumps(self.repository)}]\n'
                 # no launcher starts the next step itself: this run counts and stops its own starts
                 '\n[pass]\nstarts_per_day = 0\n')
 
@@ -2265,8 +2264,8 @@ def check_settings(rig, expect):
     policy = module.load_policy(env=canary.env, announce=False)
     expect(24, 'the policy',
            tuple(policy[key] for key in (
-               'slots', 'per_owner', 'disk_floor_gb', 'unfinished_exempt', 'reserve_usd')),
-           (4, 4, 0, [REPOSITORY], module.DEFAULTS['reserve_usd']))
+               'slots', 'per_owner', 'disk_floor_gb', 'reserve_usd')),
+           (4, 4, 0, module.DEFAULTS['reserve_usd']))
     wanted = config.load(env={})
     wanted['lease']['repository'] = REPOSITORY
     wanted['claim']['command'] = ''
@@ -2588,6 +2587,23 @@ def selftest():
                   f'  printf \'%s\\n\' {shlex.quote(issues_json)}\n'
                   '  exit 0\n'
                   'fi\n'
+                  'if [ "$1" = api ] && [ "$2" = graphql ]; then\n'
+                  '  printf \'%s\\n\' \'{"data":{"repository":{"pullRequest":{"state":"OPEN",'
+                  '"isDraft":true,"isCrossRepository":false,"body":"Security: no\\n",'
+                  '"lastEditedAt":null,"createdAt":"2026-01-01T00:00:00Z",'
+                  '"author":{"__typename":"User","login":"member"},'
+                  '"labels":{"totalCount":0,"nodes":[]},"files":{"totalCount":0,"nodes":[]},'
+                  '"closingIssuesReferences":{"totalCount":0,"nodes":[]},'
+                  '"comments":{"nodes":[]},"reviews":{"nodes":[]},'
+                  '"headRefOid":"0000000000000000000000000000000000000000",'
+                  '"changedFiles":0}}}}\'\n'
+                  '  exit 0\n'
+                  'fi\n'
+                  'if [ "$1" = api ] && [ "$2" = "-X" ] && [ "$3" = POST ]; then\n'
+                  '  case "$4" in\n'
+                  '    repos/o/r/issues/*/comments) printf \'{}\\n\'; exit 0;;\n'
+                  '  esac\n'
+                  'fi\n'
                   'if [ "$1" = api ] && [ "$2" = "--paginate" ] && [ "$4" = "--jq" ] '
                   '&& [ "$5" = ".[].login" ]; then\n'
                   '  case "$3" in\n'
@@ -2610,12 +2626,8 @@ def selftest():
                     f.write(text)
                 os.chmod(os.path.join(tmp, 'bin', name), 0o755)
             with open(os.path.join(tmp, 'policy.toml'), 'w', encoding='utf-8') as f:
-                # the exempt repository keeps the launcher's cap on unfinished pull requests from
-                # reading GitHub
                 f.write('[host]\nslots = 6\nper_owner = 6\ndisk_floor_gb = 0\n'
-                        'unfinished_exempt = ["o/r"]\n'
-                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
-                        '[queue]\norder = "oldest-waiting-first"\n')
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             for check in checks:
                 rig = None
                 try:
@@ -2634,6 +2646,9 @@ def selftest():
                 if not re.match(
                     r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)'
                     r'|api repos/o/r$'
+                    r'|api graphql -f owner=o -f name=r -F number=[0-9]+ -f query=query\(\$owner:String!.*$'
+                    r'|api -X POST repos/o/r/issues/[0-9]+/comments -f body=Model choice for '
+                    r'[a-z-]+: .* ran\.$'
                     r'|api --paginate orgs/[^/]+/members\?per_page=100 --jq \.\[\]\.login$'
                     r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments\?per_page=100$'
                     r'|api graphql --paginate --slurp -f owner=o -f name=r -f query='

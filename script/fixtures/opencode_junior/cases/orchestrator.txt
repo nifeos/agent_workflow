@@ -1,12 +1,9 @@
 orchestrator example policy
 orchestrator example leaves flash_host at token-pass
-orchestrator example cap keys
 orchestrator example leaves claude_seniors off
 orchestrator example leaves claude_standard_until off
 orchestrator defaults source
 orchestrator defaults values
-cap 14 the cap keys default
-cap 14 claude_seniors defaults to 0
 claude_standard_until defaults to None
 flash_host defaults to token-pass
 orchestrator defaults line
@@ -18,18 +15,6 @@ orchestrator refuses per_owner text
 orchestrator refuses floor negative
 orchestrator refuses reserve text
 orchestrator refuses prune a number
-orchestrator refuses order other
-orchestrator refuses cap 14 limit negative
-orchestrator refuses cap 14 limit a bool
-orchestrator refuses cap 14 limit text
-orchestrator refuses cap 14 exempt a string
-orchestrator refuses cap 14 exempt a number
-orchestrator refuses cap 14 exempt no owner
-orchestrator refuses cap 14 exempt number zero
-orchestrator refuses cap 14 claude_seniors a bool
-orchestrator refuses cap 14 claude_seniors negative
-orchestrator refuses cap 14 claude_seniors text
-orchestrator refuses cap 14 claude_seniors a float
 orchestrator refuses claude_standard_until a date only
 orchestrator refuses claude_standard_until an offset
 orchestrator refuses claude_standard_until no zone
@@ -41,8 +26,6 @@ orchestrator refuses flash_host an unknown name
 orchestrator refuses flash_host empty
 orchestrator refuses flash_host a list
 orchestrator refuses flash_host a bool
-cap 14 the cap keys are read
-cap 14 claude_seniors is read
 claude_standard_until is read
 claude_standard_until in the past is read
 claude_standard_until message
@@ -101,32 +84,23 @@ orchestrator drain on an empty queue
 orchestrator drain starts the oldest request
 drain line
 orchestrator drain leaves a blocked queue
-orchestrator old risk order refused
-orchestrator deadline order loads
-orchestrator unknown order refused
-orchestrator bad minutes_per_rank refused
-orchestrator deadline order drains by deadline
-orchestrator oldest order unchanged
-orchestrator deadline order keeps rank order in a deep backlog
-orchestrator deadline order starts an old rank-3 request before a newer rank-0
-orchestrator deadline order starts a rank-0 request with the earlier deadline
-orchestrator deadline order reads minutes_per_rank
-orchestrator deadline tie starts the oldest request
-orchestrator deadline reads an unparsed time as the epoch
-orchestrator deadline caps a huge rank
-orchestrator deadline order skips a capped owner
-orchestrator deadline order names the best refusal
-orchestrator deadline order queues behind an earlier deadline
-orchestrator deadline order skips a capped queued owner
-orchestrator deadline order queues behind an equal deadline
-orchestrator deadline order admits ahead of a later deadline
-orchestrator deadline order queues behind an old rank-3 request
-orchestrator deadline admit reads minutes_per_rank
-orchestrator oldest order admits ahead of the queue
+orchestrator old queue settings ignored
+orchestrator queue order drains red before urgent before high
+orchestrator queue order next_index picks the red request
+orchestrator queue order drains started before not started
+orchestrator queue order drains a stored urgent level before older medium
+orchestrator queue order drains a stored started flag before not started
+orchestrator queue order refuses a new request behind a queued ref
+orchestrator queue order refuses a new request behind a queued lane
+orchestrator queue order counts only queued owners under the cap
+orchestrator queue order admits when behind_queue is false
+orchestrator queue order admits ahead of a later queued entry
 orchestrator repo-owner start queues by repository
 orchestrator repo-owner start ignores the launcher's cap
 a top-level reviewer at full slots is refused, not queued
-a passed deadline does not hold a reviewer back
+a queued start does not hold a reviewer back
+a start without --chosen is refused behind the queue
+a start with --chosen is admitted behind the queue
 status counts no reviews and no hand-offs
 status lists the reviews, the waiting one first, without the brief
 status prints a damaged review beside a good one
@@ -166,21 +140,8 @@ paused refuses drain
 gate closes before admission
 started again allows a start
 paused leaves wait, status, mint, hand-off and withdraw
-cap 1 at the limit a new issue is refused and nothing is left
-cap 2 one under the limit it starts
-cap 3 only a new lane is checked
-cap 4 an exempt issue starts and reads nothing
-cap 9 an unreadable count refuses a new lane
-cap 9 a start that names no issue
-cap 8 the App is trusted and a user of its login is not; the real blocker and severity readers
-cap 11 a capped entry is dropped and the next one starts
-cap 12 a capped entry alone leaves the queue empty
-cap 12 another failure still ends the drain
-cap 18 only a seat lane is never queued
-cap 13 a queued start is checked again when drain lets it go
-cap 19 a senior queued for a pull request keeps its exemption
-cap 17 the named issue is the one checked, direct and drained
-cap 16 a lane role may name its target in the foreground
-cap 15 status with no kept count reads nothing
-cap 15 the count that was read is kept and an unreadable one is not
-cap 15 a count that cannot be kept does not stop the start
+a new lane starts with more unfinished pull requests than the old limit
+an old policy with one retired key names it and starts
+only a seat lane is never queued
+another failure still ends the drain
+a lane role may name its target in the foreground

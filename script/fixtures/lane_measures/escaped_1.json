@@ -1,0 +1,22 @@
+{
+ "rateLimit": {
+  "cost": 1,
+  "remaining": 3999
+ },
+ "search": {
+  "issueCount": 2,
+  "pageInfo": {
+   "hasNextPage": true,
+   "endCursor": "e1"
+  },
+  "nodes": [
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/nife"
+    },
+    "number": 200,
+    "body": "Should have caught: code-review\n\nAn escaped defect.\n"
+   }
+  ]
+ }
+}

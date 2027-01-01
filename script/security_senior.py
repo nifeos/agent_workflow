@@ -27,10 +27,10 @@ line that says why no senior starts, or None. The first rule that holds decides:
    fenced code begins with those words and holds nothing more than a full stop or a reason in
    parentheses, or a line also says `Security: no`:
    `its class is not stated by one line that begins Security: yes`;
-4. rules 6 and 7 of `script/sonnet_fallback.py`: it carries `needs-bench`, or it carries
-   `needs-architect` and no labeler put that on after the trusted ruling of the newest trusted
-   `Ask:` with no other account editing a comment, or the first line of its body names an owner
-   other than `none`;
+4. rules 6 and 7 of `script/sonnet_fallback.py`: it carries `needs-bench` or `needs-owner`, which
+   always refuse like `needs-bench`, or it carries `needs-architect` and no labeler put that on
+   after the trusted ruling of the newest trusted `Ask:` with no other account editing a comment,
+   or the first line of its body names an owner other than `none`;
 5. rules 9, 10 and 11 of it: another account edited a comment, an `Ask:` waits for its ruling, or a
    wait is neither answered nor ended ("WHAT ENDS A WAIT" there). A security lane carries no STOP
    line to read from, so every event counts, and the body counts too, as in `script/stale_lanes`.

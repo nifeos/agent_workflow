@@ -9,9 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  coverage:
+  measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Above LIMIT in script/line_coverage (1500s) plus setup, so a hanging unit writes an
+    # out of time partial and compare reports it instead of the job being killed.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -22,13 +28,43 @@ jobs:
       - run: git -C head worktree add --detach ../base HEAD^1
       # Both measures at once, both with the head's script, which the base may not have.
       - run: |
-          python3 head/script/line_coverage measure base base.json &
+          python3 head/script/line_coverage shard base head "${{ matrix.shard }}/12" > units.json
+          python3 head/script/line_coverage measure base "base-${{ matrix.shard }}.json" --units units.json &
           base_measure=$!
-          python3 head/script/line_coverage measure head head.json &
+          python3 head/script/line_coverage measure head "head-${{ matrix.shard }}.json" --units units.json &
           head_measure=$!
           base_status=0
           head_status=0
           wait "$base_measure" || base_status=$?
           wait "$head_measure" || head_status=$?
           [ "$base_status" -eq 0 ] && [ "$head_status" -eq 0 ]
-      - run: python3 head/script/line_coverage compare base.json head.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: |
+            base-${{ matrix.shard }}.json
+            head-${{ matrix.shard }}.json
+          retention-days: 1
+          if-no-files-found: error
+
+  coverage:
+    needs: measure
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.measure.result }}" = "success"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: head
+          sparse-checkout: script
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: partials
+          merge-multiple: true
+      - run: |
+          python3 head/script/line_coverage merge base.json partials/base-*.json --expect 12
+          python3 head/script/line_coverage merge head.json partials/head-*.json --expect 12
+          python3 head/script/line_coverage compare base.json head.json

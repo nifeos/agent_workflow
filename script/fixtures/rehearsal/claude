@@ -1,6 +1,7 @@
 #!/bin/sh
-# The stand-in for Claude Code in `script/rehearsal`, run by the launcher as the final reviewer:
-# the brief is on standard input, and standard output is the result object the launcher reads.
+# The stand-in for Claude Code in `script/rehearsal`, run by the launcher as the plan and final
+# reviewer: the brief is on standard input, and standard output is the result object the launcher
+# reads.
 set -eu
 
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
@@ -11,11 +12,14 @@ finish() {
 trap finish EXIT
 
 cat > "$OUT/reviewer-prompt"
-TARGET=$(sed -n 's#^final https://github\.com/\([^/ ]*/[^/ ]*\)/pull/\([0-9][0-9]*\)$#\1 \2#p' \
+TARGET=$(sed -nE 's#^(plan|final) https://github\.com/([^/ ]*/[^/ ]*)/pull/([0-9][0-9]*)$#\1 \2 \3#p' \
     "$OUT/reviewer-prompt")
 [ "$(printf '%s\n' "$TARGET" | grep -c .)" -eq 1 ] || exit 1
-REPO=${TARGET% *}
-PR=${TARGET#* }
+KIND=${TARGET%% *}
+REST=${TARGET#* }
+REPO=${REST% *}
+PR=${REST#* }
+OWNER=${REPO%%/*}
 
 # rehearsal: the reviewer holds its slot until the scenario lets it go on; an exit here prints
 # nothing, which the launcher reads as a reviewer that did not start
@@ -28,18 +32,43 @@ while :; do
     sleep 0.1
 done
 
-# from agents/tasks/pull-request-reviewer/method.md: In a code review in nifeos or partsfoundry, first
-# run `script/post_review start <owner>/<repo>#<N> <start file>` from a checkout of
-# nifeos/agent_workflow at current `main`, and review the head it prints.
-# from agents/pull-request-reviewer.md: A code review in nifeos or partsfoundry: run `script/post_review post <owner>/<repo>#<N>
-#   <start file> <review file> [<comments file>]`, never `gh`.
-# rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
-printf '# Review of %s#%s at 0000000 (base 0000000)\n\n**Verdict:** merge as is\n\n## Verification\nCI on the head passed.\n## Not checked\nNothing was run locally.\n' \
-    "$REPO" "$PR" > "$OUT/review-body"
-{
-    "$REHEARSAL_ROOT/script/post_review" start "$REPO#$PR" "$OUT/review-start"
-    "$REHEARSAL_ROOT/script/post_review" post "$REPO#$PR" "$OUT/review-start" "$OUT/review-body"
-} > "$OUT/review-post" 2>&1
+if [ "$KIND" = plan ]; then
+    # from agents/pull-request-reviewer.md: Any other review: one with event `COMMENT` through `gh api repos/<o>/<r>/pulls/<N>/reviews`
+    # rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
+    printf '# Plan review of %s#%s at 0000000 (base 0000000)\n\n**Verdict:** hand off as is\n\n## Verification\nReviewed.\n## Not checked\nNothing was run locally.\n' \
+        "$REPO" "$PR" > "$OUT/review-body"
+    python3 -c 'import json, sys; print(json.dumps({"commit_id": "0" * 40, "event": "COMMENT", "body": open(sys.argv[1], encoding="utf-8").read(), "comments": []}))' \
+        "$OUT/review-body" > "$OUT/review-json"
+    gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input - \
+        < "$OUT/review-json" > "$OUT/review-post" 2>&1
+else
+    case "$OWNER" in
+        nifeos|partsfoundry|calef)
+            # from agents/tasks/pull-request-reviewer/method.md: In a code review in nifeos or partsfoundry, first
+            # run `script/post_review start <owner>/<repo>#<N> <start file>` from a checkout of
+            # nifeos/agent_workflow at current `main`, and review the head it prints.
+            # from agents/pull-request-reviewer.md: A code review in nifeos or partsfoundry: run `script/post_review post <owner>/<repo>#<N>
+            #   <start file> <review file> [<comments file>]`, never `gh`.
+            # rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
+            printf '# Review of %s#%s at 0000000 (base 0000000)\n\n**Verdict:** merge as is\n\n## Verification\nCI on the head passed.\n## Not checked\nNothing was run locally.\n' \
+                "$REPO" "$PR" > "$OUT/review-body"
+            {
+                "$REHEARSAL_ROOT/script/post_review" start "$REPO#$PR" "$OUT/review-start"
+                "$REHEARSAL_ROOT/script/post_review" post "$REPO#$PR" "$OUT/review-start" "$OUT/review-body"
+            } > "$OUT/review-post" 2>&1
+            ;;
+        *)
+            # from agents/pull-request-reviewer.md: Any other review: one with event `COMMENT` through `gh api repos/<o>/<r>/pulls/<N>/reviews`
+            # rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
+            printf '# Review of %s#%s at 0000000 (base 0000000)\n\n**Verdict:** merge as is\n\n## Verification\nCI on the head passed.\n## Not checked\nNothing was run locally.\n' \
+                "$REPO" "$PR" > "$OUT/review-body"
+            python3 -c 'import json, sys; print(json.dumps({"commit_id": "0" * 40, "event": "COMMENT", "body": open(sys.argv[1], encoding="utf-8").read(), "comments": []}))' \
+                "$OUT/review-body" > "$OUT/review-json"
+            gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input - \
+                < "$OUT/review-json" > "$OUT/review-post" 2>&1
+            ;;
+    esac
+fi
 
 printf '{"type":"result","is_error":false,"num_turns":2,"result":"Result: reviewed %s#%s",' \
     "$REPO" "$PR"
