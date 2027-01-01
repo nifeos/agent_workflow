@@ -35,9 +35,9 @@ pass longest startable first
 pass high before an older medium
 pass seats no owner before a Not before day
 pass seats an owner on a Not before day
-pass a day raises a medium to high
-pass a day raises a low to medium
-pass the days raise no further than high
+pass a day does not raise a medium to high
+pass a day does not raise a low
+pass days do not raise a low above high
 pass no Priority counts as medium before low
 pass the Priority is read from the field alone
 pass a text high with a medium field orders as medium
@@ -50,12 +50,12 @@ pass a failed page of ready issues
 pass a repeated cursor of ready issues
 pass longest startable first, an ask
 pass nothing startable comes last
-pass a triage seat keeps the first place
+pass a triage seat keeps its entry
 pass a second triage seat keeps the first place
 pass a kept place moves only what its seat saw
 pass a kept place does not raise the rank
 pass a low blocker takes the Priority of the high issue behind it
-pass more issues behind break the tie before waiting time
+pass issues behind do not break the tie before age
 pass reads the waiting graph once for several repositories
 pass with nothing startable reads the waiting graph once
 pass notes a circle once
@@ -77,14 +77,15 @@ pass queued seat keeps a slot for its lane
 pass resting review holds no slot
 pass reviews ignore the credit word
 pass github low starts no review
-pass daily limit starts no review
+pass daily limit starts the last review and stops
 pass reviews count as starts
 pass review time limit
 pass review next failed goes on
 pass review next failed goes on
 pass review dropped is logged
+pass damaged review ref settles as dropped
 pass two queued starts
-pass queue blocked by a capped owner
+pass queue skips a capped owner and waits on it
 pass queue failed ends the queue and not the seats
 pass queue failed ends the queue and not the seats
 pass queue refused by the host seats nobody

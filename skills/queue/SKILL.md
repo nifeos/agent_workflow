@@ -1091,9 +1091,8 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
 ready issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats. A repository's best startable issue takes the effective Priority from the issues
-behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
-"THE SEATS").
+when it seats. A pass seats by the one order of work, whose terms are in
+`skills/queue/order-of-work.md` (`script/orchestrator_pass.py`, "THE SEATS").
 While the status `[pass] new_work_status` names says start no new work, a pass starts no issue
 and seats only for a red `main` ("NEW WORK" there).
 
@@ -1113,7 +1112,7 @@ lines after the others, with the issues of its own repository in the line's orde
 
 ```
 The directions file orders these issues: put them first in Next, in this order, after a main-red
-issue, the issues that open pull requests wait for and a high-severity escaped defect. This lifts
+issue and the issues that open pull requests wait for. This lifts
 no test, hold or limit: <issues>
 ```
 

@@ -115,8 +115,7 @@ The waiting graph is every open issue of the trusted organizations, read with on
 states the edge, also when a `Blocked-by:` or `Blocks:` line states it too, and false when only a
 text line states it. Each issue carries `updatedAt`; `waiting_order` is the pure computation over
 accepted issue dicts and `(blocker, blocked)` edges; its `order` comes from `order_of_work.places`
-and the order of work is in the docstring of `script/order_of_work.py` until #979 creates
-`skills/queue/order-of-work.md`. An accepted open issue waits on each
+and the order of work is in `skills/queue/order-of-work.md`. An accepted open issue waits on each
 accepted open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and
 the `Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's
 `level` is the highest effective Priority of itself and every accepted open issue behind it, with

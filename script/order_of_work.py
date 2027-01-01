@@ -1,17 +1,18 @@
 """The one order of work: the place of an issue or a pull request in Next and the waiting graph.
 
-`places` gives the effective waiting graph over accepted open issues, `place` gives an item's
-place from that graph and its own fields, `reason` gives the words of that place for status,
-`startable` says whether an item may start, `choose` picks the first startable item, and
-`issue_item` and `pull_request_item` build the plain items `place` reads. Every name here is
-provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965; the order is in this
-docstring until #979 creates `skills/queue/order-of-work.md`.
+The home of the order is `skills/queue/order-of-work.md`. `places` gives the effective waiting
+graph over accepted open issues, `place` gives an item's place from that graph and its own fields,
+`reason` gives the words of that place for status, `startable` says whether an item may start,
+`choose` picks the first startable item, and `issue_item` and `pull_request_item` build the plain
+items `place` reads. Every name here is provisional, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#965.
 
 The order is: a red `main`; urgent work, started or not, oldest first; started work high to low,
 oldest first within each level; work not started high to low, oldest first within each level; with
 `backlog_last` an issue in `Backlog` after every not-started issue that is not in `Backlog`; tie by
 lowercased ref. An item with no level counts as medium; an issue in `Backlog` is not startable when
-`backlog_gate` is true.
+`backlog_gate` is true. An issue takes the highest level, and the started state, of every issue
+that waits for it.
 """
 
 import sys

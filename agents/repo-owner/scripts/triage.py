@@ -3927,6 +3927,33 @@ def selftest():
                 (0, ['#71 issue 71 [low]'], '',
                  0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
 
+            with tempfile.TemporaryDirectory() as policy_dir:
+                policy_file = os.path.join(policy_dir, 'orchestrator.toml')
+                before_policy = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+                try:
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = false\n')
+                    os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy_file
+                    gate_file_on = backlog_gate()
+                    fake_on, _ = ready_fixture(backlog_fixture)
+                    rc_file_on, out_file_on, err_file_on = run_main(['ready', 'o/r'], fake_on)
+                    with open(policy_file, 'w', encoding='utf-8') as f:
+                        f.write('[pass]\nstart_backlog = true\n')
+                    gate_file_off = backlog_gate()
+                    fake_off, _ = ready_fixture(backlog_fixture)
+                    rc_file_off, out_file_off, err_file_off = run_main(['ready', 'o/r'], fake_off)
+                finally:
+                    if before_policy is None:
+                        os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+                    else:
+                        os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = before_policy
+            cases.append((
+                'ready policy file start_backlog gates a Backlog issue',
+                (gate_file_on, rc_file_on, out_file_on.splitlines(), err_file_on,
+                 gate_file_off, rc_file_off, out_file_off.splitlines(), err_file_off),
+                (True, 0, ['#71 issue 71 [low]'], '',
+                 False, 0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
+
             blocker_fixture = [
                 issue(10, '2026-12-18T00:00:00Z', '', priority='high'),
                 issue(11, '2026-12-18T00:00:00Z', '', priority='high', assignees=('calef',)),

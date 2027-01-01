@@ -5,8 +5,8 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model, except in the small run that asks a held provider, and it waits for no other
 run. It starts, in this order, the plan and final reviews that
-wait (highest rank first, then oldest queued), the junior hand-offs that wait (highest level first,
-then oldest), the starts that the
+wait (by the one order of work), the junior hand-offs that wait (by the one order of work), the
+starts that the
 launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
 due, the seniors for each idle lane that is due, writes the six-hour
@@ -101,13 +101,13 @@ THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and t
 the review asks) order the open pull requests they start or ask for by level, highest first, then
 by the order of that step. A pull request whose lane line names another fleet is skipped and
 counted `other-fleet <n>`; a fleet check without a body (a hand-off or a watch target) uses the
-pass's one read of the open board, and no other GitHub read is made for it. The reviews that wait are ordered by the stored rank of their pull
-requests, highest rank first and then oldest queued, with a missing or damaged rank read as medium
-(`REVIEW_RANK_DEFAULT`); when two or more wait and do not rest, a pass sets their ranks from their
-pull requests' levels before `script/review_wait next`, and with fewer than two it reads nothing
-for them. A pull request's level is that of the most urgent open issue it closes,
+pass's one read of the open board, and no other GitHub read is made for it. The reviews that wait
+are ordered by the one order of work, from the stored fields that a pass writes before
+`script/review_wait next`, and with fewer than two it reads nothing for them. A pull request's
+level is that of the most urgent open issue it closes,
 is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
-medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
+`medium`, the `DEFAULT_LEVEL` of `script/order_of_work.py`. A pass that orders two or more pull
+requests reads the waiting graph
 once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
 shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
@@ -159,11 +159,10 @@ starts its `carry`, which drops it as `other-fleet`, so it counts as a started r
 is another fleet's. When a review waits and does not rest after a failure, run
 `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
-Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the
-level of their pull requests (`Round.review_ranks` and `set_review_ranks`), highest rank first and
-then oldest queued; with fewer than two waiting reviews it reads and writes nothing for them. The
-waiting reviews read the shared open board and waiting graph once for their ranks when no other
-step has, and the other steps reuse those reads.
+The waiting reviews are ordered by the one order of work, from the stored fields that
+`Round.store_order` writes; with fewer than two waiting reviews it reads and writes nothing for
+them. The waiting reviews read the shared open board and waiting graph once for those fields when
+no other step has, and the other steps reuse those reads.
 With no such checkout the pass starts no review, counts no start, and goes on. It takes no count of
 its own, so when fewer starts are left in the day than it could make, the pass ends (`daily-limit`)
 without it. Each start is counted before the command runs, and those that did not happen are taken
@@ -202,8 +201,9 @@ no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that
 and is asked again by each pass.
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
-which means that a queued start has the earlier deadline, run `script/opencode_junior drain` once
-for each queued start while a slot is free, the day has a start left and the credit word allows one.
+which means that a queued start whose owner is under `per_owner` has a place at or before the
+hand-off's in the one order of work, run `script/opencode_junior drain` once for each queued start
+while a slot is free, the day has a start left and the credit word allows one.
 The command runs in a session of its own and is never stopped, since it may be the parent of a run
 by then. A detached entry gets `START_SECONDS` and any other 30 seconds. The pass prints
 `queued <session> <lane>` for each start, or `queued foreground <lane>` for one that still runs. The
@@ -484,16 +484,13 @@ save one that the cap stopped), has not changed since the full check found no wo
 `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
 a repository with a due `main-red` issue or a blocker of open work, which is never dropped for
 `resting`, `nothing-new` or `no-work`. The others are taken one at a time, by their best startable
-issue (`best_startable`): the
-Priority of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the
-highest Priority of itself and every open issue behind it through the chain and across the trusted
-organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
-`needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
-rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them when
-it has no Priority and no entry in the waiting graph (an entry counts an issue with no Priority as
-medium), and each full 24 hours that it has been startable raises a rank below `high` by one, up to
-`high`. Among equals, more
-issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
+issue (`best_startable`): its place in the one order of work of `script/order_of_work.py`, whose
+terms are in `skills/queue/order-of-work.md`, from the effective Priority of `deps.waiting_graph`
+(the highest Priority, and the started state, of itself and every open issue behind it through the
+chain and across the trusted organizations, the field on GitHub unchanged; an issue behind that
+carries `needs-bench` or `needs-architect`, or is the cleanup issue, does not count and is not
+walked through), the item's status and age. With `start_backlog` false an issue in `Backlog` is
+not given to `best_startable`. The graph is read once in a pass and cached,
 and its read is the one cached read of the graph the order costs; a failed read does not end the
 step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
 of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`, with
@@ -502,10 +499,7 @@ has the refs. Repositories with no
 startable issue come after all of these: one never tried first, then by the newest of the attempt
 and the seat, the longest ago first. A seat that the second round below started writes `triage` in
 its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
-replaces, else the newest of the earlier attempt and seat, else the time of this attempt. While the
-newest entry has it, an issue there that was startable by the end of the first seat that ended
-after the entry's `at` counts as startable from that time when that is earlier; its rank still
-comes from its own days. Such a seat
+replaces, else the newest of the earlier attempt and seat, else the time of this attempt. Such a seat
 does not rest its repository when it was the newest to end, exited 0, and an issue there has been
 startable only since after the pass started it. For
 each seat of a repository with a startable issue, the line of the pass has
@@ -842,8 +836,8 @@ last message waits for: the junior of
 by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
 the senior started. It queues that review with `review_wait add` and then runs `review_wait next`,
 which also starts the other waiting reviews that fit. A chain that starts a hand-off reads the open
-board once, to read the lane's fleet. `Round.chain` also calls `Round.reviews`, so
-a chain sets the ranks and makes the same waiting-graph and open-board reads as a pass when two or
+board once, to read the lane's fleet. `Round.chain` starts the one waiting review of its pull
+request, so it makes the same waiting-graph and open-board reads as a pass when two or
 more reviews wait.
 
 One lock decides between a chain and a pass, and it is `pass.lock`: a chain waits for it up to
@@ -922,10 +916,10 @@ it. A sweep that a pass starts, or that was queued, is detached, so `script/open
 republishes none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines
 of the runs that ended before it began, and the next sweep finds their pull requests. A line that a
 run writes in a comment only is not seen. A pull request with an open review thread can fill the
-pass's `WATCH_LIMIT` of ready watch targets until its threads resolve. Under
-`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
-behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. A dry run names each waiting review
+pass's `WATCH_LIMIT` of ready watch targets until its threads resolve. In the one order of work,
+a queued start whose owner is under `per_owner` and whose place is at or before a hand-off's holds
+the hand-off, which waits for a later pass. A repository whose reads keep failing ends one pass in
+each `REST_MINUTES`. A dry run names each waiting review
 that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. A seat
 that the launcher queued keeps the path of its worktree, and `clean` can remove that after 24
 hours, which then fails the start. While the checkout is held, the pass runs a launcher and a
@@ -952,10 +946,11 @@ entry of `unfinished_exempt` or a new `Blocked-by:` line elsewhere can take up t
 to seat an owner. A `move` that is stopped or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
 the checkout right. A changed file in a checkout that is on `main` ends each pass as `on-branch`,
-without its name. Under `earliest-deadline-first`, new work that is refused a kept slot joins the
-queue, and the queue can then hold back the hand-off that the slot was kept for, when its deadline
-is the earlier one. The next pass drains it first, as it does any queued start with the earlier
-deadline. A returning senior that a sweep starts, a junior that its senior starts directly, a
+without its name. New work that is refused a kept slot joins the queue, and in a later pass the
+queue can hold back a hand-off when the queued entry's owner is under `per_owner` and its place in
+the one order of work is at or before the hand-off's. `drain` starts the queued entry with the
+smallest place whose owner is under `per_owner`, skipping owners at their cap. A returning senior
+that a sweep starts, a junior that its senior starts directly, a
 Claude senior and a shepherd (a sweep, a watch run or the follow-up of a review) count as new work,
 since `admit` cannot tell them from it. They are queued, and stay queued after the note has
 expired, until a pass or a `drain` starts them. While every slot is taken, a pass also counts work
@@ -1033,10 +1028,10 @@ the reason `no event twice`.
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
 `CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
-Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `PULL_LEVEL_DEFAULT`,
-`Round.level_of`, `Round.pull_level`, `Round.default_rank`, `Round.pull_rank`,
-`Round.pull_rank_for`, `Round.board_nodes`, `Round.board`, `Round.pull_levels`,
-`Round.issue_status_module` and `Round.ordered_by_level`.
+Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `Round.level_of`,
+`Round.pull_level`, `Round.board_nodes`, `Round.board`, `Round.pull_levels` and
+`Round.issue_status_module`. `PULL_LEVEL_DEFAULT`, `Round.default_rank`, `Round.pull_rank`,
+`Round.pull_rank_for` and `Round.ordered_by_level` are removed by nifeos/agent_workflow#979.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -1168,9 +1163,6 @@ alarm` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007; `
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
 `Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
 in nifeos/agent_workflow#855.
-`REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
-`script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
-lane/952-review-queue-rank in nifeos/agent_workflow#952.
 `Round.triage_step`, the key `triage_seen` of `pass.json`, `script/orchestrator_triage.py` with
 its names, `untriaged.json`, the words `triage-unread` and `triage-failed` and the note `triaged`
 are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
@@ -1314,7 +1306,6 @@ READ_SECONDS = 120
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
-PULL_LEVEL_DEFAULT = 'medium'
 # seats that the same lapsed claims get before a pass stops, so
 # that a claim that no owner can finish does not cost a start at every rest
 CLAIM_SEATS = 2
@@ -1379,8 +1370,7 @@ BLOCKER_BRIEF = (
 FIRST_ISSUES_BRIEF = (
     'The directions file orders these issues: put them first in Next, in this order, after a '
     'main-red\n'
-    'issue, the issues that open pull requests wait for and a high-severity escaped defect. This '
-    'lifts\n'
+    'issue and the issues that open pull requests wait for. This lifts\n'
     'no test, hold or limit: {references}\n')
 # how long after the start of a seat an issue that only merged parts hold is due again
 REMAINDER_DAYS = 7
@@ -1467,6 +1457,38 @@ SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
+ORDER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'order_of_work.py')
+ORDER_NAME = 'order.json'
+
+
+def candidate(item, start, can_start=None, kind=''):
+    """One candidate of a pass: its order item, its start, whether it can start, and its kind."""
+    return {**item, 'kind': kind, 'start': start,
+            'can_start': (lambda free: True) if can_start is None else can_start}
+
+
+def order_lines(folder):
+    """The lines of `order.json` in `folder` for `script/orchestrator status`."""
+    path = os.path.join(folder, ORDER_NAME)
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return ['order: no pass has read the order']
+    except (OSError, ValueError):
+        return ['order: unread']
+    if (not isinstance(data, dict) or parse_time(data.get('at')) is None
+            or not isinstance(data.get('items'), list)
+            or not all(isinstance(item, dict) and isinstance(item.get('ref'), str)
+                       and isinstance(item.get('reason'), str)
+                       for item in data['items'])):
+        return ['order: unread']
+    lines = [f"order at {data['at']}"]
+    for n, item in enumerate(data['items'][:10], 1):
+        lines.append(f"order {n} {item['ref']} status={item.get('status')} "
+                     f"level={item.get('level')} reason={item['reason']}")
+    return lines
+
 
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 PREFIX = 'opencode_junior: '
@@ -1841,7 +1863,7 @@ def classify(message, record):
     """The pass's reason for a `junior-start` that did not start, from its whole message.
 
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
-    (`owner-cap`), a request behind a queued deadline stops it (`behind-queue`), a pause ends it
+    (`owner-cap`), a request behind a queued entry stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
     refusal, or a hold on the provider unless no role runs on `vercel/` (THE HAND-OFFS), stops it
     and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
@@ -1857,7 +1879,7 @@ def classify(message, record):
     table = (
         ('not-admitted', r'not admitted \(slots full .*' + waits),
         ('owner-cap', r'not admitted \(per_owner cap .*' + waits),
-        ('behind-queue', r'not admitted \(queued behind deadline .*' + waits),
+        ('behind-queue', r'not admitted \(queued behind .*' + waits),
         ('paused', r'the fleet is paused since .*; a person runs script/orchestrator start'),
         ('host-refused', r'disk below floor|disk still below floor|remaining credit .*'),
         ('host-refused', r'no start on .*; script/opencode_junior probe asks it again'),
@@ -3096,8 +3118,22 @@ class Round:
         self.open_board_nodes = None
         # the nodes of `OPEN_BOARD`, of `idle` or of `board_nodes`, None while unread
         self.board = None
+        # whether a successful `OPEN_BOARD` read happened in this pass
+        self.board_read = False
+        # whether a read of `OPEN_BOARD` failed in this pass
+        self.board_failed = False
         # the level word by pull request in lower case
         self.pull_levels = {}
+        # the age of the issue a pull request serves, by pull request in lower case
+        self.pull_ages = {}
+        # the stored order fields of this pass
+        self.queue_fields = {}
+        self.review_fields = {}
+        self.limit = 0
+        self.review_closed = False
+        self.queue_closed = False
+        self.queue_copy = None
+        self.order_loaded = None
         # `script/issue_status`, loaded once in a pass
         self.issue_status_module = None
         # per item of a wait and whether it is read for a ruling, that `item_state` has read in
@@ -3205,6 +3241,7 @@ class Round:
         self.drop_moved_standing()
         if json.dumps(self.memory, sort_keys=True) != self.stored:
             self.save()
+        self.write_order()
         state = self.module.snapshot()
         live = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
         starting = self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -3223,6 +3260,60 @@ class Round:
             parts.append(ended)
         self.log(' \u00b7 '.join(parts))
         return 0
+
+    def write_order(self):
+        """Write `order.json` when the pass read both the waiting graph and the open board."""
+        if self.dry or self.waiting_whole is not True or not self.board_read:
+            return
+        order = self.order_module()
+        try:
+            scripts = self.scripts()
+            cleanup = scripts.triage.CLEANUP_TITLE
+            label_names = scripts.triage.names
+        except ReadFailed:
+            return
+        entries = []
+        for issue in (self.waiting_map.get('issues') or {}).values():
+            if not issue.get('accepted'):
+                continue
+            if label_names(issue) & {'needs-bench', 'needs-architect'}:
+                continue
+            if issue.get('assignees'):
+                continue
+            if issue.get('title') == cleanup:
+                continue
+            item = order.issue_item(issue, issue.get('repository'))
+            entries.append((item, issue.get('ref') or item['ref'], item.get('status')))
+        for node in self.board or ():
+            item = self.pull_item(node=node)
+            entries.append((item, node.get('pull_request') or item['ref'], 'pull request'))
+        places = (self.waiting_map.get('order') or {})
+        backlog_last = not self.policy.get('start_backlog', True)
+        entries.sort(key=lambda entry: order.place(entry[0], places, backlog_last))
+        stored = []
+        for item, ref, status in entries[:10]:
+            lower = ref.lower()
+            own = item.get('level') if item.get('level') in order.LEVELS else None
+            entry = places.get(lower)
+            from_entry = (entry.get('level')
+                          if isinstance(entry, dict) and entry.get('level') in order.LEVELS
+                          else None)
+            levels = [level for level in (own, from_entry) if level is not None]
+            level = max(levels, key=order.LEVELS.index) if levels else order.DEFAULT_LEVEL
+            stored.append({'ref': ref, 'status': status, 'level': level,
+                           'reason': order.reason(item, places, backlog_last)})
+        directory = folder(self.module)
+        text = json.dumps({'at': stamp(self.clock()), 'items': stored}, sort_keys=True)
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.order-', suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(text + '\n')
+            os.replace(temporary, os.path.join(directory, ORDER_NAME))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
 
     def drop_moved_standing(self):
         """Drop this pass's moved lanes from standing.json and fix the standing note."""
@@ -3252,10 +3343,13 @@ class Round:
         False. `self.memory` None writes and removes no key."""
         key = pull_request.lower()
         if body is None:
-            try:
-                nodes = self.board_nodes()
-            except Exception:
-                return False
+            if self.board is not None:
+                nodes = self.board
+            else:
+                try:
+                    nodes = self.board_nodes()
+                except Exception:
+                    return False
             node = next((node for node in nodes
                          if isinstance(node, dict)
                          and str(node.get('pull_request')).lower() == key), None)
@@ -3438,28 +3532,61 @@ class Round:
             return self.finish()
         if at_limit:
             return self.end(records, 'daily-limit', free)
-        free, word = self.reviews(reviews, free, limit)
-        if word is not None:
-            return self.end(records, word, free)
-        if allowed == 0:
+        if not self.dry:
+            self.module.keep_slots(0)
+        self.limit = limit
+        self.review_closed = False
+        self.queue_closed = False
+        queue_fields, review_fields = self.store_order(state)
+        self.queue_fields, self.review_fields = queue_fields, review_fields
+        if (len(records) + len(ends) >= 2 and self.board is None
+                and not self.board_failed):
+            self.board_nodes()
+        finishes = []
+        sonnets_step = self.load_step('orchestrator_sonnets')
+        idle_step = self.load_step('orchestrator_idle')
+        asks_step = self.load_step('orchestrator_asks')
+        review_cands, review_stop, review_finish = self.review_candidates(state)
+        finishes.append(review_finish)
+        hand_cands, hand_stop, hand_finish = self.hand_off_candidates(records)
+        finishes.append(hand_finish)
+        queue_cands, queue_stop, queue_finish = self.queue_candidates(state)
+        finishes.append(queue_finish)
+        return_cands, return_stop, return_finish = self.return_candidates(free, limit, allowed)
+        finishes.append(return_finish)
+        sonnet_cands, sonnet_stop, sonnet_finish = sonnets_step.candidates(
+            self, self.passing_names(), free, limit, allowed)
+        finishes.append(sonnet_finish)
+        report = functools.partial(self.load_step('orchestrator_unstarted').unstarted,
+                                   idle=idle_step)
+        idle_cands, idle_stop, idle_finish = idle_step.candidates(
+            self, self.passing_names(), sonnets_step, report, free, limit, allowed)
+        finishes.append(idle_finish)
+        self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
+        issue_cands, issue_stop, issue_finish = [], False, (lambda free, allowed: None)
+        if self.dry or not self.new_work_waits:
+            issue_cands, issue_stop, issue_finish = self.load_step(
+                'orchestrator_opus_issues').candidates(
+                    self, self.passing_names(), sonnets_step, asks_step, self.scripts, free, limit,
+                    allowed)
+        finishes.append(issue_finish)
+        candidates = [*review_cands, *hand_cands, *queue_cands, *return_cands,
+                      *sonnet_cands, *idle_cands, *issue_cands]
+        allowed_before = allowed
+        places = self.order_places(candidates)
+        free, allowed, stop = self.run_candidates(candidates, free, limit, allowed, places)
+        stop = stop or any((review_stop, hand_stop, queue_stop, return_stop, sonnet_stop,
+                            idle_stop, issue_stop))
+        if allowed_before == 0:
+            for finish in finishes:
+                if finish is not hand_finish:
+                    finish(free, allowed)
             return self.end(records, f'credit-{self.word}', free)
-        free, allowed, stop = self.starts(records, free, limit, allowed)
-        if stop is None or stop[0] == 'behind-queue' or stop[0] not in STOPS:
-            free, allowed, queue_stop = self.queued(free, limit, allowed)
-            stop = queue_stop or stop
-        # before the returns: `admit` takes a returning senior for new work, which an old note
-        # would refuse
-        free = self.keep(free)
-        if stop is not None and stop[0] in STOPS:
-            return self.finish()
-        free, allowed, stopped = self.returns(free, limit, allowed)
-        if not stopped:
-            free, allowed, stopped = self.sonnets(free, limit, allowed)
-        if not stopped:
-            free, allowed, stopped = self.idle(free, limit, allowed)
+        for finish in finishes:
+            finish(free, allowed)
         self.deadline()
         free = self.keep(free)
-        if stopped:
+        if stop:
             return self.finish()
         free, allowed, stopped = self.sweep(free, limit, allowed)
         if stopped:
@@ -3474,16 +3601,356 @@ class Round:
         free, allowed, stopped = self.start_alarms(free, limit, allowed)
         if stopped:
             return self.finish()
-        # only when a new lane could still start, so that no other pass asks
-        self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
-        if self.dry or not self.new_work_waits:
-            free, allowed, stopped = self.opus_issues(free, limit, allowed)
-            if stopped:
-                return self.finish()
         self.triage_step()
         # a new lane goes before new seats, since one seat starts several lanes
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
+
+    def order_module(self):
+        """`script/order_of_work.py`, loaded once in a pass."""
+        if self.order_loaded is None:
+            self.order_loaded = self.junior.load_beside('order_of_work', ORDER_PATH)
+        return self.order_loaded
+
+    def order_places(self, candidates):
+        """The waiting graph's order, or None without a read for fewer than two candidates."""
+        if len(candidates) < 2:
+            return None
+        try:
+            scripts = self.scripts()
+        except ReadFailed:
+            return None
+        return (self.waiting_graph(scripts).get('order') or {})
+
+    def run_candidates(self, candidates, free, limit, allowed, places=None):
+        """Run the candidates in the one order of work: `(free, allowed, stop)`."""
+        order = self.order_module()
+        backlog_last = not self.policy.get('start_backlog', True)
+        while free > 0 and len(self.memory['starts']) < limit:
+            chosen = order.choose(
+                candidates,
+                can_start=lambda one: one['can_start'](free)
+                and (one['kind'] == 'review' or allowed is None or allowed > 0),
+                places=places, backlog_last=backlog_last)
+            if chosen is None:
+                break
+            candidates.remove(chosen)
+            result = chosen['start'](free)
+            if result == 'started':
+                free -= 1
+                if allowed is not None and chosen['kind'] not in ('review', 'sonnet'):
+                    allowed -= 1
+            elif result == 'behind-queue':
+                continue
+            elif result == 'stop':
+                return free, allowed, True
+        return free, allowed, False
+
+    def review_candidates(self, state):
+        """The candidates for the waiting reviews that can start."""
+        entries = []
+        for raw in self.module.reviews(state):
+            name = raw.get('pull_request')
+            key = name.lower() if isinstance(name, str) else ''
+            entries.append({**raw, **self.review_fields.get(key, {})})
+        overlaid = {**state, 'reviews': entries}
+        startable = self.module.startable_reviews(overlaid)
+        live = {}
+        for row in self.module.snapshot()['rows']:
+            if self.module.is_alive(row.get('pid')):
+                owner = row.get('owner')
+                live[owner] = live.get(owner, 0) + 1
+        started_by_owner = {}
+        entry_of = {}
+        consumed = set()
+        candidates = []
+
+        def base_can_start(entry):
+            if self.review_closed:
+                return False
+            owner = entry.get('owner')
+            return (live.get(owner, 0) + started_by_owner.get(owner, 0)
+                    < self.policy['per_owner'])
+
+        def start_for(cand):
+            entry = entry_of[id(cand)]
+
+            def start(free):
+                consumed.add(id(cand))
+                result = self.start_review(entry, self.limit)
+                if result == 'started':
+                    owner = entry.get('owner')
+                    started_by_owner[owner] = started_by_owner.get(owner, 0) + 1
+                return result
+            return start
+
+        def can_start_for(cand):
+            entry = entry_of[id(cand)]
+            waiting = bool(entry.get('waiting'))
+
+            def can_start(free):
+                if not base_can_start(entry):
+                    return False
+                if waiting:
+                    for other in candidates:
+                        if other is cand or id(other) in consumed:
+                            continue
+                        other_entry = entry_of[id(other)]
+                        if not other_entry.get('waiting') and base_can_start(other_entry):
+                            return False
+                return True
+            return can_start
+
+        for entry in startable:
+            cand = candidate(self.module.review_item(entry), None, None, kind='review')
+            entry_of[id(cand)] = entry
+            candidates.append(cand)
+        for cand in candidates:
+            cand['start'] = start_for(cand)
+            cand['can_start'] = can_start_for(cand)
+        return candidates, False, (lambda free, allowed: None)
+
+    def hand_off_candidates(self, records):
+        """The candidates for the junior hand-offs that wait."""
+        stop_reason = [None]
+        record_of = {}
+        tried = set()
+        skipped = set()
+        candidates = []
+
+        def start_for(cand):
+            record = record_of[id(cand)]
+
+            def start(free):
+                tried.add(id(cand))
+                if self.fleet_skip(record['pull_request']):
+                    return 'settled'
+                reason, detail = self.start(record)
+                if reason == 'started':
+                    self.begun.add(record['session'])
+                    said = f"junior {record['session']} {record['pull_request']}"
+                    print(f'would start {said}' if self.dry else said)
+                    self.started.append(said)
+                    return 'started'
+                skipped.add(id(cand))
+                self.skip(record, reason, detail)
+                if self.flash is None and detail.startswith('no start on '):
+                    return 'settled'
+                if reason in STOPS:
+                    stop_reason[0] = (reason, detail)
+                    return 'behind-queue' if reason == 'behind-queue' else 'stop'
+                return 'settled'
+            return start
+
+        def can_start_for(cand):
+            record = record_of[id(cand)]
+
+            def can_start(free):
+                return (stop_reason[0] is None and id(cand) not in skipped
+                        and self.unfit(record) is None)
+            return can_start
+
+        for record in records:
+            item = self.pull_item(pull_request=record.get('pull_request'))
+            cand = candidate(item, None, None, kind='hand-off')
+            record_of[id(cand)] = record
+            candidates.append(cand)
+        for cand in candidates:
+            cand['start'] = start_for(cand)
+            cand['can_start'] = can_start_for(cand)
+
+        def finish(free, allowed):
+            untried = [record_of[id(cand)] for cand in candidates
+                       if id(cand) in record_of and id(cand) not in tried]
+            detail = ''
+            if stop_reason[0] is not None:
+                reason, detail = stop_reason[0]
+            elif free <= 0:
+                reason = 'slots-full'
+            elif len(self.memory['starts']) >= self.limit:
+                reason = 'daily-limit'
+            elif allowed == 0:
+                reason = f'credit-{self.word}'
+            else:
+                reason = None
+            ordered = self.ordered_by_work(
+                untried, lambda record: self.pull_item(pull_request=record.get('pull_request')))
+            for record in ordered:
+                why = reason if reason is not None else self.unfit(record)
+                if why is not None:
+                    self.skip(record, why, detail if reason is not None else '')
+
+        return candidates, False, finish
+
+    def queue_candidates(self, state):
+        """The candidates for the queued starts."""
+        entries = []
+        for raw in state['queue']:
+            args = raw.get('args') or {}
+            name = args.get('issue') or args.get('pull_request')
+            key = name.lower() if isinstance(name, str) else ''
+            entries.append({**raw, **self.queue_fields.get(key, {})})
+        copy = None
+        if self.dry:
+            copy = self.queue_state()
+            copy_entries = []
+            for raw in copy['queue']:
+                args = raw.get('args') or {}
+                name = args.get('issue') or args.get('pull_request')
+                key = name.lower() if isinstance(name, str) else ''
+                copy_entries.append({**raw, **self.queue_fields.get(key, {})})
+            copy['queue'] = copy_entries
+            self.queue_copy = copy
+        attempts = [0]
+
+        def key_of(entry):
+            return (entry.get('requested'), entry.get('owner'), entry.get('lane'))
+
+        def start_for(cand, entry):
+            def start(free):
+                number = attempts[0]
+                attempts[0] += 1
+                return self.start_queued(entry, number)
+            return start
+
+        def can_start_for(cand, entry):
+            def can_start(free):
+                if self.queue_closed:
+                    return False
+                check = copy if self.dry else self.queue_state()
+                if not check['queue']:
+                    return False
+                index = self.module.next_index(self.policy, check)
+                return key_of(check['queue'][index]) == key_of(entry)
+            return can_start
+
+        candidates = []
+        for entry in entries:
+            cand = candidate(self.module.queue_item(entry), None, None, kind='queue')
+            cand['start'] = start_for(cand, entry)
+            cand['can_start'] = can_start_for(cand, entry)
+            candidates.append(cand)
+        return candidates, False, (lambda free, allowed: None)
+
+    def store_order(self, state):
+        """Write the stored order fields of the waiting reviews and queued entries; return the
+        mappings of lower-cased refs to fields."""
+        order = self.order_module()
+        reviews = self.module.waiting_reviews(state)
+        queued = [entry for entry in state['queue']
+                  if (entry.get('args') or {}).get('issue')
+                  or (entry.get('args') or {}).get('pull_request')]
+        if not reviews and not queued:
+            return {}, {}
+        needs_issue = any((entry.get('args') or {}).get('issue') for entry in queued)
+        needs_pr = (bool(reviews)
+                    or any((entry.get('args') or {}).get('pull_request') for entry in queued))
+        try:
+            scripts = self.scripts()
+        except ReadFailed:
+            return {}, {}
+        graph = self.waiting_graph(scripts)
+        nodes = []
+        if needs_pr:
+            if self.board is None and not self.board_failed:
+                nodes = self.board_nodes()
+            else:
+                nodes = self.board or []
+        by_pr = {}
+        for node in nodes or ():
+            if isinstance(node, dict) and isinstance(node.get('pull_request'), str):
+                by_pr.setdefault(node['pull_request'].lower(), node)
+        queue_fields, review_fields = {}, {}
+        ready = self.board_read and self.waiting_whole is True
+        if reviews and ready:
+            for entry in reviews:
+                name = entry.get('pull_request')
+                if not isinstance(name, str):
+                    continue
+                key = name.lower()
+                node = by_pr.get(key)
+                if node is None:
+                    continue
+                self.pull_level(node)
+                review_fields[key] = {
+                    'level': self.pull_levels.get(key), 'status': None,
+                    'created': self.pull_ages.get(key) or node.get('createdAt') or '',
+                    'red': False, 'started': True}
+        if queued and ready:
+            for entry in queued:
+                args = entry.get('args') or {}
+                name = args.get('pull_request')
+                if not name:
+                    continue
+                key = str(name).lower()
+                node = by_pr.get(key)
+                if node is None:
+                    continue
+                self.pull_level(node)
+                queue_fields[key] = {
+                    'level': self.pull_levels.get(key), 'status': None,
+                    'created': self.pull_ages.get(key) or node.get('createdAt') or '',
+                    'red': False, 'started': True}
+        if queued and self.waiting_whole is True:
+            graph_issues = graph.get('issues') or {}
+            graph_order = graph.get('order') or {}
+            for entry in queued:
+                args = entry.get('args') or {}
+                name = args.get('issue')
+                if not name:
+                    continue
+                key = str(name).lower()
+                issue = graph_issues.get(key)
+                if issue is None:
+                    continue
+                item = order.issue_item(issue, issue.get('repository'))
+                entry_order = graph_order.get(key) or {}
+                queue_fields[key] = {
+                    'level': entry_order.get('level') or item['level'],
+                    'status': item['status'],
+                    'created': item['created'],
+                    'red': item['red'],
+                    'started': bool(entry_order.get('started') or item['started'])}
+        if not self.dry:
+            self.module.set_order_fields(queue_fields, review_fields)
+        return queue_fields, review_fields
+
+    def pull_item(self, pull_request=None, node=None):
+        """The plain item for `order_of_work.place` of a pull request, from a board node or its
+        cached level, without a board read for a string ref."""
+        order = self.order_module()
+        if node is not None:
+            try:
+                key = self.load_step('orchestrator_sonnets').pull_request_of(node).lower()
+            except Exception:
+                key = str(node.get('pull_request') or '').lower()
+            self.pull_level(node)
+            return order.pull_request_item(
+                key, level=self.pull_levels.get(key),
+                created=self.pull_ages.get(key) or node.get('createdAt') or '')
+        if not isinstance(pull_request, str) or not pull_request:
+            return order.pull_request_item('')
+        key = pull_request.lower()
+        if key in self.pull_levels:
+            return order.pull_request_item(key, level=self.pull_levels.get(key),
+                                           created=self.pull_ages.get(key, ''))
+        if self.board is not None:
+            for node in self.board:
+                if (isinstance(node, dict) and isinstance(node.get('pull_request'), str)
+                        and node['pull_request'].lower() == key):
+                    return self.pull_item(node=node)
+        return order.pull_request_item(key)
+
+    def ordered_by_work(self, items, item_of, places=None):
+        """`items` unchanged when it holds fewer than two, else a stable ascending sort by the
+        one order of work."""
+        if len(items) < 2:
+            return list(items)
+        order = self.order_module()
+        try:
+            return sorted(items, key=lambda item: order.place(item_of(item), places))
+        except Exception:
+            return list(items)
 
     def credit(self, policy):
         """Read the credit word into `word`, `why` and `flash`: how many runs it allows, None for no
@@ -3687,6 +4154,7 @@ class Round:
         kind, session, pull_request = step
         policy = self.policy = self.module.load_policy()
         self.slots, limit = policy['slots'], policy['starts_per_day']
+        self.limit = limit
         self.read_memory()
         if self.module.gate(self.module.snapshot())[0] == self.module.PAUSED:
             return 'paused'
@@ -3715,12 +4183,17 @@ class Round:
         if self.waiting(board) > free:
             return 'slots-short'
         if session is None:
-            word = self.reviews(self.module.startable_reviews(board), free, limit)[1]
-        else:
-            self.starts(records, free, limit, self.credit(policy))
-        # `review_wait next` starts each waiting review that fits, so another's may be all it started
-        begun = self.started if session else f'review {pull_request}' in self.started
-        return word or (None if begun else 'not-started')
+            entry = next((one for one in self.module.startable_reviews(board)
+                          if isinstance(one.get('pull_request'), str)
+                          and one['pull_request'].lower() == pull_request.lower()), None)
+            if entry is None:
+                return 'not-started'
+            result = self.start_review(entry, limit)
+            if result == 'started':
+                return None
+            return 'daily-limit' if result == 'stop' else 'not-started'
+        self.starts(records, free, limit, self.credit(policy))
+        return None if self.started else 'not-started'
 
     def forget_new_work(self):
         """Drop the times of the status's `false`."""
@@ -3936,18 +4409,22 @@ class Round:
     def live(self, state):
         return sum(1 for row in state['rows'] if self.module.is_alive(row.get('pid')))
 
-    def held(self, state):
-        """The free slots that are spoken for: the queue, the waiting reviews that do not rest,
-        and one for the first lane of each live seat that has none, which in a dry run includes
-        each queued seat that it said it would start."""
+    def held_without_lane(self, state):
+        """The live seats without a lane, plus the queued seats that a dry run foretold."""
         prefix = self.junior.SEAT_OWNER.format(repository='')
         alive = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
         seats_with_lane = {self.seat_of(row) for row in alive} - {None}
         without_lane = sum(
             1 for row in alive if str(row.get('owner')).startswith(prefix)
             and not (isinstance(row.get('session'), str) and row['session'] in seats_with_lane))
-        return (len(state['queue']) + len(self.module.startable_reviews(state)) + without_lane
-                + self.foretold_seats)
+        return without_lane + self.foretold_seats
+
+    def held(self, state):
+        """The free slots that are spoken for: the queue, the waiting reviews that do not rest,
+        and one for the first lane of each live seat that has none, which in a dry run includes
+        each queued seat that it said it would start."""
+        return (len(state['queue']) + len(self.module.startable_reviews(state))
+                + self.held_without_lane(state))
 
     def seat_of(self, row):
         """The session of the seat that the run of `row` is a lane of, or None."""
@@ -3959,46 +4436,19 @@ class Round:
         return seat if isinstance(seat, str) else None
 
     def starts(self, records, free, limit, allowed):
-        stop = None
-        ordered = self.ordered_by_level(
-            records, lambda record: self.pull_rank_for(record.get('pull_request')))
-        for record in ordered:
-            if stop is None:
-                if free <= 0:
-                    stop = ('slots-full', '')
-                elif len(self.memory['starts']) >= limit:
-                    stop = ('daily-limit', '')
-                elif allowed == 0:
-                    stop = (f'credit-{self.word}', '')
-            if stop is not None:
-                self.skip(record, *stop)
-                continue
-            why = self.unfit(record)
-            if why is not None:
-                self.skip(record, why)
-                continue
-            if self.fleet_skip(record['pull_request']):
-                continue
-            reason, detail = self.start(record)
-            if reason == 'started':
-                self.begun.add(record['session'])
-                free -= 1
-                if allowed is not None:
-                    allowed -= 1
-                said = f"junior {record['session']} {record['pull_request']}"
-                print(f'would start {said}' if self.dry else said)
-                self.started.append(said)
-                continue
-            self.skip(record, reason, detail)
-            if self.flash is None and detail.startswith('no start on '):
-                continue
-            if reason in STOPS:
-                stop = (reason, detail)
-        return free, allowed, stop
+        self.limit = limit
+        candidates, stop, finish = self.hand_off_candidates(records)
+        places = self.order_places(candidates)
+        free, allowed, stopped = self.run_candidates(candidates, free, limit, allowed, places)
+        finish(free, allowed)
+        return free, allowed, stop or stopped
 
     def launch(self, verb, session):
         script = os.path.join(self.checkout, 'script', 'opencode_junior')
-        return self.command([sys.executable, script, verb, session], START_SECONDS, STOP_SECONDS)
+        arguments = [sys.executable, script, verb, session]
+        if verb == 'junior-start':
+            arguments.append('--chosen')
+        return self.command(arguments, START_SECONDS, STOP_SECONDS)
 
     def rest(self, session):
         self.memory['hand_offs'][session] = {'at': stamp(self.clock())}
@@ -4065,45 +4515,31 @@ class Round:
         self.memory['starts'].remove(at)
         self.save()
 
-    def reviews(self, waiting, free, limit):
-        """Start the waiting reviews with `review_wait next`: `(free, word)`, the slots left, and
-        `daily-limit` when too few starts are left, else None. Before `next`, when two or more
-        reviews wait, a pass sets their ranks from their pull requests' levels (a dry run sorts
-        them in memory and writes nothing); with fewer than two it reads and writes nothing and
-        keeps their order."""
-        if not waiting or free <= 0:
-            return free, None
-        most = min(free, len(waiting))
-        if limit - len(self.memory['starts']) < most:
-            return free, 'daily-limit'
-        if not self.dry:
-            root = self.run_root()
-            if root is None:
-                return free, None
-        ranks = self.review_ranks(waiting)
-        if len(waiting) >= 2:
-            if self.dry:
-                waiting = sorted(
-                    waiting,
-                    key=lambda entry: (
-                        bool(entry.get('waiting')),
-                        -(ranks.get(entry['pull_request'].lower(),
-                                    self.module.review_rank(entry))
-                          if isinstance(entry.get('pull_request'), str)
-                          else self.module.review_rank(entry)),
-                        str(entry.get('queued'))))
-            else:
-                self.module.set_review_ranks(ranks)
-        times = [self.count_start() for _ in range(most)]
+    def start_review(self, entry, limit):
+        """Start the one waiting review `entry` with `review_wait next <pull request>`: 'started',
+        'settled' or 'stop'."""
+        pull_request = entry.get('pull_request')
+        if not isinstance(pull_request, str) or not pull_request:
+            self.count('review-dropped', '- a damaged entry')
+            return 'settled'
+        if limit - len(self.memory['starts']) < 1:
+            self.count('daily-limit')
+            return 'stop'
         if self.dry:
-            for entry in waiting[:most]:
-                self.say(f"review {entry.get('pull_request')}")
-            self.foretold += most
-            return free - most, None
+            self.count_start()
+            self.say(f'review {pull_request}')
+            self.foretold += 1
+            return 'started'
+        root = self.run_root()
+        if root is None:
+            self.review_closed = True
+            return 'settled'
+        at = self.count_start()
         self.allow_interrupt()
         script = os.path.join(root, 'script', 'review_wait')
-        code, out, err, timed_out = self.command([sys.executable, script, 'next'], START_SECONDS,
-                                                 STOP_SECONDS)
+        code, out, err, timed_out = self.command(
+            [sys.executable, script, 'next', pull_request], START_SECONDS,
+            STOP_SECONDS)
         started = 0
         for line in out.split('\n'):
             found = REVIEW_STARTED_LINE.fullmatch(line)
@@ -4116,13 +4552,15 @@ class Round:
                 self.count('review-dropped', f'{found[1]} {found[2]}')
         if timed_out:
             self.count('review-timeout')
-            return free - most, None
-        for at in times[started:]:
-            self.uncount(at)
+            self.review_closed = True
+            return 'started'
+        if started:
+            return 'started'
+        self.uncount(at)
         if code != 0:
             lines = err.strip().splitlines() or out.strip().splitlines() or ['']
             self.count('review-failed', lines[-1][:LINE_LIMIT])
-        return free - started, None
+        return 'settled'
 
     def queue_state(self):
         """A fresh state without the rows whose process is gone, as `drain` sees it."""
@@ -4131,95 +4569,96 @@ class Round:
         return state
 
     def queued(self, free, limit, allowed):
-        """Start the queued entries that the limits allow: `(free, allowed, stop)`, where `stop`
-        is None or the `(reason, detail)` of a refusal that ends the pass."""
-        if self.dry:
-            return (*self.foretell(free, limit, allowed), None)
-        number = 0
-        while free > 0 and len(self.memory['starts']) < limit and allowed != 0:
-            state = self.queue_state()
-            if not state['queue']:
-                break
-            entry = state['queue'][self.module.next_index(self.policy, state)]
-            if number == 0:
-                try:
-                    self.junior.find_binary()
-                except self.junior.Failure as err:
-                    self.count('host-refused', str(err))
-                    return free, allowed, ('host-refused', str(err))
-            number += 1
-            owner, lane = entry.get('owner'), entry.get('lane')
-            detached = (entry.get('args') or {}).get('detach') is True
-            at = self.count_start()
-            self.allow_interrupt()
-            log = os.path.join(folder(self.module), f'drain-{os.getpid()}-{number}.log')
-            script = os.path.join(self.checkout, 'script', 'opencode_junior')
-            # a refusal comes back within 30 seconds, and a foreground run holds the pass no longer
-            code, out = self.spawn_command([sys.executable, script, 'drain'], log,
-                                           START_SECONDS if detached else 30)
-            less = allowed if allowed is None else allowed - 1
-            if code is None:
-                if detached:
-                    self.count('queue-timeout', log)
-                else:
-                    self.say(f'queued foreground {lane}')
-                    # the log holds the only copy of that run's report
-                    self.count('queue-foreground', log)
-                return free - 1, less, None
-            with contextlib.suppress(OSError):
-                os.unlink(log)
-            lines = out.split('\n')
-            if code == 0:
-                found = next(filter(None, map(SESSION_LINE.fullmatch, lines)), None)
-                if found:
-                    self.say(f'queued {found[1]} {lane}')
-                    free, allowed = free - 1, less
-                    continue
-                if 'orchestrator: queue empty' in lines:
-                    self.uncount(at)
-                    break
-                waits = re.escape(QUEUED_PREFIX) + r'[0-9]+ \((.*)\)'
-                found = next(filter(None, (re.fullmatch(waits, line) for line in lines)), None)
-                if found:
-                    self.uncount(at)
-                    self.count('queue-waits', found[1])
-                    break
-            message = launcher_message(out)
-            said = (message or '')[:LINE_LIMIT]
-            if code != 0:
-                self.uncount(at)
-                reason = classify(message, {'session': '', 'pull_request': ''})
-                if reason in ('paused', 'host-refused'):
-                    self.count(reason, said)
-                    return free, allowed, (reason, said)
-            self.count('queue-failed', f'{owner} {lane} {said}'.rstrip())
-            break
-        return free, allowed, None
+        self.limit = limit
+        candidates, stop, finish = self.queue_candidates(self.module.snapshot())
+        places = self.order_places(candidates)
+        free, allowed, stopped = self.run_candidates(candidates, free, limit, allowed, places)
+        finish(free, allowed)
+        return free, allowed, stop or stopped
 
-    def foretell(self, free, limit, allowed):
-        """The queued starts of a dry run, taken off a copy of the queue: `(free, allowed)`."""
-        state = self.queue_state()
-        queue = state['queue']
-        while queue and free > 0 and len(self.memory['starts']) < limit and allowed != 0:
-            index = self.module.next_index(self.policy, state)
-            entry = queue[index]
+    def start_queued(self, entry, number):
+        """Start one queued entry, or in a dry run foretell it: 'started', 'settled' or 'stop'."""
+        if self.dry:
+            state = self.queue_copy
+            if state is None:
+                self.queue_closed = True
+                return 'settled'
+            queue = state['queue']
             owner = entry.get('owner')
             if (sum(1 for row in state['rows'] if row.get('owner') == owner)
                     >= self.policy['per_owner']):
-                break
+                self.queue_closed = True
+                return 'settled'
+            target = (entry.get('requested'), entry.get('owner'), entry.get('lane'))
+            index = next((i for i, queued in enumerate(queue)
+                          if (queued.get('requested'), queued.get('owner'),
+                              queued.get('lane')) == target), None)
+            if index is None:
+                self.queue_closed = True
+                return 'settled'
             del queue[index]
             state['rows'].append({'owner': owner, 'pid': os.getpid()})
             self.count_start()
             self.say(f"queued {owner} {entry.get('lane')}")
-            free -= 1
-            if allowed is not None:
-                allowed -= 1
             self.foretold += 1
             if str(owner).startswith(self.junior.SEAT_OWNER.format(repository='')):
                 self.foretold_seats += 1
             if (entry.get('args') or {}).get('detach') is not True:
-                break
-        return free, allowed
+                self.queue_closed = True
+            return 'started'
+        if number == 0:
+            try:
+                self.junior.find_binary()
+            except self.junior.Failure as err:
+                self.count('host-refused', str(err))
+                return 'stop'
+        number += 1
+        owner, lane = entry.get('owner'), entry.get('lane')
+        detached = (entry.get('args') or {}).get('detach') is True
+        at = self.count_start()
+        self.allow_interrupt()
+        log = os.path.join(folder(self.module), f'drain-{os.getpid()}-{number}.log')
+        script = os.path.join(self.checkout, 'script', 'opencode_junior')
+        code, out = self.spawn_command([sys.executable, script, 'drain'], log,
+                                       START_SECONDS if detached else 30)
+        if code is None:
+            if detached:
+                self.count('queue-timeout', log)
+            else:
+                self.say(f'queued foreground {lane}')
+                self.count('queue-foreground', log)
+            self.queue_closed = True
+            return 'started'
+        with contextlib.suppress(OSError):
+            os.unlink(log)
+        lines = out.split('\n')
+        if code == 0:
+            found = next(filter(None, map(SESSION_LINE.fullmatch, lines)), None)
+            if found:
+                self.say(f'queued {found[1]} {lane}')
+                return 'started'
+            if 'orchestrator: queue empty' in lines:
+                self.uncount(at)
+                self.queue_closed = True
+                return 'settled'
+            waits = re.escape(QUEUED_PREFIX) + r'[0-9]+ \((.*)\)'
+            found = next(filter(None, (re.fullmatch(waits, line) for line in lines)), None)
+            if found:
+                self.uncount(at)
+                self.count('queue-waits', found[1])
+                self.queue_closed = True
+                return 'settled'
+        message = launcher_message(out)
+        said = (message or '')[:LINE_LIMIT]
+        if code != 0:
+            self.uncount(at)
+            reason = classify(message, {'session': '', 'pull_request': ''})
+            if reason in ('paused', 'host-refused'):
+                self.count(reason, said)
+                return 'stop'
+        self.count('queue-failed', f'{owner} {lane} {said}'.rstrip())
+        self.queue_closed = True
+        return 'settled'
 
     # -- the returns --
 
@@ -4228,41 +4667,70 @@ class Round:
         return free > 0 and len(self.memory['starts']) < limit and allowed != 0
 
     def returns(self, free, limit, allowed):
-        """Start a senior for each ended junior that nobody took: `(free, allowed, stop)`, where
-        `stop` ends the pass's new starts."""
+        candidates, stop, finish = self.return_candidates(free, limit, allowed)
+        places = self.order_places(candidates)
+        free, allowed, stopped = self.run_candidates(candidates, free, limit, allowed, places)
+        finish(free, allowed)
+        return free, allowed, stop or stopped
+
+    def return_candidates(self, free, limit, allowed):
+        """The candidates for the ended juniors that nobody took."""
         try:
             state = self.module.snapshot()
             ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
             if not ends:
-                return free, allowed, False
+                return [], False, (lambda free, allowed: None)
             if not self.room(free, limit, allowed):
                 # only a released lane can need something that is no start
                 ends = [found for found in ends
                         if (return_entry(self.memory, found) or {}).get('step') in FOLLOWED]
                 if not ends:
-                    return free, allowed, False
+                    return [], False, (lambda free, allowed: None)
             ids, records = ledger_agents(self.junior)
         except self.junior.Failure:
             self.count('return-ledger-unread')
-            return free, allowed, True
-        ends = self.ordered_by_level(
-            ends, lambda found: self.pull_rank_for(found.get('pull_request')))
+            return [], True, (lambda free, allowed: None)
+        ends = self.ordered_by_work(
+            ends, lambda found: self.pull_item(pull_request=found.get('pull_request')))
         try:
             answers = self.read_returns(ends)
         except ReadFailed as err:
             self.notes.append(f'github-failed {err}')
-            return free, allowed, False
+            return [], False, (lambda free, allowed: None)
+        candidates = []
+        found_of = {}
+        tried = set()
         for found, answer in zip(ends, answers):
-            word = self.one_return(found, answer, ids, records,
-                                   self.room(free, limit, allowed))
-            if word == 'started':
-                self.begun.add(found['session'])
-                free -= 1
-                if allowed is not None:
-                    allowed -= 1
-            elif word == 'rest':
-                return free, allowed, True
-        return free, allowed, False
+            cell = [None]
+
+            def make_start(found=found, answer=answer, cell=cell):
+                def start(free):
+                    tried.add(id(cell[0]))
+                    word = self.one_return(found, answer, ids, records, True)
+                    if word == 'started':
+                        self.begun.add(found['session'])
+                        return 'started'
+                    if word == 'rest':
+                        return 'stop'
+                    return 'settled'
+                return start
+            item = self.pull_item(pull_request=found['pull_request'])
+            cand = candidate(item, make_start(), None, kind='return')
+            cell[0] = cand
+            found_of[id(cand)] = (found, answer)
+            candidates.append(cand)
+
+        def finish(free, allowed):
+            for cand in candidates:
+                pair = found_of.get(id(cand))
+                if pair is None or id(cand) in tried:
+                    continue
+                found, answer = pair
+                entry = return_entry(self.memory, found) or {}
+                if entry.get('step') in FOLLOWED:
+                    self.one_return(found, answer, ids, records, False)
+
+        return candidates, False, finish
 
     def read_returns(self, ends):
         """What GitHub says of the pull request of each of `ends`, in their order: one query for
@@ -4615,7 +5083,7 @@ class Round:
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
-            folder=folder, seat_limit=seat_limit)
+            folder=folder, seat_limit=seat_limit, candidate=candidate)
 
     # -- the issue starts --
 
@@ -4934,14 +5402,18 @@ class Round:
         self.board = found
         return found
 
-    def level_of(self, node):
-        """The level word of the board node `node`, from the issues that it closes, is part of,
-        or lets go on."""
+    def issue_status(self):
+        """`script/issue_status`, loaded once in a pass."""
         if self.issue_status_module is None:
             self.issue_status_module = self.junior.load_beside(
                 'issue_status', os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                              'issue_status'))
-        status = self.issue_status_module
+        return self.issue_status_module
+
+    def level_of(self, node):
+        """The level word of the board node `node`, from the issues that it closes, is part of,
+        or lets go on; records the earliest served issue's age in `pull_ages`."""
+        status = self.issue_status()
         scripts = self.scripts()
         graph = self.waiting_graph(scripts)
         repository = node['repository']['nameWithOwner']
@@ -4968,7 +5440,18 @@ class Round:
                 if kind == 'blocked-by' and named.lower() == target:
                     references.add(issue['ref'].lower())
                     break
+        issues_map = graph.get('issues') or {}
+        ages = []
+        for reference in references:
+            issue = issues_map.get(reference)
+            if not isinstance(issue, dict) or issue.get('state') not in (None, 'OPEN'):
+                continue
+            created = issue.get('createdAt')
+            if isinstance(created, str) and created:
+                ages.append(created)
+        self.pull_ages[target] = min(ages) if ages else (node.get('createdAt') or '')
         levels = scripts.triage.LEVELS
+        default = self.order_module().DEFAULT_LEVEL
         best = None
         for reference in references:
             entry = (graph.get('order') or {}).get(reference)
@@ -4976,92 +5459,33 @@ class Round:
                 continue
             level = entry.get('level')
             if level is None:
-                level = PULL_LEVEL_DEFAULT
+                level = default
             if level not in levels:
                 raise ValueError('level')
             if best is None or levels.index(level) > levels.index(best):
                 best = level
-        return PULL_LEVEL_DEFAULT if best is None else best
+        return default if best is None else best
 
     def pull_level(self, node):
         """The level of the pull request of the board node `node`: `low`, `medium`, `high` or
-        `urgent`; `PULL_LEVEL_DEFAULT` on any failure. Cached by pull request in lower case."""
+        `urgent`; the default level on any failure. Cached by pull request in lower case."""
+        default = self.order_module().DEFAULT_LEVEL
         try:
             key = node['pull_request'].lower()
         except Exception:
-            return PULL_LEVEL_DEFAULT
+            return default
         if key in self.pull_levels:
             return self.pull_levels[key]
         try:
             level = self.level_of(node)
         except Exception:
-            level = PULL_LEVEL_DEFAULT
+            level = default
+            try:
+                self.pull_ages[key] = node.get('createdAt') or ''
+            except Exception:
+                self.pull_ages[key] = ''
         self.pull_levels[key] = level
         return level
-
-    def default_rank(self):
-        """The rank of `PULL_LEVEL_DEFAULT` in `triage.LEVELS`, or 1 when it cannot be read."""
-        try:
-            return list(self.scripts().triage.LEVELS).index(PULL_LEVEL_DEFAULT)
-        except Exception:
-            return 1
-
-    def pull_rank(self, node):
-        """The index of `pull_level(node)` in `triage.LEVELS`."""
-        try:
-            return list(self.scripts().triage.LEVELS).index(self.pull_level(node))
-        except Exception:
-            return self.default_rank()
-
-    def pull_rank_for(self, pull_request):
-        """The rank of the pull request `pull_request`, read from its cached level or its node
-        of `board_nodes()`, else the rank of `PULL_LEVEL_DEFAULT`; no read for another type."""
-        try:
-            if not isinstance(pull_request, str):
-                return self.default_rank()
-            key = pull_request.lower()
-            if key in self.pull_levels:
-                return list(self.scripts().triage.LEVELS).index(self.pull_levels[key])
-            for node in self.board_nodes():
-                if (isinstance(node, dict) and isinstance(node.get('pull_request'), str)
-                        and node['pull_request'].lower() == key):
-                    return self.pull_rank(node)
-            return self.default_rank()
-        except Exception:
-            return self.default_rank()
-
-    def review_ranks(self, waiting):
-        """The rank of each waiting review from its pull request's level, keyed by the pull
-        request in lower case; `{}` and no read for fewer than two, and a pull request that
-        `board_nodes()` does not hold is left out. A failed read keeps the stored ranks."""
-        if len(waiting) < 2:
-            return {}
-        try:
-            nodes = self.board_nodes()
-            scripts = self.scripts()
-            self.waiting_graph(scripts)
-        except Exception:
-            return {}
-        if any(note.startswith('waiting-unread') for note in self.notes):
-            return {}
-        held = {node.get('pull_request').lower() for node in nodes
-                if isinstance(node, dict) and isinstance(node.get('pull_request'), str)}
-        ranks = {}
-        for entry in waiting:
-            pull_request = entry.get('pull_request')
-            if isinstance(pull_request, str) and pull_request.lower() in held:
-                ranks[pull_request.lower()] = self.pull_rank_for(pull_request)
-        return ranks
-
-    def ordered_by_level(self, items, rank_of):
-        """`items` unchanged when it holds fewer than two, else a stable sort of `items` by
-        descending `rank_of(item)`."""
-        if len(items) < 2:
-            return items
-        try:
-            return sorted(items, key=rank_of, reverse=True)
-        except Exception:
-            return list(items)
 
     def findings_for(self, repository):
         """The daily check's findings of `repository` that no owner seat has read yet."""
@@ -5701,14 +6125,18 @@ class Round:
             last = max(times, default=None)
             place = parse_time(entry.get('triage'))
             self.places[repository] = place or last
-            ended = None
-            if place is not None:
-                at = parse_time(entry.get('at'))
-                if at is not None:
-                    after = [end for end, _started in seats.get(repository, ()) if end > at]
-                    ended = min(after) if after else None
-            best = self.best_startable(startable, self.clock(), place, ended,
-                                       waiting, repository)
+            filtered = startable
+            if waiting is not None:
+                module = self.order_module()
+                issues_map = waiting.get('issues') or {}
+                gate = not self.policy.get('start_backlog', True)
+                kept = []
+                for since, number, level in startable:
+                    status = (issues_map.get(f'{repository}#{number}'.lower()) or {}).get('status')
+                    if module.startable({'status': status}, backlog_gate=gate):
+                        kept.append((since, number, level))
+                filtered = kept
+            best = self.best_startable(filtered, waiting, repository)
             order.append((repository not in self.red, repository not in self.wanted, position,
                           directed, best is None, best or (last is not None, last), repository))
         return [entry[-1] for entry in sorted(order)]
@@ -6102,34 +6530,25 @@ class Round:
                 due.append((issue['ref'], pull_request))
         return due
 
-    def best_startable(self, startable, now, place, ended, waiting=None, repository=None):
-        """The sort key of a repository by its best issue of `startable`, as the probe gives it, or
-        None when that is empty: `(-rank, -behind, since)`, so that the smallest comes first. The
-        docstring above says what the rank is. The level is the effective Priority of `waiting`'s
-        `order` when both `waiting` and `repository` are given, else the issue's own; `behind` is
-        the count in that entry, else 0. The `since` of an issue is `place`, that of a triage-only
-        seat or None, when that is earlier and the issue was startable by `ended`, the end of the
-        first seat that ended after the entry's `at`, or None."""
+    def best_startable(self, startable, waiting=None, repository=None):
+        """The place of the best issue of `startable`, as the probe gives it, or None when that is
+        empty, by the one order of work."""
         if not startable:
             return None
-        levels = self.scripts().triage.LEVELS
-        high = levels.index('high')
+        order = self.order_module()
+        places = (waiting or {}).get('order') or {}
+        issues = (waiting or {}).get('issues') or {}
         keys = []
-        for since, number, level in startable:
-            behind = 0
+        for _since, number, level in startable:
+            issue = None
             if waiting is not None and repository is not None:
-                entry = (waiting.get('order') or {}).get(
-                    f'{repository}#{number}'.lower())
-                if entry is not None:
-                    if entry.get('level') is not None:
-                        level = entry['level']
-                    behind = entry.get('behind', 0)
-            rank = -1 if level is None else levels.index(level)
-            if rank < high:
-                rank = min(high, rank + max((now - since).days, 0))
-            if place is not None and ended is not None and since <= ended:
-                since = min(since, place)
-            keys.append((-rank, -behind, since))
+                issue = issues.get(f'{repository}#{number}'.lower())
+            if issue is not None:
+                item = order.issue_item(issue, repository)
+            else:
+                item = {'ref': f'{repository}#{number}', 'level': level, 'status': None,
+                        'created': ''}
+            keys.append(order.place(item, places))
         return min(keys)
 
     def triaged_since(self, entry, seat, startable):
@@ -6449,6 +6868,7 @@ class Round:
         of the pass's own checkout when it is None."""
         self.allow_interrupt()
         script = os.path.join(checkout or self.checkout, 'script', 'opencode_junior')
+        arguments = [*arguments, '--chosen']
         code, out, err, timed_out = self.command([sys.executable, script, *arguments],
                                                  START_SECONDS, STOP_SECONDS)
         if timed_out:
@@ -6711,6 +7131,10 @@ def selftest(junior, module, chosen_part):
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
 
+    def option(call, name):
+        """The value after the option `name` in a recorded command line, else `''`."""
+        return call[call.index(name) + 1] if name in call else ''
+
     if chosen_part not in SELFTEST_PARTS:
         return (0, [f"no part {chosen_part!r}; the parts are {', '.join(SELFTEST_PARTS)}"], [])
 
@@ -6723,7 +7147,7 @@ def selftest(junior, module, chosen_part):
     a, b, c = sid('a'), sid('b'), sid('c')
     senior = sid('5')
 
-    def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1,
+    def policy_text(slots=4, limit=None, per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
                     unfinished_exempt=None, claude_seniors=None, new_work_status=None,
                     start_backlog=False):
@@ -6735,7 +7159,7 @@ def selftest(junior, module, chosen_part):
                 'reserve_usd = 1.0\n'
                 + lines(unfinished_limit=unfinished_limit, unfinished_exempt=unfinished_exempt,
                         claude_seniors=claude_seniors)
-                + f'\n[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
+                + '\n[remediate]\nprune_command = ""\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max, new_work_status=new_work_status,
                        start_backlog=start_backlog)
@@ -6840,10 +7264,11 @@ def selftest(junior, module, chosen_part):
     def seat_started(_argv):
         return 0, f'session {seat_session}\nstate /s\n', '', False
 
-    def next_review(_argv):
+    def next_review(argv):
         """What `review_wait next` does and prints, with a process that is this one."""
+        only = argv[3] if len(argv) > 3 else None
         began, dropped, waiting, reason = module.start_reviews(
-            module.load_policy(announce=False), lambda _pull_request: os.getpid())
+            module.load_policy(announce=False), lambda _pull_request: os.getpid(), only=only)
         lines = [f'event {name} review-dropped {cause}' for name, cause in dropped]
         lines += [f'event {name} review-started' for name in began]
         lines.append(f'reviews waiting {waiting}' + (f' ({reason})' if reason else ''))
@@ -7936,7 +8361,8 @@ def selftest(junior, module, chosen_part):
             return Result(code, out.getvalue(), err.getvalue(), commands, gh)
 
         def argv(verb, session):
-            return [sys.executable, script, verb, session]
+            extra = ['--chosen'] if verb == 'junior-start' else []
+            return [sys.executable, script, verb, session, *extra]
 
         def queued_entry(owner='p', lane='l', detach=True, minutes=1):
             return {'requested': ago(minutes=minutes), 'owner': owner, 'lane': lane,
@@ -8191,7 +8617,7 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'start':
                 two(refuse('not admitted (per_owner cap 1/1 for opencode@h/j); the hand-off waits'),
                     'pass owner cap goes on', both, [f'skip {a} owner-cap'])
-                two(refuse(f'not admitted (queued behind deadline {ago(hours=1)}); the hand-off '
+                two(refuse('not admitted (queued behind o/r#3); the hand-off '
                        'waits'), 'pass behind queue stops', only_a, stopped('behind-queue'),
                     part='behind-queue 2')
                 two(refuse(f'the fleet is paused since {ago(hours=1)}; a person runs '
@@ -8271,7 +8697,7 @@ def selftest(junior, module, chosen_part):
                     r = once()
                     expect('pass bad record goes on', (r.commands.made(), r.skips()),
                            ([('junior-start', c)],
-                            [f'skip {a} bad-record', f'skip {b} bad-record']))
+                            [f'skip {b} bad-record', f'skip {a} bad-record']))
 
                 with scratch():
                     hand_off(a)
@@ -8657,7 +9083,8 @@ def selftest(junior, module, chosen_part):
                             mode(os.path.dirname(path)), r.lines, read('pass.log'),
                             memory()['starts'], memory()['seats']),
                            ([[sys.executable, script, 'start', detached, path, '--agent',
-                              'repo-owner', '--repository', 'o/r', '--parent', 'none', '--detach']],
+                              'repo-owner', '--repository', 'o/r', '--parent', 'none',
+                              '--detach', '--chosen']],
                             brief_of('o/r'), 0o600, 0o700,
                             [f'seat {seat_session} o/r', r.line], r.line + '\n', [stamp(now)],
                             {'o/r': {'at': stamp(now)}}))
@@ -8701,7 +9128,7 @@ def selftest(junior, module, chosen_part):
                        [SEAT_BRIEF])
 
                 with scratch():
-                    set_policy(slots=16)
+                    set_policy(slots=16, start_backlog=True)
                     remember(seats={'o/b': {'at': ago(hours=3)}})
                     seat_ran('1', 'o/a', minutes=300)
                     r = once(gh=Allowance(world=World(*three)))
@@ -9606,7 +10033,8 @@ def selftest(junior, module, chosen_part):
                 expect('seat first', got, [['o/c', 'o/b', 'o/a']] * 2)
                 with scratch():
                     remember(seats={'o/a': {'at': ago(hours=3)}, 'o/b': {'at': ago(hours=5)}})
-                    r = seat_pass(World('o/a', 'o/b', 'o/c', 'o/d', 'o/e'), seat_first=['o/e'])
+                    r = seat_pass(World('o/a', 'o/b', 'o/c', 'o/d', 'o/e'), seat_first=['o/e'],
+                                  start_backlog=True)
                     expect('seat first', seated_in(r), ['o/e', 'o/a', 'o/b', 'o/c', 'o/d'])
                 with scratch():
                     remember(seats={'o/c': {'at': ago(minutes=5)}})
@@ -10613,7 +11041,8 @@ def selftest(junior, module, chosen_part):
                     return first, seated_in(at_time(world, at=at))
 
             if chosen_part == 'seats':
-                old = {'fields': {1: {'created': '2026-11-01T00:00:00Z'}},
+                old = {'fields': {1: {'created': '2026-11-01T00:00:00Z',
+                                      'createdAt': '2026-11-01T00:00:00Z'}},
                        'parts': {1: [part(merged='2026-11-02T00:00:00Z')]}}
                 expect('remainder: seated, nothing changed',
                        [after_seat(at=later(minutes), **old)
@@ -10644,7 +11073,7 @@ def selftest(junior, module, chosen_part):
                     world.add('o/a', parts={1: [part(issue='o/a#1')]}, held=1,
                               asks=['o/a#4 owner https://x'], fields={1: {'priority': 'High'}})
                     world.add('o/b', fields={1: {'priority': 'Medium'}})
-                    r = at_time(world)
+                    r = at_time(world, start_backlog=True)
                     expect('remainder: seated and not due',
                            (seated_in(r), said(r, 'waited')),
                            (['o/b', 'o/a'], ['waited o/b#1 2160m']))
@@ -10674,13 +11103,17 @@ def selftest(junior, module, chosen_part):
                     with scratch():
                         remember(remainders=entries)
                         world = World()
-                        world.add('o/a', fields={1: {'created': '2026-11-28T00:00:00Z'}},
+                        world.add('o/a', fields={1: {
+                            'created': '2026-11-28T00:00:00Z',
+                            'createdAt': '2026-11-28T00:00:00Z'}},
                                   parts={1: [part(issue='o/a#1', merged=ago(hours=1))]
                                          if entries else []})
-                        world.add('o/b', fields={1: {'created': '2026-11-29T00:00:00Z'}})
-                        got.append(seated_in(at_time(world)))
-                expect('remainder: its place is that of the newer merge', got,
-                       [['o/a', 'o/b'], ['o/b', 'o/a']])
+                        world.add('o/b', fields={1: {
+                            'created': '2026-11-29T00:00:00Z',
+                            'createdAt': '2026-11-29T00:00:00Z'}})
+                        got.append(seated_in(at_time(world, start_backlog=True)))
+                expect('remainder: the one order places it by its issue age', got,
+                       [['o/a', 'o/b'], ['o/a', 'o/b']])
 
                 got = []
                 for label, answer in (
@@ -10935,7 +11368,8 @@ def selftest(junior, module, chosen_part):
                 world = full()
                 world.add('o/a')
                 world.add('o/b', ready=[], held=1, asks=['o/b#4 owner https://x'])
-                world.add('o/c', held=1, asks=['o/c#4 owner https://x'])
+                world.add('o/c', held=1, asks=['o/c#4 owner https://x'],
+                          fields={1: {'status': 'Todo'}})
                 return world
 
             if chosen_part == 'seats':
@@ -11475,7 +11909,8 @@ def selftest(junior, module, chosen_part):
                     issues = issues if isinstance(issues, list) else [issues]
                     issues = [each if isinstance(each, tuple) else (each, {}) for each in issues]
                     world.add(f'o/{name}', ready=list(range(1, len(issues) + 1)), fields={
-                        number: {'created': ago(hours=hours), **fields}
+                        number: {'created': ago(hours=hours), 'createdAt': ago(hours=hours),
+                                 'status': 'Todo', **fields}
                         for number, (hours, fields) in enumerate(issues, 1)})
                 return world
 
@@ -11510,14 +11945,14 @@ def selftest(junior, module, chosen_part):
                         'Not before: 2026-12-01; next weekly run')
                     expect('pass seats an owner on a Not before day',
                            seated_in(seat_pass(world)), ['o/a'])
-                expect('pass a day raises a medium to high', ordered(a=(2, high), b=(25, medium)),
-                       ['o/b', 'o/a'])
-                expect('pass a day raises a low to medium',
+                expect('pass a day does not raise a medium to high',
+                       ordered(a=(2, high), b=(25, medium)), ['o/a', 'o/b'])
+                expect('pass a day does not raise a low',
                        [ordered(a=(3, medium), b=(25, low)), ordered(a=(25, low), b=(2, high))],
-                       [['o/b', 'o/a'], ['o/b', 'o/a']])
-                expect('pass the days raise no further than high',
+                       [['o/a', 'o/b'], ['o/b', 'o/a']])
+                expect('pass days do not raise a low above high',
                        [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
-                       [['o/b', 'o/a'], ['o/b', 'o/a']])
+                       [['o/b', 'o/a'], ['o/a', 'o/b']])
                 expect('pass no Priority counts as medium before low',
                        ordered(a=3, b=(2, low)), ['o/a', 'o/b'])
                 expect('pass the Priority is read from the field alone',
@@ -11583,7 +12018,8 @@ def selftest(junior, module, chosen_part):
                 remember(seats={**kept, 'o/c': {'at': ago(hours=4)}})
                 world.add('o/c', ready=[], held=1, asks=['o/c#4 owner https://x'])
                 for name in ('o/d', 'o/e', 'o/f'):
-                    world.add(name, fields={1: {'created': ago(hours=1)}})
+                    world.add(name, fields={1: {'created': ago(hours=1),
+                                               'createdAt': ago(hours=1)}})
                 world.repos['o/f']['red'] = {5: {}}
                 write_directions('Issues first: o/e#1\n')
                 return seated_in(seat_pass(world, **policy))
@@ -11629,11 +12065,10 @@ def selftest(junior, module, chosen_part):
                     kept = [memory()['seats'][name].get('triage') for name in ('o/a', 'o/b')]
                     last = 40 * rounds - 40
                     for name, at in (('o/a', last + 2), ('o/b', last + 1)):
-                        world.repos[name].update(ready=[9], assigned={}, claim_pulls={},
-                                                 fields={9: {
-                                                     'priority': 'Medium',
-                                                     'events': [('LabeledEvent', stamp(later(at)),
-                                                                 'triaged')]}})
+                        world.repos[name].update(
+                            ready=[9], assigned={}, claim_pulls={}, fields={9: {
+                                'priority': 'Medium', 'status': 'Todo',
+                                'events': [('LabeledEvent', stamp(later(at)), 'triaged')]}})
                     first = seated_in(pass_at(world, last + 5))
                     entries = [sorted(memory()['seats'][name]) for name in ('o/a', 'o/b')]
                     for session, name in (('2', 'o/a'), ('3', 'o/b')):
@@ -11642,8 +12077,8 @@ def selftest(junior, module, chosen_part):
 
             if chosen_part == 'second-round':
                 places = [ago(hours=10), ago(hours=5)]
-                expect('pass a triage seat keeps the first place', triage_seats(1),
-                       (places, ['o/a', 'o/b'], [['at'], ['at']], ['o/b', 'o/a']))
+                expect('pass a triage seat keeps its entry', triage_seats(1),
+                       (places, ['o/a', 'o/b'], [['at'], ['at']], ['o/a', 'o/b']))
                 expect('pass a second triage seat keeps the first place', triage_seats(2)[:2],
                        (places, ['o/a', 'o/b']))
 
@@ -11673,8 +12108,8 @@ def selftest(junior, module, chosen_part):
                         {2: {'priority': 'Low'}, 3: {'priority': 'Low'}})
                     world.repos['o/a']['edges'].extend(
                         [('o/a#1', 'o/a#2'), ('o/a#1', 'o/a#3')])
-                    expect('pass more issues behind break the tie before waiting time',
-                           seated_in(seat_pass(world)), ['o/a', 'o/b'])
+                    expect('pass issues behind do not break the tie before age',
+                           seated_in(seat_pass(world)), ['o/b', 'o/a'])
 
                 with scratch():
                     world = waits(a=(1, medium), b=(1, medium), c=(1, medium))
@@ -11694,6 +12129,7 @@ def selftest(junior, module, chosen_part):
                     world = waits(a=(1, medium))
                     world.repos['o/a']['ready'] = [1, 2]
                     world.repos['o/a']['fields'][2] = {'created': ago(hours=1),
+                                                       'createdAt': ago(hours=1),
                                                        'priority': 'Medium'}
                     world.repos['o/a']['edges'] = [('o/a#1', 'o/a#2'), ('o/a#2', 'o/a#1')]
                     r = seat_pass(world)
@@ -11705,7 +12141,8 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     world = waits(a=(1, medium))
                     world.repos['o/a']['ready'] = [1, 2]
-                    world.repos['o/a']['fields'][2] = {'created': ago(hours=1), 'private': True}
+                    world.repos['o/a']['fields'][2] = {'created': ago(hours=1),
+                                                       'createdAt': ago(hours=1), 'private': True}
                     world.repos['o/a']['edges'] = [('o/a#1', 'o/a#2'), ('o/a#2', 'o/a#1')]
                     expect('pass masks a private issue in the note of a circle',
                            [part for part in seat_pass(world).parts if part.startswith('circle ')],
@@ -11735,6 +12172,7 @@ def selftest(junior, module, chosen_part):
                     seat_ran('1', 'o/r', ended, code=code, lane=False, started=19)
                     world = World().add('o/r', fields={1: {
                         'created': ago(days=1),
+                        'createdAt': ago(days=1),
                         'events': [('LabeledEvent', ago(minutes=since), 'triaged')]}})
                     r = seat_pass(world)
                     return seated_in(r), said(r, 'waited', 'resting')
@@ -11771,7 +12209,8 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     set_policy(slots=16)
                     world = waits(a=3)
-                    world.repos['o/a']['fields'][2] = {'created': ago(minutes=90)}
+                    world.repos['o/a']['fields'][2] = {'created': ago(minutes=90),
+                                                       'createdAt': ago(minutes=90)}
                     world.repos['o/a']['ready'].append(2)
                     world.add('o/b', ready=[], held=1, asks=['o/b#4 owner https://x'])
                     r = once(gh=Allowance(world=world), dry=dry)
@@ -11811,7 +12250,8 @@ def selftest(junior, module, chosen_part):
                            (['next', 'junior-start', 'drain', 'start'],
                             ['review o/r#1', f'junior {a} o/r#3', 'queued l',
                              f'seat {seat_session} o/r'],
-                            [sys.executable, os.path.join(detached, 'script', 'review_wait'), 'next'],
+                            [sys.executable, os.path.join(detached, 'script', 'review_wait'), 'next',
+                             'o/r#1'],
                             [sys.executable, script, 'drain'], [(log, START_SECONDS)], False))
 
                 with scratch():
@@ -11830,7 +12270,8 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     state_with(rows=3, reviews=[waiting_review(1)], queue=[queued_entry()])
                     hand_off(a)
-                    expect('pass one slot goes to the review', once().commands.made(), [('next',)])
+                    expect('pass one slot goes to the review', once().commands.made(),
+                           [('next', 'o/r#1')])
                 with scratch():
                     state_with(rows=3, queue=[queued_entry()])
                     hand_off(a)
@@ -11852,7 +12293,7 @@ def selftest(junior, module, chosen_part):
                 dry, r = both_runs(4, one, reviews=[waiting_review(1), waiting_review(2)])
                 expect('pass started work is subtracted once',
                        (would_seat(dry), kinds(r), r.lines[:2]),
-                       (one, ['next', 'start'], ['review o/r#1', 'review o/r#2']))
+                       (one, ['next', 'next', 'start'], ['review o/r#1', 'review o/r#2']))
 
                 for slots, seated in ((4, one), (3, [])):
                     dry, r = both_runs(slots, one, queue=[queued_entry(seat_owner('o/x'))])
@@ -11875,7 +12316,7 @@ def selftest(junior, module, chosen_part):
                     r = once()
                     expect('pass reviews ignore the credit word',
                            (r.commands.made(), r.skips(), r.parts[-1]),
-                           ([('next',)], [f'skip {a} credit-refused'], 'credit-refused'))
+                           ([('next', 'o/r#1')], [f'skip {a} credit-refused'], 'credit-refused'))
 
                 with scratch():
                     state_with(reviews=[waiting_review(1)])
@@ -11887,9 +12328,9 @@ def selftest(junior, module, chosen_part):
                     set_policy(limit=1)
                     state_with(reviews=waiting)
                     r = once()
-                    expect('pass daily limit starts no review',
-                           (r.commands.calls, r.parts[-1], memory()['starts']),
-                           ([], 'daily-limit', []))
+                    expect('pass daily limit starts the last review and stops',
+                           (r.commands.made(), r.parts[-1], memory()['starts']),
+                           ([('next', 'o/r#1')], 'daily-limit', [stamp(now)]))
 
                 got = []
                 for owners in (('p1', 'p2'), ('p1', 'p1')):
@@ -11904,10 +12345,10 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=3)
                     state_with(reviews=waiting)
                     hand_off(a)
-                    r = once(Commands({('next',): lambda _argv: (-2, '', '', True)}))
+                    r = once(Commands({('next', 'o/r#1'): lambda _argv: (-2, '', '', True)}))
                     expect('pass review time limit',
                            (r.commands.made(), 'review-timeout 1' in r.parts, len(memory()['starts'])),
-                           ([('next',), ('junior-start', a)], True, 3))
+                           ([('next', 'o/r#1'), ('junior-start', a)], True, 2))
 
                 for out, err, said in (
                         ('', 'x\nreview_wait: the fleet is paused since x\n',
@@ -11917,19 +12358,35 @@ def selftest(junior, module, chosen_part):
                     with scratch():
                         state_with(reviews=[waiting_review(1)])
                         hand_off(a)
-                        r = once(Commands({('next',): lambda _argv: (2, out, err, False)}))
+                        r = once(Commands({('next', 'o/r#1'): lambda _argv: (2, out, err, False)}))
                         expect('pass review next failed goes on',
                                (r.commands.made(), f'review-failed 1 ({said})' in r.parts,
                                 len(memory()['starts'])),
-                               ([('next',), ('junior-start', a)], True, 1))
+                               ([('next', 'o/r#1'), ('junior-start', a)], True, 1))
 
                 with scratch():
                     state_with(reviews=[waiting_review(1)])
                     said = 'event o/r#1 review-dropped merged\nreviews waiting 0\n'
-                    r = once(Commands({('next',): lambda _argv: (0, said, '', False)}))
+                    r = once(Commands({('next', 'o/r#1'): lambda _argv: (0, said, '', False)}))
                     expect('pass review dropped is logged',
                            ('review-dropped 1 (o/r#1 merged)' in r.parts, memory()['starts']),
                            (True, []))
+
+                got = []
+                for damaged in ('missing', 'number'):
+                    with scratch():
+                        bad = waiting_review(1)
+                        if damaged == 'missing':
+                            del bad['pull_request']
+                        else:
+                            bad['pull_request'] = 7
+                        state_with(reviews=[bad])
+                        r = once()
+                        got.append((r.code, r.commands.made(),
+                                    'review-dropped 1 (- a damaged entry)' in r.parts,
+                                    memory()['starts']))
+                expect('pass damaged review ref settles as dropped',
+                       got, [(0, [], True, [])] * 2)
 
                 two_entries = [queued_entry('p1', 'm'), queued_entry('p2', 'n')]
 
@@ -11944,10 +12401,10 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     state_with(rows=1, queue=[queued_entry('o'), queued_entry('p2')])
                     r = once()
-                    expect('pass queue blocked by a capped owner',
+                    expect('pass queue skips a capped owner and waits on it',
                            (kinds(r), 'queue-waits 1 (per_owner cap 1/1 for o)' in r.parts,
                             memory()['starts'], len(module.snapshot()['queue'])),
-                           (['drain'], True, [], 2))
+                           (['drain', 'drain'], True, [stamp(now)], 1))
 
                 for code, said, part, counted in (
                         (1, 'opencode_junior: bad brief\n', 'queue-failed 1 (p1 m bad brief)', 1),
@@ -12018,22 +12475,21 @@ def selftest(junior, module, chosen_part):
                     finally:
                         os.environ.update(former_environment)
                     expect('pass queue keeps its entries without opencode',
-                           (r.commands.calls, r.parts[-1], memory()['starts'],
-                            len(module.snapshot()['queue'])),
-                           ([], 'host-refused 1 (opencode not found)', [], 1))
+                           (r.commands.calls, 'host-refused 1 (opencode not found)' in r.parts,
+                            memory()['starts'], len(module.snapshot()['queue'])),
+                           ([], True, [], 1))
 
                 with scratch():
                     state_with(queue=[queued_entry()])
                     hand_off(a)
-                    behind = refuse(f'not admitted (queued behind deadline {ago(hours=1)}); the '
-                                'hand-off waits')
+                    behind = refuse('not admitted (queued behind l); the hand-off waits')
                     r = once(Commands({('junior-start', a): behind}),
                              Allowance(world=World(*one)))
                     expect('pass behind queue drains', r.commands.made(),
-                           [('junior-start', a), ('drain',)])
+                           [('junior-start', a), ('drain',), ('start', detached)])
 
                 with scratch():
-                    set_policy(order='earliest-deadline-first')
+                    set_policy()
                     state_with(queue=[queued_entry('p', minutes=5),
                                       queued_entry('q', detach=False)])
                     state = module.snapshot()
@@ -12086,7 +12542,7 @@ def selftest(junior, module, chosen_part):
                        dry_of([queued_entry(seat_x, 'x'), queued_entry('p', 'm'),
                                queued_entry('p', 'n')], reviews=[waiting_review(1)]),
                        (['would start review o/r#1', f'would start junior {a} o/r#3',
-                         f'would start queued {seat_x} x', 'would start queued p m',
+                         'would start queued p m', f'would start queued {seat_x} x',
                          'skip issue o/r#1 it is in Backlog',
                          'would seat o/r (o/r#1)'], [], True))
                 expect('pass dry run starts nothing',
@@ -12464,7 +12920,7 @@ def selftest(junior, module, chosen_part):
 
             def sweep_argv():
                 return [sys.executable, script, 'start', detached, brief_path(), '--agent',
-                        'shepherd', '--parent', 'none', '--detach']
+                        'shepherd', '--parent', 'none', '--detach', '--chosen']
 
             def lose_ledger():
                 """Put a directory where the ledger is, which cannot be read."""
@@ -12702,7 +13158,7 @@ def selftest(junior, module, chosen_part):
 
             def watched(result):
                 """The pull requests that `start` was run for, in order."""
-                return [call[-1] for call in result.commands.calls
+                return [option(call, '--pull-request') for call in result.commands.calls
                         if call[2] == 'start' and '--pull-request' in call]
 
             def watch_brief(number):
@@ -12711,7 +13167,8 @@ def selftest(junior, module, chosen_part):
 
             def watch_argv(number):
                 return [sys.executable, script, 'start', detached, watch_brief(number), '--agent',
-                        'shepherd', '--parent', 'none', '--detach', '--pull-request', pr(number)]
+                        'shepherd', '--parent', 'none', '--detach', '--pull-request', pr(number),
+                        '--chosen']
 
             def refused_part(result):
                 return [part for part in result.parts if part.startswith('watch-refused')]
@@ -12728,7 +13185,7 @@ def selftest(junior, module, chosen_part):
                             memory()['starts']),
                            ([watch_argv(1), watch_argv(2)], f'watch {pr(1)}\n', f'watch {pr(2)}\n',
                             0o600, said,
-                            ['issue-free 14 (no-launchable-issue)', 'standing 0',
+                            ['issue-free 16 (no-launchable-issue)', 'standing 0',
                              'idle-skipped 1 (none-due)'],
                             [stamp(now)] * 2))
                     runner('x', 1, ago(minutes=40))
@@ -13098,13 +13555,14 @@ def selftest(junior, module, chosen_part):
 
             def alarm_start_argv(brief_path):
                 return [sys.executable, script, 'start', detached, brief_path, '--agent',
-                        'shepherd', '--parent', 'none', '--detach']
+                        'shepherd', '--parent', 'none', '--detach', '--chosen']
 
             if chosen_part == 'start':
                 with scratch():
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
                     saved_alarm = next((alarm for alarm in saved_state['alarms']
@@ -13157,6 +13615,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     world.lanes = [alarm_lane(2, local_fleet), alarm_lane(3, local_fleet)]
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect("pass alarm on this fleet's pull request starts an engineer",
                            (r.code, len(alarm_starts(r)), 'other-fleet' not in r.line),
@@ -13166,6 +13625,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     gh = Allowance(world=world)
                     r1 = once(gh=gh)
                     hand_off(a)
@@ -13199,6 +13659,7 @@ def selftest(junior, module, chosen_part):
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     only_row(row('none'))
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect('pass alarm owner cap',
                            (r.code, 'alarm-owner-cap 1' in r.parts, alarm_starts(r)),
@@ -13208,6 +13669,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     state_with()
                     module.snapshot()
                     before = folder_bytes()
@@ -13224,6 +13686,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): refuse('nope')}),
                              Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
@@ -13238,6 +13701,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): lambda _argv: (
                         0, QUEUED_PREFIX + '1 (slots)\n', '', False)}),
                              Allowance(world=world))
@@ -13255,6 +13719,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): lambda _argv: (-2, '', '', True)}),
                              Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
@@ -13272,6 +13737,7 @@ def selftest(junior, module, chosen_part):
                     issue_state_file(
                         alarms=[alarm_entry(engineer={'session': 'ses_x', 'at': stamp(now)})],
                         free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect('pass alarm rests',
                            (r.code, 'alarm-rests 1 (free-waiting:o/r#1)' in r.parts,
@@ -14047,7 +14513,7 @@ def selftest(junior, module, chosen_part):
             def start_argv(state, name='j'):
                 return [sys.executable, script, 'start', state['worktree'], returns_brief(name),
                         '--agent', 'senior-engineer', '--parent', state['senior'], '--detach',
-                        '--pull-request', state['pull_request']]
+                        '--pull-request', state['pull_request'], '--chosen']
 
             if chosen_part == 'returns':
                 with scratch():
@@ -14160,9 +14626,10 @@ def selftest(junior, module, chosen_part):
                     first, second = ended('j', minutes=30), ended('k', 40, other_pr)
                     gh = Pulls(first, second)
                     r = passed(returning(), gh)
-                    expect('return oldest end first',
-                           ([call[-1] for call in seniors(r)], len(gh.queries())),
-                           ([other_pr, pr], 1))
+                    expect('return pulls go by the one order',
+                           ([option(call, '--pull-request') for call in seniors(r)],
+                            len(gh.queries())),
+                           ([pr, other_pr], 1))
 
                 got = []
                 for owner in ('opencode@h/someone', 'none'):
@@ -14389,7 +14856,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     state = ended()
                     gh = Pulls(state)
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
 
                     def lose_then_start_it(argv):
                         lose_ledger()
@@ -14398,9 +14865,11 @@ def selftest(junior, module, chosen_part):
                     commands = returning()
                     commands.answers[('junior-start', a)] = lose_then_start_it
                     r = passed(commands, gh)
-                    expect('return ledger unreadable',
-                           (r.code, commands.made(), parts_of(r), gh.queries()),
-                           (0, [('junior-start', a)], ['return-ledger-unread 1'], []))
+                    expect('return after a hand-off loses the ledger',
+                           (r.code, commands.made(), parts_of(r), len(gh.queries())),
+                           (0, [('junior-start', a), ('wait', sid('j')),
+                                ('start', worktree_of())],
+                            [f'return {seat_session} {pr}'], 1))
 
                 got = []
                 for fields in ({'state': 'MERGED'}, {'state': 'CLOSED'}):
@@ -14689,7 +15158,7 @@ def selftest(junior, module, chosen_part):
 
             def queues(argv):
                 entry = queued_entry('o')
-                entry['args'].update(pull_request=argv[-1])
+                entry['args'].update(pull_request=option(argv, '--pull-request'))
                 state_with(queue=[entry])
                 return queued_answer
 
@@ -14801,11 +15270,12 @@ def selftest(junior, module, chosen_part):
 
                 with scratch(swept=None):
                     first, second = ended('j', 40), ended('k', 30, other_pr)
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
                     gh = Pulls(first, second)
                     set_policy(limit=1)
                     r = passed(returning(), gh)
-                    expect('return limits', (seniors(r), gh.queries(), gh.edits), ([], [], []))
+                    expect('return limits', (seniors(r), len(gh.queries()), gh.edits),
+                           ([], 1, []))
 
                 got = []
                 for fails, answer in (('gh broke', None), (None, '{"data": {}}'),
@@ -14849,8 +15319,8 @@ def selftest(junior, module, chosen_part):
                     gh.unknown[pr] = unknown
                     r = passed(returning(), gh)
                     expect('return unknown to GitHub',
-                           ([call[-1] for call in seniors(r)], held_unknown in r.parts, recorded(),
-                            len(gh.queries())),
+                           ([option(call, '--pull-request') for call in seniors(r)],
+                            held_unknown in r.parts, recorded(), len(gh.queries())),
                            ([other_pr, third_pr], True, None, 4))
 
                 got = []
@@ -14914,18 +15384,18 @@ def selftest(junior, module, chosen_part):
                     expect('return order',
                            [(call[2], call[6] if call[2] == 'start' else '')
                             for call in r.commands.calls],
-                           [('junior-start', ''), ('drain', ''), ('wait', ''),
-                            ('start', 'senior-engineer'), ('start', 'shepherd')])
+                           [('wait', ''), ('start', 'senior-engineer'), ('junior-start', ''),
+                            ('drain', ''), ('start', 'shepherd')])
 
                 with scratch():
                     state = ended()
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
                     gh = Pulls(state)
                     commands = returning()
                     commands.answers[('junior-start', a)] = refuse('disk below floor')
                     r = passed(commands, gh)
-                    expect('return waits after a stop', (commands.made(), gh.queries()),
-                           ([('junior-start', a)], []))
+                    expect('return waits after a stop', (commands.made(), len(gh.queries())),
+                           ([('junior-start', a)], 1))
 
                 with scratch():
                     first, second = ended('j', 40), ended('k', 30, other_pr)
@@ -15044,7 +15514,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     state = ended()
                     hand_off(a)
-                    state_with(rows=3)
+                    state_with(rows=4)
                     gh = Pulls(state)
                     passed(returning(), gh)
                     expect('return gives back without room: a new end is not read',
@@ -15098,7 +15568,7 @@ def selftest(junior, module, chosen_part):
                             found['ended'] = ago(minutes=200)
                     remember(returns={sid('j'): record(first, 'started'),
                                       sid('k'): record(second)})
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
                     if label == 'slot':
                         state_with(rows=3)
                     if label == 'daily limit':
@@ -16035,7 +16505,7 @@ def selftest(junior, module, chosen_part):
 
             def launched(root, brief, agent, *more):
                 return [sys.executable, os.path.join(root, 'script', 'opencode_junior'), 'start',
-                        root, brief, '--agent', agent, *more]
+                        root, brief, '--agent', agent, *more, '--chosen']
 
             def two_passes(made):
                 """Over a pass with a review, a sweep and a seat, then one with a watch run and a
@@ -16054,7 +16524,7 @@ def selftest(junior, module, chosen_part):
                             state_with(reviews=[waiting_review(1)])
                             expected = [
                                 [sys.executable, os.path.join(root, 'script', 'review_wait'),
-                                 'next'],
+                                 'next', 'o/r#1'],
                                 launched(root, brief_path(), 'shepherd', '--parent', 'none',
                                          '--detach'), seat]
                         else:
@@ -16448,7 +16918,8 @@ def selftest(junior, module, chosen_part):
             def sonnet_argv(worktree=tree, number=3):
                 return [sys.executable, script, 'start', worktree, sonnet_brief(number),
                         '--agent', 'senior-engineer', '--parent', 'none', '--model',
-                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}']
+                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}',
+                        '--chosen']
 
             def entries():
                 return memory().get('sonnets', {})
@@ -16780,7 +17251,8 @@ def selftest(junior, module, chosen_part):
                     limit(arrange=day_used),
                     limit(answered=False, arrange=lambda: hand_off(a)),
                     limit(per_owner=1), limit(rows=3),
-                ], [(0, False, []), (0, True, []), (0, True, []), (0, True, []),
+                ], [(0, False, []), (1, True, [f'sonnet {seat_session} {sonnet_pr}']),
+                    (0, True, []), (1, True, [f'sonnet {seat_session} {sonnet_pr}']),
                     (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
@@ -16795,13 +17267,13 @@ def selftest(junior, module, chosen_part):
                     senior_ran('q', pull_request='nifeos/r#4')
 
                     def refuse_the_first(argv):
-                        if argv[-1] == sonnet_pr:
+                        if option(argv, '--pull-request') == sonnet_pr:
                             return refuse('nope')(argv)
                         return seat_started(argv)
 
                     r = passing(Board(lane(3), lane(4)), Commands({('start', tree): refuse_the_first}))
                     expect('sonnet a refused lane does not hold the next',
-                           [call[-1] for call in sonnet_starts_in(r)],
+                           [option(call, '--pull-request') for call in sonnet_starts_in(r)],
                            [sonnet_pr, 'nifeos/r#4'])
                 with scratch():
                     set_policy(per_owner=4)
@@ -16988,7 +17460,7 @@ def selftest(junior, module, chosen_part):
                     expect('claude-login the waiting reviews start in the pass after the probe '
                            'answers',
                            (answered, second.commands.made(), 'review o/r#1' in second.parts),
-                           (([('claude-probe',)], None, True), [('next',)], True))
+                           (([('claude-probe',)], None, True), [('next', 'o/r#1')], True))
 
                 with lanes():
                     put_claude_login(minutes=5)
@@ -17075,7 +17547,7 @@ def selftest(junior, module, chosen_part):
                 return [sys.executable, script, 'start', worktree,
                         idle_brief(number, repository.partition('/')[2] or repository),
                         '--agent', 'senior-engineer', '--parent', parent, '--detach',
-                        '--pull-request', f'{repository}#{number}']
+                        '--pull-request', f'{repository}#{number}', '--chosen']
 
             def idle_starts_in(result):
                 return [call for call in result.commands.calls if call[2] == 'start'
@@ -17854,8 +18326,8 @@ def selftest(junior, module, chosen_part):
                                idle_lane_of(f'\nBlocked-by: {second}\n', number=4))
                     gh.items.update(items)
                     r = passing(gh)
-                    return ([call[-1] for call in idle_starts_in(r)], gh.item_reads,
-                            idle_parts(r), r.code)
+                    return ([option(call, '--pull-request') for call in idle_starts_in(r)],
+                            gh.item_reads, idle_parts(r), r.code)
 
             if chosen_part == 'idle':
                 starts, reads, parts, code = two_waits('nifeos/r#5', {'nifeos/r#5': merged()})
@@ -17873,8 +18345,8 @@ def selftest(junior, module, chosen_part):
                 last = two_waits('nifeos/r#5', {**one, 'nifeos/r#5': merged()}, last_start)
                 expect('idle wait read once',
                        (both[0], both[1], last[0], last[1]),
-                       (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#2'], ['nifeos/r#3'],
-                        ['nifeos/r#2', 'nifeos/r#5']))
+                       (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#2'],
+                        ['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#2', 'nifeos/r#5']))
 
             def briefed(owned):
                 with lanes(seniors=False):
@@ -17973,10 +18445,10 @@ def selftest(junior, module, chosen_part):
 
                 with lanes(seniors=False, answered=False, swept=None):
                     # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
-                    idle_senior(code=1)
-                    agent, _owner = idle_senior('q', minutes=60, pull_request='nifeos/r#4', code=1)
+                    agent, _owner = idle_senior(code=1)
+                    idle_senior('q', minutes=60, pull_request='nifeos/r#4', code=1)
                     r = passing(Board(idle_lane_of(), idle_lane_of(number=4)))
-                    expect('idle unproven', starts_of(r), [idle_argv(agent, 4)])
+                    expect('idle unproven', starts_of(r), [idle_argv(agent, 3)])
 
                 with lanes(seniors=False, swept=120):
                     idle_senior()
@@ -18049,24 +18521,18 @@ def selftest(junior, module, chosen_part):
                        [1] * 4)
 
             def late(what):
-                """A pass in which `what` happens after the report of the standing lanes and before
-                the due loop."""
+                """A pass in which `what` happens after the candidates are collected and before the
+                due loop."""
                 happened = []
-                real_load = Round.load_step
+                real_places = Round.order_places
 
-                def load_of(round_, name):
-                    step = real_load(round_, name)
-                    if name != 'orchestrator_unstarted':
-                        return step
-                    real = step.unstarted
-
-                    def unstarted(*args, **kwargs):
-                        result = real(*args, **kwargs)
+                def order_places(round_, candidates):
+                    result = real_places(round_, candidates)
+                    if not happened:
                         happened.append(None)
                         if what == 'row':
                             fresh_row(minutes=0)
-                        return result
-                    return types.SimpleNamespace(unstarted=unstarted, drop_moved=step.drop_moved)
+                    return result
 
                 def lost(real):
                     def read_or_fail(*args, **kwargs):
@@ -18086,12 +18552,12 @@ def selftest(junior, module, chosen_part):
                 with lanes(seniors=False, swept=120):
                     idle_senior()
                     Round.passing_names = names_of
-                    Round.load_step = load_of
+                    Round.order_places = order_places
                     try:
                         r = passing(Board(idle_lane_of()))
                     finally:
                         Round.passing_names = real_names
-                        Round.load_step = real_load
+                        Round.order_places = real_places
                     return (r.code, len(idle_starts_in(r)), len(starts_of(r)),
                             [part for part in r.parts
                              if part.startswith(('idle', 'return-ledger'))])
@@ -18162,8 +18628,8 @@ def selftest(junior, module, chosen_part):
                         part.split(' (nifeos')[0] for part in idle_parts(r)]
 
             def no_room():
-                state_with(rows=3)
-                hand_off(a)
+                state_with(reviews=[waiting_review(1)])
+                refused_answer()
 
             def all_starts():
                 for name in '12345':
@@ -18442,52 +18908,64 @@ def selftest(junior, module, chosen_part):
                     def no_scripts():
                         raise junior.Failure('no scripts')
 
-                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                    broken = Round(junior, module, None, False, now, gh, None, None, None,
                                    no_scripts)
-                    expect('pull rank without scripts',
-                           (round_.default_rank(), round_.pull_rank(level_node())), (1, 1))
+                    expect('pull level without scripts gives medium',
+                           (broken.pull_level(level_node()),
+                            broken.pull_ages.get('nifeos/r#500')),
+                           ('medium', ''))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
-                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    node = lane(3, comments=[], closes=[3])
+                    gh = Board(node, world=world)
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
                     round_.pull_levels['nifeos/r#3'] = 'high'
-                    cached = round_.pull_rank_for('nifeos/r#3')
+                    round_.pull_ages['nifeos/r#3'] = '2026-11-01T00:00:00Z'
                     no_reads = (len(gh.reads), world.waiting_reads)
+                    cached = round_.pull_item('nifeos/r#3')
+                    missing = round_.pull_item('nifeos/r#9')
+                    expect('pull item uses the cache and reads nothing',
+                           (cached.get('level'), cached.get('created'), missing.get('level'),
+                            no_reads, len(gh.reads), world.waiting_reads),
+                           ('high', '2026-11-01T00:00:00Z', None, (0, 0), 0, 0))
 
-                    def broken_board():
-                        raise junior.Failure('board broke')
-
-                    round_.board_nodes = broken_board
-                    broken = round_.pull_rank_for('nifeos/r#9')
-
-                    def broken_rank(_item):
-                        raise junior.Failure('rank broke')
-
-                    items = ['b', 'a', 'c']
-                    expect('pull rank cached, broken board and order',
-                           (cached, no_reads, broken, round_.ordered_by_level(items, broken_rank)),
-                           (2, (0, 0), 1, items))
+                with scratch():
+                    world = level_world({3: {'priority': 'High'}})
+                    node = lane(3, comments=[], closes=[3])
+                    gh = Board(node, world=world)
+                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                   gh.world.scripts)
+                    round_.board = [dict(node, pull_request='nifeos/r#3')]
+                    by_board = round_.pull_item('nifeos/r#3')
+                    bad = round_.pull_item(42)
+                    empty = round_.pull_item('')
+                    expect('pull item reads the board node and treats a bad ref as empty',
+                           (by_board.get('level'), bad, empty),
+                           ('high',
+                            {'ref': '', 'status': None, 'level': None, 'created': '',
+                             'red': False, 'started': True, 'open_pull_request': True},
+                            {'ref': '', 'status': None, 'level': None, 'created': '',
+                             'red': False, 'started': True, 'open_pull_request': True}))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
-
-                    class NotString:
-                        lowered = False
-
-                        def lower(self):
-                            NotString.lowered = True
-                            return 'nifeos/r#3'
-
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
-                    got = [round_.pull_rank_for(None), round_.pull_rank_for(42),
-                           round_.pull_rank_for(NotString())]
-                    expect('pull rank for a non-string reads nothing',
-                           (got, NotString.lowered, len(gh.reads), world.waiting_reads),
-                           ([1, 1, 1], False, 0, 0))
+
+                    def broken_item(_item):
+                        raise junior.Failure('item broke')
+
+                    items = ['b', 'a', 'c']
+                    ordered = round_.ordered_by_work(
+                        ['o/r#4', 'o/r#3'], lambda ref: round_.pull_item(ref))
+                    expect('ordered by work sorts and falls back',
+                           (ordered, round_.ordered_by_work(items, broken_item),
+                            round_.ordered_by_work(['o/r#3'], broken_item),
+                            len(gh.reads), world.waiting_reads),
+                           (['o/r#3', 'o/r#4'], items, ['o/r#3'], 0, 0))
 
                 with scratch():
                     class BoardFails(Board):
@@ -18516,27 +18994,27 @@ def selftest(junior, module, chosen_part):
                     state_with(rows=1)
                     older = ended('j', minutes=40, pull_request='nifeos/r#3')
                     newer = ended('k', minutes=30, pull_request='nifeos/r#4')
-                    first = lane(3, owner=older['owner'], comments=[], closes=[3])
-                    second = lane(4, owner=newer['owner'], comments=[], closes=[4])
+                    first = lane(3, owner=older['owner'], comments=[], closes=[13])
+                    second = lane(4, owner=newer['owner'], comments=[], closes=[14])
                     if bad_closing:
                         second['closingIssuesReferences'] = {}
                     gh = Board(first, second, world=world)
                     r = passed(returning(), gh)
-                    return (r.code, [call[-1] for call in seniors(r)],
+                    return (r.code, [option(call, '--pull-request') for call in seniors(r)],
                             [part for part in r.parts
                              if 'waiting' in part or 'level' in part])
 
             if chosen_part == 'reviews':
-                normal = level_world({3: {'priority': 'Medium'},
-                                      4: {'priority': 'High'}})
+                normal = level_world({13: {'priority': 'Medium'},
+                                      14: {'priority': 'High'}})
                 expect('pass high pull request before an older medium',
                        returns_order(normal), (0, ['nifeos/r#4'], []))
-            failed = level_world({3: {'priority': 'Medium'},
-                                  4: {'priority': 'High'}})
+            failed = level_world({13: {'priority': 'Medium'},
+                                  14: {'priority': 'High'}})
             if chosen_part == 'reviews':
                 failed.waiting_fails = 'boom'
-                bad = level_world({3: {'priority': 'Medium'},
-                                   4: {'priority': 'High'}})
+                bad = level_world({13: {'priority': 'Medium'},
+                                   14: {'priority': 'High'}})
                 expect('pass level unreadable leaves medium',
                        (returns_order(failed), returns_order(bad, bad_closing=True)),
                        ((0, ['nifeos/r#3'], ['waiting-unread boom']),
@@ -18566,7 +19044,7 @@ def selftest(junior, module, chosen_part):
                     gh = Board(lane(3, closes=[3]), lane(4, closes=[4]), world=world)
                     r = passing(gh)
                     expect('pass Sonnet seniors go by level',
-                           [call[-1] for call in sonnet_starts_in(r)],
+                           [option(call, '--pull-request') for call in sonnet_starts_in(r)],
                            ['nifeos/r#4', 'nifeos/r#3'])
 
                 with lanes(seniors=False, swept=120):
@@ -18578,7 +19056,7 @@ def selftest(junior, module, chosen_part):
                                idle_lane_of(number=4, closes=[4]), world=world)
                     r = passing(gh)
                     expect('pass idle lanes go by level',
-                           [call[-1] for call in idle_starts_in(r)],
+                           [option(call, '--pull-request') for call in idle_starts_in(r)],
                            ['nifeos/r#4', 'nifeos/r#3'])
 
                 with lanes(seniors=False):
@@ -18639,7 +19117,8 @@ def selftest(junior, module, chosen_part):
                         globals()['READ_SECONDS'] = seconds
                         signal.signal(signal.SIGALRM, before)
                     expect('idle graph timeout',
-                           (r.code, [call[-1] for call in idle_starts_in(r)]),
+                           (r.code, [option(call, '--pull-request')
+                                     for call in idle_starts_in(r)]),
                            (0, ['nifeos/r#3', 'nifeos/r#4']))
 
             class FailingBoard(Board):
@@ -18670,30 +19149,42 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=gh)
                     expect('failed first board read',
                            (r.code, gh.failed, gh.open_board_calls,
-                            [call[-1] for call in idle_starts_in(r)]),
+                            [option(call, '--pull-request')
+                             for call in idle_starts_in(r)]),
                            (0, 1, 2, ['nifeos/r#4', 'nifeos/r#3']))
 
             def alone(kind):
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
-                    if kind == 'hand-off':
-                        hand_off(a, 10, pull_request='nifeos/r#3')
-                        r = once(gh=gh)
-                    else:
-                        state = ended('j', minutes=30, pull_request='nifeos/r#3')
-                        gh.open(state)
-                        r = passed(returning(), gh)
+                    board_nodes_calls = []
+                    original = Round.board_nodes
+
+                    def counted(self):
+                        board_nodes_calls.append(1)
+                        return original(self)
+
+                    Round.board_nodes = counted
+                    try:
+                        if kind == 'hand-off':
+                            hand_off(a, 10, pull_request='nifeos/r#3')
+                            r = once(gh=gh)
+                        else:
+                            state = ended('j', minutes=30, pull_request='nifeos/r#3')
+                            gh.open(state)
+                            r = passed(returning(), gh)
+                    finally:
+                        Round.board_nodes = original
                     reads = sum(1 for args in gh.reads
                                 if 'q=' + open_board_text in args)
-                    return (r.code, reads, world.waiting_reads)
+                    return (r.code, reads, world.waiting_reads, len(board_nodes_calls))
 
             # The issue-state step reads the waiting graph once and reuses the one shared board
             # read for both the hand-off and the return.
             if chosen_part == 'reviews':
                 expect('one open pull request reads one shared board and the waiting graph once',
                        [alone('hand-off'), alone('return')],
-                       [(0, 1, 1), (0, 1, 1)])
+                       [(0, 1, 1, 0), (0, 1, 1, 0)])
 
             def review_lines(result, prefix='review '):
                 return [line for line in result.lines if line.startswith(prefix)]
@@ -18701,7 +19192,10 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'reviews':
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                    world = level_world({3: {'priority': 'High',
+                                             'createdAt': '2026-11-30T00:00:00Z'},
+                                         4: {'priority': 'Low',
+                                             'createdAt': '2026-11-29T00:00:00Z'}})
                     gh = Board(lane(3, comments=[], closes=[3]),
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
@@ -18711,15 +19205,23 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass waiting reviews go by rank',
+                    expect('pass waiting reviews go by the one order',
                            (r.code, review_lines(r),
-                            by_pr['nifeos/r#3'].get('rank'),
-                            by_pr['nifeos/r#4'].get('rank')),
-                           (0, ['review nifeos/r#3', 'review nifeos/r#4'], 2, 1))
+                            by_pr['nifeos/r#3'].get('level'),
+                            by_pr['nifeos/r#3'].get('status'),
+                            by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#3'].get('red'),
+                            by_pr['nifeos/r#3'].get('started'),
+                            by_pr['nifeos/r#4'].get('level'),
+                            by_pr['nifeos/r#4'].get('created')),
+                           (0, ['review nifeos/r#3', 'review nifeos/r#4'], 'high', None,
+                            '2026-11-30T00:00:00Z', False, True, 'low',
+                            '2026-11-29T00:00:00Z'))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'Medium'}, 4: {'priority': 'Medium'}})
+                    world = level_world({3: {'priority': 'Medium', 'createdAt': ago(hours=1)},
+                                         4: {'priority': 'Medium', 'createdAt': ago(hours=5)}})
                     gh = Board(lane(3, comments=[], closes=[3]),
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
@@ -18727,12 +19229,18 @@ def selftest(junior, module, chosen_part):
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
-                    expect('pass waiting reviews of one rank start the older first',
-                           review_lines(r), ['review nifeos/r#4', 'review nifeos/r#3'])
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    expect('pass waiting reviews of one level start the older served issue first',
+                           (review_lines(r), by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#4'].get('created')),
+                           (['review nifeos/r#4', 'review nifeos/r#3'],
+                            ago(hours=1), ago(hours=5)))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
-                    world = level_world({3: {'priority': 'High'}})
+                    world = level_world({3: {'priority': 'High',
+                                             'createdAt': '2026-11-30T00:00:00Z'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
@@ -18740,10 +19248,11 @@ def selftest(junior, module, chosen_part):
                     waiting_entries = module.reviews(module.snapshot())
                     open_reads = sum(1 for args in gh.reads
                                      if 'q=' + open_board_text in args)
-                    expect('pass one waiting review sets no rank',
-                           (r.code, world.waiting_reads, 'rank' in waiting_entries[0],
-                            open_reads),
-                           (0, 1, False, 1))
+                    expect('pass one waiting review reads the graph and board once',
+                           (r.code, world.waiting_reads, open_reads,
+                            waiting_entries[0].get('level'),
+                            waiting_entries[0].get('created')),
+                           (0, 1, 1, 'high', '2026-11-30T00:00:00Z'))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
@@ -18756,9 +19265,11 @@ def selftest(junior, module, chosen_part):
                     ])
                     r = once(gh=gh, dry=True)
                     waiting_entries = module.reviews(module.snapshot())
-                    expect('pass dry run waiting reviews go by rank and write no rank',
+                    expect('pass dry run waiting reviews go by the one order and write no fields',
                            (review_lines(r, 'would start review '),
-                            ['rank' in entry for entry in waiting_entries]),
+                            [any(key in entry for key in
+                                 ('level', 'status', 'created', 'red', 'started'))
+                             for entry in waiting_entries]),
                            (['would start review nifeos/r#3',
                              'would start review nifeos/r#4'], [False, False]))
 
@@ -18790,16 +19301,22 @@ def selftest(junior, module, chosen_part):
                         world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
-                                       rank=2),
+                                       level='urgent', status='In review',
+                                       created='2026-11-01T00:00:00Z', red=True, started=True),
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass failed board read keeps a stored rank',
-                           (r.code, by_pr['nifeos/r#3'].get('rank'),
-                            'rank' in by_pr['nifeos/r#4']),
-                           (0, 2, False))
+                    expect('pass failed board read keeps stored fields',
+                           (r.code, by_pr['nifeos/r#3'].get('level'),
+                            by_pr['nifeos/r#3'].get('status'),
+                            by_pr['nifeos/r#3'].get('created'),
+                            by_pr['nifeos/r#3'].get('red'),
+                            by_pr['nifeos/r#3'].get('started'),
+                            'level' in by_pr['nifeos/r#4']),
+                           (0, 'urgent', 'In review', '2026-11-01T00:00:00Z', True, True,
+                            False))
 
                 with scratch():
                     set_policy(slots=8, per_owner=4)
@@ -18809,26 +19326,116 @@ def selftest(junior, module, chosen_part):
                                lane(4, comments=[], closes=[4]), world=world)
                     state_with(reviews=[
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
-                                       rank=2),
+                                       level='urgent'),
                         waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
                     ])
                     r = once(gh=gh)
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('pass failed graph read keeps a stored rank',
-                           (r.code, by_pr['nifeos/r#3'].get('rank'),
-                            'rank' in by_pr['nifeos/r#4']),
-                           (0, 2, False))
+                    expect('pass failed graph read keeps a stored urgent level',
+                           (r.code, by_pr['nifeos/r#3'].get('level'),
+                            'level' in by_pr['nifeos/r#4']),
+                           (0, 'urgent', False))
 
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(world=world)
                     round_ = Round(junior, module, None, False, now, gh, None, None, None,
                                    gh.world.scripts)
-                    ranks = round_.review_ranks([
-                        waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
-                    expect('review_ranks reads nothing for one entry',
-                           (ranks, len(gh.reads), world.waiting_reads), ({}, 0, 0))
+                    expect('store_order reads nothing without entries',
+                           (round_.store_order({'queue': [], 'reviews': []}),
+                            len(gh.reads), world.waiting_reads),
+                           (({}, {}), 0, 0))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=8, start_backlog=True)
+                    world = level_world({
+                        1: {'priority': 'High', 'status': 'Todo',
+                            'createdAt': '2026-11-29T00:00:00Z'},
+                        3: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    issue_entry = {'requested': ago(minutes=2), 'owner': 'o', 'lane': 'o/r#1',
+                                   'args': {'issue': 'nifeos/r#1', 'detach': True}}
+                    pr_entry = {'requested': ago(minutes=3), 'owner': 'o', 'lane': 'o/r#3',
+                                'args': {'pull_request': 'nifeos/r#3', 'detach': True}}
+                    state_with(queue=[issue_entry, pr_entry])
+                    commands = Commands({
+                        ('drain',): lambda _argv: (0, 'orchestrator: queued 1 (x)\n')})
+                    r = once(gh=gh, commands=commands)
+                    queue = {entry['args'].get('issue') or entry['args'].get('pull_request'):
+                             entry for entry in module.snapshot()['queue']}
+                    expect('pass stores the order fields in a queued issue and pull request',
+                           (r.code,
+                            queue['nifeos/r#1'].get('level'),
+                            queue['nifeos/r#1'].get('status'),
+                            queue['nifeos/r#1'].get('created'),
+                            queue['nifeos/r#1'].get('red'),
+                            queue['nifeos/r#1'].get('started'),
+                            queue['nifeos/r#3'].get('level'),
+                            queue['nifeos/r#3'].get('status'),
+                            queue['nifeos/r#3'].get('created'),
+                            queue['nifeos/r#3'].get('red'),
+                            queue['nifeos/r#3'].get('started')),
+                           (0, 'high', 'Todo', '2026-11-29T00:00:00Z', False, False,
+                            'medium', None, '2026-11-30T00:00:00Z', False, True))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=1)
+                    world = level_world({
+                        3: {'priority': 'Medium', 'createdAt': '2026-11-29T00:00:00Z'},
+                        4: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[3]),
+                               lane(4, comments=[], closes=[4]), world=world)
+                    state_with(rows=1, reviews=[
+                        waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                       owner='o'),
+                        waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10),
+                                       owner='o'),
+                    ])
+                    once(gh=gh)
+                    started_prs = []
+                    result = module.start_reviews(
+                        {'slots': 8, 'per_owner': 4},
+                        lambda pull_request: started_prs.append(pull_request) or os.getpid(),
+                        module.default_state_path())
+                    expect('pass fields then review_wait next starts in the one order',
+                           (started_prs, result[0]),
+                           (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#3', 'nifeos/r#4']))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=1)
+                    world = level_world({
+                        1: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-30T00:00:00Z'},
+                        2: {'priority': 'Medium', 'status': 'In progress',
+                            'createdAt': '2026-11-29T00:00:00Z'},
+                        3: {'priority': 'Medium', 'status': 'Todo',
+                            'createdAt': '2026-11-28T00:00:00Z'}})
+                    world.repos['nifeos/r']['edges'] = [('nifeos/r#1', 'nifeos/r#2')]
+                    gh = Board(world=world)
+                    blocker_entry = {'requested': ago(minutes=2), 'owner': 'o',
+                                     'lane': 'o/r#1',
+                                     'args': {'issue': 'nifeos/r#1', 'detach': True}}
+                    older_entry = {'requested': ago(minutes=5), 'owner': 'o',
+                                   'lane': 'o/r#3',
+                                   'args': {'issue': 'nifeos/r#3', 'detach': True}}
+                    state_with(rows=1, queue=[blocker_entry, older_entry])
+                    commands = Commands({
+                        ('drain',): lambda _argv: (0, 'orchestrator: queued 1 (x)\n')})
+                    once(gh=gh, commands=commands)
+                    state = module.snapshot()
+                    state['rows'] = []
+                    module.save_state(module.default_state_path(), state)
+                    result = module.drain(module.load_policy(announce=False),
+                                          module.default_state_path(), lambda: 'new')
+                    stored = {**blocker_entry, 'level': 'medium', 'status': 'Todo',
+                              'created': '2026-11-30T00:00:00Z', 'red': False,
+                              'started': True}
+                    expect('pass fields then drain starts the blocker before an older todo',
+                           (result.get('started'), result.get('request'),
+                            result.get('request', {}).get('args', {}).get('issue')),
+                           (True, stored, 'nifeos/r#1'))
 
             # -- the chain --
 
@@ -18878,7 +19485,7 @@ def selftest(junior, module, chosen_part):
                     hand_off(session, by=by, pull_request=sonnet_pr, **fields)
 
                 start_a = [sys.executable, os.path.join(detached, 'script', 'opencode_junior'),
-                           'junior-start', a]
+                           'junior-start', a, '--chosen']
                 with lanes(seniors=False):
                     ended_senior(chain_junior)
                     chain_record()
@@ -18912,7 +19519,8 @@ def selftest(junior, module, chosen_part):
                                         len(memory()['starts']), memory()['review_asks']))
                         want.append(((0, [ask_argv(agent, kind),
                                           [sys.executable, os.path.join(detached, 'script',
-                                                                        'review_wait'), 'next']],
+                                                                        'review_wait'), 'next',
+                                           sonnet_pr]],
                                       [f'review {sonnet_pr}',
                                        f'review-asked ({sonnet_pr} {kind})']),
                                      1, {sonnet_pr: stamp(now)}))
@@ -18944,12 +19552,13 @@ def selftest(junior, module, chosen_part):
                         got.append(chaining(
                             Chained(waiting_lane(waited(just_now, 12, 0))),
                             Commands({('add', sonnet_pr): with_other,
-                                      ('next',): lambda _argv, begun=begun: (0, ''.join(
-                                          f'event {name} review-started\n' for name in begun),
+                                      ('next', sonnet_pr): lambda _argv, begun=begun: (
+                                          0, ''.join(
+                                              f'event {name} review-started\n' for name in begun),
                                           '', False)}))[2])
                 asked = f'review-asked ({sonnet_pr} final)'
                 expect('chain other review', got, [
-                    [f'review {other}', asked, 'left to a pass: not-started'],
+                    [f'review {other}', asked],
                     [f'review {other}', f'review {sonnet_pr}', asked]])
 
                 with lanes(seniors=False):
@@ -18960,20 +19569,25 @@ def selftest(junior, module, chosen_part):
                         queue_review(_argv)
                         state = module.snapshot()
                         state['reviews'].insert(
-                            0, dict(state['reviews'][0], pull_request=other, rank=2))
+                            0, dict(state['reviews'][0], pull_request=other))
                         module.save_state(module.default_state_path(), state)
                         return 4, '', '', False
 
                     gh = Chained(waiting_lane(waited(just_now, 12, 0)),
                                  lane(77, comments=[], closes=[4]), world=world)
-                    code, _calls, _said = chaining(
+                    code, calls, said = chaining(
                         gh, Commands({('add', sonnet_pr): queue_with_other}))
                     by_pr = {entry['pull_request']: entry
                              for entry in module.reviews(module.snapshot())}
-                    expect('chain sets the waiting review ranks',
-                           (code, by_pr[other].get('rank'),
-                            by_pr[sonnet_pr].get('rank'), world.waiting_reads),
-                           (0, 2, 1, 1))
+                    expect('chain review starts only its pull request',
+                           (code, [call[2] for call in calls],
+                            sorted(by_pr),
+                            [any(key in entry for key in ('level', 'created', 'rank'))
+                             for entry in by_pr.values()],
+                            said),
+                           (0, ['add', 'next'], sorted([sonnet_pr, other]),
+                            [False, False],
+                            [f'review {sonnet_pr}', asked]))
 
                 def left(line=just_now, node=None, arrange=lambda: None, **options):
                     """`(calls that start, why)` of a chain that leaves its step."""
@@ -19105,7 +19719,7 @@ def selftest(junior, module, chosen_part):
                            after_wait(remove_it)]
                     start_there = [sys.executable, os.path.join(moving_checkout, 'script',
                                                                 'opencode_junior'),
-                                   'junior-start', a]
+                                   'junior-start', a, '--chosen']
                     expect('chain after a move', got,
                            [(0, [], [why + 'checkout-moved']),
                             (0, [start_there], [f'junior {a} {sonnet_pr}']),
@@ -19150,6 +19764,24 @@ def selftest(junior, module, chosen_part):
                        [refused_chain('q'), refused_chain(agent='junior-engineer'),
                         refused_chain(status='running'), refused_chain(line='Done.')],
                        [no_senior] * 3 + ['its last message waits for no step of a launcher'])
+
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    got = chaining(Chained(waiting_lane(waited(just_now, 12, 0))),
+                                   Commands({('add', sonnet_pr): lambda _argv: (
+                                       4, '', '', False)}))
+                    expect('chain review with no startable entry leaves it to a pass',
+                           (got[0], got[2][-1]), (0, 'left to a pass: not-started'))
+
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    got = chaining(
+                        Chained(waiting_lane(waited(just_now, 12, 0))),
+                        Commands({('add', sonnet_pr): queue_review,
+                                  ('next', sonnet_pr): lambda _argv: (
+                                      0, 'reviews waiting 1\n', '', False)}))
+                    expect('chain review that did not start leaves it to a pass',
+                           (got[0], got[2][-1]), (0, 'left to a pass: not-started'))
 
             if chosen_part == 'reviews':
                 chain_cases()
@@ -19830,7 +20462,7 @@ def selftest(junior, module, chosen_part):
             def ready_watch_argv(number):
                 return [sys.executable, script, 'start', detached, watch_brief(number), '--agent',
                         'shepherd', '--parent', 'none', '--detach', '--pull-request',
-                        ready_pr(number)]
+                        ready_pr(number), '--chosen']
 
             def ready_lane(number=3, edited=None, **fields):
                 return lane(number, draft=False,
@@ -23124,7 +23756,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 set_policy(**settings)
 
             def issue_refs(result):
-                return [call[-1] for call in issue_starts_in(result)]
+                return [option(call, '--issue') for call in issue_starts_in(result)]
 
             def issue_world(entries, repository='nifeos/s', **repo_fields):
                 """A `World` whose ready issues are `entries`, a map of number to fields or a
@@ -24058,11 +24690,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                 os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                                (['would start issue nifeos/s#1',
                                  'skip issue nifeos/s#2 another issue blocks it',
-                                 'skip issue nifeos/s#3 it is in Backlog',
                                  'skip issue nifeos/s#4 2 runs left no pull request',
                                  'would ask nifeos/s#4 runs',
                                  'skip issue nifeos/s#5 it rests',
-                                 'skip issue nifeos/s#6 private security reason'],
+                                 'skip issue nifeos/s#6 private security reason',
+                                 'skip issue nifeos/s#3 it is in Backlog'],
                                 [], True, False))
                     with lanes(seniors=False):
                         world = issue_world([1])
@@ -24357,7 +24989,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
             class ChangedBeforeSettle(Commands):
                 """A file of `tree` changes after the fresh idle_lane read and before put_back's
-                status (the judge, the standing report, the fresh read, then put_back)."""
+                status (the judge, the fresh read, then put_back; the standing report runs after
+                the starts)."""
 
                 def __init__(self, tree):
                     super().__init__()
@@ -24367,7 +25000,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 def __call__(self, argv, seconds, stop_seconds):
                     if argv[3:] == ['--no-optional-locks', 'status', '--porcelain']:
                         self.statuses += 1
-                        if self.statuses == 4:
+                        if self.statuses == 3:
                             with open(os.path.join(self.tree, 'f'), 'w',
                                       encoding='utf-8') as fh:
                                 fh.write('changed\n')
@@ -24958,10 +25591,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             (lambda: (hand_off(a, 20), hand_off(b, 10)),
                              {('junior-start', a): taken_first(full_message)}),
                             (lambda: None, {('drain',): queue_full}),
-                            (lambda: None, {('next',): review_full})):
+                            (lambda: None, {('next', 'o/r#1'): review_full})):
                         with scratch():
                             waits = {'queue': [queued_entry()]} if ('drain',) in answers else {}
-                            if ('next',) in answers:
+                            if ('next', 'o/r#1') in answers:
                                 waits = {'reviews': [waiting_review(1)]}
                             if note is not None:
                                 waits['kept'] = note
@@ -24986,11 +25619,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            (len(seniors(r)), kept_part(r), kept_in_state()), (1, ['kept 1'], 1))
 
                 with scratch():
-                    set_policy(order='earliest-deadline-first')
+                    set_policy()
                     state_with(rows=3, queue=[queued_entry(minutes=120)])
                     hand_off(a)
-                    behind = refuse(f'not admitted (queued behind deadline {ago(hours=1)}); the '
-                                'hand-off waits')
+                    behind = refuse('not admitted (queued behind l); the hand-off waits')
 
                     def takes_the_slot(argv):
                         said = drained(argv)
@@ -25009,7 +25641,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     r = once()
                     expect('kept after a credit end',
                            (r.commands.made(), r.parts[-1], kept_part(r), kept_in_state()),
-                           ([('next',)], 'credit-refused', ['kept 1'], 1))
+                           ([('next', 'o/r#1')], 'credit-refused', ['kept 1'], 1))
 
             def unchanged(arrange, dry=False, commands=None, **options):
                 """A pass over the state that `arrange` writes: its `kept` part, its last part
@@ -25106,7 +25738,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     r = passed(returning(), Pulls(state, world=World(*repository)))
                     expect('seats stop, a hand-off, a return and a sweep go on',
                            (r.commands.made()[:1], [call[6] for call in starts_of(r)], r.parts[-1]),
-                           ([('junior-start', a)], ['senior-engineer', 'shepherd'],
+                           ([('wait', sid('j'))], ['senior-engineer', 'shepherd'],
                             'seat-daily-limit'))
 
                 with scratch(swept=55):
@@ -25235,6 +25867,676 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             events = events * proof_trust.PAGE_SIZE
                         return ''.join(json.dumps(one) + '\n' for one in [len(events), *events])
                     raise AssertionError(f'the proof made an unknown call: {args}')
+
+            if chosen_part == 'reviews':
+                # -- the allowed count of run_candidates --
+                def plain_item(ref, level='medium', kind='hand-off'):
+                    return {'ref': ref, 'status': 'Todo' if kind != 'review' else None,
+                            'level': level, 'created': '', 'red': False,
+                            'started': kind in ('review', 'sonnet'),
+                            'open_pull_request': kind in ('review', 'sonnet')}
+
+                def allowance_case(specs, allowed):
+                    round_ = Round(junior, module, None, False, now, None, None, None,
+                                   None, None)
+                    round_.policy = {'start_backlog': True}
+                    round_.memory = {'starts': []}
+                    started = []
+
+                    def made(kind):
+                        def start(free):
+                            started.append(kind)
+                            return 'started'
+                        return start
+
+                    cands = [candidate(plain_item(ref, level, kind), made(kind), None, kind)
+                             for kind, ref, level in specs]
+                    free, left, stopped = round_.run_candidates(
+                        cands, len(cands) + 1, 10, allowed)
+                    return started, free, left, stopped
+
+                expect('run candidates allowed zero starts only a review',
+                       allowance_case([('review', 'o/r#1', 'urgent'),
+                                       ('hand-off', 'o/r#2', 'medium'),
+                                       ('return', 'o/r#3', 'low')], 0),
+                       (['review'], 3, 0, False))
+                expect('run candidates sonnet leaves allowed',
+                       allowance_case([('sonnet', 'o/r#1', 'urgent'),
+                                       ('hand-off', 'o/r#2', 'medium')], 1),
+                       (['sonnet', 'hand-off'], 1, 0, False))
+                expect('run candidates allowed hand-off before sonnet',
+                       allowance_case([('hand-off', 'o/r#1', 'urgent'),
+                                       ('sonnet', 'o/r#2', 'medium')], 1),
+                       (['hand-off'], 2, 0, False))
+
+                with scratch():
+                    refused_answer()
+                    state = ended()
+                    remember(returns={sid('j'): record(state, 'releasing')})
+                    gh = Pulls(state)
+                    gh.pulls[pr]['state'] = 'CLOSED'
+                    state_with(reviews=[waiting_review(1)])
+                    r = passed(returning(), gh)
+                    expect('allowed zero follows a released return',
+                           (r.code, r.commands.made(), recorded()),
+                           (0, [('next', 'o/r#1')], ('done', 0)))
+
+                # -- the per_owner cap of reviews and the waiting-text partition --
+                with scratch():
+                    set_policy(slots=2, per_owner=1)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z'),
+                        waiting_review(2, owner='p', level='urgent',
+                                       queued=ago(minutes=10), requested=ago(minutes=10),
+                                       created='2026-11-01T00:00:00Z'),
+                    ])
+                    hand_off(a, minutes=10, pull_request='o/r#3')
+                    r = once(gh=Board(world=level_world()))
+                    expect('pass reviews per_owner gives the second slot to the next item',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#1'), ('junior-start', a)], 2))
+
+                with scratch():
+                    set_policy(slots=2, per_owner=4)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p1', level='urgent',
+                                       waiting='no entry for code-review can answer: x',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z'),
+                        waiting_review(2, owner='p2', level='medium',
+                                       queued=ago(minutes=10), requested=ago(minutes=10),
+                                       created='2026-11-02T00:00:00Z'),
+                    ])
+                    r = once(gh=Board(world=level_world()))
+                    expect('pass review waiting text waits for the one without',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#2'), ('next', 'o/r#1')], 2))
+
+                # -- no settings file and an old settings file --
+                with scratch():
+                    os.unlink(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'])
+                    os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p1', level='medium',
+                                       queued=ago(minutes=10), requested=ago(minutes=10)),
+                        waiting_review(2, owner='p2', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5)),
+                    ])
+                    r = once(gh=Board(world=level_world()))
+                    expect('no settings file uses the one order',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#2'), ('next', 'o/r#1')], 2))
+
+                with scratch():
+                    with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w',
+                              encoding='utf-8') as f:
+                        f.write('[queue]\norder = "earliest-deadline-first"\n'
+                                'minutes_per_rank = 30\n')
+                    r = once(gh=Board(world=level_world()))
+                    expect('old queue settings still run a pass',
+                           (r.code,
+                            'orchestrator: ignoring [queue] order and minutes_per_rank; the '
+                            'order of work is fixed (skills/queue/order-of-work.md)' in r.err),
+                           (0, True))
+
+                with lanes(seniors=False):
+                    idle_senior(minutes=35)
+                    state_with(rows=3)
+                    hand_off(a, minutes=10, pull_request='nifeos/r#9')
+                    world = level_world({13: {'priority': 'Low'}})
+                    r = passing(
+                        Board(waiting_lane(waited(), closes=[13]), world=world),
+                        Commands({('add', sonnet_pr): lambda _argv: (4, '', '', False)}))
+                    expect('idle review due is asked when no slot starts the lane',
+                           (r.code, len(asks_in(r)), len(idle_starts_in(r))),
+                           (0, 1, 0))
+
+                with lanes(per_owner=4, claude_seniors=1):
+                    state_with(rows=3, reviews=[
+                        waiting_review(77, owner='p1', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    expect('sonnet no slot leaves security_lanes false',
+                           lanes_word(Board(lane(), world=level_world())), False)
+
+                # -- pull_item without a node and fewer than two items --
+                with scratch():
+                    round_ = Round(junior, module, None, False, now,
+                                   Board(world=level_world()), None, None, None,
+                                   level_world().scripts)
+                    one = round_.pull_item(pull_request='o/r#3')
+                    few = round_.ordered_by_work(['o/r#3'], lambda ref: (
+                        (_ for _ in ()).throw(AssertionError('read one item'))))
+                    expect('pull item without a node is medium and reads nothing',
+                           (one.get('level'), one.get('created'), few),
+                           (None, '', ['o/r#3']))
+
+                with scratch(swept=120):
+                    refused_answer()
+                    set_policy(slots=8, per_owner=4)
+                    gh = FailingBoard(world=level_world())
+                    state_with(reviews=[waiting_review(1)])
+                    hand_off(a, 20, pull_request='nifeos/r#5')
+                    hand_off(b, 10, pull_request='nifeos/r#6')
+                    r = once(gh=gh)
+                    expect('failed board read: two hand-offs cause no second board read',
+                           (r.code, gh.failed, gh.open_board_calls),
+                           (0, 1, 1))
+
+                with scratch():
+                    hand_off(a, pull_request=None)
+                    r = passed()
+                    expect('hand-off without pull_request is skipped as bad-record',
+                           (r.code, r.skips()),
+                           (0, [f'skip {a} bad-record']))
+
+                with scratch():
+                    set_policy(slots=4)
+                    state_with(reviews=[waiting_review(1)],
+                               queue=[queued_entry('p', 'm')])
+                    module.snapshot()
+
+                    def files():
+                        found = {}
+                        for name in sorted(os.listdir(folder(module))):
+                            with open(os.path.join(folder(module), name), 'rb') as f:
+                                found[name] = f.read()
+                        return found
+
+                    before = files()
+                    r = once(gh=Board(world=level_world()), dry=True)
+                    expect('dry pass with one review and one queued request starts nothing',
+                           (r.code, r.commands.calls, r.commands.spawned,
+                            [line for line in r.lines if line.startswith('would start')],
+                            [part for part in r.parts
+                             if part in ('review o/r#1', 'queued p m')],
+                            files() == before),
+                           (0, [], [],
+                            ['would start review o/r#1', 'would start queued p m'],
+                            ['review o/r#1', 'queued p m'], True))
+
+                # -- the queue candidate is next_index --
+                with scratch():
+                    set_policy(slots=2, per_owner=1)
+                    capped = queued_entry('o', 'x', minutes=5)
+                    capped.update(level='urgent', status='Todo', created=ago(minutes=5),
+                                  started=False)
+                    next_one = queued_entry('p', 'm', minutes=2)
+                    next_one.update(level='medium', status='Todo', created=ago(minutes=2),
+                                    started=False)
+                    state_with(rows=1, queue=[capped, next_one])
+                    state = module.snapshot()
+                    state['rows'][0]['owner'] = 'o'
+                    module.save_state(module.default_state_path(), state)
+                    r = once(gh=Board(world=level_world()))
+                    queue = module.snapshot()['queue']
+                    expect('pass queue candidate starts next_index',
+                           (r.code, r.lines[:-1], [entry.get('lane') for entry in queue]),
+                           (0, ['queued ses_00000000000000000000000000 m'], ['x']))
+
+                # -- the pass-chosen start through the real admit --
+                with scratch():
+                    world = issue_world({1: {'priority': 'urgent'}})
+                    issue_policy(world, slots=1)
+                    queued = queued_entry('p', 'm', minutes=5)
+                    state_with(queue=[queued])
+
+                    def admitted(argv):
+                        issue_ref = option(argv, '--issue')
+                        result = module.admit(
+                            module.load_policy(announce=False),
+                            module.default_state_path(),
+                            {'issue': issue_ref, 'detach': True}, sid('q'), 'none',
+                            issue_ref, os.getpid(), measure=lambda _path: 1000.0,
+                            out=io.StringIO(), behind_queue='--chosen' not in argv)
+                        if not result['admitted']:
+                            return (0, f"orchestrator: queued {result['position']} "
+                                       f"({result['reason']})\n", '', False)
+                        return 0, f'session {sid("q")}\n', '', False
+
+                    r = issue_pass(issue_board(1, world=world),
+                                   commands=Commands({('start', detached): admitted}))
+                    starts = issue_starts_in(r)
+                    expect('pass chosen start admits ahead of the queue',
+                           (r.code, issue_refs(r), starts[0][-1] if starts else None,
+                            len(module.snapshot()['queue'])),
+                           (0, ['nifeos/s#1'], '--chosen', 1))
+
+                # -- order.json and order_lines --
+                with scratch():
+                    fields = {n: {'priority': 'Medium',
+                                  'createdAt': f'2026-11-{n:02d}T00:00:00Z'}
+                              for n in range(1, 13)}
+                    world = issue_world(fields, untrusted=(13,))
+                    repo = world.repos['nifeos/s']
+                    repo['fields'][13] = {'status': 'Todo', 'createdAt': '2026-10-01T00:00:00Z'}
+                    repo['fields'][14] = {'status': 'Todo', 'createdAt': '2026-10-02T00:00:00Z',
+                                          'assignees': ('m',)}
+                    repo['fields'][15] = {'status': 'Todo', 'createdAt': '2026-10-03T00:00:00Z',
+                                          'labels': ('needs-bench',)}
+                    repo['fields'][16] = {'status': 'Todo', 'createdAt': '2026-10-04T00:00:00Z',
+                                          'labels': ('needs-architect',)}
+                    repo['fields'][17] = {'status': 'Todo', 'createdAt': '2026-10-05T00:00:00Z',
+                                          'title': shipped.triage.CLEANUP_TITLE}
+                    repo['ready'].extend(range(13, 18))
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(*range(1, 18), world=world))
+                    path = os.path.join(folder(module), ORDER_NAME)
+                    with open(path, encoding='utf-8') as f:
+                        data = json.load(f)
+                    lines = order_lines(folder(module))
+                    expect('order.json lists the first ten launchable issues',
+                           (r.code, data.get('at'),
+                            [item['ref'] for item in data.get('items', [])],
+                            data['items'][0] if data.get('items') else None,
+                            lines[0], len(lines), lines[1] if len(lines) > 1 else None),
+                           (0, stamp(now),
+                            [f'nifeos/s#{n}' for n in range(1, 11)],
+                            {'ref': 'nifeos/s#1', 'status': 'Todo', 'level': 'medium',
+                             'reason': 'not started medium'},
+                            f'order at {stamp(now)}', 11,
+                            'order 1 nifeos/s#1 status=Todo level=medium '
+                            'reason=not started medium'))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    missing = order_lines(folder(module))
+                    path = os.path.join(folder(module), ORDER_NAME)
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('{')
+                    unread = order_lines(folder(module))
+                    with open(path, 'w', encoding='utf-8') as f:
+                        json.dump({'at': stamp(now), 'items': [
+                            {'ref': 'o/r#1', 'status': 'Todo', 'level': 'medium',
+                             'reason': 'not started medium'}]}, f)
+                    good = order_lines(folder(module))
+                    expect('order lines read missing unread and good',
+                           (missing, unread, good),
+                           (['order: no pass has read the order'], ['order: unread'],
+                            [f'order at {stamp(now)}',
+                             'order 1 o/r#1 status=Todo level=medium '
+                             'reason=not started medium']))
+
+                got = []
+                with scratch():
+                    set_policy(slots=4)
+                    state_with(rows=4)
+                    once(gh=Board(world=level_world()))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    world.waiting_fails = 'boom'
+                    issue_policy(world, slots=4)
+                    issue_pass(issue_board(1, world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=4)
+                    issue_pass(answered_board(failing)(world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=4)
+                    issue_pass(issue_board(1, world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                expect('order writes only after the graph and the board', got,
+                       [False, False, False, True])
+
+                # -- one-slot cases against Round.run --
+                def one_slot(issues, **policy):
+                    with scratch():
+                        world = issue_world(issues)
+                        issue_policy(world, slots=1, **policy)
+                        r = issue_pass(issue_board(*world.repos['nifeos/s']['ready'],
+                                                   world=world))
+                        return issue_refs(r), [call[2] for call in r.commands.calls]
+
+                expect('one slot: red main issue before urgent issue',
+                       one_slot({1: {'priority': 'Low', 'labels': ('main-red',),
+                                     'createdAt': '2026-11-02T00:00:00Z'},
+                                 2: {'priority': 'Urgent',
+                                     'createdAt': '2026-11-01T00:00:00Z'}}),
+                       (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Urgent'}})
+                    issue_policy(world, slots=1)
+                    state_with(reviews=[
+                        waiting_review(77, owner='p1', level='high',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: urgent issue before high pull request',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                expect('one slot: older urgent issue before newer started urgent',
+                       one_slot({1: {'priority': 'Urgent', 'status': 'Todo',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Urgent', 'status': 'In progress',
+                                     'createdAt': '2026-11-02T00:00:00Z'}}),
+                       (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'High'}})
+                    issue_policy(world, slots=1)
+                    state_with(reviews=[
+                        waiting_review(77, owner='p1', level='low',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: low pull request before high issue',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           ([], ['next']))
+
+                expect('one slot: In progress issue before an older Todo',
+                       one_slot({1: {'priority': 'Medium', 'status': 'Todo',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Medium', 'status': 'In progress',
+                                     'createdAt': '2026-11-02T00:00:00Z'}}),
+                       (['nifeos/s#2'], ['start']))
+
+                expect('one slot: Todo issue before Backlog with start_backlog false',
+                       one_slot({1: {'priority': 'High', 'status': 'Backlog',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Low', 'status': 'Todo',
+                                     'createdAt': '2026-11-02T00:00:00Z'}},
+                                start_backlog=False),
+                       (['nifeos/s#2'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Low', 'status': 'Todo',
+                                             'createdAt': '2026-11-01T00:00:00Z'},
+                                         2: {'priority': 'High', 'status': 'Todo',
+                                             'createdAt': '2026-11-02T00:00:00Z'}})
+                    world.repos['nifeos/s']['edges'] = [('nifeos/s#1', 'nifeos/s#2')]
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(1, 2, world=world))
+                    expect('one slot: a blocker takes the place of what waits for it',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Medium'}})
+                    issue_policy(world, slots=1)
+                    hand_off(a, minutes=10, pull_request='nifeos/r#9')
+                    remember(hand_offs={a: {'at': stamp(now)}})
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: an item that can only wait gives its place',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                # -- hand-offs and returns by served issue age --
+                with scratch():
+                    set_policy(slots=2, per_owner=4)
+                    world = level_world({
+                        11: {'priority': 'Medium', 'createdAt': '2026-11-01T00:00:00Z'},
+                        12: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[11]),
+                               lane(4, comments=[], closes=[12]), world=world)
+                    hand_off(b, 20, pull_request='nifeos/r#4')
+                    hand_off(a, 10, pull_request='nifeos/r#3')
+                    r = once(gh=gh)
+                    expect('pass hand-offs go by served issue age',
+                           [call[2:] for call in r.commands.calls
+                            if call[2] == 'junior-start'],
+                           [['junior-start', a, '--chosen'],
+                            ['junior-start', b, '--chosen']])
+
+                with scratch():
+                    set_policy(slots=2)
+                    state_with(rows=1)
+                    older_served = ended('j', minutes=30, pull_request='nifeos/r#3')
+                    newer_served = ended('k', minutes=40, pull_request='nifeos/r#4')
+                    world = level_world({
+                        11: {'priority': 'Medium', 'createdAt': '2026-11-01T00:00:00Z'},
+                        12: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, owner=older_served['owner'], comments=[], closes=[11]),
+                               lane(4, owner=newer_served['owner'], comments=[], closes=[12]),
+                               world=world)
+                    r = passed(returning(), gh)
+                    expect('return pulls go by served issue age',
+                           [option(call, '--pull-request') for call in seniors(r)],
+                           ['nifeos/r#3'])
+
+                # -- the seats and best_startable --
+                with scratch():
+                    round_ = Round(junior, module, None, False, now, None, None, None,
+                                   None, None)
+                    order = round_.order_module()
+                    issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'medium',
+                                  'status': 'In progress',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'medium', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                    }
+                    discovered = order.places(list(issues.values()), [])
+                    waiting = {'issues': issues, 'order': discovered}
+                    startable = [(None, 1, 'medium'), (None, 2, 'medium')]
+                    got_in_progress = round_.best_startable(startable, waiting, 'o/r')
+                    first_place = order.place(order.issue_item(issues['o/r#1'], 'o/r'),
+                                              discovered)
+                    second_place = order.place(order.issue_item(issues['o/r#2'], 'o/r'),
+                                               discovered)
+                    expect('best_startable puts In progress before an older Todo',
+                           (got_in_progress, first_place, first_place < second_place),
+                           (first_place, first_place, True))
+
+                    urgent_issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'high', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'urgent', 'status': 'Todo',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                    }
+                    urgent_order = order.places(list(urgent_issues.values()), [])
+                    urgent_waiting = {'issues': urgent_issues, 'order': urgent_order}
+                    urgent = round_.best_startable(
+                        [(None, 1, 'high'), (None, 2, 'urgent')], urgent_waiting, 'o/r')
+                    urgent_place = order.place(
+                        order.issue_item(urgent_issues['o/r#2'], 'o/r'), urgent_order)
+                    high_place = order.place(
+                        order.issue_item(urgent_issues['o/r#1'], 'o/r'), urgent_order)
+                    expect('best_startable puts urgent before high',
+                           (urgent, urgent_place, urgent_place < high_place),
+                           (urgent_place, urgent_place, True))
+
+                    blocker_issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'low', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'high',
+                                  'status': 'In progress',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                    }
+                    blocker_order = order.places(list(blocker_issues.values()),
+                                                 [('o/r#1', 'o/r#2')])
+                    blocker_waiting = {'issues': blocker_issues, 'order': blocker_order}
+                    blocker = round_.best_startable(
+                        [(None, 1, 'low'), (None, 2, 'high')], blocker_waiting, 'o/r')
+                    want_blocker = order.place(order.issue_item(blocker_issues['o/r#1'],
+                                                                'o/r'),
+                                               blocker_order)
+                    other_blocker = order.place(
+                        order.issue_item(blocker_issues['o/r#2'], 'o/r'), blocker_order)
+                    expect('best_startable gives a blocker the place of what waits for it',
+                           (blocker, want_blocker, want_blocker < other_blocker,
+                            blocker_order['o/r#1'].get('level')),
+                           (want_blocker, want_blocker, True, 'high'))
+
+                with scratch():
+                    world = World()
+                    world.add('o/a', ready=[1], fields={1: {
+                        'status': 'Backlog', 'priority': 'Urgent',
+                        'createdAt': '2026-11-01T00:00:00Z',
+                        'created': '2026-11-01T00:00:00Z'}})
+                    world.add('o/b', ready=[2], fields={2: {
+                        'status': 'Todo', 'priority': 'Low',
+                        'createdAt': '2026-11-02T00:00:00Z',
+                        'created': '2026-11-02T00:00:00Z'}})
+                    r = seat_pass(world, start_backlog=False)
+                    expect('pass candidates filter Backlog before best_startable',
+                           seated_in(r), ['o/b', 'o/a'])
+
+                # -- the Backlog gate of the issue step --
+                real_issue_status = Round.issue_status
+
+                def with_move(result, records):
+                    Round.issue_status = lambda self: types.SimpleNamespace(
+                        backlog_to_todo=lambda issue_ref, run=None: (
+                            records.append(issue_ref) or result))
+                    return records
+
+                try:
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'priority': 'urgent'}})
+                        issue_policy(world, start_backlog=False)
+                        r = issue_pass(issue_board(1, world=world), dry=True)
+                        expect('issue start: Backlog is not started whatever its level',
+                               (r.code, issue_refs(r),
+                                'skip issue nifeos/s#1 it is in Backlog' in r.lines),
+                               (0, [], True))
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(True, records)
+                        r = issue_pass(issue_board(1, world=world))
+                        expect('issue start: a Backlog main-red issue moves and starts',
+                               (r.code, issue_refs(r), records,
+                                'backlog-to-todo nifeos/s#1' in r.parts),
+                               (0, ['nifeos/s#1'], ['nifeos/s#1'], True))
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(False, records)
+                        r = issue_pass(issue_board(1, world=world))
+                        expect('issue start: a Backlog main-red issue whose move fails is not '
+                               'started',
+                               (r.code, issue_refs(r), records,
+                                'status-failed 1 (nifeos/s#1)' in r.parts),
+                               (0, [], ['nifeos/s#1'], True))
+
+                    got = []
+                    for name, world in (
+                            ('unaccepted', issue_world(
+                                {1: {'status': 'Backlog', 'labels': ('main-red',),
+                                     'priority': 'high'}}, untrusted=(1,))),
+                            ('held', issue_world(
+                                {1: {'status': 'Backlog',
+                                     'labels': ('main-red', 'needs-bench'),
+                                     'priority': 'high'}})),
+                            ('blocked', None)):
+                        if world is None:
+                            world = issue_world({
+                                1: {'status': 'Backlog', 'labels': ('main-red',),
+                                    'priority': 'high'},
+                                2: {'status': 'Todo', 'open_sub_issues': 1,
+                                    'priority': 'low'}})
+                            world.repos['nifeos/s']['edges'] = [('nifeos/s#2', 'nifeos/s#1')]
+                        with scratch():
+                            issue_policy(world, start_backlog=False)
+                            records = []
+                            with_move(True, records)
+                            r = issue_pass(issue_board(*world.repos['nifeos/s']['ready'],
+                                                       world=world))
+                            got.append((name, issue_refs(r), records,
+                                        any('backlog-to-todo' in part for part in r.parts)))
+                    expect('issue start: unaccepted, held and blocked main-red Backlog is not moved',
+                           got, [('unaccepted', [], [], False), ('held', [], [], False),
+                                 ('blocked', [], [], False)])
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(True, records)
+                        r = issue_pass(issue_board(1, world=world), dry=True)
+                        lines = [line for line in r.lines if line.startswith('would ') or
+                                 line.startswith('skip issue')]
+                        expect('issue start: dry run does not move a Backlog main-red issue',
+                               (r.code, records, lines),
+                               (0, [],
+                                ['would move nifeos/s#1 to Todo',
+                                 'would start issue nifeos/s#1']))
+                finally:
+                    Round.issue_status = real_issue_status
+
+                # -- the collection cases --
+                with scratch():
+                    set_policy(slots=2, per_owner=2)
+                    state_with(rows=1)
+                    state = module.snapshot()
+                    state['rows'][0]['owner'] = 'repo-owner:o/r'
+                    state['rows'][0]['session'] = None
+                    module.save_state(module.default_state_path(), state)
+                    world = issue_world([1])
+                    issue_policy(world, slots=2)
+                    hand_off(a, 10, pull_request='nifeos/r#9')
+                    remember(hand_offs={a: {'at': stamp(now)}})
+                    r = issue_pass(issue_board(1, world=world))
+                    seat_refs = issue_refs(r)
+                with scratch():
+                    set_policy(slots=2, per_owner=2)
+                    state_with(rows=1)
+                    world = issue_world([1])
+                    issue_policy(world, slots=2)
+                    r = issue_pass(issue_board(1, world=world))
+                    plain_refs = issue_refs(r)
+                expect('issue start waits for held_without_lane',
+                       (seat_refs, plain_refs), ([], ['nifeos/s#1']))
+
+                with scratch():
+                    world = issue_world([1, 2])
+                    issue_policy(world, slots=4, per_owner=2)
+                    r = issue_pass(issue_board(1, 2, world=world))
+                    expect('issue cap: two issues together start only one',
+                           (r.code, issue_refs(r), 'issue-owner-cap 1' in r.parts),
+                           (0, ['nifeos/s#1'], True))
+
+                with scratch():
+                    world = issue_world({n: {'status': 'Todo'} for n in range(1, 11)})
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(*range(1, 11), world=world))
+                    expect('issue proof: one free slot and ten issues read one proof',
+                           (r.code, issue_refs(r), len(world.test_4),
+                            world.test_4[-1] if world.test_4 else None),
+                           (0, ['nifeos/s#1'], 2, [1, 10, 2, 3, 4]))
+
+                # -- a due Sonnet lane that loses the only slot --
+                with lanes(per_owner=4):
+                    seed = {'event': 'old', 'since': ago(hours=1), 'at': ago(hours=1)}
+                    remember(sonnets={'nifeos/r#3': dict(seed)})
+                    state_with(rows=3, reviews=[
+                        waiting_review(77, owner='p1', level='urgent',
+                                       queued=ago(minutes=20), requested=ago(minutes=20),
+                                       created='2026-11-01T00:00:00Z')])
+                    first = passing(Board(lane(), world=level_world()))
+                    entry_first = (memory()['sonnets'].get('nifeos/r#3'))
+                    state_with(rows=0)
+                    second = passing(Board(lane(), world=level_world()), at=later(61))
+                    expect('sonnet lost slot keeps its memory and is due next pass',
+                           (first.code, len(sonnet_starts_in(first)), entry_first,
+                            len(sonnet_starts_in(second))),
+                           (0, 0, seed, 1))
+
 
             def proved(gh, withheld=None):
                 real = proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld
@@ -26185,6 +27487,581 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             'triaged' in world.repos['partsfoundry/b']['untriaged'][2]
                             .get('labels', ())),
                            (['triaged 2'], True, True))
+
+            # -- the new paths of the one order's writers and wrappers --
+            if chosen_part == 'reviews':
+                def unit_round(gh=None, scripts=None, dry=False, checkout=None):
+                    if gh is None:
+                        gh = Board(world=level_world())
+                    round_ = Round(junior, module, checkout or detached, dry, lambda: now, gh,
+                                   None, None, None, scripts or gh.world.scripts)
+                    round_.policy = module.load_policy(announce=False)
+                    round_.read_memory()
+                    return round_
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    round_.waiting_whole = True
+                    round_.board_read = True
+                    round_.waiting_map = {'order': {}, 'issues': {}, 'cycles': []}
+                    round_.board = []
+                    round_.write_order()
+                    expect('order write with unread scripts writes nothing',
+                           os.path.exists(os.path.join(folder(module), ORDER_NAME)), False)
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = unit_round()
+                    round_.waiting_whole = True
+                    round_.board_read = True
+                    round_.waiting_map = {'order': {}, 'issues': {}, 'cycles': []}
+                    round_.board = []
+                    real_replace = os.replace
+
+                    def fail_replace(*args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_order()
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    leftovers = [name for name in os.listdir(folder(module))
+                                 if name.startswith('.order-')]
+                    expect('order write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    expect('order places with unread scripts gives none',
+                           round_.order_places([{'ref': 'a'}, {'ref': 'b'}]), None)
+
+                with scratch():
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+                    round_ = unit_round(scripts=no_scripts)
+                    state = {'reviews': [waiting_review(1)], 'queue': []}
+                    expect('store order with unread scripts writes nothing',
+                           round_.store_order(state), ({}, {}))
+
+                with scratch():
+                    round_ = unit_round()
+                    round_.board_read = True
+                    round_.waiting_whole = True
+                    round_.waiting_map = {'issues': {}, 'order': {}, 'cycles': []}
+                    round_.board = []
+                    state = {'reviews': [waiting_review(1, pull_request=42)],
+                             'queue': [{'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                                        'args': {'issue': 'o/r#99'}}]}
+                    expect('store order skips a bad review ref and an unknown issue',
+                           round_.store_order(state), ({}, {}))
+
+                with scratch():
+                    gh = Board(world=level_world())
+                    round_ = unit_round(gh=gh)
+                    state = {'reviews': [waiting_review(1, pull_request='nifeos/r#3')],
+                             'queue': []}
+                    got = round_.store_order(state)
+                    expect('store order reads the board when the pass did not',
+                           (got, round_.board_read, len(gh.reads) > 0),
+                           (({}, {}), True, True))
+
+                with scratch():
+                    round_ = unit_round()
+                    got = round_.pull_item(node={'pull_request': 'nifeos/r#3'})
+                    expect('pull item with an unreadable node falls back to its ref',
+                           (got.get('ref'), got.get('level')), ('nifeos/r#3', 'medium'))
+
+                with scratch():
+                    round_ = unit_round()
+
+                    class BadNode(dict):
+                        def get(self, key, default=None):
+                            if key == 'createdAt':
+                                raise RuntimeError('bad node')
+                            return super().get(key, default)
+
+                    node = BadNode(pull_request='nifeos/r#9')
+                    expect('pull level survives a node whose age raises',
+                           (round_.pull_level(node), round_.pull_ages.get('nifeos/r#9')),
+                           ('medium', ''))
+
+                with scratch():
+                    world = waiting_world({'nifeos/r#1': graph_issue(1)},
+                                          {'nifeos/r#1': {'level': None}})
+                    expect('level of an order entry with no level is medium',
+                           level_of(level_node([1]), world), 'medium')
+
+                with scratch():
+                    round_ = unit_round()
+                    round_.memory['starts'] = [stamp(now)]
+                    got = round_.start_review(waiting_review(1), 1)
+                    expect('start review at the daily limit counts it and stops',
+                           (got, round_.tally.get(('daily-limit', ''))), ('stop', 1))
+
+                with scratch():
+                    round_ = unit_round(dry=True)
+                    entry = {'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                             'args': {'detach': True}}
+                    first = round_.start_queued(entry, 0)
+                    closed_first = round_.queue_closed
+                    round_.queue_closed = False
+                    round_.queue_copy = {'queue': [], 'rows': []}
+                    second = round_.start_queued(entry, 0)
+                    expect('start queued in a dry run without its copy or entry settles',
+                           (first, closed_first, second, round_.queue_closed),
+                           ('settled', True, 'settled', True))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = unit_round(checkout=detached)
+                    round_.spawn_command = lambda argv, log, seconds: (
+                        0, 'orchestrator: queue empty\n')
+                    entry = {'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                             'args': {'detach': True}}
+                    before = len(round_.memory['starts'])
+                    got = round_.start_queued(entry, 1)
+                    expect('start queued on an empty queue uncounts and settles',
+                           (got, round_.queue_closed, len(round_.memory['starts'])),
+                           ('settled', True, before))
+
+                with scratch():
+                    ended('j', minutes=30, pull_request='nifeos/r#3')
+                    round_ = unit_round()
+                    got = round_.return_candidates(0, 10, 1)
+                    expect('return candidates with no room skip an unfollowed end',
+                           (got[0], got[1]), ([], False))
+
+                with scratch():
+                    ended('j', minutes=30, pull_request='nifeos/r#3')
+                    round_ = unit_round()
+                    real = globals()['ledger_agents']
+
+                    def lost(_junior):
+                        raise junior.Failure('lost ledger')
+
+                    globals()['ledger_agents'] = lost
+                    try:
+                        got = round_.return_candidates(4, 10, 1)
+                    finally:
+                        globals()['ledger_agents'] = real
+                    expect('return candidates with an unreadable ledger stop the pass',
+                           (got[0], got[1], round_.tally.get(('return-ledger-unread', ''))),
+                           ([], True, 1))
+
+                with scratch():
+                    state_with()
+                    round_ = unit_round()
+                    seen = []
+
+                    class StepStub:
+                        unstarted = staticmethod(lambda **options: None)
+
+                        def sonnets(self, *args):
+                            seen.append(('sonnets', args))
+                            return (1, 2, 3)
+
+                        def idle(self, *args):
+                            seen.append(('idle', args))
+                            return (4, 5, 6)
+
+                        def opus_issues(self, *args):
+                            seen.append(('opus_issues', args))
+                            return (7, 8, 9)
+
+                    stub = StepStub()
+                    round_.load_step = lambda name: stub
+                    round_.passing_names = lambda: 'names'
+                    round_.scripts = lambda: 'scripts'
+                    wa = round_.sonnets(1, 2, 3)
+                    wb = round_.idle(1, 2, 3)
+                    wc = round_.opus_issues(1, 2, 3)
+                    expect('step wrappers pass the allowance through',
+                           (wa, wb, wc, [name for name, _ in seen]),
+                           ((1, 2, 3), (4, 5, 6), (7, 8, 9),
+                            ['sonnets', 'idle', 'opus_issues']))
+
+                with scratch():
+                    state_with()
+                    round_ = unit_round()
+                    seen = []
+
+                    def queue_candidates(state):
+                        seen.append(('queue', state))
+                        return [], False, lambda free, allowed: seen.append(
+                            ('finish', (free, allowed)))
+
+                    def order_places(candidates):
+                        seen.append(('places', candidates))
+                        return {'p': 1}
+
+                    def run_candidates(candidates, free, limit, allowed, places=None):
+                        seen.append(('run', (free, limit, allowed, places)))
+                        return free - 1, allowed - 1, False
+
+                    round_.queue_candidates = queue_candidates
+                    round_.order_places = order_places
+                    round_.run_candidates = run_candidates
+                    qa = round_.queued(3, 5, 2)
+                    round_.return_candidates = lambda free, limit, allowed: (
+                        [], False,
+                        lambda free, allowed: seen.append(('rfinish', (free, allowed))))
+                    qb = round_.returns(3, 5, 2)
+                    expect('queue and return wrappers run candidates and finish',
+                           (qa, qb, [name for name, _ in seen]),
+                           ((2, 1, False), (2, 1, False),
+                            ['queue', 'places', 'run', 'finish', 'places', 'run', 'rfinish']))
+
+                with scratch():
+                    round_ = unit_round(dry=True)
+                    expect('security findings in a dry run return without a read',
+                           round_.security_findings(unit_round().scripts()), None)
+
+                with scratch():
+                    round_ = unit_round()
+                    real_replace = os.replace
+
+                    def fail_replace(*args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_brief('brief.md', 'text')
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    directory = os.path.join(folder(module), 'pass-briefs')
+                    leftovers = ([name for name in os.listdir(directory)
+                                  if name.startswith('.brief-')]
+                                 if os.path.isdir(directory) else [])
+                    expect('brief write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with scratch():
+                    round_ = types.SimpleNamespace(
+                        junior=junior, memory={'idle': {}, 'starts': []},
+                        policy={'start_backlog': True}, notes=[], clock=lambda: now,
+                        count=lambda *a: None, room=lambda *a: True, module=module)
+
+                    class P:
+                        def end_ages(self, *args):
+                            return lambda *_: None
+
+                        def session_states(self, _junior):
+                            raise junior.Failure('lost')
+
+                        def parse_time(self, value):
+                            return parse_time(value)
+
+                    got = idle_step.candidates(round_, P(), None, None, 4, 10, 1)
+                    expect('idle candidates with an unreadable ledger return no candidates',
+                           (got[0], got[1], callable(got[2])), ([], False, True))
+
+                with scratch():
+                    round_ = types.SimpleNamespace(
+                        junior=junior, memory={'starts': [], 'opus_issues': {}},
+                        policy={'start_backlog': True}, notes=[], clock=lambda: now,
+                        count=lambda *a: None, room=lambda *a: True, module=module,
+                        review_trust=lambda: None)
+
+                    class P:
+                        def seat_limit(self, limit):
+                            return limit
+
+                        def session_states(self, _junior):
+                            raise junior.Failure('lost')
+
+                    opus_step = junior.load_beside(
+                        'orchestrator_opus_issues',
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'orchestrator_opus_issues.py'))
+                    got = opus_step.candidates(round_, P(), None, None, None, 4, 10, 1)
+                    expect('issue candidates with an unreadable ledger stop the pass',
+                           (got[0], got[1], callable(got[2])), ([], True, True))
+
+                with scratch():
+                    got = []
+                    for name, step, call in (
+                            ('sonnets', sonnets_step, 'sonnets'),
+                            ('idle', idle_step, 'idle'),
+                            ('opus_issues', opus_step, 'opus_issues')):
+                        seen = []
+                        real = step.candidates
+
+                        def fake(*args, **kwargs):
+                            seen.append(('candidates', args[2:]))
+                            return [], False, lambda free, allowed: seen.append(
+                                ('finish', (free, allowed)))
+
+                        step.candidates = fake
+
+                        class R:
+                            def order_places(self, cands):
+                                seen.append(('places', cands))
+                                return {'p': 1}
+
+                            def run_candidates(self, cands, free, limit, allowed, places=None):
+                                seen.append(('run', (free, limit, allowed, places)))
+                                return free - 1, allowed - 1, False
+
+                        r = R()
+                        try:
+                            if call == 'sonnets':
+                                value = step.sonnets(r, 'p', 3, 5, 2)
+                            elif call == 'idle':
+                                value = step.idle(r, 'p', 'sn', 'rp', 3, 5, 2)
+                            else:
+                                value = step.opus_issues(r, 'p', 'sn', 'asks', 'scripts',
+                                                         3, 5, 2)
+                        finally:
+                            step.candidates = real
+                        got.append((name, value, [one[0] for one in seen]))
+                    expect('step module wrappers run candidates and finish',
+                           got, [('sonnets', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish']),
+                                 ('idle', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish']),
+                                 ('opus_issues', (2, 1, False),
+                                  ['candidates', 'places', 'run', 'finish'])])
+
+                with lanes(seniors=False):
+                    agent_id = ids.uuid7()
+                    agent_row(agent_id, None, sid('e'), 'junior-engineer')
+                    ran('e', minutes=70, started=ago(minutes=120), agent=junior.AGENT,
+                        pull_request=sonnet_pr, owner=f'opencode@h/{agent_id}',
+                        worktree=tree,
+                        summary=(f'session {sid("e")}\nexit 0\nlog /l\n\nOutcome: done\n'
+                                 'all of it\n'))
+                    r = passing(Board(idle_lane_of()))
+                    expect('idle junior with no parent starts with none',
+                           idle_starts_in(r), [idle_argv('none')])
+
+                with scratch():
+                    world = issue_world({1: {'status': 'Backlog',
+                                              'labels': ('main-red',),
+                                              'priority': 'high'}})
+                    issue_policy(world, start_backlog=False)
+                    real_status = Round.issue_status
+
+                    def raise_read(_ref, run=None):
+                        raise ReadFailed('move broke')
+
+                    Round.issue_status = lambda self: types.SimpleNamespace(
+                        backlog_to_todo=raise_read)
+                    try:
+                        r = issue_pass(issue_board(1, world=world))
+                    finally:
+                        Round.issue_status = real_status
+                    expect('issue start: a Backlog main-red move read failure is not started',
+                           (r.code, issue_refs(r),
+                            'status-failed 1 (nifeos/s#1)' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    world = issue_world([1, 2, 3, 4, 5])
+                    issue_policy(world, slots=4)
+                    real_load = junior.load_beside
+
+                    def broken_load(name, path):
+                        if name == 'security_senior':
+                            def broken(*args, **options):
+                                raise ValueError('proof broke')
+                            return types.SimpleNamespace(issue_start_refusal=broken)
+                        return real_load(name, path)
+
+                    junior.load_beside = broken_load
+                    try:
+                        r = issue_pass(issue_board(*range(1, 6), world=world))
+                    finally:
+                        junior.load_beside = real_load
+                    stored_entries = memory().get('opus_issues') or {}
+                    expect('issue start: a proof read failure settles and reaches the proof limit',
+                           (r.code, issue_refs(r), sorted(stored_entries),
+                            any(part.startswith('issue-free') and 'proof-limit' in part
+                                for part in r.parts)),
+                           (0, [], [f'nifeos/s#{n}' for n in range(1, 6)], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    commands = Commands({('make',): lambda argv: (1, '', 'x', False)})
+                    r = issue_pass(issue_board(1, world=world), commands=commands)
+                    expect('issue start: no worktree stops the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-free') and 'worktree-failed' in part
+                                for part in r.parts)),
+                           (0, [], True))
+
+                with scratch():
+                    world = issue_world([1, 2, 3, 4, 5],
+                                        refused={n: ['x'] for n in (1, 2, 3, 4)})
+                    issue_policy(world, slots=1)
+                    real_claim = Round.claim_issue
+
+                    def broken_claim(self, scripts, issue):
+                        raise ReadFailed('claim broke')
+
+                    Round.claim_issue = broken_claim
+                    try:
+                        r = issue_pass(issue_board(*range(1, 6), world=world))
+                    finally:
+                        Round.claim_issue = real_claim
+                    stored_entries = memory().get('opus_issues') or {}
+                    expect('issue start: a claim read failure counts a proof and closes at the limit',
+                           (r.code, issue_refs(r), sorted(stored_entries),
+                            any(part.startswith('issue-free') and 'proof-limit' in part
+                                for part in r.parts)),
+                           (0, [], [f'nifeos/s#{n}' for n in range(1, 6)], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    queued_answer = Commands({('start', detached): lambda argv: (
+                        0, 'orchestrator: queued 1 (slots)\n', '', False)})
+                    r = issue_pass(issue_board(1, world=world), commands=queued_answer)
+                    expect('issue start: a queued start ends the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-queued 1 (nifeos/s#1')
+                                for part in r.parts)),
+                           (0, ['nifeos/s#1'], True))
+
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=1)
+                    timeout_answer = Commands({('start', detached): lambda argv: (
+                        None, '', '', True)})
+                    r = issue_pass(issue_board(1, world=world), commands=timeout_answer)
+                    expect('issue start: a timed-out start ends the issue step',
+                           (r.code, issue_refs(r),
+                            any(part.startswith('issue-timeout 1 (nifeos/s#1')
+                                for part in r.parts)),
+                           (0, ['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    real_names = Round.passing_names
+
+                    def names_lost(round_):
+                        names = real_names(round_)
+
+                        def lost(_junior):
+                            raise junior.Failure('lost')
+
+                        names.ledger_agents = lost
+                        return names
+
+                    gh = Board(lane(comments=[stop_comment]))
+                    Round.passing_names = names_lost
+                    try:
+                        r = passing(gh)
+                    finally:
+                        Round.passing_names = real_names
+                    expect('sonnet candidates with an unreadable ledger stop the pass',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, ['sonnet-ledger-unread 1']))
+
+                with lanes(claude_seniors=1):
+                    gh = Board(lane())
+                    commands = Commands({('make',): lambda argv: (1, '', 'x', False)})
+                    r = passing(gh, commands)
+                    expect('sonnet run_root failure drops a new entry and stops the step',
+                           (len(sonnet_starts_in(r)), entries(),
+                            any(part.startswith('worktree-failed') for part in r.parts)),
+                           (0, {}, True))
+
+                with lanes(claude_seniors=1):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 10, code='launcher error')
+                    r = passing(Board(lane(3), lane(4)))
+                    expect('sonnet closed step refuses the next candidate',
+                           (len(sonnet_starts_in(r)),
+                            any(part.startswith('claude-rests 1') for part in r.parts)),
+                           (0, True))
+
+                with lanes(claude_seniors=1, swept=None):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 120, code='launcher error')
+                    commands = Commands({('start', tree): refuse('nope'),
+                                         ('start', detached): sweep_started})
+                    r = passing(Board(lane(3), lane(4)), commands)
+                    expect('sonnet probing failure closes the step',
+                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r),
+                            f'sweep {swept_session}' in r.lines),
+                           (0, 1, [f'sonnet-failed 1 ({sonnet_pr} nope)'], True))
+
+                with lanes(claude_seniors=1, swept=None):
+                    senior_ran('s', tree, junior.CLAUDE_SONNET, 120, code='launcher error')
+                    commands = Commands({('start', detached): sweep_started})
+                    r = passing(Board(lane(3), lane(4)), commands)
+                    expect('sonnet probing start closes the step',
+                           (r.code, len(sonnet_starts_in(r)), sonnet_parts(r),
+                            f'sweep {swept_session}' in r.lines),
+                           (0, 1, [f'sonnet {seat_session} {sonnet_pr}'], True))
+
+                with scratch():
+                    hand_off(a, 10, pull_request='nifeos/r#3')
+                    hand_off(b, 20, pull_request='nifeos/r#4')
+
+                    def no_scripts():
+                        raise ReadFailed('no scripts')
+
+                    calls = []
+                    original = Round.board_nodes
+
+                    def counted(self):
+                        calls.append(1)
+                        return original(self)
+
+                    commands = Commands({
+                        ('junior-start', a): lambda argv: (0, f'session {a}\n', '', False),
+                        ('junior-start', b): lambda argv: (0, f'session {b}\n', '', False),
+                    })
+                    Round.board_nodes = counted
+                    try:
+                        r = once(commands=commands, gh=Board(world=level_world()),
+                                 scripts=no_scripts)
+                    finally:
+                        Round.board_nodes = original
+                    expect('pass reads the board once for two hand-offs when the issue step read nothing',
+                           (r.code, len(calls)), (0, 1))
+
+                with scratch():
+                    hand_off(a)
+                    real_states = Round.issue_states
+                    Round.issue_states = lambda self, free, limit, allowed: (
+                        free, allowed, True)
+                    try:
+                        r = once()
+                    finally:
+                        Round.issue_states = real_states
+                    expect('pass stops when the issue-state step stops it',
+                           (r.code, r.commands.calls), (0, []))
+
+                with scratch():
+                    set_policy(slots=4, per_owner=4)
+                    state_with(queue=[queued_entry('p', 'm', minutes=5),
+                                      queued_entry('p', 'n', minutes=4)])
+
+                    def drain_all(_argv):
+                        state = module.snapshot()
+                        state['queue'] = []
+                        module.save_state(module.default_state_path(), state)
+                        return 0, f'session {sid("q")}\n'
+
+                    commands = Commands({('drain',): drain_all})
+                    r = once(commands=commands, gh=Board(world=level_world()))
+                    expect('pass queue candidate stops when the drain emptied the queue',
+                           (r.code, commands.made(), module.snapshot()['queue']),
+                           (0, [('drain',)], []))
+
         finally:
             junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)

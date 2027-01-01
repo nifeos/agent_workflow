@@ -40,12 +40,6 @@ unfinished_exempt = ["o/r", "o/r#7"]
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
 
-[queue]
-order = "oldest-waiting-first"
-
-# Under order = "earliest-deadline-first", each rank adds this many minutes to a request's deadline.
-minutes_per_rank = 60
-
 # How many runs `script/orchestrator pass` and the chains may start in 24 hours; 0 means
 # that neither starts anything, and 200 is used when the key is absent. It counts only the starts
 # that passes and chains make, not what a started run starts in turn itself and not a start a person
@@ -56,6 +50,8 @@ minutes_per_rank = 60
 # part of it. For seats all day, set the value above the day's starts divided by 0.8. A launcher
 # from a checkout older than this section refuses a file that has it ("unknown section"), so add it
 # only after the checkout that the fleet runs from has it.
+# The order of work is fixed in skills/queue/order-of-work.md; an old [queue] order or
+# minutes_per_rank is ignored with one line.
 [pass]
 starts_per_day = 200
 # The next three say where passes seat repository owners. A checkout older than these keys refuses
