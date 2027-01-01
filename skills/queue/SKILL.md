@@ -1241,8 +1241,9 @@ It writes the line:
 
 The slots and queued counts are those `script/opencode_junior status` prints: the runs
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
-issues, across every repository with a ledger issue except those in `seat_skip` of the host's
-policy, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The top-up"). The
+issues, across every repository of the tracked list `script/repositories.toml` except those in
+`seat_skip` of the host's policy, that pass tests 1 to 4 of the launchable test in
+`agents/repo-owner.md` ("The top-up"). The
 script counts them, not the session, so the line is never written by hand. The count may carry its
 age, `launchable <n> (<m> min old)`, and is read at most once every 5 minutes for the whole host.
 The line comes after every `WAITING` line of the report, so it is last at the end of a

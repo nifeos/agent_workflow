@@ -8392,8 +8392,7 @@ def selftest(junior, module, chosen_part):
 
                 def tracked(w=world, calls=calls):
                     calls.append(1)
-                    return sorted(
-                        name for name in w.names() if w.repos[name].get('ledger', True))
+                    return sorted(w.names())
 
                 junior.tracked_repositories = tracked
 
@@ -9186,6 +9185,13 @@ def selftest(junior, module, chosen_part):
                     r = once(gh=Allowance(world=World(*three)))
                     expect('pass seats every qualifying repository', seats_of(r),
                            ['o/a', 'o/b', 'o/c'])
+
+                with scratch():
+                    set_policy(slots=16, start_backlog=True)
+                    world = World()
+                    world.add('o/a', ledger=False)
+                    r = once(gh=Allowance(world=world))
+                    expect('pass seats a repository without a ledger', seats_of(r), ['o/a'])
 
                 with scratch():
                     set_policy(slots=5)
@@ -10696,7 +10702,7 @@ def selftest(junior, module, chosen_part):
                               '-f', 'title=Main is red: check failed on aaaaaaaaa',
                               '-f', 'body=' + main_red_body('o/d', run_of()),
                               '-f', 'labels[]=main-red', '--jq', '.number')],
-                            True, [], {'run': 71, 'workflow_id': 1, 'tried': None}))
+                            True, ['o/d'], {'run': 71, 'workflow_id': 1, 'tried': None}))
 
                 with scratch():
                     world = World().add('o/r', ready=[], runs=[run_of(number=71)])

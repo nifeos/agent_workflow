@@ -5,8 +5,9 @@
 `script/repositories.toml` beside this module holds one key, `repositories`: a list of
 `<owner>/<repo>` names. `load(path)` returns the names as a sorted tuple, and `names(path)` returns
 them as a sorted list. `AGENT_WORKFLOW_REPOSITORIES` names another file when set. A file that cannot
-be read or parsed, a key other than `repositories`, a value that is not a list of names, a name that
-is not `<owner>/<repo>`, a duplicate (compared without case) and an empty list raise `ValueError`.
+be read raises `OSError`; a file that cannot be parsed, a key other than `repositories`, a value that
+is not a list of names, a name that is not `<owner>/<repo>`, a duplicate (compared without case) and
+an empty list raise `ValueError`.
 
 The list is the one tracked list of repositories that the passes, `script/opencode_junior`'s
 launchable count and `skills/queue/SKILL.md` read in place of the `repo-ledger` label

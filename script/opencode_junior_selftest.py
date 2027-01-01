@@ -18017,12 +18017,12 @@ def selftest_helpers(expect):
     script = os.path.abspath(__file__)
     q = shlex.quote
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN', 'CLAUDE_BIN', 'HOME',
-             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'REPO_OWNER_CONFIG',
-             'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_RUN_DONE',
-             'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT', 'FAKE_OPENCODE_EXPORT',
-             'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_RUN',
-             'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
+             'AGENT_WORKFLOW_LEDGER', 'AGENT_WORKFLOW_REPOSITORIES', 'OPENCODE_BIN',
+             'CLAUDE_BIN', 'HOME', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'REPO_OWNER_CONFIG', 'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN',
+             'FAKE_OPENCODE_RUN_DONE', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT',
+             'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS',
+             'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
     previous = {name: os.environ.get(name) for name in names}
     original_path = os.environ.get('PATH') or os.defpath
     procs, handles, watched = [], [], []
@@ -18035,6 +18035,10 @@ def selftest_helpers(expect):
             os.makedirs(worktree)
             os.environ['HOME'] = tmp
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+            tracked = os.path.join(tmp, 'repositories.toml')
+            with open(tracked, 'w', encoding='utf-8') as f:
+                f.write('repositories = ["o/r"]\n')
+            os.environ['AGENT_WORKFLOW_REPOSITORIES'] = tracked
             os.environ['OPENCODE_BIN'] = STAND_IN
             os.environ['GIT_CEILING_DIRECTORIES'] = os.path.dirname(tmp)
             brief = os.path.join(tmp, 'brief.md')

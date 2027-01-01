@@ -479,13 +479,12 @@ of` line, and `drain` goes on to the next entry. The names `writes`, `BUSY_SECON
 
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
-of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
-and partsfoundry with an open `repo-ledger` issue, except those in `seat_skip` of the host's policy,
-where a pass seats no owner and starts no lane from an issue. The tests are read by calling
-`triage.py`,
-`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
-issue-list read per repository with a ledger; one member-list read per trust organization and at
-most `pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
+of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository of
+`script/repositories.toml`, except those in `seat_skip` of the host's policy, where a pass seats no
+owner and starts no lane from an issue. The tests are read by calling `triage.py`,
+`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one issue-list read
+per tracked repository; one member-list read per trust organization and at most
+`pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
 reads (open issues and open pull requests) per repository with a ready issue, and there one read
 per distinct blocker; one read of test 4 for up to 20 of the ready issues of a repository that
 pass test 3 (more when a read fails, `deps.read_refusals_of`); and one read per issue that passes
