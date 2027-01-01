@@ -1223,6 +1223,9 @@ nifeos/agent_workflow@`8e6e45a54` on a Linux host.
 | `model write` | refused | refused | ok |
 | `model log` | refused | refused | ok |
 
+`script/sandbox probe --model gateway` with `OPENCODE_CONFIG` naming the host's route file printed the
+same eight `model` lines, all `ok`, measured on 2027-01-01 (UTC) on the same Linux host.
+
 `script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
 `script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
 counts as the default runtime on that host on the same day. The tables above are older and list two
