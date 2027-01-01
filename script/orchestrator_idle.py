@@ -19,11 +19,11 @@ THE RULE. A pull request is due when every line below holds.
 1. The board of `script/orchestrator_sonnets.py` gives it: an open draft of the two organizations,
    not from a fork, by an author that `wait_author_trusted` accepts. The board is read with
    `OPEN_BOARD`, which holds every open pull request; the step judges only its open drafts.
-2. It has no label of `HELD_LABELS` (which holds `parked`) save `needs-architect` when
-   `fallback.ruled_labeler_hold(node, stale.wait_author_trusted)` is true, nor `blocked` outside
-   `SWEEP_SETS_BLOCKED` (whose stale workflow sets it, and lines 7 and 8 decide), and no lane is
-   an Opus lane: `make_step` passes `classes` None, so `opus_lane` is false whatever
-   `claude_seniors` is. `needs-bench` and the other holds still hold.
+2. It has no label of `HELD_LABELS` (which holds `needs-owner` and `parked`; `blocked` holds
+   nothing) save `needs-architect` when `fallback.ruled_labeler_hold(node,
+   stale.wait_author_trusted)` is true, and no lane is an Opus lane: `make_step` passes `classes`
+   None, so `opus_lane` is false whatever `claude_seniors` is. `needs-bench` and the other holds
+   still hold.
 3. The last run. A session state names the pull request when its `pull_request` is that one, in
    any case of letters, or when it has none and its `owner` is the one that the owner line names,
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
@@ -130,7 +130,8 @@ another fleet is skipped and counted `other-fleet`. A node is one when every lin
   `mergeStateStatus` is `CLEAN`; no check is running (`stale.checks_running`) and none failed
   (`failed_checks` of `script/orchestrator_unstarted.py`); `autoMergeRequest` and `mergeQueueEntry`
   are both null.
-- `stale.is_held` is false: no label of `stale.HOLD_LABELS` and no body line of `stale.HOLD_LINE`.
+- `stale.is_held` is false: no label of `stale.HOLD_LABELS` and no body line of `stale.HOLD_LINE`
+  (a blocker line whose items have ended holds nothing). A failed item read holds the lane.
 - The owner line allows a run: `owner = stale.parse_owner(body)` is present; it is `none`; or
   `stale.OWNER_HOST.fullmatch(owner)` names this host (`group(1).lower()` equal to
   `junior.local_host().lower()`), at least one state in `step.states` has `owner == owner`, and
@@ -207,8 +208,7 @@ thread resolves or the sweep's `arm` route reads the review (`script/orchestrato
 Two hosts with a worktree of the branch can each queue the review. A wait for a tag, a soak or a
 date is not read. Two hosts with a worktree of the branch can each start a senior, and the second
 stops at the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a
-review and whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its
-last edit. The head commit's date is the board's, since the single read does not give it.
+review and whose worktree is on no branch is left to the sweep. The head commit's date is the board's, since the single read does not give it.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -232,7 +232,8 @@ lane/772-chain-steps. `ready_watch_targets` and `Step.unstarted`: provisional, m
 2026-12-29 (UTC) by lane/950-idle-draft. `Due` (with `ruling`, `wait_at`, `watched` and `held`):
 provisional, minted 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in
 nifeos/agent_workflow#1072. The word `other-fleet`: provisional, minted 2026-12-30 (UTC) by
-lane/919-fleet-scope.
+lane/919-fleet-scope. `SWEEP_SETS_BLOCKED` is removed 2026-12-30 (UTC) in
+nifeos/agent_workflow#1036.
 """
 
 import collections
@@ -249,20 +250,12 @@ STAND_MINUTES = 60
 # how young a `subagent` senior with no session state holds the idle lanes; of 95 seniors that
 # shepherds started and that wrote an owner line, the slowest took 7.7 minutes
 SUBAGENT_MINUTES = 10
-HELD_LABELS = ('needs-architect', 'needs-bench', 'parked', 'held-by-lane', 'held-for-red-trunk')
+HELD_LABELS = ('needs-architect', 'needs-bench', 'needs-owner', 'parked', 'held-by-lane',
+               'held-for-red-trunk')
 # the labels that hold the review a lane waits for
-REVIEW_HOLDS = ('needs-bench', 'held-by-lane', 'held-for-red-trunk')
+REVIEW_HOLDS = ('needs-bench', 'needs-owner', 'held-by-lane', 'held-for-red-trunk')
 # a wait for a review and its target, read in the case that `stale.review_wait` reads
 REVIEW_WAIT = re.compile(r'(plan|final)-review on (\S+)')
-# the repositories whose stale workflow sets `blocked`; read again on 2026-12-29, when each still
-# pinned crate-workflows v35 or v36
-SWEEP_SETS_BLOCKED = (
-    'nifeos/nifefs', 'nifeos/inter_process_communication', 'nifeos/caretaker_start_conventions',
-    'nifeos/write_log_damage', 'partsfoundry/globally_unique_id_partition_table',
-    'partsfoundry/page_frames', 'partsfoundry/master_boot_record',
-    'partsfoundry/network_time_protocol', 'partsfoundry/sha256_digest',
-    'partsfoundry/test_and_set_lock', 'partsfoundry/ethernet_link_state',
-    'partsfoundry/glyph_atlas')
 Due = collections.namedtuple('Due', 'last worktree loose items review ruling wait_at watched held')
 
 
@@ -403,8 +396,6 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
                    if label in labels
                    and not (label == 'needs-architect'
                             and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))]
-    if repository not in SWEEP_SETS_BLOCKED and 'blocked' in labels:
-        held_labels.append('blocked')
     if held_labels or sonnets.opus_lane(node, fallback, step.classes):
         # a person's list already has the first two
         if not held_labels or held_labels[0] in ('needs-architect', 'needs-bench'):
@@ -714,9 +705,9 @@ def prune(round_, passing):
         round_.memory['idle'] = kept
 
 
-def ready_watch_targets(nodes, passing, sonnets, step, now):
+def ready_watch_targets(nodes, passing, sonnets, step, now, item_end=None):
     """The pull requests of `nodes`, in board order, that a pass may start a watch run for ("THE
-    READY WATCH TARGETS")."""
+    READY WATCH TARGETS"). A failed item read holds the lane."""
     junior, fallback, stale = step.junior, step.fallback, step.stale
     host = junior.local_host().lower()
     quiet = datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)
@@ -735,7 +726,10 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
             continue
         if node['autoMergeRequest'] is not None or node['mergeQueueEntry'] is not None:
             continue
-        if stale.is_held(node):
+        try:
+            if stale.is_held(node, item_end):
+                continue
+        except passing.ReadFailed:
             continue
         body = node['body']
         owner = stale.parse_owner(body)
@@ -856,7 +850,8 @@ def candidates(round_, passing, sonnets, report, free, limit, allowed):
             lane = None if fresh[0] else idle_lane(node, passing, sonnets, step, age_of, state)
             if isinstance(lane, tuple):
                 found.append((node, *lane))
-        ready = ready_watch_targets(nodes, passing, sonnets, step, round_.clock())
+        ready = ready_watch_targets(nodes, passing, sonnets, step, round_.clock(),
+                                    round_.item_end)
 
         def due_key(one):
             node, last = one[0], one[1]
@@ -997,8 +992,9 @@ def candidates(round_, passing, sonnets, report, free, limit, allowed):
                                  ruling=again.ruling, watched=again.watched, held=again.held)
                     name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
                     labels = [label['name'] for label in node['labels']['nodes']]
-                    last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')
-                                 if 'needs-architect' in labels else passing.RETURN_MAY_ARM)
+                    holds = [label for label in passing.RETURN_HOLD_LABELS if label in labels]
+                    last_line = (passing.RETURN_MAY_NOT_ARM.format(' and '.join(holds))
+                                 if holds else passing.RETURN_MAY_ARM)
                     path = round_.write_brief(name, text + last_line + '\n')
                     round_.memory.setdefault('idle', {}).setdefault(key, []).append(
                         passing.stamp(round_.clock()))

@@ -27,8 +27,8 @@
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
 `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings` and `batching`) keep it out of
-the ready list; `hold` refuses `blocked`, which is retired on issues and stays in use on pull
-requests. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+the ready list; `hold` refuses `blocked`, which is retired on issues and pull requests. An
+assignee means a lane has claimed it. `list` and `untriaged` exclude a
 claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
 issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
 `outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
@@ -487,8 +487,8 @@ FIELDS = (
 BLOCKED_NAMES = ('blocked-by', 'blocked by')
 # The label that no longer holds an issue, and what `hold` answers to it.
 RETIRED_HOLD = 'blocked'
-RETIRED_ANSWER = ('the label blocked is retired on issues: record the issue it waits for with '
-                  '`gh issue edit <N> --add-blocked-by <URL>`, or hold it with needs-owner, '
+RETIRED_ANSWER = ('the label blocked is retired on issues and pull requests: record the wait '
+                  'with a `Blocked-by:` line or a native dependency, or hold it with needs-owner, '
                   'needs-settings, needs-bench or batching (agents/repo-owner.md, "What holds '
                   'an issue")')
 HOLD_DESCRIPTIONS = {

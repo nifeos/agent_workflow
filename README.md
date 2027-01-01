@@ -1617,14 +1617,13 @@ is the ledger agent of a senior, the parent of a
 junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
 with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
 fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
-`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
-`SWEEP_SETS_BLOCKED`. A pass puts
-a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. A pass reads the waiting graph and the open board at most once each, cached across
-the pass; the step for outside waits reads neither GitHub nor the board itself, since it uses the
-issue-state step's reads. A pass writes the first ten items of the order to `order.json` in the
-pass folder for
-`script/orchestrator status` to print. The level of a pull request is
+`running` and `unknown` still wait. A `parked` label holds it, and so does `needs-owner`. A pass
+puts a clean worktree on no branch back on the branch before starting one, and names in
+`idle-loose` a lane it left. A pass reads the waiting graph and the open board at most once each,
+cached across the pass; the step for outside waits reads neither GitHub nor the board itself,
+since it uses the issue-state step's reads. A pass writes the first ten items of the order to
+`order.json` in the pass folder for `script/orchestrator status` to print. The level of a pull
+request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
@@ -1684,30 +1683,28 @@ review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A 
 whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
-`status` name a program that ended, a second stop within an hour, a line not taken and a held
-pass, and the host is notified when the program ended, the stop is new or the line was not taken.
-Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
-pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
-`script/orchestrator status` also prints the
-last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
-than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
-two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
-no pass starts anything until these are put back`, and the second of them wrote the same to
-`pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
-`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
-`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
-and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
-its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
-line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
-trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
-request. After those lines it
-prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
-`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
-`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
-`wake <session> held: <reason>`. Finally it prints `message <line>`
+`status` name a program that ended, a second stop within an hour, a line not taken and a held pass,
+and the host is notified when the program ended, the stop is new or the line was not taken. Like
+`pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator pass
+--dry-run` prints what a pass would do, starts nothing and is allowed there. `script/orchestrator
+status` also prints the last pass, and `checkout not moved since <time> (<why>)` when passes have
+noted `not-moved` for more than 30 minutes. That line does not say that the checkout is behind main.
+When the last pass ended `on-branch` it prints `checkout on a branch since <time>: no pass starts
+anything`. When the last two passes or more all ended `checkout-changed`, it prints `checkout
+changed since <time>: <files>; no pass starts anything until these are put back`, and the second of
+them wrote the same to `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of
+the standing lanes and then one `task` or `waits` line for each, oldest first, with its reason.
+After those it prints the `deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request>
+<m>m, read <at>` or `deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or
+`deadline: unread`, and then one `task` or `waits` line for each open pull request over six hours,
+oldest first, with its age from opening, its missing step and its taker (`; <taker> takes it` on a
+task). A `waits` line names a native hold (a trusted `Not before:` date, `needs-architect`,
+`needs-bench`, or a trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host
+that holds the pull request. After those lines it prints one `task <session> <m>m lane=<lane> has
+given no output` line for each live run with no output for an hour, oldest first, computed afresh on
+each call. Then it prints the wake lines of `script/orchestrator_wake.py`: `wake <session> stopped
+<time> within an hour of <time>`, `wake <session> program ended; not started`, `wake <session> did
+not take the line of <sent>` and `wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -1722,8 +1719,8 @@ alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
 an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open
-pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
@@ -2469,7 +2466,7 @@ senior. It also lists a pull request with owner `none` whose `WAITING` reason ma
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
 orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
 on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
-`needs-bench` and `blocked` do not leave it out.
+`needs-bench` and `needs-owner` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
@@ -2838,9 +2835,10 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
-empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
-again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it, and `blocked` is retired and
+holds nothing; this repository passes the empty value, which turns the second sweep off until
+partsfoundry/crate-workflows#645 turns it on again), marks the shapes that stall a merge candidate
+without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2860,7 +2858,7 @@ agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-r
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
 repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
 added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
-on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
+on again, so the workflow never touches `blocked` here; `blocked` is retired and holds nothing. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:
@@ -2914,8 +2912,8 @@ valid `Fails the two-way test:` line and a valid `Standing rulings:` line; other
 label on and says in a comment which line is missing, so the author or the owner can repair the
 ask. The owner takes the label off when the question is not the architect's. While an account that
 is neither the author nor a person who can write to the repository was the last to edit a comment by
-someone who can write, it replaces the label with `needs-owner` on an issue and `blocked` on a pull
-request, and says so in a comment. In every case it removes an `architect-ruled` left from an earlier
+someone who can write, it replaces the label with `needs-owner` on an issue or a pull request, and says so in a
+comment. In every case it removes an `architect-ruled` left from an earlier
 ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
 labelled items whose reason the owner audits. A pass labels a whole ask at once
 (`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`
