@@ -86,6 +86,8 @@ handover usage
 helpers refuses a value that is not a list of objects
 helpers_per_slot policy key
 helpers_per_slot policy key refused
+help_waits policy key is off when absent and true or false when set
+help_waits policy key refused
 interrupted in the grace period
 interrupted while the runs end
 is_stopping
@@ -436,8 +438,13 @@ waiting validation names each bad field and add_waiting refuses it
 wait_text names each kind and refuses an unknown one
 wait_text refuses a missing wait, date or target
 remove_waiting needs the session when given
-status prints one slot line and one waiting line
-status prints slot and waiting lines from the orchestrator
+taken add records an item and taken_for finds it
+taken refuses a value that is not a list of objects
+taken validation names each bad field and add_taken refuses it
+taken add replaces the same item in another case
+remove_taken needs the session when given
+status prints one slot line, one waiting line and one taken line
+status prints slot, waiting and taken lines from the orchestrator
 status prints no waiting line without records
 start marks a person's lost slot manual only after it starts
 status prints a lost line

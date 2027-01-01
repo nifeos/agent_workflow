@@ -9,6 +9,8 @@ its session.
     script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
                         [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
     script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
+    script/helper help <owner>/<repo>#<N> <worktree>
+    script/helper help --release <owner>/<repo>#<N> <worktree>
     script/helper serve <session>        (the launcher runs this)
     script/helper --selftest
 
@@ -44,6 +46,31 @@ process runs session <session>; nothing signalled`), and a failed GitHub write; 
 leaves the slot held and writes no waiting record. Names: the `wait` call, `call_wait`, `handle_wait_call`,
 `WAIT_USAGE`, `gh_issue_write` and `gh_issue_body`, and the provisional names minted 2026-12-31
 (UTC) by lane/893-slot-record.
+
+THE HELP CALL. `help <item> <worktree>` helps the item that the issue of the slot waits for, by
+the rules of nifeos/agent_workflow#896. The host policy's `help_waits` turns it on, and it is false
+when the key is absent; with it off the call takes nothing. The call checks that the issue of the
+slot waits on `<item>` in a wait line a trusted author wrote or in a GitHub native dependency, and
+that the wait is right: when the next step of its own issue is not stopped by the wait, it takes
+the wait off the issue or pull request, says why there, and takes nothing over. A hold or an `Ask:`
+without its ruling is never taken off that way. It follows the chain of waits at most three links
+down, stops at a circle, and at a fourth link gives up the slot and names the chain on its issue.
+For an item that nobody works on it takes the host lock for that item, reads the owner line again,
+writes its own owner string, reads the line again, and stops when another owns it. An issue also
+passes the launchable test and is claimed for this fleet; a pull request from a fork or by
+Dependabot, an untrusted author, a held item, an active owner and a second taken item in the slot
+are refused. For a pull request that only lacks a review the call starts that review in the slot
+and waits for it, as `review` does; for other missing work it takes the lane and answers the step
+that is missing. Work with an active owner is refused and the call says on that item what the
+issue of the slot needs. A taken item is recorded in `taken` of the orchestrator state, and
+`script/helper help --release <item> <worktree>` sets its owner line to `none` and removes the
+record; `wait` releases each item the slot holds too. The server makes GitHub reads and writes with
+`gh` in `GH_SECONDS`, and the trust lists are read by `agents/repo-owner/scripts/trust.py`. Names:
+`help`, `call_help`, `handle_help_call`, `HELP_USAGE`, `HOLD_LABELS`, `KEEP_LINE`, `RULING_LINE`,
+`OWNER_PART`, `read_gh_item`, `item_wait_refs`, `hold_reasons`, `wait_right`,
+`remove_wait_from_item`, `set_pr_owner_line`, `owner_ended`, `local_holder`, `_missing_step`,
+`_find_pr_worktree`, `_start_review`, `_follow_chain`, `_item_lock` and `release_taken` are
+provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
 
 THE SERVER. `serve <session>` forks: the first process waits up to 20 seconds for the word `ok` on
 a pipe, then exits 0, or 1 without it; the second is the server. The server calls `setsid`, puts
@@ -182,7 +209,11 @@ a review's, a junior's or a watch's; `per_owner` does not bound helpers; a watch
 server is not counted in `helpers_per_slot`; a watch record holds no head, so a repeated call
 before delivery answers the same watch whatever the head; a `continue`d senior without `--waiting`
 and a seat's lane have no server, so neither can call `wait`; a `wait` whose comment landed but
-whose native write failed leaves the comment behind, and the owner may call again; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
+whose native write failed leaves the comment behind, and the owner may call again; a `help` call
+claims an issue and records it, and the owner opens its pull request in its own session, since a
+slot has one owner; the host lock decides between owners of one host, and between two hosts the
+second read of the owner line only narrows the chance; a wait line edited by another trusted
+account counts as its author's; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
 edit, since it runs inside the senior's own process; a review whose senior has ended wakes nobody
 when it lands, so a sweep finds it (`script/stale_lanes`, an answered wait); the commit list is
 read from the worktree when the junior ends, so a commit that another process makes there during
@@ -245,6 +276,9 @@ REQUEST_BYTES = 65536
 GH_SECONDS = 30
 READ_SECONDS = 5
 START_SECONDS = 20
+HELP_USAGE = (
+    'usage: script/helper help <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper help --release <owner>/<repo>#<N> <worktree>')
 USAGE = (
     'usage: script/helper review plan|final <owner>/<repo>#<N> <worktree>\n'
     '       script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>\n'
@@ -253,6 +287,8 @@ USAGE = (
     '       script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> '
     '<record-file>\n'
     '       script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper help <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper help --release <owner>/<repo>#<N> <worktree>\n'
     '       script/helper serve <session>\n'
     '       script/helper --selftest')
 WAIT_USAGE = (
@@ -288,6 +324,25 @@ def load_launcher():
             sys.dont_write_bytecode = saved
         _loaded['launcher'] = module
     return _loaded['launcher']
+
+
+def load_help():
+    """`script/helper_help.py` as a module, bound to this module's names. Name: provisional, minted
+    2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    if 'help' not in _loaded:
+        path = os.path.join(ROOT, 'script', 'helper_help.py')
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            loader = importlib.machinery.SourceFileLoader('helper_help', path)
+            spec = importlib.util.spec_from_loader('helper_help', loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = saved
+        _loaded['help'] = module
+    _loaded['help'].bind(globals())
+    return _loaded['help']
 
 
 def sessions_folder(junior):
@@ -342,7 +397,7 @@ def unfinished_message(kind, pull_request, elapsed):
                 f'gone or the state shows the waiting record; then run script/orchestrator '
                 f'status.')
     else:
-        work = f'the fix of {pull_request}'
+        work = f'the {kind} of {pull_request}'
     return (f'helper: NOT FINISHED (exit {AGAIN}): {work} still '
             f'runs after {seconds} s. Run exactly the same command again now, with no other call '
             f'and no text before it.')
@@ -1284,6 +1339,12 @@ def handle_wait_call(conn, session, junior, state, request, children):
               'worktree': os.path.realpath(worktree),
               'pull_request': state.get('pull_request'), 'wait': wait,
               'since': orchestrator.utc_now()}
+    for held in orchestrator.taken(snapshot):
+        if held.get('session') == session:
+            error = load_help().release_taken(junior, orchestrator, state_path, session, held)
+            if error is not None:
+                refuse(f"could not release {held.get('item')}: {error}")
+                return
     try:
         orchestrator.add_waiting(state_path, record)
     except Exception as err:
@@ -1369,6 +1430,9 @@ def handle_call(conn, session, junior, children):
     worktree = request.get('worktree')
     if kind == 'wait':
         handle_wait_call(conn, session, junior, state, request, children)
+        return
+    if kind == 'help':
+        load_help().handle_help_call(conn, session, junior, state, request, children)
         return
     if kind not in ('plan', 'final', 'junior', 'fix', 'watch'):
         answer_client(conn, {'refused': 'the kind must be plan, final, junior, fix or watch'})
@@ -1662,6 +1726,8 @@ def serve(session):
             owner_running, wait_shutdown = recover_lost_slot(junior, session, attempted)
             if (not owner_running and not wait_shutdown and not children
                     and not juniors_pending(junior, session)):
+                with contextlib.suppress(Exception):
+                    load_help().release_all(junior, session)
                 with contextlib.suppress(OSError):
                     os.unlink(socket_name)
                     os.unlink(helper_pid_path(session))
@@ -1728,6 +1794,9 @@ def load():
 
 action = os.environ['HELPER_TEST_ACTION']
 module = load()
+if 'HELPER_TEST_ISSUE_REFUSAL' in os.environ:
+    _refusal = os.environ['HELPER_TEST_ISSUE_REFUSAL']
+    module.load_help()._issue_refusal_for = lambda _junior, _issue: _refusal or None
 if os.environ.get('HELPER_TEST_BLOCK_SIGNALS'):
     signal.pthread_sigmask(signal.SIG_BLOCK, module.load_launcher().SIGNALS)
 if os.environ.get('HELPER_TEST_CALL_SECONDS'):
@@ -1769,6 +1838,13 @@ if action == 'wait':
                          ('HELPER_TEST_REASON', '--reason')):
         if os.environ.get(name):
             args.extend([option, os.environ[name]])
+    code = module.main(args)
+    finish(code)
+if action == 'help':
+    args = ['helper', 'help']
+    if os.environ.get('HELPER_TEST_RELEASE'):
+        args.append('--release')
+    args.extend([os.environ['HELPER_TEST_ITEM'], os.environ['HELPER_TEST_WORKTREE']])
     code = module.main(args)
     finish(code)
 if action == 'raw':
@@ -1856,6 +1932,229 @@ def save():
     with open(os.environ['HELPER_TEST_GH'], 'w', encoding='utf-8') as f:
         json.dump(data, f)
 
+def now_text():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+def item_ref(args):
+    try:
+        if args[:1] == ['issue'] or args[:1] == ['pr']:
+            number = args[2]
+            repo = args[args.index('-R') + 1] if '-R' in args else 'o/r'
+            return repo + '#' + number
+    except (IndexError, ValueError):
+        pass
+    return None
+
+def item_of(ref, default_kind='issue'):
+    items = data.setdefault('items', {})
+    if ref in items:
+        item = items[ref]
+    else:
+        kind = default_kind
+        if ref == 'o/r#1' and data.get('body') is not None:
+            kind = 'pull_request'
+        item = {
+            'kind': kind,
+            'state': data.get('state', 'OPEN'),
+            'body': data.get('issue_body', data.get('body', '')),
+            'author': data.get('author', 'calef'),
+            'labels': data.get('labels', []),
+            'assignees': [],
+            'blocked_by': [],
+            'comments': [],
+            'reviews': [],
+            'is_fork': False,
+            'is_draft': False,
+            'head_ref': 'lane/x',
+            'head_oid': data.get('headRefOid', 'a' * 40),
+            'title': 'item',
+            'url': 'https://github.com/' + ref.replace('#', '/issues/'),
+            'review_decision': '',
+            'merge_state': '',
+            'created_at': now_text(),
+            'updated_at': now_text(),
+        }
+        items[ref] = item
+    return item
+
+def author_obj(value):
+    if isinstance(value, dict):
+        return value
+    return {'login': value or 'calef', 'is_bot': str(value or '').endswith('[bot]')}
+
+def labels_out(value):
+    out = []
+    for label in value or []:
+        if isinstance(label, dict):
+            out.append(label.get('name'))
+        else:
+            out.append(label)
+    return out
+
+def comments_out(item):
+    out = []
+    for index, comment in enumerate(item.get('comments') or []):
+        out.append({'author': author_obj(comment.get('author')),
+                    'body': comment.get('body', ''),
+                    'createdAt': comment.get('created_at', now_text()),
+                    'url': 'https://github.com/x/y/pull/1#issuecomment-' + str(index + 1)})
+    return out
+
+def reviews_out(item):
+    out = []
+    for review in item.get('reviews') or []:
+        out.append({'author': author_obj(review.get('author')),
+                    'body': review.get('body', ''),
+                    'submittedAt': review.get('submitted_at', now_text()),
+                    'state': review.get('state', 'COMMENTED'),
+                    'commit': {'oid': review.get('commit_id', '')}})
+    return out
+
+def blocked_out(item):
+    nodes = []
+    for ref in item.get('blocked_by') or []:
+        nodes.append({'number': int(str(ref).rpartition('#')[2]) if '#' in str(ref) else 0,
+                      'state': 'OPEN',
+                      'url': 'https://github.com/' + str(ref).replace('#', '/issues/')})
+    return {'nodes': nodes, 'totalCount': len(nodes)}
+
+def add_comment(ref, body):
+    item = item_of(ref, 'issue')
+    comments = item.setdefault('comments', [])
+    ids = [comment.get('id') for comment in comments if isinstance(comment.get('id'), int)]
+    comment = {'id': max(ids + [0]) + 1, 'author': 'calef', 'body': body,
+               'created_at': now_text(), 'user': {'login': 'calef', 'type': 'User'}}
+    comments.append(comment)
+    save()
+    return comment
+
+def rest_comments(item):
+    out = []
+    for index, comment in enumerate(item.get('comments') or []):
+        author = comment.get('author', 'calef')
+        out.append({'id': comment.get('id', index + 1),
+                    'body': comment.get('body', ''),
+                    'created_at': comment.get('created_at', now_text()),
+                    'user': {'login': author,
+                             'type': 'Bot' if str(author).endswith('[bot]') else 'User'}})
+    return out
+
+def rest_reviews(item):
+    out = []
+    for index, review in enumerate(item.get('reviews') or []):
+        author = review.get('author', 'calef')
+        out.append({'id': review.get('id', index + 1),
+                    'body': review.get('body', ''),
+                    'submitted_at': review.get('submitted_at', now_text()),
+                    'state': review.get('state', 'COMMENTED'),
+                    'commit_id': review.get('commit_id', ''),
+                    'user': {'login': author,
+                             'type': 'Bot' if str(author).endswith('[bot]') else 'User'}})
+    return out
+
+if args[:1] == ['api']:
+    if data.get('sleep'):
+        time.sleep(float(data['sleep']))
+    if data.get('fail'):
+        print(data['fail'], file=sys.stderr)
+        sys.exit(1)
+    if len(args) >= 3 and args[1] == '--paginate' and args[2].startswith('orgs/'):
+        extra = {}
+        log_call(extra)
+        members = data.get('members') or ['calef', 'member']
+        sys.stdout.write('\n'.join(members) + '\n')
+        sys.exit(0)
+    if len(args) >= 4 and args[1] == '--paginate' and args[2] == '--slurp' \
+            and '/comments' in args[3]:
+        path = args[3]
+        parts = path.split('/issues/')
+        repo = parts[0].replace('repos/', '')
+        number = parts[1].split('/')[0]
+        ref = repo + '#' + number
+        item = item_of(ref, 'issue')
+        log_call()
+        sys.stdout.write(json.dumps([rest_comments(item)]))
+        sys.exit(0)
+    if len(args) >= 4 and args[1] == '--paginate' and args[2] == '--slurp' \
+            and '/pulls/' in args[3] and '/reviews' in args[3]:
+        path = args[3]
+        parts = path.split('/pulls/')
+        repo = parts[0].replace('repos/', '')
+        number = parts[1].split('/')[0]
+        ref = repo + '#' + number
+        item = item_of(ref, 'pull_request')
+        log_call()
+        sys.stdout.write(json.dumps([rest_reviews(item)]))
+        sys.exit(0)
+    if args[1:3] == ['-X', 'POST'] and '/comments' in args[3]:
+        body = ''
+        if '-f' in args:
+            value = args[args.index('-f') + 1]
+            if value.startswith('body='):
+                body = value[5:]
+        parts = args[3].split('/issues/')
+        repo = parts[0].replace('repos/', '')
+        number = parts[1].split('/')[0]
+        comment = add_comment(repo + '#' + number, body)
+        log_call({'body': body})
+        sys.stdout.write(json.dumps(comment))
+        sys.exit(0)
+    if args[1:3] == ['-X', 'PATCH'] and '/issues/comments/' in args[3]:
+        comment_id = int(args[3].rsplit('/', 1)[1])
+        body = ''
+        if '-f' in args:
+            value = args[args.index('-f') + 1]
+            if value.startswith('body='):
+                body = value[5:]
+        for item in (data.get('items') or {}).values():
+            for comment in item.get('comments') or []:
+                if comment.get('id') == comment_id:
+                    comment['body'] = body
+        save()
+        log_call({'body': body})
+        sys.stdout.write(json.dumps({'id': comment_id, 'body': body}))
+        sys.exit(0)
+    if args[1:3] == ['-X', 'DELETE'] and '/issues/comments/' in args[3]:
+        comment_id = int(args[3].rsplit('/', 1)[1])
+        for item in (data.get('items') or {}).values():
+            kept = []
+            for comment in item.get('comments') or []:
+                if comment.get('id') == comment_id:
+                    continue
+                kept.append(comment)
+            item['comments'] = kept
+        save()
+        log_call()
+        sys.exit(0)
+    if args[1].startswith('repos/') and '/issues/' not in args[1] \
+            and len(args[1].split('/')) == 3:
+        log_call()
+        sys.stdout.write(json.dumps({'private': bool(data.get('private', False))}))
+        sys.exit(0)
+    if args[1].startswith('repos/') and '/issues/' in args[1]:
+        path = args[1]
+        repo = path[len('repos/'):].split('/issues/')[0]
+        number = path.split('/issues/')[1].split('/')[0]
+        ref = repo + '#' + number
+        item = item_of(ref, 'issue')
+        log_call()
+        answer = {
+            'number': int(number),
+            'title': item.get('title', 'item'),
+            'body': item.get('body', ''),
+            'state': item.get('state', 'OPEN').lower(),
+            'user': {'login': item.get('author', 'calef'), 'type': 'User'},
+            'labels': [{'name': name} for name in labels_out(item.get('labels'))],
+        }
+        if item.get('kind') == 'pull_request':
+            answer['pull_request'] = {
+                'url': 'https://github.com/' + ref.replace('#', '/pull/')}
+        sys.stdout.write(json.dumps(answer))
+        sys.exit(0)
+    log_call()
+    sys.stdout.write('{}')
+    sys.exit(0)
+
 if args[:1] == ['issue']:
     if data.get('issue_sleep'):
         time.sleep(float(data['issue_sleep']))
@@ -1863,27 +2162,122 @@ if args[:1] == ['issue']:
     if '--body-file' in args:
         with open(args[args.index('--body-file') + 1], encoding='utf-8') as f:
             extra['body_file'] = f.read()
+    if '--body' in args:
+        extra['body'] = args[args.index('--body') + 1]
     log_call(extra)
     if data.get('issue_fail'):
         print(data['issue_fail'], file=sys.stderr)
         sys.exit(1)
+    ref = item_ref(args)
     if args[1] == 'view':
-        sys.stdout.write(data.get('issue_body', ''))
+        if '--jq' in args:
+            sys.stdout.write(data.get('issue_body', ''))
+            sys.exit(0)
+        item = item_of(ref, 'issue')
+        sys.stdout.write(json.dumps({
+            'number': item.get('number') or int(str(ref).rpartition('#')[2]),
+            'state': item.get('state', 'OPEN'),
+            'body': item.get('body', ''),
+            'author': author_obj(item.get('author')),
+            'labels': labels_out(item.get('labels')),
+            'assignees': item.get('assignees') or [],
+            'blockedBy': blocked_out(item),
+            'comments': comments_out(item),
+            'title': item.get('title', 'item'),
+            'url': item.get('url', ''),
+            'createdAt': item.get('created_at', now_text()),
+            'updatedAt': item.get('updated_at', now_text()),
+        }))
         sys.exit(0)
     if args[1] == 'comment':
+        body = extra.get('body_file', extra.get('body', ''))
+        if ref is not None:
+            add_comment(ref, body)
         sys.exit(0)
     if args[1] == 'edit':
         if '--add-blocked-by' in args and data.get('fail_blocked'):
             print(data['fail_blocked'], file=sys.stderr)
             sys.exit(1)
+        item = item_of(ref, 'issue')
         if '--add-label' in args:
-            data.setdefault('labels', []).append(args[args.index('--add-label') + 1])
-            save()
+            label = args[args.index('--add-label') + 1]
+            data.setdefault('labels', []).append(label)
+            item.setdefault('labels', []).append(label)
+        if '--remove-label' in args:
+            label = args[args.index('--remove-label') + 1]
+            item['labels'] = [one for one in labels_out(item.get('labels')) if one != label]
+        if '--add-blocked-by' in args:
+            url = args[args.index('--add-blocked-by') + 1]
+            item.setdefault('blocked_by', []).append(url)
+        if '--remove-blocked-by' in args:
+            url = args[args.index('--remove-blocked-by') + 1]
+            target = url
+            if '/issues/' in url:
+                repo = url.split('github.com/')[1].split('/issues/')[0]
+                number = url.rsplit('/', 1)[1]
+                target = repo + '#' + number
+            kept = []
+            for one in item.get('blocked_by') or []:
+                if str(one).lower() == str(target).lower() or str(one) == url:
+                    continue
+                kept.append(one)
+            item['blocked_by'] = kept
         if '--body-file' in args:
+            item['body'] = extra.get('body_file', '')
             data['issue_body'] = extra.get('body_file', '')
-            save()
+        save()
         sys.exit(0)
     sys.exit(1)
+
+if args[:1] == ['pr']:
+    if data.get('sleep'):
+        time.sleep(float(data['sleep']))
+    if data.get('fail'):
+        print(data['fail'], file=sys.stderr)
+        sys.exit(1)
+    extra = {}
+    if '--body-file' in args:
+        with open(args[args.index('--body-file') + 1], encoding='utf-8') as f:
+            extra['body_file'] = f.read()
+    if '--body' in args:
+        extra['body'] = args[args.index('--body') + 1]
+    log_call(extra)
+    ref = item_ref(args)
+    if args[1] == 'view':
+        item = item_of(ref, 'pull_request')
+        sys.stdout.write(json.dumps({
+            'number': int(str(ref).rpartition('#')[2]),
+            'state': item.get('state', data.get('state', 'OPEN')),
+            'headRefOid': item.get('head_oid', data.get('headRefOid', 'a' * 40)),
+            'body': item.get('body', data.get('body', '')),
+            'author': author_obj(item.get('author')),
+            'labels': labels_out(item.get('labels')),
+            'isCrossRepository': item.get('is_fork', False),
+            'isDraft': item.get('is_draft', False),
+            'headRefName': item.get('head_ref', 'lane/x'),
+            'comments': comments_out(item),
+            'reviews': reviews_out(item),
+            'closingIssuesReferences': [],
+            'title': item.get('title', 'item'),
+            'url': item.get('url', ''),
+            'createdAt': item.get('created_at', now_text()),
+            'updatedAt': item.get('updated_at', now_text()),
+            'reviewDecision': item.get('review_decision', ''),
+            'mergeStateStatus': item.get('merge_state', ''),
+        }))
+        sys.exit(0)
+    if args[1] == 'edit':
+        item = item_of(ref, 'pull_request')
+        if '--body-file' in args:
+            item['body'] = extra.get('body_file', '')
+            data['body'] = extra.get('body_file', '')
+        save()
+        sys.exit(0)
+    if args[1] == 'comment':
+        add_comment(ref, extra.get('body_file', extra.get('body', '')))
+        sys.exit(0)
+    sys.exit(1)
+
 if data.get('sleep'):
     time.sleep(float(data['sleep']))
 if data.get('fail'):
@@ -2233,6 +2627,7 @@ class World:
             'HELPER_TEST_SLOT_PLAN': self.slot_plan,
             'HELPER_TEST_GH': self.gh_path,
             'HELPER_TEST_GH_LOG': self.gh_log,
+            'HELPER_TEST_ISSUE_REFUSAL': '',
             'HELPER_TEST_HARNESS': scripts['harness'],
             'PATH': scripts['gh_bin'] + os.pathsep + os.environ.get('PATH', os.defpath),
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -2358,7 +2753,8 @@ class World:
     def _launch(self, role=None, session=None, action='review', session_mode='wait',
                 env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
                 code_timeout=20, kind='plan', pull_request='o/r#1', text=None,
-                wait_kind='architect', issue='o/r#1', target=None, date=None, reason=None):
+                wait_kind='architect', issue='o/r#1', target=None, date=None, reason=None,
+                item='o/r#1', release=False):
         number = next(self.counter)
         prefix = os.path.join(self.home, f'call-{number}')
         out_path, err_path = prefix + '.out', prefix + '.err'
@@ -2386,6 +2782,8 @@ class World:
                                 ('HELPER_TEST_REASON', reason)):
                 if value is not None:
                     env[name] = value
+        if action == 'help':
+            env.update({'HELPER_TEST_ITEM': item, 'HELPER_TEST_RELEASE': '1' if release else ''})
         if call_seconds is not None:
             env['HELPER_TEST_CALL_SECONDS'] = str(call_seconds)
         if gh_seconds is not None:
@@ -3861,6 +4259,385 @@ def selftest():
                   (f'cannot tell which process runs session {session}; nothing signalled',
                    {'issue': 'o/r#1', 'launcher_pid': 123,
                     'rows': [{'session': session}]}))
+            # 34 to 44: the help call, by the rules of nifeos/agent_workflow#896.
+            import concurrent.futures
+
+            def gh_state(world):
+                with open(world.gh_path, encoding='utf-8') as f:
+                    return json.load(f)
+
+            def issue_item(ref, **fields):
+                base = {'kind': 'issue', 'state': 'OPEN', 'body': '', 'author': 'calef',
+                        'labels': ['triaged'], 'assignees': [], 'blocked_by': [], 'comments': [],
+                        'reviews': []}
+                base.update(fields)
+                return base
+
+            def pr_item(ref, owner, **fields):
+                base = {'kind': 'pull_request', 'state': 'OPEN', 'body': lane_body(owner),
+                        'author': 'calef', 'labels': [], 'assignees': [], 'blocked_by': [],
+                        'comments': [], 'reviews': [], 'is_fork': False, 'is_draft': False,
+                        'head_ref': 'lane/x', 'head_oid': 'a' * 40}
+                base.update(fields)
+                return base
+
+            def help_world(issue='nifeos/a#1', pull_request=None, help_waits=True, items=None,
+                           owner=None, session=None, reviews=None, issue_refusal=None):
+                world = World(box, scripts, session=session, owner=owner)
+                if issue_refusal is not None:
+                    world.env['HELPER_TEST_ISSUE_REFUSAL'] = issue_refusal
+                if help_waits:
+                    folder = os.path.join(world.env['XDG_CONFIG_HOME'], 'agent_workflow')
+                    os.makedirs(folder, exist_ok=True)
+                    with open(os.path.join(folder, 'orchestrator.toml'), 'w',
+                              encoding='utf-8') as f:
+                        f.write('[host]\nhelp_waits = true\n')
+                world.hold_lock()
+                world.write_state(issue=issue, pull_request=pull_request)
+                world.write_orchestrator({'rows': [{
+                    'session': world.session, 'owner': world.owner, 'lane': issue,
+                    'started': '2026-12-01T00:00:00Z',
+                    'heartbeat': '2026-12-01T00:00:00Z', 'pid': os.getpid()}],
+                    'queue': [], 'last_prune': None})
+                if items is not None:
+                    world.set_gh(items=items)
+                if reviews is not None:
+                    world.set_reviews(reviews)
+                world.start_server()
+                return world
+
+            # 33b: a help call with a bad item prints its usage.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                code, out, err = world.call(action='help', item='bad')
+                check(failures, 'helper 33 a help call with a bad item prints its usage',
+                      (code, out, 'usage: script/helper help' in err), (1, '', True))
+            finally:
+                world.close()
+
+            # 34: with the setting off no call takes anything.
+            world = help_world(
+                help_waits=False,
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2')})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                check(failures, 'helper 34 the help call is off without the setting',
+                      (code, out, 'help_waits' in err, world.gh_calls(),
+                       world.orchestrator().get('taken')),
+                      (3, '', True, [], None))
+            finally:
+                world.close()
+
+            # 35: a free issue that the slot issue waits for is taken once, then released.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2')})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                state = world.orchestrator()
+                taken = state.get('taken') or []
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#2', {})
+                comments = [c.get('body', '') for c in target.get('comments') or []]
+                released = world.call(action='help', item='nifeos/a#2', release=True)
+                check(failures, 'helper 35 a free issue is taken once and released',
+                      (code, out, err, len(taken),
+                       (taken[0].get('item'), taken[0].get('kind')) if taken else None,
+                       any('fleet-claim' in body for body in comments),
+                       released[0], released[1],
+                       world.orchestrator().get('taken')),
+                      (0, 'took nifeos/a#2; open its pull request\n', '', 1, ('nifeos/a#2', 'issue'),
+                       True, 0, 'released nifeos/a#2\n', []))
+            finally:
+                world.close()
+
+            # 36: work with an active owner is refused and the owner says what it needs there.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#3']),
+                       'nifeos/a#3': pr_item('nifeos/a#3', 'opencode@elsewhere/x')})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#3')
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#3', {})
+                comments = [c.get('body', '') for c in target.get('comments') or []]
+                check(failures, 'helper 36 an active owner is refused and told what is needed',
+                      (code, out, 'active owner' in err, 'nifeos/a#1' in err,
+                       target.get('body') == lane_body('opencode@elsewhere/x'),
+                       any('nifeos/a#1 waits on this item' in body for body in comments),
+                       world.orchestrator().get('taken')),
+                      (3, '', True, True, True, True, None))
+            finally:
+                world.close()
+
+            # 37: a held pull request stays held and is not taken.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#3']),
+                       'nifeos/a#3': pr_item('nifeos/a#3', 'none', labels=['needs-bench'])})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#3')
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#3', {})
+                check(failures, 'helper 37 a held pull request stays held',
+                      (code, out, 'carries a hold' in err,
+                       target.get('body') == lane_body('none'), target.get('labels'),
+                       target.get('comments'), world.orchestrator().get('taken')),
+                      (3, '', True, True, ['needs-bench'], [], None))
+            finally:
+                world.close()
+
+            # 38: an item that an untrusted author named is not taken.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', author='stranger',
+                                           body='Blocked-by: nifeos/a#2\n'),
+                       'nifeos/a#2': issue_item('nifeos/a#2')})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#2', {})
+                check(failures, 'helper 38 a wait written by an untrusted author starts nothing',
+                      (code, out, 'does not wait on nifeos/a#2' in err,
+                       target.get('comments'), world.orchestrator().get('taken')),
+                      (3, '', True, [], None))
+            finally:
+                world.close()
+
+            # 38b: an untrusted author of the target item is not taken.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2', author='stranger')})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                check(failures, 'helper 38 an item by an untrusted author is not taken',
+                      (code, out, 'author of nifeos/a#2 is not trusted' in err,
+                       world.orchestrator().get('taken')),
+                      (3, '', True, None))
+            finally:
+                world.close()
+
+            # 39: a wait that does not stop the next step is taken off and nothing is taken over.
+            world = help_world(
+                pull_request='nifeos/a#9',
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2'],
+                                           body='Blocked-by: nifeos/a#2\n'),
+                       'nifeos/a#2': issue_item('nifeos/a#2'),
+                       'nifeos/a#9': pr_item(
+                           'nifeos/a#9', 'opencode@h/owner', head_oid='b' * 40,
+                           reviews=[{'author': 'nifeos-reviewer[bot]',
+                                     'body': '# Review of nifeos/a#9\n\n**Verdict:** merge as is\n',
+                                     'submitted_at': '2026-12-31T00:00:00Z',
+                                     'commit_id': 'b' * 40}])})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                items = gh_state(world).get('items') or {}
+                own = items.get('nifeos/a#1', {})
+                target = items.get('nifeos/a#2', {})
+                comments = [c.get('body', '') for c in own.get('comments') or []]
+                check(failures, 'helper 39 a wait that does not stop the next step is taken off',
+                      (code, out, err, 'taken off' in out, own.get('blocked_by'),
+                       'Blocked-by' in (own.get('body') or ''),
+                       any('Wait on nifeos/a#2 taken off' in body for body in comments),
+                       target.get('comments'), world.orchestrator().get('taken')),
+                      (0, out, '', True, [], False, True, [], None))
+            finally:
+                world.close()
+
+            # 40: a hold is never taken off that way.
+            for label, body, comments in (
+                    ('needs-architect', '', []),
+                    ('', '', [{'author': 'calef', 'body': 'Ask: which?\n',
+                               'created_at': '2026-12-30T00:00:00Z'}]),
+                    ('', '', [{'author': 'calef', 'body': 'Ask: which?\nRuling: yes\n',
+                               'created_at': '2026-12-30T00:00:00Z'}])):
+                world = help_world(
+                    items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2'],
+                                               labels=['triaged'] + ([label] if label else []),
+                                               body=('Blocked-by: nifeos/a#2\n' + body),
+                                               comments=comments),
+                           'nifeos/a#2': issue_item('nifeos/a#2')})
+                try:
+                    code, out, err = world.call(action='help', item='nifeos/a#2')
+                    own = (gh_state(world).get('items') or {}).get('nifeos/a#1', {})
+                    check(failures, 'helper 40 a hold or Ask is never taken off that way',
+                          (code, out, 'stays' in err, own.get('blocked_by'),
+                           'Blocked-by' in (own.get('body') or ''),
+                           world.orchestrator().get('taken')),
+                          (3, '', True, ['nifeos/a#2'], True, None))
+                finally:
+                    world.close()
+
+            # 41: the fourth link of a chain starts nothing and gives up the slot naming it.
+            chain_items = {}
+            for number in range(1, 6):
+                blocked = [f'nifeos/a#{number + 1}'] if number < 5 else []
+                chain_items[f'nifeos/a#{number}'] = issue_item(f'nifeos/a#{number}', blocked_by=blocked)
+            world = help_world(items=chain_items)
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                own = (gh_state(world).get('items') or {}).get('nifeos/a#1', {})
+                comments = [c.get('body', '') for c in own.get('comments') or []]
+                state = world.orchestrator()
+                check(failures, 'helper 41 the fourth link starts nothing and frees the slot',
+                      (code, err, 'longer than three links' in out,
+                       any('nifeos/a#1 -> nifeos/a#2 -> nifeos/a#3 -> nifeos/a#4 -> nifeos/a#5' in body
+                           for body in comments),
+                       state.get('taken'), len(state.get('waiting') or []),
+                       state.get('rows')),
+                      (0, '', True, True, None, 1, []))
+            finally:
+                world.close()
+
+            # 42: a circle starts nothing.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2', blocked_by=['nifeos/a#1'])})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                state = world.orchestrator()
+                writes = [call for call in world.gh_calls()
+                          if len(call.get('args') or []) > 1
+                          and call['args'][1] in ('comment', 'edit')]
+                check(failures, 'helper 42 a circle starts nothing',
+                      (code, out, 'circle' in err, state.get('taken'),
+                       state.get('waiting'), writes),
+                      (3, '', True, None, None, []))
+            finally:
+                world.close()
+
+            # 43: a pull request that only lacks a review starts that review.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#3']),
+                       'nifeos/a#3': pr_item(
+                           'nifeos/a#3', 'none',
+                           body=lane_body('none') + 'Plan review: each finding answered\n'
+                                                      'Code review: pending\n')},
+                reviews=[{'out': 'review done\n', 'code': 0}])
+            try:
+                target_state = os.path.join(world.sessions, 'ses_' + 't' * 26 + '.json')
+                save_record(target_state, {'session': 'ses_' + 't' * 26,
+                                           'pull_request': 'nifeos/a#3',
+                                           'worktree': world.worktree, 'agent': 'senior-engineer',
+                                           'status': 'ended', 'owner': 'none'})
+                code, out, err = world.call(action='help', item='nifeos/a#3')
+                reviews = world.reviews()
+                taken = world.orchestrator().get('taken') or []
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#3', {})
+                named = load_launcher().OWNER_LINE.search(target.get('body') or '')
+                check(failures, 'helper 43 a pull request that only lacks a review starts it',
+                      (code, out, err, len(reviews),
+                       'final https://github.com/nifeos/a/pull/3' in
+                       ((reviews[0].get('brief') or '') if reviews else ''),
+                       len(taken), taken[0].get('item') if taken else None,
+                       named[1] if named else None),
+                      (0, 'review done\n', '', 1, True, 1, 'nifeos/a#3', world.owner))
+            finally:
+                world.close()
+
+            # 44: a pull request that misses work is taken and goes back with owner none.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#4']),
+                       'nifeos/a#4': pr_item(
+                           'nifeos/a#4', 'none',
+                           body=lane_body('none') + 'Plan review: each finding answered\n'
+                                                      'Code review: each finding answered\n',
+                           reviews=[{'author': 'nifeos-reviewer[bot]',
+                                     'body': '# Review of nifeos/a#4\n\n'
+                                             '**Verdict:** merge as is\n',
+                                     'submitted_at': '2026-12-31T00:00:00Z',
+                                     'commit_id': 'a' * 40}])})
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#4')
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#4', {})
+                named = load_launcher().OWNER_LINE.search(target.get('body') or '')
+                taken = world.orchestrator().get('taken') or []
+                released = world.call(action='help', item='nifeos/a#4', release=True)
+                target2 = (gh_state(world).get('items') or {}).get('nifeos/a#4', {})
+                named2 = load_launcher().OWNER_LINE.search(target2.get('body') or '')
+                check(failures, 'helper 44 a pull request with missing work is taken and released',
+                      (code, out, err, 'missing step is work' in out,
+                       named[1] if named else None, len(taken),
+                       released[0], released[1],
+                       named2[1] if named2 else None,
+                       world.orchestrator().get('taken')),
+                      (0, out, '', True, world.owner, 1, 0, 'released nifeos/a#4\n', 'none', []))
+            finally:
+                world.close()
+
+            # 38c: an issue that the launchable test refuses is not taken.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2')},
+                issue_refusal='it is not ready')
+            try:
+                code, out, err = world.call(action='help', item='nifeos/a#2')
+                target = (gh_state(world).get('items') or {}).get('nifeos/a#2', {})
+                check(failures, 'helper 38 an issue that the launchable test refuses is not taken',
+                      (code, out, 'cannot start: it is not ready' in err,
+                       target.get('comments'), world.orchestrator().get('taken')),
+                      (3, '', True, [], None))
+            finally:
+                world.close()
+
+            # 45: free work that two owners reach for is taken once.
+            shared_state = os.path.join(box, 'shared-state')
+            shared_gh = os.path.join(box, 'shared-gh.json')
+            with open(shared_gh, 'w', encoding='utf-8') as f:
+                json.dump({'items': {
+                    'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                    'nifeos/a#2': issue_item('nifeos/a#2')}}, f)
+            first = World(box, scripts, session='ses_' + 'a' * 26,
+                          owner='opencode@h/' + 'a' * 36)
+            second = World(box, scripts, session='ses_' + 'b' * 26,
+                           owner='opencode@h/' + 'b' * 36)
+            try:
+                for world in (first, second):
+                    folder = os.path.join(world.env['XDG_CONFIG_HOME'], 'agent_workflow')
+                    os.makedirs(folder, exist_ok=True)
+                    with open(os.path.join(folder, 'orchestrator.toml'), 'w',
+                              encoding='utf-8') as f:
+                        f.write('[host]\nhelp_waits = true\n')
+                    world.gh_path = shared_gh
+                    world.env['HELPER_TEST_GH'] = shared_gh
+                    world.env['XDG_STATE_HOME'] = shared_state
+                    world.hold_lock()
+                    world.write_state(issue='nifeos/a#1', pull_request=None)
+                    world.start_server()
+                state = {'rows': [], 'queue': [], 'last_prune': None}
+                for world in (first, second):
+                    state['rows'].append({
+                        'session': world.session, 'owner': world.owner, 'lane': 'nifeos/a#1',
+                        'started': '2026-12-01T00:00:00Z',
+                        'heartbeat': '2026-12-01T00:00:00Z', 'pid': os.getpid()})
+                first.write_orchestrator(state)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    one = pool.submit(first.call, action='help', item='nifeos/a#2')
+                    two = pool.submit(second.call, action='help', item='nifeos/a#2')
+                    results = [one.result(), two.result()]
+                taken = (first.orchestrator().get('taken') or [])
+                check(failures, 'helper 45 two owners reach for one free item and one wins',
+                      (sorted(result[0] for result in results), len(taken),
+                       taken[0].get('item') if taken else None,
+                       sorted(result[0] for result in results) == [0, 3]),
+                      ([0, 3], 1, 'nifeos/a#2', True))
+            finally:
+                first.close()
+                second.close()
+
+            # 46: a wait releases the item the slot holds.
+            world = help_world(
+                items={'nifeos/a#1': issue_item('nifeos/a#1', blocked_by=['nifeos/a#2']),
+                       'nifeos/a#2': issue_item('nifeos/a#2')})
+            try:
+                taken_code = world.call(action='help', item='nifeos/a#2')
+                wait_code = world.call(action='wait', wait_kind='architect', issue='nifeos/a#1',
+                                       text='Ask: who owns this?\n')
+                state = world.orchestrator()
+                check(failures, 'helper 46 a wait releases the item the slot holds',
+                      (taken_code[0], wait_code[0], state.get('taken'),
+                       len(state.get('waiting') or [])),
+                      (0, 0, [], 1))
+            finally:
+                world.close()
+
 
             # 34: an owner killed during a call is picked up once, and gets the helper's result.
             world = World(box, scripts)
@@ -3886,7 +4663,7 @@ def selftest():
                 second = world.call(call_seconds='3.0')
                 world.wait_delivered()
                 brief = picked[0].get('brief', '') if picked else ''
-                check(failures, 'helper 34 a killed owner is picked up once with its helper result',
+                check(failures, 'helper 47 a killed owner is picked up once with its helper result',
                       (first[0], len(picked), picked[0].get('args', [])[:4] if picked else [],
                        'helper call' in brief, 'plan' in brief, second),
                       (76, 1,
@@ -3938,7 +4715,7 @@ def selftest():
                 while time.monotonic() < deadline and not world.slots():
                     time.sleep(0.05)
                 after = world.slots()
-                check(failures, 'helper 35 a paused fleet picks up nothing and a shutdown waits',
+                check(failures, 'helper 48 a paused fleet picks up nothing and a shutdown waits',
                       (paused, waiting, len(after)),
                       ([], [], 1))
             finally:
@@ -3986,7 +4763,7 @@ def selftest():
                         junior, orchestrator, other, ROOT, run, brief, now=now,
                         pid=os.getpid(),
                         notify=lambda _slot, _count, text: notes.append(text)))
-                check(failures, 'helper 36 one starter per loss and a third loss gives up',
+                check(failures, 'helper 49 one starter per loss and a third loss gives up',
                       (first.get('outcome'), second.get('outcome'), after_two, len(calls),
                        losses[0].get('outcome'), losses[1].get('outcome'), len(notes),
                        lost.lost_lines(orchestrator.snapshot(state_path))),
@@ -4007,7 +4784,7 @@ def selftest():
                 claude_result = lost.recover_slot(
                     junior, orchestrator, claude_slot, ROOT, claude_run, brief, now=now,
                     pid=os.getpid())
-                check(failures, 'helper 36 a Claude session is replaced in the slot worktree',
+                check(failures, 'helper 49 a Claude session is replaced in the slot worktree',
                       (claude_result.get('outcome'), [call[0] for call in claude_calls],
                        claude_calls[0][1] if claude_calls else None),
                       ('started', ['start'], worktree))
@@ -4026,7 +4803,7 @@ def selftest():
                 bad_second = lost.recover_slot(
                     junior, orchestrator, bad_slot, ROOT, bad_run, brief, now=now,
                     pid=os.getpid())
-                check(failures, 'helper 36 a permanent failure is not retried',
+                check(failures, 'helper 49 a permanent failure is not retried',
                       (bad_first.get('outcome'), bad_second.get('outcome'), len(bad_calls)),
                       ('failed', 'skipped', 1))
                 note_slot = dict(slot, ref='o/r#4', issue='o/r#4', pull_request=None,
@@ -4042,11 +4819,11 @@ def selftest():
                     junior, orchestrator, note_slot, ROOT, run, brief, now=now,
                     pid=os.getpid(), notify=lambda _s, _c, _t: None)
                 current = orchestrator.snapshot(state_path)
-                check(failures, 'helper 36 a failed maintainer notice is tried again',
+                check(failures, 'helper 49 a failed maintainer notice is tried again',
                       (note_first.get('outcome'), note_second.get('outcome'),
                        current.get('lost', {}).get('o/r#4', {}).get('notified')),
                       ('failed', 'given_up', True))
-                check(failures, 'helper 36 a recovered slot leaves no lost line',
+                check(failures, 'helper 49 a recovered slot leaves no lost line',
                       any(line.startswith('lost o/r#2') for line in
                           lost.lost_lines(orchestrator.snapshot(state_path))), False)
                 wait_session = 'ses_' + '5' * 26
@@ -4061,7 +4838,7 @@ def selftest():
                 early = recover_lost_slot(
                     junior, wait_session,
                     {f'{wait_session}:1:{wait_started}:999999': float('inf')})
-                check(failures, 'helper 36 a held loss waits for its retry time',
+                check(failures, 'helper 49 a held loss waits for its retry time',
                       early, (False, False))
                 notify_calls = []
                 fail_label = [True]
@@ -4080,7 +4857,7 @@ def selftest():
                 fail_label[0] = False
                 notify_calls.clear()
                 ok_note = lost.default_notify(junior, notify_slot, 3, 'body', gh=fake_gh)
-                check(failures, 'helper 36 the maintainer notice labels first with needs-owner',
+                check(failures, 'helper 49 the maintainer notice labels first with needs-owner',
                       (failed_note, len(failed_calls), '--add-label' in failed_calls[0],
                        'needs-owner' in failed_calls[0], ok_note,
                        [call[1] for call in notify_calls]),
@@ -4090,7 +4867,7 @@ def selftest():
                 lost.mark_manual(orchestrator, state_path, manual_slot,
                                  'a person stopped or paused the fleet', now=now)
                 manual_state = orchestrator.snapshot(state_path)
-                check(failures, 'helper 36 a manual loss counts and is shown in status',
+                check(failures, 'helper 49 a manual loss counts and is shown in status',
                       (manual_state.get('lost', {}).get('o/r#7', {}).get('count'),
                        any(line.startswith('lost o/r#7 lost=1')
                            for line in lost.lost_lines(manual_state))),
@@ -4124,7 +4901,7 @@ def selftest():
                     if notified:
                         break
                     time.sleep(0.05)
-                check(failures, 'helper 37 the server gives up a third loss and comments on it',
+                check(failures, 'helper 50 the server gives up a third loss and comments on it',
                       (notified, len(world.slots()),
                        [call['args'][1] for call in world.gh_calls() if call['args'][:2]
                         == ['issue', 'comment']]),
@@ -4168,7 +4945,7 @@ def selftest():
                     if len(world.slots()) >= 2 and retried:
                         break
                     time.sleep(0.05)
-                check(failures, 'helper 37 the server retries a held recovery',
+                check(failures, 'helper 50 the server retries a held recovery',
                       (held, alive_after_held, len(world.slots()), retried),
                       (True, True, 2, True))
             finally:
@@ -4203,7 +4980,7 @@ def selftest():
                 globals()['SLOT_LAUNCHER'] = saved_slot[0]
                 globals()['LAUNCH_SECONDS'] = saved_slot[1]
                 subprocess.run = saved_slot[2]
-            check(failures, 'helper 38 the slot launcher reports success, timeout and error',
+            check(failures, 'helper 51 the slot launcher reports success, timeout and error',
                   (ok[0], ok[1].startswith('session '), timed, failed[0], failed[2]),
                   (0, True, (None, 'late', 'err', True), 1, 'no exec'))
 
@@ -4224,7 +5001,7 @@ def selftest():
             finally:
                 _loaded.clear()
                 _loaded.update(saved_loaded)
-            check(failures, 'helper 38 a lost-slot check failure is reported',
+            check(failures, 'helper 51 a lost-slot check failure is reported',
                   (bad, 'lost slot check failed' in err.getvalue()), ((False, False), True))
         finally:
             pass
@@ -4232,7 +5009,7 @@ def selftest():
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 37 cases pass')
+    print('helper selftest: 52 cases pass')
     return 0
 
 
@@ -4253,6 +5030,17 @@ def main(argv):
             print(USAGE, file=sys.stderr)
             return 1
         return call_helper('watch', argv[2], argv[3])
+    if len(argv) >= 4 and argv[1] == 'help':
+        junior = load_launcher()
+        rest = argv[2:]
+        release = False
+        if rest and rest[0] == '--release':
+            release = True
+            rest = rest[1:]
+        if len(rest) != 2 or not re.fullmatch(junior.PULL_REQUEST_FORM, rest[0]):
+            print(HELP_USAGE, file=sys.stderr)
+            return 1
+        return load_help().call_help(rest[0], rest[1], release=release)
     if len(argv) >= 3 and argv[1] == 'wait':
         junior = load_launcher()
         wait_kind = argv[2]

@@ -448,11 +448,13 @@ admitted as existing work, so a kept slot does not refuse it and it never queues
 needs a waiting record of that issue whose session is the one named, and a resumable session; when
 opencode cannot resume it the launcher exits 2 with `no session <session> in <worktree>` and takes
 no slot. `status` prints one `slot <session> issue=<issue> owner=<owner> step=<step>
-helper=<helper> since=<started> held=<n>m` line for each row and one `waiting <issue> owner=<owner>
+helper=<helper> since=<started> held=<n>m` line for each row, one `waiting <issue> owner=<owner>
 waits=<wait text> since=<since> session=<session>` line for each record of the host's `waiting`
-state, after the helper lines and before `continues`; neither reads GitHub. `--waiting`,
-`slot_line`, `waiting`, the `slot` and `waiting` lines and the resumed owner's helper server are
-provisional, minted 2026-12-31 (UTC) by lane/893-slot-record. `--recover <owner>/<repo>#<N>` is
+state and one `taken <item> owner=<owner> since=<since> session=<session>` line for each record of
+its `taken` state, after the helper lines and before `continues`; none reads GitHub. `--waiting`,
+`slot_line`, `waiting`, the `slot`, `waiting` and `taken` lines and the resumed owner's helper
+server are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record; the `taken` line and
+state are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896. `--recover <owner>/<repo>#<N>` is
 accepted on a detached `start` or `continue` of a slot whose owner session was lost: it admits the
 issue as existing work, never queues, gives the resumed session its helper server, and keeps the
 session's issue and pull request. `status` also prints the `lost` lines of
@@ -6783,6 +6785,13 @@ def run_status(args, count=None, now=None, refresh=True):
     for line in load_beside('orchestrator_lost',
                             os.path.join(ROOT, 'script', 'orchestrator_lost.py')).lost_lines(state):
         print(line)
+    try:
+        taken_records = orchestrator.taken(state)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    for record in taken_records:
+        print(f"taken {record.get('item')} owner={record.get('owner')} "
+              f"since={record.get('since')} session={record.get('session')}")
     held = running_sessions()
     try:
         later = orchestrator.snapshot(orchestrator.default_state_path())

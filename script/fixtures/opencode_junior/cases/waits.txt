@@ -7,7 +7,8 @@ waiting continue --waiting refusals
 waiting continue --waiting refuses a non-lane role
 waiting continue --waiting resumes the session in its slot
 waiting continue --waiting releases its row when the state update fails
-waiting status prints one slot line and one waiting line
+waiting status prints one slot line, one waiting line and one taken line
+waiting status reports malformed taken state
 waiting continue --waiting refuses malformed waiting state
 waiting continue --waiting refuses when not admitted
 waiting status reports malformed waiting state
