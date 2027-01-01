@@ -298,8 +298,9 @@ bot in `[trust] bots` counts and one only in `wait_bots` or `review_bots` does n
 more than 20 issues may miss a main-red one in `closingIssuesReferences`, and one that repairs
 main only through prose other than a `Part of` line naming `<owner>/<repo>#<N>` (or a bare
 `Part of #<N>` in the same repository) is withheld. A `Part of` line is read only at a line start,
-so negated or inline prose, a line break between `Part` and `of`, or code does not exempt; the
-looser `PART_OF` of `script/issue_status` is not used here. The main-red route does not read the
+so negated or inline prose, a line break between `Part` and `of`, or code (fenced, inline or
+indented) does not exempt; the looser `PART_OF` of `script/issue_status` is not used here. The
+main-red route does not read the
 newest removal from the merge
 queue, the failed-check log, a recorded `parked: sweep (main red)` row, drafts, or the other
 actions of the `main-red` row: those stay in `agents/shepherd.md` and `skills/queue/SKILL.md`.
@@ -357,7 +358,7 @@ HOLD_LINE = re.compile(
     r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
 PART_OF = re.compile(
-    r'^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*Part[*_]*[ \t]+of[*_]*[ \t]+'
+    r'^(?!(?: {4}| {0,3}\t))[ \t>*_+-]*(?:\d+[.)][ \t]+)?[*_]*Part[*_]*[ \t]+of[*_]*[ \t]+'
     r'(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#([1-9][0-9]*)\b',
     re.IGNORECASE | re.MULTILINE)
 EDITED_COMMENT = 'a comment was edited by another account'
@@ -560,8 +561,9 @@ def repairs_main(node, repository, references):
     A bare `Part of #N` names an issue of `repository`; a full `Part of <owner>/<repo>#N` names
     that reference. References compare without letter case. `PART_OF` matches only at a line start,
     after optional list or quote markers and emphasis, with horizontal white space only, so
-    negated or inline prose does not exempt; code is removed by `script/issue_status`'s
-    `strip_code`, loaded once beside this script.
+    negated or inline prose does not exempt; fenced and inline code is removed by
+    `script/issue_status`'s `strip_code`, loaded once beside this script, and an indented code
+    line (four spaces or a tab) is not matched.
     """
     if not _issue_status:
         _issue_status.append(load_beside('issue_status'))
@@ -2728,7 +2730,7 @@ def selftest():
     check(64, f'{label}: body says bare Part of it', listed(ready(
         body=none_body + '\nPart of #1234\n'),
         main_red=main_red_reader([red_issue])), to_arm)
-    for text in ('- Part of #1234', '> Part of #1234', '**Part of** #1234'):
+    for text in ('- Part of #1234', '+ Part of #1234', '> Part of #1234', '**Part of** #1234'):
         check(64, f'{label}: a Part of line {text!r}', listed(ready(
             body=none_body + '\n' + text + '\n'),
             main_red=main_red_reader([red_issue])), to_arm)
@@ -2736,7 +2738,7 @@ def selftest():
         body=none_body + '\n`Part of #1234`\n'),
         main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
     for text in ('This is not part of #1234', 'no Part of #1234', 'not Part of #1234',
-                 'Part of\n#1234'):
+                 'Part of\n#1234', '    Part of #1234', '\tPart of #1234'):
         check(64, f'{label}: {text!r} does not exempt', listed(ready(
             body=none_body + '\n' + text + '\n'),
             main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
