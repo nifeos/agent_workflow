@@ -280,9 +280,9 @@ for a model that is not a string starting `claude-code/`. `pull_facts(pr, run=No
 security test. A held Claude model stays the chosen model and waits: the gate does not ask
 `review_choice` for another model. A held review goes on the queue with `week_reason` naming the
 limit and the reset, spends no try (no `failures` or `failed_at`), and `next` clears the
-`week_reason` of all queued reviews when the reading is no longer limited and starts them in rank
-order. A held `carry` returns `review_wait: <pr> waits: <reason>` with exit 0, and a held `run`
-with no entry returns `event <pr> review-refused <reason>` with exit 3. This script prints no
+`week_reason` of all queued reviews when the reading is no longer limited and starts them in the
+order of work. A held `carry` returns `review_wait: <pr> waits: <reason>` with exit 0, and a held
+`run` with no entry returns `event <pr> review-refused <reason>` with exit 3. This script prints no
 `claude-usage-unread` or `claude-usage-old` note; the pass does. `week_gate`, `pull_facts` and
 `load_claude_week` are provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in
 nifeos/agent_workflow#1092.
@@ -6486,9 +6486,9 @@ def selftest_week(check, home):
             orchestrator.save_state(state_path, {
                 'rows': [], 'queue': [], 'last_prune': None,
                 'reviews': [
-                    make_entry(pr5, week_reason='old reason', rank=0,
+                    make_entry(pr5, week_reason='old reason',
                                queued='2026-12-01T00:00:02Z'),
-                    make_entry(pr4, week_reason='old reason', rank=2,
+                    make_entry(pr4, week_reason='old reason',
                                queued='2026-12-01T00:00:01Z'),
                 ]})
             spawns.clear()
