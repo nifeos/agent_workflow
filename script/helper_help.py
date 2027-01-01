@@ -25,7 +25,9 @@ KEEP_LINE = re.compile(
     r'[\s>*_-]*(?:[0-9]+[.)]\s+)?[*_]*(?:do not mark this pull request ready\b|'
     r'do not take\b|held on\b|held for\b|kept for\b|reserved for\b|left for\b|'
     r'leave for\b)', re.IGNORECASE)
-RULING_LINE = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.MULTILINE)
+RULING_LINE = re.compile(
+    r'^(?:Ruling:[ \t]*\S|Ruling[ \t]*\([^\n)]*\)[ \t]*:[ \t]*\S|#+[ \t]+Ruling\b)',
+    re.MULTILINE)
 OWNER_PART = re.compile(r'\*\*Owner:\*\*[ \t]*`?([^`\s]+)`?'
                         r'(?:[ \t]+since[ \t]+[0-9][0-9TZ:.+\-]*'
                         r'(?:[ \t]+[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z?)?)?')
@@ -173,10 +175,21 @@ def gh_json(args, what):
 def _login(author):
     if isinstance(author, dict):
         login = author.get('login')
-        return login if isinstance(login, str) else None
-    if isinstance(author, str):
-        return author
-    return None
+        bot = (author.get('type') == 'Bot' or author.get('__typename') == 'Bot'
+               or author.get('is_bot') is True)
+    elif isinstance(author, str):
+        login = author
+        bot = False
+    else:
+        return None
+    if not isinstance(login, str) or not login:
+        return None
+    if login.startswith('app/'):
+        login = login[4:]
+        bot = True
+    if bot and not login.endswith('[bot]'):
+        login += '[bot]'
+    return login
 
 
 def _labels(value):
@@ -195,6 +208,7 @@ def _comments(value):
         if not isinstance(comment, dict):
             continue
         found.append({
+            'id': comment.get('id'),
             'author': _login(comment.get('author') or comment.get('user')),
             'body': comment.get('body') if isinstance(comment.get('body'), str) else '',
             'created': comment.get('createdAt') or comment.get('created_at') or '',
@@ -214,6 +228,7 @@ def _reviews(value):
         if not isinstance(commit, str):
             commit = review.get('commit_id') or review.get('commitId')
         found.append({
+            'id': review.get('id'),
             'author': _login(review.get('author') or review.get('user')),
             'body': review.get('body') if isinstance(review.get('body'), str) else '',
             'submitted': review.get('submittedAt') or review.get('submitted_at') or '',
@@ -221,6 +236,17 @@ def _reviews(value):
             'state': review.get('state') or '',
         })
     return found
+
+
+def _rest_pages(args, what):
+    out = gh_json(args, what)
+    if not isinstance(out, list):
+        return []
+    if out and all(isinstance(page, list) for page in out):
+        return [item for page in out for item in page]
+    if all(isinstance(item, dict) for item in out):
+        return out
+    return []
 
 
 def _blocked_refs(value, repository):
@@ -231,8 +257,9 @@ def _blocked_refs(value, repository):
             continue
         url = node.get('url')
         if isinstance(url, str):
-            matched = re.search(r'github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)',
-                                url)
+            matched = re.search(
+                r'github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)',
+                url)
             if matched:
                 found.add(f'{matched.group(1)}#{matched.group(2)}'.lower())
                 continue
@@ -272,6 +299,12 @@ def read_gh_item(junior, ref):
     state = node.get('state')
     if not isinstance(state, str):
         state = 'OPEN'
+    comments = _rest_pages(
+        ['api', '--paginate', '--slurp', f'repos/{repository}/issues/{number}/comments'], ref)
+    reviews = []
+    if is_pull:
+        reviews = _rest_pages(
+            ['api', '--paginate', '--slurp', f'repos/{repository}/pulls/{number}/reviews'], ref)
     item = {
         'ref': ref,
         'repository': repository,
@@ -282,8 +315,8 @@ def read_gh_item(junior, ref):
         'author': _login(node.get('author')),
         'labels': _labels(node.get('labels')),
         'assignees': node.get('assignees') or [],
-        'comments': _comments(node.get('comments')),
-        'reviews': _reviews(node.get('reviews')),
+        'comments': _comments(comments),
+        'reviews': _reviews(reviews),
         'blocked_by': _blocked_refs(node.get('blockedBy'), repository),
         'is_fork': bool(node.get('isCrossRepository')) if is_pull else False,
         'is_draft': bool(node.get('isDraft')) if is_pull else False,
@@ -342,7 +375,7 @@ def item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists=None):
     nifeos/agent_workflow#896."""
     found = set(item.get('blocked_by') or ())
     repository = item['repository']
-    lists = (trust_lists,) if wait_lists is None else (trust_lists, wait_lists)
+    lists = (wait_lists,) if wait_lists is not None else (trust_lists,)
     if _trusted_login(item.get('author'), trust_mod, *lists):
         found.update(_wait_refs(item.get('body') or '', repository, deps))
     for comment in item.get('comments') or []:
@@ -355,13 +388,16 @@ def item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists=None):
 
 def _trusted_texts(item, trust_mod, trust_lists, wait_lists=None):
     texts = []
-    lists = (trust_lists,) if wait_lists is None else (trust_lists, wait_lists)
+    lists = (trust_lists,)
     if _trusted_login(item.get('author'), trust_mod, *lists):
-        texts.append((item.get('body') or '', item.get('updated_at') or item.get('created_at') or ''))
+        texts.append((item.get('body') or '',
+                      item.get('updated_at') or item.get('created_at') or '',
+                      item.get('author')))
     for comment in item.get('comments') or []:
         if not _trusted_login(comment.get('author'), trust_mod, *lists):
             continue
-        texts.append((comment.get('body') or '', comment.get('created') or ''))
+        texts.append((comment.get('body') or '', comment.get('created') or '',
+                      comment.get('author')))
     return texts
 
 
@@ -369,10 +405,14 @@ def ask_without_ruling(item, trust_mod, trust_lists, wait_lists=None):
     """True when `item` carries an `Ask:` from a trusted author with no newer ruling. Name:
     provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     asks, rulings = [], []
-    for text, when in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
+    members = getattr(trust_lists, 'members', frozenset())
+    for text, when, author in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        if lines and lines[0].startswith('Ask:'):
+        is_ask = bool(lines and lines[0].startswith('Ask:'))
+        if is_ask:
             asks.append(when)
+        if is_ask or (author or '').lower() not in members:
+            continue
         for match in RULING_LINE.finditer(text):
             rulings.append(when)
     if not asks:
@@ -383,7 +423,7 @@ def ask_without_ruling(item, trust_mod, trust_lists, wait_lists=None):
 def keep_line_present(item, trust_mod, trust_lists, wait_lists=None):
     """True when a trusted body or comment has a line that keeps `item` for someone. Name:
     provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
-    for text, _when in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
+    for text, _when, _author in _trusted_texts(item, trust_mod, trust_lists, wait_lists):
         for line in text.splitlines():
             if KEEP_LINE.match(line):
                 return True
@@ -407,6 +447,7 @@ def hold_reasons(item, trust_mod, trust_lists, wait_lists=None):
 def _clean_final_review(item, trust_mod, review_lists):
     head = item.get('head_oid') or ''
     verdict_line = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
+    found = []
     for review in item.get('reviews') or []:
         if not _trusted_login(review.get('author'), trust_mod, review_lists):
             continue
@@ -414,24 +455,16 @@ def _clean_final_review(item, trust_mod, review_lists):
         first = [line.lstrip() for line in body.splitlines()[:3]]
         if not any(line.startswith('# Review of') for line in first):
             continue
-        found = verdict_line.findall(body)
-        if len(found) != 1 or found[0].strip().removesuffix('.') != 'merge as is':
-            continue
-        commit = review.get('commit')
-        if commit and head and commit != head:
-            continue
-        return True
-    for comment in item.get('comments') or []:
-        if not _trusted_login(comment.get('author'), trust_mod, review_lists):
-            continue
-        body = comment.get('body') or ''
-        first = [line.lstrip() for line in body.splitlines()[:3]]
-        if not any(line.startswith('# Review of') for line in first):
-            continue
-        found = verdict_line.findall(body)
-        if len(found) == 1 and found[0].strip().removesuffix('.') == 'merge as is':
-            return True
-    return False
+        found.append(review)
+    if not found:
+        return False
+    newest = max(found, key=lambda one: one.get('submitted') or '')
+    if str(newest.get('state') or '').upper() == 'DISMISSED':
+        return False
+    if not head or newest.get('commit') != head:
+        return False
+    verdicts = verdict_line.findall(newest.get('body') or '')
+    return len(verdicts) == 1 and verdicts[0].strip().removesuffix('.') == 'merge as is'
 
 
 def wait_right(own_item, own_pr, target_item, own_ref, target_ref, trust_mod, review_lists):
@@ -457,12 +490,37 @@ def _remove_wait_lines(body, target_ref, repository, deps):
     kept = []
     removed = False
     target = target_ref.lower()
+    pattern = re.compile(
+        r'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[0-9]+|'
+        r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|#[0-9]+')
     for line in (body or '').splitlines():
         refs = deps.refs(line, repository)
         blocked = {name.lower() for kind, name in refs if kind == 'blocked-by'}
-        names = _named_refs(line, repository, deps)
-        wait_line = re.match(r'(?i)^\s*(?:waits for|held on|blocked[- ]by|blocked[- ]on)\b', line)
-        if target in blocked or (wait_line and target in names):
+        stripped = re.sub(r'^[\s>*-]*', '', line)
+        wait_line = re.match(r'(?i)^\s*(?:waits for|held on|blocked[- ]by|blocked[- ]on)\b',
+                             line)
+        if stripped.startswith('WAITING ') and target in _named_refs(line, repository, deps):
+            removed = True
+            continue
+        if target in blocked:
+            if len(blocked) == 1:
+                removed = True
+                continue
+            def drop(match):
+                if deps.normalize(match.group(0), repository) and \
+                        deps.normalize(match.group(0), repository).lower() == target:
+                    return ''
+                return match.group(0)
+            edited = pattern.sub(drop, line)
+            edited = re.sub(r',\s*,', ',', edited)
+            edited = re.sub(r'[ \t]+,', ',', edited)
+            edited = re.sub(r',\s*$', '', edited).rstrip()
+            removed = True
+            if edited and not re.match(r'(?i)^\s*(?:blocked[- ]by|blocked[- ]on)\s*:\s*$',
+                                       edited):
+                kept.append(edited)
+            continue
+        if wait_line and target in _named_refs(line, repository, deps):
             removed = True
             continue
         kept.append(line)
@@ -481,7 +539,7 @@ def _temporary_text(folder, text):
 
 
 def remove_wait_from_item(junior, session, own_ref, own_item, target_ref, reason, deps,
-                          trust_mod, trust_lists):
+                          trust_mod, trust_lists, target_kind='issue', wait_lists=None):
     """Take the wait on `target_ref` off `own_item` and say why on it. Name: provisional, minted
     2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     repository = own_item['repository']
@@ -489,7 +547,8 @@ def remove_wait_from_item(junior, session, own_ref, own_item, target_ref, reason
     target = target_ref.lower()
     if own_item['kind'] == 'issue' and target in (own_item.get('blocked_by') or set()):
         target_repo, _, target_number = target_ref.rpartition('#')
-        url = f'https://github.com/{target_repo}/issues/{target_number}'
+        part = 'pull' if target_kind == 'pull_request' else 'issues'
+        url = f'https://github.com/{target_repo}/{part}/{target_number}'
         gh_call(['issue', 'edit', number, '-R', repository, '--remove-blocked-by', url],
                 own_ref, writing=True)
     body, removed = _remove_wait_lines(own_item.get('body') or '', target_ref, repository, deps)
@@ -503,6 +562,22 @@ def remove_wait_from_item(junior, session, own_ref, own_item, target_ref, reason
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(path)
+    for comment in own_item.get('comments') or []:
+        comment_author = comment.get('author')
+        comment_lists = (wait_lists,) if wait_lists is not None else (trust_lists,)
+        if not _trusted_login(comment_author, trust_mod, *comment_lists):
+            continue
+        comment_id = comment.get('id')
+        if not isinstance(comment_id, int) or isinstance(comment_id, bool):
+            continue
+        edited_body, changed = _remove_wait_lines(comment.get('body') or '', target_ref,
+                                                  repository, deps)
+        if not changed:
+            continue
+        edited_body = edited_body.strip() or f'Wait on {target_ref} taken off.'
+        gh_call(['api', '-X', 'PATCH',
+                 f'repos/{repository}/issues/comments/{comment_id}',
+                 '-f', f'body={edited_body}'], own_ref, writing=True)
     gh_call(['issue', 'comment', number, '-R', repository, '--body',
              f'Wait on {target_ref} taken off: {reason}.'], own_ref, writing=True)
 
@@ -665,8 +740,17 @@ def _missing_step(item, trust_mod, review_lists):
             plan = stripped.split(':', 1)[1].strip()
         elif lowered.startswith('code review:'):
             code = stripped.split(':', 1)[1].strip()
-    answered = lambda value: value is not None and (
-        'each finding answered' in value.lower() or 'not required' in value.lower())
+    security = ('security' in (item.get('labels') or set())
+                or any(line.strip().startswith('Security: yes')
+                       for line in body.splitlines()))
+
+    def answered(value):
+        if value is None:
+            return False
+        lowered = value.lower()
+        if 'each finding answered' in lowered:
+            return True
+        return 'not required' in lowered and not security
 
     def has_review(kind):
         if kind == 'plan':
@@ -689,7 +773,10 @@ def _missing_step(item, trust_mod, review_lists):
 
     if plan is not None and not answered(plan) and not has_review('plan'):
         return 'plan', 'the plan review is pending'
-    if code is not None and not answered(code) and not has_review('final'):
+    if code is None:
+        if not has_review('final'):
+            return 'final', 'the pull request has no code review'
+    elif not answered(code) and not has_review('final'):
         return 'final', 'the code review is pending'
     if plan is None and code is None and not has_review('final'):
         return 'final', 'the pull request has no code review'
@@ -856,7 +943,8 @@ def _item_lock(state_path, item):
 
 def release_taken(junior, orchestrator, state_path, session, record):
     """Give a held item back: set its owner line to `none` when it is a pull request and remove
-    its taken record. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
+    its taken record. Returns None or why it could not. Name: provisional, minted 2027-01-01
+    (UTC) in nifeos/agent_workflow#896."""
     item = record.get('item')
     if record.get('kind') == 'pull_request':
         try:
@@ -864,9 +952,10 @@ def release_taken(junior, orchestrator, state_path, session, record):
             current = _owner_of_body(body)
             if current == record.get('owner'):
                 set_pr_owner_line(junior, session, item, body, current, 'none')
-        except Refusal:
-            pass
+        except Refusal as err:
+            return str(err)
     orchestrator.remove_taken(state_path, item, session)
+    return None
 
 
 def release_all(junior, session):
@@ -902,9 +991,6 @@ def handle_help_call(conn, session, junior, state, request, children):
     except Exception as err:
         refuse(f'cannot read the orchestrator state: {err}')
         return
-    if not policy.get('help_waits', False):
-        refuse('the host policy does not turn helping waits on (help_waits)')
-        return
     try:
         snapshot = orchestrator.snapshot(state_path)
         helpers = orchestrator.helpers(snapshot)
@@ -918,31 +1004,14 @@ def handle_help_call(conn, session, junior, state, request, children):
         if record is None:
             refuse(f'this slot holds no {item}')
             return
-        release_taken(junior, orchestrator, state_path, session, record)
+        error = release_taken(junior, orchestrator, state_path, session, record)
+        if error is not None:
+            refuse(error)
+            return
         answer_client(conn, {'done': f'released {item}'})
         return
-    folder = helpers_folder(session)
-    try:
-        names = sorted(os.listdir(folder))
-    except OSError:
-        names = []
-    for name in names:
-        if not name.endswith('.json'):
-            continue
-        old_record = load_record(os.path.join(folder, name))
-        if (isinstance(old_record, dict) and old_record.get('kind') in ('plan', 'final')
-                and str(old_record.get('pull_request') or '').lower() == item.lower()
-                and 'exit' not in old_record):
-            answer_client(conn, {'id': old_record.get('id'),
-                                 'review_kind': old_record.get('kind'),
-                                 'pull_request': item,
-                                 'worktree': old_record.get('worktree')})
-            return
-    if (any(row.get('slot') == session and orchestrator.is_alive(row.get('pid'))
-            for row in helpers)
-            or any(child.poll() is None for child, _path in children.values())
-            or juniors_pending(junior, session)):
-        refuse('a helper of this slot runs; read its result first')
+    if not policy.get('help_waits', False):
+        refuse('the host policy does not turn helping waits on (help_waits)')
         return
     own_ref = state.get('issue') or state.get('pull_request')
     if not isinstance(own_ref, str) or not re.fullmatch(junior.PULL_REQUEST_FORM, own_ref):
@@ -951,12 +1020,6 @@ def handle_help_call(conn, session, junior, state, request, children):
     if own_ref.lower() == item.lower():
         refuse('an item does not wait on itself')
         return
-    for record in orchestrator.taken(snapshot):
-        if record.get('session') == session and \
-                str(record.get('item') or '').lower() != item.lower():
-            refuse(f"this slot already holds {record.get('item')}; work on one taken item at a "
-                   'time')
-            return
     try:
         settings = junior.load_repo_script('config').load()
         trust_mod = junior.load_repo_script('trust')
@@ -975,8 +1038,7 @@ def handle_help_call(conn, session, junior, state, request, children):
     except Refusal as err:
         refuse(str(err))
         return
-    if item.lower() not in item_wait_refs(own_item, deps, trust_mod, trust_lists,
-                                          wait_lists):
+    if item.lower() not in item_wait_refs(own_item, deps, trust_mod, trust_lists, wait_lists):
         refuse(f'{own_ref} does not wait on {item} in a trusted line or a native dependency')
         return
     own_holds = hold_reasons(own_item, trust_mod, trust_lists, wait_lists)
@@ -996,7 +1058,8 @@ def handle_help_call(conn, session, junior, state, request, children):
     if verdict == 'off':
         try:
             remove_wait_from_item(junior, session, own_ref, own_item, item, reason, deps,
-                                  trust_mod, trust_lists)
+                                  trust_mod, trust_lists, target_kind=target_item['kind'],
+                                  wait_lists=wait_lists)
         except Refusal as err:
             refuse(str(err))
             return
@@ -1012,6 +1075,11 @@ def handle_help_call(conn, session, junior, state, request, children):
         refuse(f'the wait chain is a circle: {" -> ".join(path)}')
         return
     if status == 'too_long':
+        for held in orchestrator.taken(snapshot):
+            if held.get('session') == session:
+                refuse(f"this slot already holds {held.get('item')}; work on one taken item at a "
+                       'time')
+                return
         chain_text = ' -> '.join(path)
         repository, _, number = own_ref.rpartition('#')
         try:
@@ -1050,8 +1118,36 @@ def handle_help_call(conn, session, junior, state, request, children):
     if end_item is None:
         refuse(f'the wait chain ends at {end_ref}, which could not be read')
         return
+    folder = helpers_folder(session)
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        old_record = load_record(os.path.join(folder, name))
+        if (isinstance(old_record, dict) and old_record.get('kind') in ('plan', 'final')
+                and str(old_record.get('pull_request') or '').lower() == end_ref.lower()
+                and 'exit' not in old_record):
+            answer_client(conn, {'id': old_record.get('id'),
+                                 'review_kind': old_record.get('kind'),
+                                 'pull_request': end_ref,
+                                 'worktree': old_record.get('worktree')})
+            return
+    if (any(row.get('slot') == session and orchestrator.is_alive(row.get('pid'))
+            for row in helpers)
+            or any(child.poll() is None for child, _path in children.values())
+            or juniors_pending(junior, session)):
+        refuse('a helper of this slot runs; read its result first')
+        return
+    for held in orchestrator.taken(snapshot):
+        if (held.get('session') == session
+                and str(held.get('item') or '').lower() != end_ref.lower()):
+            refuse(f"this slot already holds {held.get('item')}; work on one taken item at a "
+                   'time')
+            return
     own_owner = state.get('owner')
-    # Check the end and take it under the host lock for the item.
     try:
         with _item_lock(state_path, end_ref):
             try:
@@ -1063,7 +1159,9 @@ def handle_help_call(conn, session, junior, state, request, children):
             if not _repo_owned(end_ref):
                 refuse(f'the repository of {end_ref} is not nifeos or partsfoundry')
                 return
-            if not _trusted_login(fresh.get('author'), trust_mod, trust_lists, wait_lists):
+            author_lists = ((trust_lists, wait_lists) if fresh['kind'] == 'pull_request'
+                            else (trust_lists,))
+            if not _trusted_login(fresh.get('author'), trust_mod, *author_lists):
                 refuse(f'the author of {end_ref} is not trusted')
                 return
             if fresh['kind'] == 'pull_request':
@@ -1113,7 +1211,6 @@ def handle_help_call(conn, session, junior, state, request, children):
                     return
                 answer_client(conn, {'done': f'took {end_ref}; open its pull request'})
                 return
-            # a pull request
             owner = _owner_of_body(fresh.get('body'))
             if owner != 'none' and owner != own_owner:
                 if not owner_ended(junior, owner):
@@ -1170,6 +1267,3 @@ def handle_help_call(conn, session, junior, state, request, children):
     except OSError as err:
         refuse(f'the lock for {end_ref} could not be taken: {err}')
         return
-
-
-
