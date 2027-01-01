@@ -1,9 +1,8 @@
 # The senior's page of the queue
 
-What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest, for those who run the
-queue, and points here without repeating it. A section that this page names in quotes and does not
-have is in that file, and a senior does not need to open it: where a text here says "Routing", a
-senior reads "Routing for a senior".
+What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest. A section that this
+page names in quotes and does not have is in that file, and a senior does not need to open it:
+where a text here says "Routing", a senior reads "Routing for a senior".
 
 ## The owner line
 
@@ -150,6 +149,7 @@ bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 | nifeos/basalt | `gh pr merge <N> --auto --merge` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
 | nifeos/fuzz-host | `gh pr merge <N> --auto --merge` |
+| nifeos/lab | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
 In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
