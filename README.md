@@ -1935,13 +1935,9 @@ costs one `git fetch`, and, where following `stable` is on, one more GraphQL req
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
-pass did not reach in its second round, which the next pass checks again, and costs a few requests
+pass did not reach before it ended, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue and open pull request it
-reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
-for its lapsed claims, and up to two more for each such issue when GitHub refuses that read. An
-assigned issue by an author who is not trusted costs the reads of its acceptance; one with no
-assigned issue costs none. An untriaged issue by an author who is not trusted costs the reads of its
-acceptance. A
+reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
@@ -1972,13 +1968,7 @@ pull request that closes the issue, another fleet can claim the issue and start 
 
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
-or 7 days.
-A pass
-seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for assigned issues whose claim has lapsed. The same such work, unchanged, gets `CLAIM_SEATS` (2)
-seats together and then none for `CLAIM_HOURS` (24) (`claims-rests`). The claims rest and its names
-`CLAIM_SEATS`, `CLAIM_HOURS` and `claims-rests` are provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#1043. A pass
+or 7 days. A pass seats owners for ready issues and asks. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
