@@ -102,6 +102,7 @@ pass real move restores a mode and starts work
 pass real scripts load
 pass resting review holds no slot
 pass review dropped is logged
+pass damaged review ref settles as dropped
 pass review next failed goes on
 pass review next failed goes on
 pass review time limit

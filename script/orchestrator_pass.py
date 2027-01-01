@@ -4460,12 +4460,16 @@ class Round:
     def start_review(self, entry, limit):
         """Start the one waiting review `entry` with `review_wait next <pull request>`: 'started',
         'settled' or 'stop'."""
+        pull_request = entry.get('pull_request')
+        if not isinstance(pull_request, str) or not pull_request:
+            self.count('review-dropped', '- a damaged entry')
+            return 'settled'
         if limit - len(self.memory['starts']) < 1:
             self.count('daily-limit')
             return 'stop'
         if self.dry:
             self.count_start()
-            self.say(f"review {entry.get('pull_request')}")
+            self.say(f'review {pull_request}')
             self.foretold += 1
             return 'started'
         root = self.run_root()
@@ -4476,7 +4480,7 @@ class Round:
         self.allow_interrupt()
         script = os.path.join(root, 'script', 'review_wait')
         code, out, err, timed_out = self.command(
-            [sys.executable, script, 'next', entry['pull_request']], START_SECONDS,
+            [sys.executable, script, 'next', pull_request], START_SECONDS,
             STOP_SECONDS)
         started = 0
         for line in out.split('\n'):
@@ -12294,6 +12298,22 @@ def selftest(junior, module, chosen_part):
                     expect('pass review dropped is logged',
                            ('review-dropped 1 (o/r#1 merged)' in r.parts, memory()['starts']),
                            (True, []))
+
+                got = []
+                for damaged in ('missing', 'number'):
+                    with scratch():
+                        bad = waiting_review(1)
+                        if damaged == 'missing':
+                            del bad['pull_request']
+                        else:
+                            bad['pull_request'] = 7
+                        state_with(reviews=[bad])
+                        r = once()
+                        got.append((r.code, r.commands.made(),
+                                    'review-dropped 1 (- a damaged entry)' in r.parts,
+                                    memory()['starts']))
+                expect('pass damaged review ref settles as dropped',
+                       got, [(0, [], True, [])] * 2)
 
                 two_entries = [queued_entry('p1', 'm'), queued_entry('p2', 'n')]
 
