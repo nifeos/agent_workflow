@@ -71,6 +71,7 @@ orchestrator launchable test 4 reads
 orchestrator launchable test 4 sends the refusals query
 orchestrator launchable test 4 refuses a malformed read
 orchestrator tracked repositories
+orchestrator tracked repositories missing or malformed
 orchestrator gh read times out
 orchestrator gh read failure
 orchestrator status line with a stalled read

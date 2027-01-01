@@ -70,10 +70,10 @@ def selftest():
             try:
                 load(path)
             except ValueError as err:
-                return str(err)
+                return 'ValueError', str(err)
             except Exception as err:
-                return type(err).__name__
-            return None
+                return type(err).__name__, str(err)
+            return None, None
 
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, 'repositories.toml')
@@ -84,16 +84,25 @@ def selftest():
         expect('the shipped list is valid',
                (len(names()) > 0, names() == sorted(names()),
                 'nifeos/agent_workflow' in names()), (True, True, True))
-    expect('another key is refused', raised('repositories = ["o/a"]\nother = 1\n') is not None,
-           True)
-    expect('a missing list is refused', raised('other = 1\n') is not None, True)
-    expect('an empty list is refused', raised('repositories = []\n') is not None, True)
-    expect('a bad name is refused',
-           raised('repositories = ["not-a-repo"]\n') is not None, True)
-    expect('a duplicate is refused',
-           raised('repositories = ["o/a", "O/A"]\n') is not None, True)
+        missing = os.path.join(folder, 'absent.toml')
+        try:
+            load(missing)
+            missing_kind = None
+        except OSError as err:
+            missing_kind = type(err).__name__
+        expect('a missing file raises OSError', missing_kind, 'FileNotFoundError')
+    expect('another key is refused',
+           (raised('repositories = ["o/a"]\nother = 1\n')[0],
+            'the only key is repositories' in (raised(
+                'repositories = ["o/a"]\nother = 1\n')[1] or '')),
+           ('ValueError', True))
+    expect('a missing list is refused', raised('other = 1\n')[0], 'ValueError')
+    expect('an empty list is refused', raised('repositories = []\n')[0], 'ValueError')
+    expect('a bad name is refused', raised('repositories = ["not-a-repo"]\n')[0], 'ValueError')
+    expect('a duplicate is refused', raised('repositories = ["o/a", "O/A"]\n')[0], 'ValueError')
     expect('a bad name says owner/repo',
-           'not owner/repo' in (raised('repositories = ["not-a-repo"]\n') or ''), True)
+           'not owner/repo' in (raised('repositories = ["not-a-repo"]\n')[1] or ''), True)
+    expect('malformed TOML is refused', raised('repositories = [\n')[0], 'ValueError')
     failures = [(label, got, want) for label, got, want in cases if got != want]
     for label, got, want in failures:
         print(f'repositories selftest: {label}: got {got!r}, want {want!r}')

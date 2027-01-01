@@ -9935,6 +9935,14 @@ def selftest_orchestrator(expect):
                         'nifeos/agent_workflow' in tracked_repositories(),
                         tracked_repositories() == sorted(tracked_repositories())),
                        (['o/a', 'o/b'], True, True))
+                malformed = os.path.join(table, 'malformed.toml')
+                with open(malformed, 'w', encoding='utf-8') as handle:
+                    handle.write('repositories = [\n')
+                expect('orchestrator tracked repositories missing or malformed',
+                       (failure_of(lambda: tracked_repositories(malformed)) is not None,
+                        failure_of(lambda: tracked_repositories(
+                            os.path.join(table, 'absent.toml'))) is not None),
+                       (True, True))
 
             saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
             try:

@@ -6346,7 +6346,7 @@ def tracked_repositories(path=None):
     module = load_beside('repositories', REPOSITORIES_PATH)
     try:
         return module.names(path) if path is not None else module.names()
-    except ValueError as err:
+    except (ValueError, OSError) as err:
         raise Failure(str(err))
 
 

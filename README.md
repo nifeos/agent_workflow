@@ -1813,7 +1813,8 @@ list `script/repositories.toml` it also costs one App-token query and one login 
 points for the login on a full batch of 20 (at most 6) and 1 to 4 for a smaller last batch; at a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 64 a pass and 768 an hour at 64 repositories, plus 288 times those GraphQL
-points. A red repository
+points. The tracked list is `script/repositories.toml`; `AGENT_WORKFLOW_REPOSITORIES` names another
+file for the rehearsal. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
