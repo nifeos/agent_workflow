@@ -612,16 +612,15 @@ reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
 refused with `only a pull-request-reviewer runs on Claude Opus through this launcher; start a
-senior on the default model` ("THE OPUS SENIOR" below). A reviewer on DeepSeek (`--model` other
-than a Claude Code model) is refused by `refuse_flash_review` when its brief or `--pull-request`
-names a pull request that `security_shown` of `script/review_wait` shows to be security work or
-cannot read, with `a review on DeepSeek is refused: <pull request>: <why>; start it with
-script/review_wait, or with --model claude-code/claude-opus-5.6`; a one-line
-`dependency https://github.com/<owner>/<repo>/pull/<N>` brief is not judged and reads nothing.
-`--model claude-code/claude-sonnet-5.6` runs a reviewer too, only for a plan review of a
-lane that is not security work: before anything is admitted, `refuse_sonnet_review` asks
-`review_model` of `script/review_wait` about the brief, and every other review on Sonnet, one it
-cannot judge included, is refused with `a review on Claude Sonnet is refused: <why>`. A Claude
+senior on the default model` ("THE OPUS SENIOR" below). A reviewer's model, Claude Code or not,
+must be listed for the review capability that `start_capability` gives its brief: before anything
+is admitted, `check_review_listed` asks `script/model_capabilities.listed` for that capability and
+`non_public_work` from `start_non_public`, and refuses a model it does not list for the work with
+`a review on <model> is refused: <model> is not listed for <capability>`, or `... may see public
+text only for <capability>` when the model is listed for public work only. A brief that is
+neither a plan nor a final line and not a dependency is `pull-request-reviewer`, and its listing
+may also come from `code-review`; a one-line `dependency https://github.com/<owner>/<repo>/pull/<N>`
+brief keeps `pull-request-reviewer` and reads nothing ("THE CAPABILITY MODELS" below). A Claude
 Sonnet senior is below ("THE SONNET SENIOR"). A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
@@ -714,9 +713,11 @@ Claude Code runs have no token ceiling (#1124).
 `script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue. The names
 `resets_timeout` and `activity` are provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 
-THE CLAUDE LIMIT. No start reads how much of the Claude subscription is left: the start of a
-standard Opus senior that did goes with nifeos/agent_workflow#867; for every other one, a start is
-the test. Each Claude run keeps the last
+THE CLAUDE LIMIT. No start reads the Claude subscription's usage before it runs unless it chooses
+a model from [models.capabilities]: script/model_capabilities reads claude-usage.json and skips a
+claude-code/ entry while a record under two hours old says rejected or a full week. That check
+applies to a review and to a start's model choice. A start that names --model is the test. Each
+Claude run keeps the last
 `rate_limit_event` of its log as `claude-usage.json` beside the orchestrator's state, with three
 fields: `read`, `status` and `week`. Each later Claude run reads it to keep the higher reading of
 two overlapping runs.
@@ -730,7 +731,9 @@ and `<reason>` is Claude Code's own text, else the last line of its stderr, else
 reviewer's `start` prints the line on stderr and exits 1. The `start` of a senior is detached and
 has exited 0 by then, so its line is in the brief that `wait` prints, after `launcher error: `. Any
 other failure before the first turn gives the same line, so read the reason. No other model takes
-the work: a review waits, and so does a Claude senior. A run that ends before its first turn changed
+the work: a review waits, and so does a Claude senior. A start whose capability choice has no
+entry that can answer writes a waiting mark and exits 2 (`WaitForModel`, "THE CAPABILITY MODELS").
+A run that ends before its first turn changed
 nothing on the pull request, so the same command is right later. A run that Claude Code ends in the
 middle with no standing result object gives the same line (BUGS), so read the pull request first;
 `skills/queue/SKILL.md` ("Routing") says who runs it again, and when.
@@ -752,26 +755,38 @@ ends a standing hold. A retired probe model reads as unknown. The names `CLAUDE_
 minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
-`STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
---model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>` starts it. No
-other role runs on Sonnet save a reviewer on a plan review (above), no role is routed to it,
-and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach and
---pull-request`.
+`STOP sonnet-fallback` moves to a Claude senior. A start of a lane role with `--detach
+--pull-request <owner>/<repo>#<N>` and no `--model` selects the capability `senior-fallback`,
+whose model is the first listed entry of `senior-fallback` in `[models.capabilities]` that can
+answer (`choose_start`, "THE CAPABILITY MODELS" below). The explicit form `start --agent
+senior-engineer|lane --model claude-code/claude-sonnet-5.6 --detach --pull-request
+<owner>/<repo>#<N>` still starts it. A start whose capability is `senior-fallback` needs
+`--detach` and `--pull-request`, else `a senior-fallback senior needs --detach and --pull-request`,
+and is refused with `SeniorRefused('senior-fallback senior refused: a pass starts it')` when a
+pass (`swept_by` or `requested_by`) or a seat (`seat_session`) starts it. A reviewer may run on
+Sonnet when its review capability lists it (above); no other role runs on Sonnet, no role is
+routed to it, and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach
+and --pull-request`.
 
-One senior, not two. A pass starts the Sonnet senior of a lane whose comments carry the STOP line
-when it is due (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and this start is refused
-with `a senior already runs or waits on <pull request>` while a session state of this host with
-another session id, a lane role and this pull request has a live launcher, or a queued entry with
-another session id, a lane role and this pull request waits.
+One senior, not two. A pass starts the senior of a lane whose comments carry the STOP line when it
+is due (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), with the model that
+`senior-fallback` gives it, and counts `sonnet-waits` when no entry can answer. This start is
+refused with `a senior already runs or waits on <pull request>` while a session state of this host
+with another session id, a lane role and this pull request has a live launcher, or a queued entry
+with another session id, a lane role and this pull request waits.
 
-The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
-takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher holds
-as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull
-request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at 10;
-and reads the pull request, asks `private_reason` first, and otherwise applies the rules of
-`script/sonnet_fallback.py`. Anything that cannot be read is a refusal. A refusal is exit 2 and
-one line, `opencode_junior: sonnet senior refused: <reason>`, and leaves no session, row, queue
-entry or ledger row; `drain` drops a queued entry that is refused and goes on to the next.
+The proof. Before admission, and again when `drain` starts a queued entry, `refuse_claude_start`
+takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher
+holds as long as it lives; applies the test above; counts the seniors this host started on the
+pull request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at
+10; and reads the pull request, asks `private_reason` first, and otherwise applies the rules of
+`script/sonnet_fallback.py`. For a capability `senior-fallback`, `refuse_private_lane` of
+`args.pull_request` runs first and `refuse_fallback_start` runs the same proof, lock and count for
+whatever model the capability lists. Anything that cannot be read is a refusal. A refusal is exit
+2 and one line, `opencode_junior: <prefix> senior refused: <reason>`, where `<prefix>` is
+`CLAUDE_SENIORS[model].lower()` for a model one of them names (so the default keeps `sonnet senior
+refused:`) and `senior-fallback` otherwise; it leaves no session, row, queue entry or ledger row.
+`drain` drops a queued entry that is refused and goes on to the next.
 
 The session. It takes a slot, counts under its parent's `per_owner`, waits on the queue when the
 slots are full and shows in `status`, and it skips the credit reserve at `start`. Its `--session-id`
@@ -789,13 +804,89 @@ so the same command is right later; after `failed`, read the lane first.
 
 THE OPUS SENIOR. No senior runs on Claude Opus: `refuse_model` refuses an Opus model for every
 role but `pull-request-reviewer`, and a queued Opus start is refused with `opus senior refused: no
-senior runs on Claude Opus` so that `drain` drops it. Private security work is refused by
-`private_reason`, which reads the repository's `private` field and, only when it is private, the
-advisory fork name and the class; `refuse_private_lane` refuses an engineer with
-`senior refused: <reason>` and `refuse_claude_start` refuses a Sonnet senior with `sonnet senior
-refused: <reason>`, and only the advisory fork and `<reason>, and its repository is private` end
-`; the principal starts the senior of a private report`. The functions left over from the Opus
-senior, with the standard Opus senior and `standard_until`, go with nifeos/agent_workflow#867.
+senior runs on Claude Opus` so that `drain` drops it. No pass asks `security-engineer` now:
+#967 made `script/orchestrator_opus_issues.py` start the ordinary engineer with no `--model`, and
+the left-over Opus path of `script/orchestrator_sonnets.py` goes with nifeos/agent_workflow#867.
+Private security work is refused by `private_reason`, which reads the repository's `private`
+field and, only when it is private, the advisory fork name and the class; `refuse_private_lane`
+refuses an engineer with `senior refused: <reason>` and `refuse_claude_start` refuses a Claude
+senior with `<name> senior refused: <reason>`, where `<name>` is the model's name in
+`CLAUDE_SENIORS` or `senior-fallback` for a capability model; only the advisory fork and
+`<reason>, and its repository is private` end `; the principal starts the senior of a private
+report`. The functions left over from the Opus senior, with the standard Opus senior and
+`standard_until`, go with nifeos/agent_workflow#867.
+
+THE CAPABILITY MODELS. A start's, continue's, queued start's and drain's model comes from
+`[models.capabilities]` through `script/model_capabilities`, loaded by `load_model_capabilities`
+at `MODEL_CAPABILITIES_PATH`. `start_capability(role, args, brief)` returns `(capability, why)`:
+for `REVIEW_ROLE`, a one-line `DEPENDENCY_BRIEF` match returns `('pull-request-reviewer', None)`
+and reads nothing; otherwise every pull request in the brief and `args.pull_request` (URLs
+anywhere, and `<owner>/<repo>#<n>` in the first non-empty line) is judged with
+`review_wait.security_shown`; when one shows security work or cannot be read,
+`review_wait.review_capability` of the head (the text before the first blank line plus a newline)
+returns `security-plan-review-again` for that same pull request when it would, else
+`('security-review', why)`; when none shows security work, `review_capability` of the head gives
+`code-review` for a head that is neither a plan nor a final line, which is
+`('pull-request-reviewer', why)`, and otherwise its own `(capability, why)`. A failed read or a
+`review_wait.Failure` is a `Failure` before admission. For a lane role with `args.pull_request`
+and no `--model`, `script/sonnet_fallback.py`'s `read` with `gh_read` and `newest_stop(node,
+stale.wait_author_trusted)` selecting not None gives `('senior-fallback', None)`, else
+`(role, None)`; an empty answer (`pullRequest: null`) is no STOP, an untrusted STOP does not
+select it, and a read that raises is `Failure(f'the pull request could not be read:
+{collapse(err)}')` before admission. Every other role
+returns `(role, None)`. `choose_start(role, args, brief, silent=None)`
+returns `(capability, choice)`: a silent repeat keeps `silent['model']` when it is in `TRAILERS`,
+asks no capability and posts nothing; an explicit `args.model` is kept, with the listed check for
+a reviewer; otherwise it asks `start_capability`, computes `non_public_work` (for a reviewer
+`review_wait.work_private` of the whole brief; for another role `args.pull_request`, `args.issue`
+or `args.repository`, else the `<owner>/<repo>` of the worktree's `origin` remote, else True; a
+continue uses its state's pull request, issue or repository and then the same origin rule) and
+`tried = capability_tried(args)`, which scans this host's session states whose `pull_request` or
+`issue` equals the lane (case-insensitive), whose `model` is an entry key, whose `started` is
+within `START_HOURS` of now, and whose `exit` is `launcher error` or `refused_start` is not None.
+It calls `model_capabilities.choose`; on `Waiting` with `only_lasting` true and `tried` non-empty
+it calls `choose` once more with `tried=()`; when it still raises `Waiting`, it raises
+`WaitForModel` carrying the `Waiting` and its message. `run_continue` builds the arguments of a
+reviewer (`REVIEW_ROLE`) from its state's `pull_request`, `issue` and `repository` and the
+message, and calls `check_review_listed` on the model it will run before the run, whether
+`--model`, the kept model or `choose_start` chose it.
+
+`WaitForModel` exits 2 with `opencode_junior: <waiting>`. A start determines its session before
+`choose_start` (`args.session`, else `admitted['session']`, else `mint_session()`) and, on
+`WaitForModel`, writes `<session>.waiting` beside the session state through `keep_waiting`, holding
+JSON `session`, `agent`, `target` (`pull_request`, `issue`, `repository` or the worktree's
+basename), `capability`, `waiting` and `at` in `utc_now` form; a continue writes the same mark
+with target the session's `pull_request`, `issue` or `repository` when its state has one, else
+the session id, and refuses. The choice runs before `start_fields`, `claim_start` and
+admission, so a waiting start starts, queues, claims and records nothing. `run_drain` does not
+peek at the queue: when `run_start` raises `WaitForModel`, it releases the session, puts the same
+request back with `orchestrator.enqueue(path, result['request']['args'],
+result['request']['owner'], result['request']['lane'], <waiting>)`, prints `orchestrator: queued
+<position> (<waiting>)`, and goes on; when `run_start` raises a `Failure` whose message begins
+`the pull request could not be read: `, it releases the session, puts the same request back with
+`orchestrator.enqueue(path, result['request']['args'], result['request']['owner'],
+result['request']['lane'], str(err))`, prints `orchestrator: queued <position> (<err>)`, and goes
+on; it stops after as many tries as the queue had entries when `drain` began; an entry whose
+`Waiting` has no `provider` reason is dropped with `opencode_junior: dropped the queued start of
+<lane>: <err>`; `queued_start` copies the stored args and ignores any stored waiting.
+`WAITING_START_SECONDS = 3600` and `recent_start_waits(now)` read valid `<session>.waiting` marks
+from the last hour, one mark for each `(target, agent)` pair, the newest for each, oldest first by
+its `at`, and `run_status` prints after the `refused` line `start wait <target> <waiting>`.
+`clear_start_waits(agent, target)` removes the waiting marks of that target and agent when a start
+is admitted, before `claim_directory`, or a continue is admitted, before its run. After admission
+and `claim_directory`, directly before a foreground run or `detach`, a capability choice (no
+`--model`, `choice['entry']` not None, `args.pull_request` not None and not a reviewer started by
+`review_wait`) posts `model_capabilities.choice_text(choice)` on the pull request with `gh api -X
+POST repos/<owner>/<repo>/issues/<N>/comments -f body=<text>` through `post_model_choice`; a
+failed post prints one stderr line and never stops the start. A start that admission queues returns
+before posting, and `drain` posts when it admits the queued start. The names
+`MODEL_CAPABILITIES_PATH`, `load_model_capabilities`, `start_capability`, `start_non_public`,
+`brief_pull_requests`, `brief_head`, `origin_ref`, `check_review_listed`, `capability_tried`,
+`keep_waiting`, `clear_start_waits`, `start_target`, `choose_start`, `post_model_choice`,
+`WaitForModel`, `WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`,
+`refuse_fallback_start` and
+the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
+lane/876-capability-launcher.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -908,18 +999,19 @@ bracketed: a senior writes the specification, a junior carries it out and a fres
 result. The exception is a small change that a DeepSeek senior makes itself in the trial of
 nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
 
-`ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
-the model with `--model`. The class of a lane (`script/senior_model`) picks its reviewers: every
-senior lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode, and a security
-lane gets the engineer of every other lane, with its plan and final reviews on Claude Opus. A
-Flash senior whose plan is sent back twice gives
-the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
-`pull-request-reviewer` on Claude Opus, whatever the senior, save that a plan review of a
-lane that is not security work may be on Claude Sonnet, and that the final review of a low-risk
-pull request (`script/review_wait class`) is on DeepSeek V4.1 Flash 1214. A DeepSeek review of a
-security lane is refused by `refuse_flash_review`. "THE CLAUDE LIMIT" says what happens when the
-subscription is used up. opencode is billed per token through Vercel AI Gateway. The Claude Code
-definitions in `agents/` keep their own models.
+`ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start
+names the model with `--model` or the capability choice names it. The class of a lane
+(`script/senior_model`) picks its reviewers: every senior lane, whatever its kind, runs on
+DeepSeek V4.1 Flash 1214 under opencode, and a security lane gets the engineer of every other
+lane, with its plan and final reviews on Claude Opus. A Flash senior whose plan is sent back twice
+gives the lane to a Claude senior of the `senior-fallback` capability ("THE SONNET SENIOR"). A
+reviewer's model comes from its review capability in `[models.capabilities]` (`script/review_wait`),
+and a reviewer is refused unless its model is listed for its review capability. The defaults put a
+plan or final review on a `pull-request-reviewer` on Claude Opus, whatever the senior, save that a
+plan review of a lane that is not security work may be on Claude Sonnet, and that the final review
+of a low-risk pull request (`script/review_wait class`) is on DeepSeek V4.1 Flash 1214. "THE
+CLAUDE LIMIT" says what happens when the subscription is used up. opencode is billed per token
+through Vercel AI Gateway. The Claude Code definitions in `agents/` keep their own models.
 
 The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
@@ -987,11 +1079,15 @@ file or route file is exit 1 with nothing on stdout. It starts nothing and write
 is sent as text, not read as a flag.
 
 A refusal of the provider that will not pass by itself in minutes puts a hold on the host that
-`flash_host` names (`script/provider_hold.py` says which refusals do). While it stands, `start`,
-`continue` and `junior-start` of a `vercel/` model, and `drain` while a role, or a queued start's
-own `--model`, is on a `vercel/` model, are refused with exit 2 and one line, `no start on <host>:
-<why> (since <time>); script/opencode_junior probe asks it again`, before a session is minted, a
-request queued, a hand-off used up or opencode run. A run on a gateway of the host neither makes nor
+`flash_host` names (`script/provider_hold.py` says which refusals do). While it stands, a `start`
+or `continue` that names or keeps a `vercel/` model, `junior-start` of a `vercel/` model, and
+`drain` while a role or a queued start's own `--model` is on a `vercel/` model, exit 2 with `no
+start on <host>: <why> (since <time>); script/opencode_junior probe asks it again`, before a
+session is minted, a request queued, a hand-off used up or opencode run. A `start` with no
+`--model` whose capability choice finds only a held provider exits 2 with `no entry for
+<capability> can answer: ... provider <host> held <word>: ...`, writes its waiting mark, and
+`status` prints `start wait <target> <waiting>`; both are the same hold, and a pass counts both
+`host-refused`. A run on a gateway of the host neither makes nor
 meets a hold. While a `vercel/` run lasts, the launcher reads opencode's store (`$OPENCODE_DB`, else
 under `$XDG_DATA_HOME` or `~/.local/share`) every `WATCH_SECONDS`, and ends a run that waits at the
 five-hour limit of the Token Pass, with an `error provider.rate-limit` line and exit 1. A run that
@@ -1219,7 +1315,14 @@ work through `script/issue_status.first_work` after the directory claim and befo
 minted, so an issue that has no pull request yet is `In progress`; any failure is swallowed.
 `AGENT_WORKFLOW_ISSUE_STATUS=off` turns this caller off and loads nothing.
 
-Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
+Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37. Names
+`MODEL_CAPABILITIES_PATH`, `load_model_capabilities`, `start_capability`, `start_non_public`,
+`brief_pull_requests`, `brief_head`, `origin_ref`, `check_review_listed`, `capability_tried`,
+`keep_waiting`, `clear_start_waits`, `start_target`, `choose_start`, `post_model_choice`,
+`WaitForModel`, `WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`,
+`refuse_fallback_start` and
+the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
+lane/876-capability-launcher.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
 `load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
 
@@ -1454,11 +1557,14 @@ checks out, nor an `AGENTS.md` that opencode finds behind a link to a folder. A 
 is in no git worktree is not checked, so it can also meet such a link in a checkout below that
 folder. A Claude senior that is refused for a link counts as a launcher error, so it holds back the
 next Claude senior as any launcher error does, and it is refused again at each try until the link is
-gone. `refuse_flash_review` does not judge a brief that names its pull request in another form, nor
+gone. `start_capability` does not judge a brief that names its pull request in another form, nor
 a reviewer that opencode's `subagent` tool starts; and it refuses a first line that names an issue,
 since the class of a pull request cannot be read from it. A review that is not judged is no plan or
 final review (`agents/senior-engineer.md`, step 5). Nothing mechanical checks which model wrote
-a review when a pull request is armed, as for every lane today.
+a review when a pull request is armed, as for every lane today. A start with `--session` whose
+capability choice is not the route's model has a ledger row that names the route's model, while its
+session state and trailer line hold the model that ran. A start's state written before this change
+has no capability choice recorded.
 """
 
 import concurrent.futures
@@ -1527,6 +1633,9 @@ RUN_SCRATCH_PATH = os.path.join(ROOT, 'script', 'run_scratch.py')
 SHORT_WAIT_PATH = os.path.join(ROOT, 'script', 'short_wait.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
+# Names: `MODEL_CAPABILITIES_PATH` and `load_model_capabilities` are provisional, minted
+# 2026-12-30 (UTC) by lane/876-capability-launcher.
+MODEL_CAPABILITIES_PATH = os.path.join(ROOT, 'script', 'model_capabilities')
 HELPER_PATH = os.path.join(ROOT, 'script', 'helper')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 HEAVY_PATH = os.path.join(ROOT, 'script', 'heavy')
@@ -1644,11 +1753,11 @@ HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner str
                      'called this helper; the lane line names it. Commit under it: the rule hook '
                      'lets a junior commit under an owner that is among its ancestors in the agent '
                      'ledger. Do not rewrite the lane line and do not take the lane.')
-# The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
-# runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
-# A reviewer runs on it too, only for a plan review of a lane that is not security work
-# (`refuse_sonnet_review`, nifeos/agent_workflow#699). No role is routed to it. Provisional, minted
-# 2026-12-22 (UTC).
+# The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), the default entry
+# of the `senior-fallback` capability, where a lane role runs on it from the proof of
+# `refuse_claude_start`, and a declined senior has no fallback. A reviewer runs on it too when its
+# review capability lists it (nifeos/agent_workflow#699). No role is routed to it. Provisional,
+# minted 2026-12-22 (UTC).
 CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
 # The model that a reviewer's run goes once more on, by the model it ran on
 # (`script/review_wait`, item 3 of its contract).
@@ -1795,6 +1904,10 @@ REQUESTED_REASON = "a seat's requested senior starts from the queue"
 # nifeos/agent_workflow#727; REQUESTED_REASON provisional, minted 2026-12-27 (UTC) in
 # nifeos/agent_workflow#788.
 # The suffix of the mark that `stop` writes beside a session: `{"by", "at", "pid"}`.
+# The mark of a start that waits for a model, and how long `status` shows it. Name:
+# provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher.
+WAITING_START_MARK = '.waiting'
+WAITING_START_SECONDS = 3600
 STOP_MARK = '.stop'
 # The suffix of the mark written beside a session whose start was refused:
 # `{"session", "agent", "at", "message"}`. Names: provisional, minted 2026-12-26 (UTC) by
@@ -1948,6 +2061,16 @@ class Busy(Refusal):
     2026-12-23 (UTC)."""
 
 
+class WaitForModel(Refusal):
+    """No entry of a start's capability can answer now. Name: provisional, minted 2026-12-30 (UTC)
+    by lane/876-capability-launcher."""
+
+    def __init__(self, waiting, message):
+        self.waiting = waiting
+        self.message = message
+        super().__init__(message)
+
+
 def role_model(role, routes=None):
     """The model `role` starts on, from ROUTES; Failure when the role has no route."""
     table = ROUTES if routes is None else routes
@@ -1992,8 +2115,8 @@ def standard_until(orchestrator):
 def refuse_model(model, role):
     """Refuse a model this launcher does not run for `role`: Claude through a gateway, Claude Opus
     under Claude Code for any role but a reviewer, and Claude Sonnet for any role but a lane's or
-    a reviewer's (`refuse_sonnet_review` then judges the reviewer's brief). Called before
-    admission, so a refusal leaves no row and no queue entry."""
+    a reviewer's. Called before admission, so a refusal leaves no row and no queue entry. A
+    reviewer's model is judged against the capability settings by `check_review_listed`."""
     if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
         raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
@@ -2004,44 +2127,234 @@ def refuse_model(model, role):
                       'Sonnet through this launcher')
 
 
-def refuse_sonnet_review(brief):
-    """Refuse a reviewer on Claude Sonnet unless `review_model` of `script/review_wait` gives that
-    model for `brief`. A question that cannot be asked is a refusal too. Name: provisional, minted
-    2026-12-26 (UTC)."""
-    try:
-        model, why = load_beside('review_wait', REVIEW_WAIT_PATH).review_model(brief, run=gh_read)
-    except Exception as err:
-        model, why = None, ' '.join(str(err).split())[:200]
-    if model != CLAUDE_SONNET:
-        raise Failure(f'a review on Claude Sonnet is refused: {why}; start it with --model '
-                      + CLAUDE_OPUS)
-
-
-def refuse_flash_review(brief, pull_request=None):
-    """Refuse a reviewer on DeepSeek whose brief or `--pull-request` names a pull request that
-    `security_shown` of `script/review_wait` shows to be security work, or that cannot be read. A
-    one-line `dependency <URL>` brief is not judged and reads nothing. Name: provisional, minted
-    2026-12-28 (UTC) in nifeos/agent_workflow#861."""
-    if DEPENDENCY_BRIEF.fullmatch(brief.strip()):
-        return
+def brief_pull_requests(brief, pull_request=None):
+    """Every pull request that `brief` and `pull_request` name. Name: provisional, minted
+    2026-12-30 (UTC) by lane/876-capability-launcher."""
     named = [pull_request] if pull_request else []
     for repository, number in re.findall(
             r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', brief):
         named.append(f'{repository}#{number}')
     first = next((line for line in brief.split('\n') if line.strip()), '')
     named += re.findall(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*', first)
-    named = list(dict.fromkeys(named))
-    if not named:
-        return
-    review_wait = load_beside('review_wait', REVIEW_WAIT_PATH)
-    for one in named:
+    return list(dict.fromkeys(named))
+
+
+def brief_head(brief):
+    """The text before the first blank line of `brief`, plus a newline. Name: provisional, minted
+    2026-12-30 (UTC) by lane/876-capability-launcher."""
+    first = re.split(r'\n[ \t]*\n', brief, maxsplit=1)[0]
+    return first if first.endswith('\n') else first + '\n'
+
+
+def origin_ref(worktree):
+    """The `<owner>/<repo>` of the worktree's `origin` remote, or None. Name: provisional, minted
+    2026-12-30 (UTC) by lane/876-capability-launcher."""
+    url = git_out(worktree, 'remote', 'get-url', 'origin')
+    if not url:
+        return None
+    found = re.fullmatch(
+        r'(?:https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)'
+        r'(?:\.git)?/?', url.strip())
+    return found.group(1) if found else None
+
+
+def start_capability(role, args, brief):
+    """`(capability, why)` of a start's role. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/876-capability-launcher."""
+    if role == REVIEW_ROLE:
+        if DEPENDENCY_BRIEF.fullmatch(brief.strip()):
+            return 'pull-request-reviewer', None
+        review_wait = load_beside('review_wait', REVIEW_WAIT_PATH)
+        head = brief_head(brief)
+        for ref in brief_pull_requests(brief, getattr(args, 'pull_request', None)):
+            try:
+                why = review_wait.security_shown(ref, run=gh_read)
+            except Exception as err:
+                why = ' '.join(str(err).split())[:200]
+            if why is not None:
+                try:
+                    capability, plan_why = review_wait.review_capability(
+                        head, run=gh_read, pr=getattr(args, 'pull_request', None))
+                except (review_wait.Failure, Exception) as err:
+                    raise Failure(str(err))
+                if capability == 'security-plan-review-again':
+                    return capability, plan_why
+                return 'security-review', why
         try:
-            why = review_wait.security_shown(one, gh_read)
+            capability, why = review_wait.review_capability(
+                head, run=gh_read, pr=getattr(args, 'pull_request', None))
+        except (review_wait.Failure, Exception) as err:
+            raise Failure(str(err))
+        if capability == 'code-review' and not review_wait.PLAN_BRIEF.fullmatch(head) \
+                and not review_wait.FINAL_BRIEF.fullmatch(head):
+            return 'pull-request-reviewer', why
+        return capability, why
+    if role in LANE_ROLES and getattr(args, 'pull_request', None) \
+            and getattr(args, 'model', None) is None:
+        try:
+            fallback = load_sonnet_fallback()
+            stale, _classes, _security = proof_modules()
+            node = fallback.read(args.pull_request, gh_read)
+            if isinstance(node, dict) and fallback.newest_stop(
+                    node, stale.wait_author_trusted) is not None:
+                return 'senior-fallback', None
         except Exception as err:
-            why = ' '.join(str(err).split())[:200]
-        if why is not None:
-            raise Failure(f'a review on DeepSeek is refused: {one}: {why}; start it with '
-                          'script/review_wait, or with --model ' + CLAUDE_OPUS)
+            raise Failure(f'the pull request could not be read: {collapse(err)}')
+    return role, None
+
+
+def start_non_public(role, args, brief):
+    """Whether the start's work may see text that is not public. Fails closed. Name: provisional,
+    minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    review_wait = load_beside('review_wait', REVIEW_WAIT_PATH)
+    if role == REVIEW_ROLE:
+        try:
+            return review_wait.work_private(brief, getattr(args, 'pull_request', None),
+                                            run=gh_read)
+        except Exception as err:
+            raise Failure(str(err))
+    ref = (getattr(args, 'pull_request', None) or getattr(args, 'issue', None)
+           or getattr(args, 'repository', None))
+    if ref is None:
+        ref = origin_ref(args.worktree)
+    if ref is None:
+        return True
+    mc = load_model_capabilities()
+    try:
+        return mc.work_non_public(ref, run=gh_read)
+    except mc.Failure as err:
+        raise Failure(str(err))
+
+
+def check_review_listed(capability, model, non_public_work, brief):
+    """Refuse a reviewer whose model `capability` does not list for the work. Name: provisional,
+    minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    mc = load_model_capabilities()
+    review_wait = load_beside('review_wait', REVIEW_WAIT_PATH)
+    head = brief_head(brief)
+    alternative = (capability == 'pull-request-reviewer'
+                   and not DEPENDENCY_BRIEF.fullmatch(brief.strip())
+                   and not review_wait.PLAN_BRIEF.fullmatch(head)
+                   and not review_wait.FINAL_BRIEF.fullmatch(head))
+
+    def listed(work_private):
+        try:
+            if mc.listed(capability, model, work_private):
+                return True
+            return alternative and mc.listed('code-review', model, work_private)
+        except mc.Failure as err:
+            raise Failure(str(err))
+
+    if listed(non_public_work):
+        return
+    if listed(False):
+        raise Failure(f'a review on {model} is refused: {model} may see public text only for '
+                      f'{capability}')
+    raise Failure(f'a review on {model} is refused: {model} is not listed for {capability}')
+
+
+def capability_tried(args):
+    """The entry keys used up by refused or launcher-error runs of the start's lane on this host
+    in the last `START_HOURS` hours. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/876-capability-launcher."""
+    lane = (getattr(args, 'pull_request', None) or getattr(args, 'issue', None)
+            or getattr(args, 'repository', None))
+    if not lane:
+        return []
+    fallback = load_sonnet_fallback()
+    directory = os.path.dirname(session_path('x', '.json'))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    oldest = utc_clock() - datetime.timedelta(hours=fallback.START_HOURS)
+    tried = []
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        state = read_state(os.path.join(directory, name))
+        if not isinstance(state, dict):
+            continue
+        if lane.lower() not in (str(state.get('pull_request')).lower(),
+                                str(state.get('issue')).lower()):
+            continue
+        model = state.get('model')
+        if not isinstance(model, str):
+            continue
+        try:
+            recent = parse_utc(state.get('started')) >= oldest
+        except (TypeError, ValueError):
+            recent = False
+        if recent and (state.get('exit') == 'launcher error' or refused_start(state) is not None):
+            tried.append(model)
+    return tried
+
+
+def keep_waiting(session, agent, target, waiting):
+    """Write the waiting mark beside the session state; a failure never stops the start. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    mark = {'session': session, 'agent': agent, 'target': target,
+            'capability': waiting.capability, 'waiting': str(waiting), 'at': utc_now()}
+    with contextlib.suppress(OSError):
+        write_state(session_path(session, WAITING_START_MARK), mark)
+
+
+def start_target(args):
+    """The target a start's waiting mark names. Name: provisional, minted 2026-12-30 (UTC) by
+    lane/876-capability-launcher."""
+    return (getattr(args, 'pull_request', None) or getattr(args, 'issue', None)
+            or getattr(args, 'repository', None)
+            or os.path.basename(os.path.realpath(args.worktree)))
+
+
+def choose_start(role, args, brief, silent=None):
+    """`(capability, choice)` of the model for a start or a continue. Name: provisional, minted
+    2026-12-30 (UTC) by lane/876-capability-launcher."""
+    if silent is not None and silent.get('model') in TRAILERS:
+        return None, {'model': silent['model'], 'entry': None, 'capability': None, 'skipped': []}
+    mc = load_model_capabilities()
+    if getattr(args, 'model', None) is not None:
+        model = args.model
+        capability = None
+        if role == REVIEW_ROLE:
+            capability, _why = start_capability(role, args, brief)
+            check_review_listed(capability, model, start_non_public(role, args, brief), brief)
+        return capability, {'model': model, 'entry': None, 'capability': capability,
+                            'skipped': []}
+    capability, why = start_capability(role, args, brief)
+    non_public = start_non_public(role, args, brief)
+    tried = capability_tried(args)
+    try:
+        choice = mc.choose(capability, non_public_work=non_public, tried=tried, env=None)
+    except mc.Waiting as waiting:
+        if waiting.only_lasting and tried:
+            try:
+                choice = mc.choose(capability, non_public_work=non_public, tried=(), env=None)
+            except mc.Waiting as again:
+                raise WaitForModel(again, str(again))
+        else:
+            raise WaitForModel(waiting, str(waiting))
+    except mc.Failure as err:
+        raise Failure(str(err))
+    choice['why'] = why
+    return capability, choice
+
+
+def post_model_choice(pull_request, choice):
+    """Post `choice_text(choice)` on the pull request; a failure is one line on stderr. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    mc = load_model_capabilities()
+    try:
+        text = mc.choice_text(choice)
+        found = re.fullmatch(PULL_REQUEST_FORM, pull_request)
+        if found is None:
+            raise Failure(f'bad pull request {pull_request!r}')
+        owner, repo, number = found.groups()
+        gh_read('api', '-X', 'POST', f'repos/{owner}/{repo}/issues/{number}/comments',
+                '-f', f'body={text}')
+    except Exception as err:
+        print(f'opencode_junior: the model choice was not posted: '
+              f'{" ".join(str(err).split())[:200]}', file=sys.stderr)
 
 
 def refuse_continue_claude(model):
@@ -4644,6 +4957,12 @@ def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
     return module
 
 
+def load_model_capabilities(path=MODEL_CAPABILITIES_PATH):
+    """script/model_capabilities as a module, without a `__pycache__` in the checkout. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    return load_beside('model_capabilities', path)
+
+
 def load_sonnet_fallback(path=SONNET_FALLBACK_PATH):
     """script/sonnet_fallback.py as a module, without a `__pycache__` in the checkout. Name:
     provisional, minted 2026-12-22 (UTC)."""
@@ -5204,7 +5523,8 @@ def issue_proof(lane, standard=False):
     return reason, standard_senior.STANDARD
 
 
-def refuse_claude_start(model, lane, session, issue=False, standard=False, proved=None):
+def refuse_claude_start(model, lane, session, issue=False, standard=False, proved=None,
+                        fallback=False):
     """The lock of the Claude senior `session` on `lane`, once no other senior runs or waits there
     and the lane proves a senior on `model` due; SeniorRefused otherwise. `lane` is a pull request,
     or with `issue` an issue, for the left-over Opus senior start. `script/sonnet_fallback.py`
@@ -5212,11 +5532,13 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
     `script/security_senior.py` and `script/standard_senior.py` hold the left-over Opus and
     standard issue proofs. `standard` passes the proof of a
     standard issue to `issue_proof`, and the class it returns is appended to `proved` when that
-    list is given. Name: provisional, minted 2026-12-23 (UTC); `standard` and `proved`,
-    provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556."""
-    name = CLAUDE_SENIORS[model]
+    list is given. With `fallback`, the senior-fallback capability's proof, lock and count run for
+    whatever model it lists. Name: provisional, minted 2026-12-23 (UTC); `standard` and `proved`,
+    provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556; `fallback`, provisional,
+    minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    name = CLAUDE_SENIORS.get(model, 'senior-fallback')
     refused = f'{name.lower()} senior refused: '
-    fallback = load_sonnet_fallback()
+    fallback_module = load_sonnet_fallback()
     fd = senior_lock(lane, name)
     try:
         try:
@@ -5225,24 +5547,24 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
             raise SeniorRefused(refused + ' '.join(str(err).split())[:200])
         if present:
             raise SeniorRefused(f'{refused}a senior already runs or waits on {lane}')
-        if senior_starts(lane, fallback.START_HOURS, model) >= fallback.START_LIMIT:
-            raise SeniorRefused(f'{refused}{fallback.START_LIMIT} {name} seniors started on '
-                                f'{lane} in {fallback.START_HOURS} hours')
+        if senior_starts(lane, fallback_module.START_HOURS, model) >= fallback_module.START_LIMIT:
+            raise SeniorRefused(f'{refused}{fallback_module.START_LIMIT} {name} seniors started on '
+                                f'{lane} in {fallback_module.START_HOURS} hours')
         lane_class = None
         try:
             if issue:
                 reason, lane_class = issue_proof(lane, standard)
-            elif model == CLAUDE_SONNET:
+            elif fallback or model == CLAUDE_SONNET:
                 reason = private_reason(lane)
                 if reason is None:
                     stale, classes, security = proof_modules()
-                    node = fallback.read(lane, gh_read)
-                    reason = fallback.refusal(node, lane, stale, stale.wait_author_trusted,
-                                              junior_state)
+                    node = fallback_module.read(lane, gh_read)
+                    reason = fallback_module.refusal(node, lane, stale,
+                                                     stale.wait_author_trusted, junior_state)
             else:
                 stale, classes, security = proof_modules()
-                node = fallback.read(lane, gh_read)
-                reason = security.refusal(node, lane, fallback, stale,
+                node = fallback_module.read(lane, gh_read)
+                reason = security.refusal(node, lane, fallback_module, stale,
                                           stale.wait_author_trusted, classes, junior_state)
         except Exception as err:
             reason = ' '.join(str(err).split())[:200]
@@ -5260,6 +5582,12 @@ def refuse_sonnet_start(lane, session):
     """`refuse_claude_start` for a Claude Sonnet senior. Name: provisional, minted 2026-12-22
     (UTC)."""
     return refuse_claude_start(CLAUDE_SONNET, lane, session)
+
+
+def refuse_fallback_start(model, lane, session):
+    """`refuse_claude_start` for a senior the `senior-fallback` capability chooses, whatever its
+    model. Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    return refuse_claude_start(model, lane, session, fallback=True)
 
 
 def lane_states():
@@ -5572,9 +5900,21 @@ def start_run(args, admitted, held):
             raise Failure(str(err))
     need_directory(args.worktree)
     refuse_scratch(args.worktree)
-    model = args.model or role_model(role)
-    if silent is not None and silent.get('model') in TRAILERS:
-        model = silent['model']
+    if args.session:
+        session = args.session
+    else:
+        session = admitted['session'] if admitted is not None else mint_session()
+    try:
+        capability, choice = choose_start(role, args, brief, silent=silent)
+    except WaitForModel as err:
+        keep_waiting(session, role, start_target(args), err.waiting)
+        raise
+    model = choice['model']
+    if capability == 'senior-fallback' and (not args.detach or args.pull_request is None):
+        raise Failure('a senior-fallback senior needs --detach and --pull-request')
+    if capability == 'senior-fallback' and (swept_by is not None or requested_by is not None
+                                            or seat_session is not None):
+        raise SeniorRefused('senior-fallback senior refused: a pass starts it')
     orchestrator = load_orchestrator()
     # A queued Opus start is refused so that `drain` drops it.
     if admitted is not None and model in CLAUDE_OPUS_MODELS and role in LANE_ROLES:
@@ -5582,11 +5922,10 @@ def start_run(args, admitted, held):
     refuse_model(model, role)
     if model in CLAUDE_CODE_MODELS:
         refuse_claude_login(orchestrator)
-    if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        refuse_sonnet_review(brief.split('\n\nLauncher note (script/review_wait): ', 1)[0]
-                             if resume is not None else brief)
-    if role == REVIEW_ROLE and model not in CLAUDE_CODE_MODELS:
-        refuse_flash_review(brief, getattr(args, 'pull_request', None))
+    if role == REVIEW_ROLE and (capability is None or (args.model is None and silent is not None)):
+        if capability is None:
+            capability, _why = start_capability(role, args, brief)
+        check_review_listed(capability, model, start_non_public(role, args, brief), brief)
     if args.detach and model in CLAUDE_CODE_MODELS and role == REVIEW_ROLE:
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     refuse_resume(ids, resume, args.worktree, model)
@@ -5604,13 +5943,11 @@ def start_run(args, admitted, held):
     if ids.parse_brief_line(brief) is not None:
         raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
-        session = args.session
         agent, parent = minted_junior(ids, session)
         owner = owner_of(ids, parent)
     else:
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
-        session = admitted['session'] if admitted is not None else mint_session()
     fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES)
@@ -5620,7 +5957,10 @@ def start_run(args, admitted, held):
     if requested_by is not None and issue is not None:
         refuse_taken_issue(issue)
     lane_class = None
-    if model == CLAUDE_SONNET and claude_senior(model, role):
+    if capability == 'senior-fallback':
+        refuse_private_lane(args.pull_request)
+        held.append(refuse_fallback_start(model, args.pull_request, session))
+    elif model == CLAUDE_SONNET and claude_senior(model, role):
         held.append(refuse_sonnet_start(args.pull_request, session))
     elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
           and (args.pull_request is not None or issue is not None)):
@@ -5716,6 +6056,7 @@ def start_run(args, admitted, held):
             if requested_by is not None:
                 print(f'requested {session}')
             return 0
+    clear_start_waits(role, start_target(args))
     writes = role in WRITING_ROLES and issue is None
     try:
         claim_directory(state_path, session, args.worktree, writes,
@@ -5742,6 +6083,9 @@ def start_run(args, admitted, held):
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
+    if (getattr(args, 'model', None) is None and choice.get('entry') is not None
+            and args.pull_request is not None):
+        post_model_choice(args.pull_request, choice)
     if not args.detach:
         try:
             fd = take_lock(session_path(session, '.lock'))
@@ -5854,6 +6198,8 @@ def run_drain(args):
     refuse_gate()
     sweep_scratch()
     orchestrator = load_orchestrator()
+    began = None
+    tries = 0
     while True:
         try:
             policy = orchestrator.load_policy()
@@ -5861,8 +6207,14 @@ def run_drain(args):
             if remaining is not None and remaining < policy['reserve_usd']:
                 raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
                               f'{policy["reserve_usd"]:.2f} USD')
-            queued = [(entry.get('args') or {}).get('model')
-                      for entry in orchestrator.snapshot()['queue']]
+            entries = orchestrator.snapshot()['queue']
+            if began is None:
+                began = len(entries)
+            elif tries >= began:
+                if not entries:
+                    print('orchestrator: queue empty')
+                return 0
+            queued = [(entry.get('args') or {}).get('model') for entry in entries]
             models = {**ROUTES, **{f'entry {position}': model
                                    for position, model in enumerate(queued) if model is not None}}
             if flash_host_of(models, policy['flash_host']) is not None:
@@ -5879,13 +6231,47 @@ def run_drain(args):
             print(f"orchestrator: queued {result['position']} ({result['reason']})")
             return 0
         session = result['session']
+        tries += 1
         try:
             return run_start(queued_start(result['request']), admitted={'session': session})
+        except WaitForModel as err:
+            try:
+                orchestrator.release(session, orchestrator.default_state_path())
+            except orchestrator.Error as failed:
+                raise Failure(str(failed))
+            if not any(kind == 'provider' for _label, _reason, kind in err.waiting.reasons):
+                print(f"opencode_junior: dropped the queued start of "
+                      f"{result['request'].get('lane')}: {err}", file=sys.stderr)
+                continue
+            try:
+                decision = orchestrator.enqueue(orchestrator.default_state_path(),
+                                                result['request']['args'],
+                                                result['request']['owner'],
+                                                result['request']['lane'], str(err.waiting))
+            except orchestrator.GateClosed as gate:
+                raise Refusal(str(gate))
+            except orchestrator.Error as bad:
+                raise Failure(str(bad))
+            print(f"orchestrator: queued {decision['position']} ({err.waiting})")
+            continue
         except BaseException as err:
             try:
                 orchestrator.release(session, orchestrator.default_state_path())
             except orchestrator.Error as failed:
                 raise Failure(str(failed))
+            if isinstance(err, Failure) \
+                    and str(err).startswith('the pull request could not be read: '):
+                try:
+                    decision = orchestrator.enqueue(orchestrator.default_state_path(),
+                                                    result['request']['args'],
+                                                    result['request']['owner'],
+                                                    result['request']['lane'], str(err))
+                except orchestrator.GateClosed as gate:
+                    raise Refusal(str(gate))
+                except orchestrator.Error as bad:
+                    raise Failure(str(bad))
+                print(f"orchestrator: queued {decision['position']} ({err})")
+                continue
             # A capped or busy entry, or one of a refused senior, is dropped, so that it does not
             # hold the ones behind it.
             if not isinstance(err, (Capped, SeniorRefused, Busy, ClaudeLoginHeld)):
@@ -6273,6 +6659,8 @@ def run_status(args, count=None, now=None, refresh=True):
         age = None if fresh else launchable_age(record, clock)
         print(status_line(len(state['rows']), policy['slots'], launchable, len(state['queue']),
                           age))
+        for mark in recent_start_waits(clock()):
+            print(f"start wait {mark['target']} {mark['waiting']}")
         problem = record['problem']
         if problem is not None:
             if launchable is None:
@@ -6409,6 +6797,8 @@ def run_status(args, count=None, now=None, refresh=True):
     if refusals:
         message = ascii(collapse(refusals[0]['message']))[1:-1]
         print(f'refused {len(refusals)} in the last hour: {message}')
+    for mark in recent_start_waits((now or utc_clock)()):
+        print(f"start wait {mark['target']} {mark['waiting']}")
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
     print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
           f"exempt={json.dumps(policy['unfinished_exempt'])}")
@@ -6595,7 +6985,26 @@ def run_continue(args):
                           f'{args.pull_request}')
     recorded = row_model if state is None else state.get('model')
     kept = recorded if recorded in TRAILERS else None
-    model = args.model or kept or role_model(role)
+    given = None
+    stored = state or {}
+    if args.model is None and kept is not None:
+        model = kept
+    elif args.model is not None:
+        model = args.model
+    else:
+        given = read_text(args.message, 'message')
+        choice_args = types.SimpleNamespace(**vars(args))
+        choice_args.pull_request = stored.get('pull_request')
+        choice_args.issue = stored.get('issue')
+        choice_args.repository = stored.get('repository')
+        try:
+            _capability, choice = choose_start(role, choice_args, given)
+        except WaitForModel as err:
+            target = (stored.get('pull_request') or stored.get('issue')
+                      or stored.get('repository') or args.session)
+            keep_waiting(args.session, role, target, err.waiting)
+            raise
+        model = choice['model']
     if args.model is None and not args.detach:
         # a session that ran a Claude model is refused for that, whatever its role may start
         refuse_continue_claude(recorded)
@@ -6604,6 +7013,15 @@ def run_continue(args):
     refuse_continue_claude(row_model)
     if args.model is not None:
         trailer(args.model)
+    if role == REVIEW_ROLE:
+        if given is None:
+            given = read_text(args.message, 'message')
+        review_args = types.SimpleNamespace(**vars(args))
+        review_args.pull_request = stored.get('pull_request')
+        review_args.issue = stored.get('issue')
+        review_args.repository = stored.get('repository')
+        capability, _why = start_capability(role, review_args, given)
+        check_review_listed(capability, model, start_non_public(role, review_args, given), given)
     orchestrator = load_orchestrator()
     policy = None
     if slot is not None:
@@ -6635,7 +7053,8 @@ def run_continue(args):
     except stable.Error as err:
         raise Failure(str(err))
     need_directory(args.worktree)
-    given = read_text(args.message, 'message')
+    if given is None:
+        given = read_text(args.message, 'message')
     message = continue_message(model, given, role)
     info = export_session(binary, args.session, args.worktree)
     if not resumable(info, args.session, args.worktree):
@@ -6655,11 +7074,12 @@ def run_continue(args):
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
     run_args = ['--session', args.session, *model_args(model), '--', message]
-    stored = state or {}
     step, reason = ids.launch_step(role, given, continued=True)
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')
     state_path = orchestrator.default_state_path()
+    wait_target = (stored.get('pull_request') or stored.get('issue')
+                   or stored.get('repository') or args.session)
     if slot is not None:
         senior_owner = owner_of(ids, slot_record['parent'])
         try:
@@ -6672,6 +7092,7 @@ def run_continue(args):
             raise Failure(str(err))
         if not decision['admitted']:
             raise Failure(f"helper not admitted ({decision['reason']}); a helper is never queued")
+        clear_start_waits(role, wait_target)
         try:
             claim_directory(state_path, args.session, args.worktree, True, True, slot=slot)
             agent = agent_of_session(args.session)
@@ -6692,6 +7113,7 @@ def run_continue(args):
             except orchestrator.Error as err:
                 raise Failure(str(err))
             raise
+    clear_start_waits(role, wait_target)
     agent = agent_of_session(args.session)
     if agent is not None:
         write_run(ids, agent, (step, subject, reason))
@@ -6826,6 +7248,63 @@ def recent_refusals(now):
             found.append((when, mark))
     found.sort(key=lambda pair: pair[0])
     return [mark for _when, mark in found]
+
+
+def clear_start_waits(agent, target):
+    """Remove the waiting marks of `target` and `agent`. Name: provisional, minted 2026-12-30 (UTC)
+    by lane/876-capability-launcher."""
+    directory = os.path.dirname(session_path('x', WAITING_START_MARK))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith(WAITING_START_MARK):
+            continue
+        path = os.path.join(directory, name)
+        mark = read_state(path)
+        if isinstance(mark, dict) and mark.get('agent') == agent and mark.get('target') == target:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+
+def recent_start_waits(now):
+    """The waiting marks whose `at` is 0 to under `WAITING_START_SECONDS` seconds before the aware
+    `now`, one mark for each `(target, agent)` pair, the newest for each, oldest first by its `at`.
+    A folder it cannot list gives []; a mark that is not an object, whose `at` is not a time of
+    `utc_now`'s form, or whose `session`, `agent`, `target`, `capability` or `waiting` is not a
+    string is skipped. Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    directory = os.path.dirname(session_path('x', WAITING_START_MARK))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.endswith(WAITING_START_MARK):
+            continue
+        mark = read_state(os.path.join(directory, name))
+        if not isinstance(mark, dict):
+            continue
+        at = mark.get('at')
+        if not isinstance(at, str):
+            continue
+        try:
+            when = parse_utc(at)
+        except (TypeError, ValueError):
+            continue
+        if any(not isinstance(mark.get(key), str)
+               for key in ('session', 'agent', 'target', 'capability', 'waiting')):
+            continue
+        age = (now - when).total_seconds()
+        if 0 <= age < WAITING_START_SECONDS:
+            found.append((when, mark))
+    newest = {}
+    for when, mark in found:
+        key = (mark['target'], mark['agent'])
+        if key not in newest or when > newest[key][0]:
+            newest[key] = (when, mark)
+    return [mark for _when, mark in sorted(newest.values(), key=lambda pair: pair[0])]
 
 
 def minted_under(ids, records, junior, session):

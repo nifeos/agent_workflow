@@ -292,13 +292,13 @@ trusted as the launcher's queue is.
 
 ## The Sonnet senior
 
-A lane whose pull request carries `STOP sonnet-fallback` moves to a Claude Sonnet senior.
-`script/orchestrator pass` starts it, or the session that runs the orchestrator, or a shell on the
-host, from a checkout of nifeos/agent_workflow:
+A pull request with `STOP sonnet-fallback` goes to a Claude Sonnet senior, on the first
+answering `senior-fallback` entry in `[models.capabilities]`. `script/orchestrator pass` starts it,
+or an orchestrator session, or a host shell, from a nifeos/agent_workflow checkout:
 
 ```
 script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> \
-  --model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>
+  --detach --pull-request <owner>/<repo>#<N>
 ```
 
 The brief gives the event and, on a first start, the URLs of the two send-backs. The starter reads

@@ -1022,6 +1022,8 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_
 `Round.name_red`, `red_runs`, `red_repositories`, `main-red-failed`, `main-red-unprioritized` and
 `main-red-unread`.
 
+Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher: `provider_waiting`.
+
 Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817: `silent_twice` and
 the reason `no event twice`.
 
@@ -1859,9 +1861,18 @@ def launcher_message(err):
     return found[-1][len(PREFIX):] if found else None
 
 
+def provider_waiting(message):
+    """Whether `message` is a waiting message whose reasons include a provider hold. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    return bool(re.match(r'^no entry for \S+ can answer: ', message)
+                and re.search(r'provider \S+ held (?:month-used|no-credit|window-used|key-refused): '
+                              r'|the Claude subscription allowance is used up', message))
+
+
 def classify(message, record):
     """The pass's reason for a `junior-start` that did not start, from its whole message.
 
+    A waiting message whose reason is a provider hold (`provider_waiting`) is `host-refused`.
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued entry stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
@@ -1873,6 +1884,8 @@ def classify(message, record):
     """
     if message is None:
         return 'failed'
+    if provider_waiting(message):
+        return 'host-refused'
     session = re.escape(record['session'])
     pull_request = re.escape(record['pull_request'])
     waits = r'\); the hand-off waits'
@@ -3734,7 +3747,8 @@ class Round:
                     return 'started'
                 skipped.add(id(cand))
                 self.skip(record, reason, detail)
-                if self.flash is None and detail.startswith('no start on '):
+                if self.flash is None and (detail.startswith('no start on ')
+                                           or provider_waiting(detail)):
                     return 'settled'
                 if reason in STOPS:
                     stop_reason[0] = (reason, detail)
@@ -8639,7 +8653,11 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'start':
                 host_refused('pass a hold on the provider rests nothing', [
                     'no start on token-pass: the gateway has no prepaid credit left (since '
-                f'{ago(minutes=1)}); script/opencode_junior probe asks it again'] * 2)
+                    f'{ago(minutes=1)}); script/opencode_junior probe asks it again',
+                    'no entry for junior-engineer can answer: '
+                    'vercel/deepseek/deepseek-v4.1-flash-1214: provider token-pass-then-deepinfra '
+                    'held month-used: the Token Pass credits are used up until the next billing '
+                    'cycle'] * 2)
                 host_refused('pass disk floor rests nothing',
                              ('disk below floor', 'disk still below floor',
                               'remaining credit 0.50 USD is under reserve 1.00 USD',
@@ -15937,17 +15955,22 @@ def selftest(junior, module, chosen_part):
                     expect('provider the own drain of the launcher lets the pass reach its returns',
                            (module.snapshot()['queue'], len(seniors(r))), ([], 1))
 
-                refused = ('no start on token-pass: the Token Pass credits are used up (since '
-                       '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
-                with scratch() as home, routed(home, every):
-                    put_hold()
-                    hand_off(a, 20)
-                    hand_off(b)
-                    r = passed(Commands({('junior-start', a): refuse(refused)}))
-                    expect('provider a continued Vercel session stops only its own hand-off',
-                           (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
-                           ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
-                            True))
+                for refused in (
+                        'no start on token-pass: the Token Pass credits are used up (since '
+                        '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again',
+                        'no entry for junior-engineer can answer: '
+                        'vercel/deepseek/deepseek-v4.1-flash-1214: provider '
+                        'token-pass-then-deepinfra held month-used: the Token Pass credits are '
+                        'used up until the next billing cycle'):
+                    with scratch() as home, routed(home, every):
+                        put_hold()
+                        hand_off(a, 20)
+                        hand_off(b)
+                        r = passed(Commands({('junior-start', a): refuse(refused)}))
+                        expect('provider a continued Vercel session stops only its own hand-off',
+                               (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
+                               ([('junior-start', a), ('junior-start', b)],
+                                [f'skip {a} host-refused'], True))
 
             # -- take --
 
@@ -16912,7 +16935,9 @@ def selftest(junior, module, chosen_part):
 
             def sonnet_starts_in(result):
                 return [call for call in result.commands.calls
-                        if call[2] == 'start' and junior.CLAUDE_SONNET in call]
+                        if call[2] == 'start' and '--model' not in call
+                        and len(call) > 4
+                        and os.path.basename(call[4]).startswith('sonnet--')]
 
             def sonnet_parts(result):
                 return [part for part in result.parts
@@ -16924,9 +16949,24 @@ def selftest(junior, module, chosen_part):
 
             def sonnet_argv(worktree=tree, number=3):
                 return [sys.executable, script, 'start', worktree, sonnet_brief(number),
-                        '--agent', 'senior-engineer', '--parent', 'none', '--model',
-                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}',
-                        '--chosen']
+                        '--agent', 'senior-engineer', '--parent', 'none',
+                        '--detach', '--pull-request', f'nifeos/r#{number}', '--chosen']
+
+            @contextlib.contextmanager
+            def owner_config(text):
+                """A temporary `REPO_OWNER_CONFIG` for one case."""
+                home = os.path.dirname(os.environ['XDG_STATE_HOME'])
+                path = os.path.join(home, 'capabilities.toml')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                before = os.environ.pop('REPO_OWNER_CONFIG', None)
+                os.environ['REPO_OWNER_CONFIG'] = path
+                try:
+                    yield path
+                finally:
+                    os.environ.pop('REPO_OWNER_CONFIG', None)
+                    if before is not None:
+                        os.environ['REPO_OWNER_CONFIG'] = before
 
             def entries():
                 return memory().get('sonnets', {})
@@ -16954,6 +16994,86 @@ def selftest(junior, module, chosen_part):
                         got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
                                for minutes in (1, 61, 600)]
                     expect('sonnet again while its senior runs', got, [0, 0, 0])
+
+                with lanes():
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "claude-code/claude-opus-5.5"\n'
+                                      'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet configured senior-fallback model',
+                           [call for call in r.commands.calls if call[2] == 'start'],
+                           [sonnet_argv()])
+
+                with lanes():
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
+                                      'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet start on a non-Sonnet entry names no model',
+                           [call for call in r.commands.calls if call[2] == 'start'],
+                           [sonnet_argv()])
+
+                with lanes():
+                    gh = Board(lane())
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "claude-code/claude-opus-5.5"\n'
+                                      'non_public = false\n'):
+                        r = passing(gh)
+                    expect('sonnet waiting counted without a start',
+                           ([call for call in r.commands.calls if call[2] == 'start'],
+                            sonnet_parts(r)),
+                           ([], [f'sonnet-waits 1 ({sonnet_pr} no entry for senior-fallback can '
+                                 'answer: claude-code/claude-opus-5.5: it may see public text only)']))
+
+                with lanes():
+                    gh = Board(lane())
+                    senior_ran('flash-1',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    senior_ran('flash-2',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    with owner_config(
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "vercel/deepseek/deepseek-v4.1-flash-1214"\n'
+                            'non_public = false\n'
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "claude-code/claude-sonnet-5.6"\n'
+                            'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet runs of another model hold the lane',
+                           (sonnet_starts_in(r), sonnet_parts(r)),
+                           ([], [f'sonnet-held 1 ({sonnet_pr} 2 runs did not move it)',
+                                 f'asked 1 ({sonnet_pr} runs)']))
+
+                with lanes():
+                    gh = Board(lane())
+                    invalid = ('[[models.capabilities.senior-fallback]]\n'
+                               'unknown = true\n')
+                    bad_path = os.path.join(os.path.dirname(os.environ['XDG_STATE_HOME']),
+                                            'capabilities.toml')
+                    resolved[(bad_path, invalid.encode('utf-8'))] = resolve()
+                    real_load_repo_script = junior.load_repo_script
+
+                    def valid_triage_config(name, *args, **kwargs):
+                        loaded = real_load_repo_script(name, *args, **kwargs)
+                        if name == 'triage':
+                            loaded.config = types.SimpleNamespace(
+                                load=lambda env=None: shipped.settings)
+                        return loaded
+
+                    junior.load_repo_script = valid_triage_config
+                    try:
+                        with owner_config(invalid):
+                            r = passing(gh)
+                    finally:
+                        junior.load_repo_script = real_load_repo_script
+                    expect('sonnet settings failure counted without a start',
+                           ([call for call in r.commands.calls if call[2] == 'start'],
+                            sonnet_parts(r)),
+                           ([], [f"sonnet-failed 1 ({sonnet_pr} {bad_path}: unknown key 'unknown' "
+                                 "in entry 0 of capability 'senior-fallback' in "
+                                 "[models.capabilities])"]))
 
                 with lanes():
                     gh = Board(lane())
@@ -23125,8 +23245,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('ask causes of the real security test',
                        ([asks.cause_of(one) for one in found],
                         [asks.cause_of('sonnet senior refused: ' + one) for one in found],
-                        [asks.cause_of('opus senior refused: ' + one) for one in found]),
-                       (want, want, want))
+                        [asks.cause_of('opus senior refused: ' + one) for one in found],
+                        [asks.cause_of('senior-fallback senior refused: ' + one)
+                         for one in found]),
+                       (want, want, want, want))
 
                 with lanes():
                     gh = Board(lane())
@@ -27079,16 +27201,17 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 try:
                     review_wait.fetch_pull_request = lambda _pr: {'comments': [], 'reviews': []}
                     review_wait.load_stale_lanes = lambda: Trusted
-                    plan = review_wait.review_model(
-                        'plan https://github.com/nifeos/r/pull/3\n', run=read_review)
-                    final = review_wait.review_model(
+                    plan = review_wait.review_choice(
+                        'plan https://github.com/nifeos/r/pull/3\n', run=read_review, tried=[])
+                    final = review_wait.review_choice(
                         'final https://github.com/nifeos/r/pull/3\n', run=read_review,
-                        pr='nifeos/r#3')
+                        pr='nifeos/r#3', tried=[])
                 finally:
                     review_wait.fetch_pull_request = real_fetch
                     review_wait.load_stale_lanes = real_stale
                 expect('security: its reviews go to Opus',
-                       (review_list, plan, final),
+                       (review_list, (plan['model'], plan['why']),
+                        (final['model'], final['why'])),
                        (([review_ask], [f'review-asked 1 ({sonnet_pr} plan)']),
                         (junior.CLAUDE_OPUS, 'it carries the security label'),
                         (junior.CLAUDE_OPUS, 'it carries the security label')))
