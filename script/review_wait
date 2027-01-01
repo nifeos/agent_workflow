@@ -6165,10 +6165,10 @@ def selftest_week(check, home):
     """The Claude week limit in `review_wait`: the gate on urgent, blocking, security, red-main,
     medium, medium-security and low-risk work, the queue's `week_reason`, the reset and the notes
     that this script does not print."""
-    global run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice
+    global run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice
     launcher, orchestrator = load_launcher(), load_orchestrator()
     trust = load_stale_lanes().trusted_authors()[0].trust
-    real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice,
+    real = (run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice,
             trust.gh)
     session = 'ses_' + '0' * 26
     ids = launcher.load_agent_id()
@@ -6276,7 +6276,7 @@ def selftest_week(check, home):
         return {'comments': [], 'reviews': []}
 
     def fake_state(_pr):
-        return 'OPEN'
+        return 'OPEN', ''
 
     def fake_spawn(name):
         spawns.append(name)
@@ -6378,7 +6378,7 @@ def selftest_week(check, home):
                 if line.startswith('review wait ')]
 
     run_launcher, fetch_pull_request = fake_launcher, fake_fetch
-    fetch_state, spawn = fake_state, fake_spawn
+    fetch_state_body, spawn = fake_state, fake_spawn
     own_text, post_choice = (lambda item: True), (lambda _pr, _text: True)
     trust.gh = fake_gh
     try:
@@ -6610,7 +6610,7 @@ def selftest_week(check, home):
               (code, out, err.strip()),
               (1, [], f'review_wait: the review of {pr5} is gone from the queue'))
     finally:
-        run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice, trust.gh \
+        run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice, trust.gh \
             = real
 
 
