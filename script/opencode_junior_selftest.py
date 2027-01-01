@@ -16514,6 +16514,231 @@ def selftest_base(expect):
     selftest_parts_listed(expect)
 
 
+
+def selftest_waits(expect):
+    """Waiting records on the launcher: `--waiting` refusals, a waiting start that a kept slot
+    does not refuse, `continue --waiting` on a resumable and an unresumable session, and the
+    `slot` and `waiting` lines of `status`. Stand-ins only; no model, no network."""
+    script = os.path.abspath(__file__)
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_BIN', 'HOME', 'OPENCODE_JUNIOR_LAUNCHED',
+             'OPENCODE_SESSION_ID', 'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_SAY',
+             'FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_RUN_DONE', 'GIT_CEILING_DIRECTORIES')
+    previous = {name: os.environ.get(name) for name in names}
+    original_path = os.environ.get('PATH') or os.defpath
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            for name in names:
+                os.environ.pop(name, None)
+            worktree = os.path.join(tmp, 'worktree')
+            other = os.path.join(tmp, 'other')
+            os.makedirs(worktree)
+            os.makedirs(other)
+            policy = os.path.join(tmp, 'policy.toml')
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n')
+            ledger = os.path.join(tmp, 'agents.jsonl')
+            env = {name: value for name, value in os.environ.items()
+                   if not name.startswith('FAKE_OPENCODE_') and not name.startswith('GIT_')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=policy, AGENT_WORKFLOW_LEDGER=ledger,
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
+                       PYTHONDONTWRITEBYTECODE='1')
+            env['PATH'] = gh_stand_in(tmp) + os.pathsep + original_path
+            state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+            sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+
+            def run(*args, extra=None):
+                call_env = dict(env)
+                if extra:
+                    for name, value in extra.items():
+                        if value is None:
+                            call_env.pop(name, None)
+                        else:
+                            call_env[name] = value
+                r = subprocess.run([script, *args], env=call_env, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=60)
+                return r.returncode, r.stdout, r.stderr
+
+            def write_state(state):
+                os.makedirs(os.path.dirname(state_path), exist_ok=True)
+                with open(state_path, 'w', encoding='utf-8') as f:
+                    json.dump(state, f)
+
+            def load_state():
+                with open(state_path, encoding='utf-8') as f:
+                    return json.load(f)
+
+            def write_file(name, text):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                return path
+
+            def session_of(out):
+                found = re.search(SESSION_FORM, out)
+                return found.group(0) if found else ''
+
+            def wait_ended(session):
+                run('wait', session, '--timeout', '30')
+
+            brief = write_file('brief.md', 'The event is the end of a wait on o/r#7: its wait '
+                               'for architect is over.\n')
+            message = write_file('message.md', 'The event is the end of a wait on o/r#7: its '
+                                 'wait for architect is over.\n')
+            refused = [
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--pull-request', 'o/r#7', '--waiting', 'o/r#7'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--pull-request', 'o/r#7', '--waiting', 'bad'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--issue', 'o/r#7', '--waiting', 'o/r#8'),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--pull-request', 'o/r#7', '--waiting', 'o/r#7',
+                    extra={'OPENCODE_JUNIOR_LAUNCHED': '1'}),
+            ]
+            expect('waiting --waiting refusals',
+                   [(code, ('--waiting needs --detach and an issue' in err,
+                            '--waiting must name the --issue it takes up' in err,
+                            'inside a lane session' in err))
+                    for code, _out, err in refused],
+                   [(1, (True, False, False)), (1, (True, False, False)),
+                    (1, (False, True, False)), (1, (False, False, True))])
+
+            write_state({'rows': [], 'queue': [], 'last_prune': None,
+                         'kept': {'slots': 2, 'at': datetime.datetime.now(
+                             datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}})
+            new_work = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                           'none', '--detach', '--pull-request', 'o/r#8')
+            waiting_start = run('start', worktree, brief, '--agent', 'senior-engineer',
+                                '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                                '--waiting', 'o/r#7')
+            waiting_session = session_of(waiting_start[1])
+            if waiting_session:
+                wait_ended(waiting_session)
+            queued = load_state().get('queue') or []
+            expect('waiting start --waiting admits a slot a kept slot refuses new work',
+                   (new_work[0], 'orchestrator: queued' in new_work[1], waiting_start[0],
+                    bool(waiting_session), len(queued),
+                    queued[0].get('args', {}).get('pull_request') if queued else None),
+                   (0, True, 0, True, 1, 'o/r#8'))
+
+            write_state({'rows': [
+                {'session': 'ses_' + 'l' * 26, 'owner': 'o', 'lane': 'o/r#8',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()},
+                {'session': 'ses_' + 'm' * 26, 'owner': 'o', 'lane': 'o/r#9',
+                 'started': '2026-12-01T11:00:00Z', 'heartbeat': '2026-12-01T11:00:00Z',
+                 'pid': os.getpid()}], 'queue': [], 'last_prune': None})
+            refused_slot = run('start', worktree, brief, '--agent', 'senior-engineer',
+                               '--parent', 'none', '--detach', '--pull-request', 'o/r#7',
+                               '--waiting', 'o/r#7')
+            expect('waiting start never queues when the slot is refused',
+                   (refused_slot[0],
+                    'not admitted (slots full' in refused_slot[2]
+                    and 'a waiting issue takes the next free slot' in refused_slot[2],
+                    load_state().get('queue')),
+                   (1, True, []))
+
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            started = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                          'none', '--detach', '--pull-request', 'o/r#7')
+            old = session_of(started[1])
+            if old:
+                wait_ended(old)
+            old_state = read_state(os.path.join(sessions, f'{old}.json')) or {}
+            record = {'issue': 'o/r#7', 'owner': old_state.get('owner'), 'session': old,
+                      'worktree': worktree, 'pull_request': 'o/r#7',
+                      'wait': {'kind': 'architect', 'target': None, 'date': None},
+                      'since': '2026-12-01T11:30:00Z'}
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            no_record = run('continue', worktree, old, message, '--detach', '--waiting', 'o/r#7')
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': [record]})
+            other_worktree = run('continue', other, old, message, '--detach', '--waiting',
+                                 'o/r#7')
+            unresumable = run('continue', worktree, old, message, '--detach', '--waiting',
+                              'o/r#7', extra={'FAKE_OPENCODE_EXPORT': None})
+            expect('waiting continue --waiting refusals',
+                   (no_record[0], other_worktree[0], unresumable[0],
+                    'no waiting record for o/r#7 names session ' in no_record[2],
+                    'does not belong' in other_worktree[2],
+                    f'no session {old} in {worktree}' in unresumable[2],
+                    load_state().get('rows')),
+                   (1, 1, 2, True, True, True, []))
+
+            release = os.path.join(tmp, 'release')
+            running = run('continue', worktree, old, message, '--detach', '--waiting', 'o/r#7',
+                          extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release} ]; do sleep '
+                                 f'0.05; done', 'FAKE_OPENCODE_RUN_DONE': release})
+            row = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                rows = [one for one in load_state().get('rows', [])
+                        if one.get('session') == old]
+                if rows:
+                    row = rows[0]
+                    break
+                time.sleep(0.05)
+            running_state = read_state(os.path.join(sessions, f'{old}.json')) or {}
+            with open(release, 'w', encoding='utf-8'):
+                pass
+            if old:
+                wait_ended(old)
+            expect('waiting continue --waiting resumes the session in its slot',
+                   (running[0], session_of(running[1]) == old,
+                    (row or {}).get('lane'), running_state.get('owner'),
+                    old_state.get('owner'), old_state.get('issue'), old_state.get('pull_request')),
+                   (0, True, 'o/r#7', old_state.get('owner'), old_state.get('owner'), None,
+                    'o/r#7'))
+
+            slot = 'ses_' + 'q' * 26
+            helper = 'ses_' + 'h' * 26
+            os.makedirs(sessions, exist_ok=True)
+            for name, state in ((slot, {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                                        'step': 'build'}),
+                                (helper, {'session': helper, 'step': 'plan-review'})):
+                with open(os.path.join(sessions, f'{name}.json'), 'w', encoding='utf-8') as f:
+                    json.dump(state, f)
+            write_state({
+                'rows': [{'session': slot, 'owner': 'o', 'lane': 'o/r#1',
+                          'started': '2026-12-31T11:30:00Z',
+                          'heartbeat': '2026-12-31T11:30:00Z', 'pid': os.getpid()}],
+                'helpers': [{'session': helper, 'slot': slot, 'owner': 'o', 'lane': 'o/r#1',
+                             'started': '2026-12-31T11:31:00Z',
+                             'heartbeat': '2026-12-31T11:31:00Z', 'pid': os.getpid()}],
+                'queue': [], 'last_prune': None,
+                'waiting': [{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
+                             'worktree': worktree, 'pull_request': None,
+                             'wait': {'kind': 'architect', 'target': None, 'date': None},
+                             'since': '2026-12-31T11:30:00Z'}]})
+            code, out, _err = run('status')
+            lines = out.split('\n')
+            slot_lines = [line for line in lines if line.startswith(f'slot {slot} ')]
+            waiting_lines = [line for line in lines if line.startswith('waiting ')]
+            expect('waiting status prints one slot line and one waiting line',
+                   (code, len(slot_lines),
+                    slot_lines[0].startswith(
+                        f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
+                        f'since=2026-12-31T11:30:00Z held='),
+                    waiting_lines),
+                   (0, 1, True,
+                    [f'waiting o/r#2 owner=o waits=architect since=2026-12-31T11:30:00Z '
+                     f'session={slot}']))
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        os.environ['PATH'] = original_path
+
 def selftest_helpers(expect):
     """Helpers in a slot (#890): the `--slot` refusals, a helper that takes no slot, the helper
     limit, a slot whose senior has ended, a paused fleet, one real run with the helper server and
@@ -17918,6 +18143,7 @@ SELFTEST_PARTS = (
     ('reasoning', selftest_reasoning),
     ('steps', selftest_steps),
     ('stop', selftest_stop),
+    ('waits', selftest_waits),
     ('claude-1', selftest_claude_1),
     ('claude-2', selftest_claude_2),
     ('claude-3', selftest_claude_3),
