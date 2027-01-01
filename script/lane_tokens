@@ -62,13 +62,13 @@ Name: provisional, minted 2026-12-14 (UTC) in nifeos/agent_workflow.
 
 import collections
 import datetime
-import glob
 import importlib.machinery
 import importlib.util
 import json
 import os
 import sqlite3
 import sys
+import threading
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STEP_REPORT_PATH = os.path.join(ROOT, 'step_report.py')
@@ -160,42 +160,6 @@ def norm(text):
     return " ".join((text or "").split()).lower()[:300]
 
 
-def text_of(content):
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return " ".join(block.get("text", "") for block in content if isinstance(block, dict))
-    return ""
-
-
-def usage_of(record):
-    """The token counts of one assistant record, or None when it carries none."""
-    message = record.get("message") or {}
-    usage = message.get("usage") or {}
-    if not usage:
-        return None
-    return {
-        "input": usage.get("input_tokens", 0) or 0,
-        "output": usage.get("output_tokens", 0) or 0,
-        "cache_read": usage.get("cache_read_input_tokens", 0) or 0,
-        "cache_write": usage.get("cache_creation_input_tokens", 0) or 0,
-    }
-
-
-def moment_of(record):
-    stamp = record.get("timestamp") or ""
-    if not stamp:
-        return None
-    try:
-        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def claude_files(root):
-    return sorted(glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True))
-
-
 def claude_layers(files, calls):
     """`{subagent_type or main: counts}` for the Claude Code store, from `claude_scan`'s files."""
     rows = collections.defaultdict(empty)
@@ -262,6 +226,63 @@ def opencode_rows(path, since, until):
     for agent in list(rows):
         rows[agent]["agents"] = len(sessions[agent])
     return rows, None
+
+
+def opencode_both(path, since, until, index, step):
+    """`(layer_rows, step_rows, error)` from the opencode store in one pass."""
+    handle_map, runs = index
+    rows = collections.defaultdict(empty)
+    sessions = collections.defaultdict(set)
+    step_rows = {}
+    uri = "file:%s?mode=ro" % path
+    connection = None
+    try:
+        connection = sqlite3.connect(uri, uri=True)
+        cursor = connection.execute(
+            "select data, time_created, session_id from session_message "
+            "where type = 'assistant' and time_created >= ? and time_created <= ?",
+            (int(since.timestamp() * 1000), int(until.timestamp() * 1000)))
+        for data, stamp, session in cursor:
+            try:
+                record = json.loads(data)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            tokens = record.get("tokens") or {}
+            if not tokens or not isinstance(tokens, dict):
+                continue
+            moment = datetime.datetime.fromtimestamp(stamp / 1000, datetime.timezone.utc)
+            if not (since <= moment <= until):
+                continue
+            agent = record.get("agent") or "other"
+            row = rows[agent]
+            sessions[agent].add(session)
+            cache = tokens.get("cache") or {}
+            if not isinstance(cache, dict):
+                cache = {}
+            fields = {
+                "input": tokens.get("input", 0) or 0,
+                "output": (tokens.get("output", 0) or 0) + (tokens.get("reasoning", 0) or 0),
+                "cache_read": cache.get("read", 0) or 0,
+                "cache_write": cache.get("write", 0) or 0,
+            }
+            for field in FIELDS:
+                row[field] += fields[field]
+            row["messages"] += 1
+            step_name = step.step_at(runs, handle_map.get(session), moment)
+            step.add_message(step_rows, step_name, session, fields)
+    except sqlite3.Error as error:
+        return None, None, str(error)
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+    for agent in list(rows):
+        rows[agent]["agents"] = len(sessions[agent])
+    return rows, step_rows, None
 
 
 def equivalent(row):
@@ -400,22 +421,33 @@ def report(args, github=None):
         print("lane_tokens: cannot read the agent ledger %s: %s" % (ledger, err),
               file=sys.stderr)
         return 1
+    result = {}
+
+    def run_github():
+        try:
+            result["value"] = (github or live_github)(since.date(), until.date())
+        except BaseException as error:  # noqa: BLE001
+            result["error"] = error
+
+    if github is None:
+        loaded_lane_measures()
+    worker = threading.Thread(target=run_github, daemon=True)
+    worker.start()
     files, calls, claude_step_rows = step.claude_scan(claude_root, since, until, index)
     claude = group(claude_layers(files, calls))
-    opencode, problem = opencode_rows(db, since, until)
+    opencode, opencode_step_rows, problem = opencode_both(db, since, until, index, step)
+    worker.join()
     if problem is not None:
         print("lane_tokens: cannot read the opencode store: %s" % problem, file=sys.stderr)
         return 1
-    opencode_step_rows, problem = step.opencode_steps(db, since, until, index)
-    if problem is not None:
-        print("lane_tokens: cannot read the opencode store: %s" % problem, file=sys.stderr)
-        return 1
+    if "error" in result:
+        err = result["error"]
+        if isinstance(err, (RuntimeError, ValueError, KeyError, OSError)):
+            print("lane_tokens: the per-step table failed: %s" % err, file=sys.stderr)
+            return 1
+        raise err
+    measures, issues = result["value"]
     token_rows = step.merge_token_rows(claude_step_rows, opencode_step_rows)
-    try:
-        measures, issues = (github or live_github)(since.date(), until.date())
-    except (RuntimeError, ValueError, KeyError, OSError) as err:
-        print("lane_tokens: the per-step table failed: %s" % err, file=sys.stderr)
-        return 1
     findings = step.finding_rows(measures)
     escaped = step.escaped_rows(issues)
     data = step.step_table_data(token_rows, findings, escaped)
@@ -760,6 +792,31 @@ def selftest():
                   ("claude" in payload, "opencode" in payload), (True, True))
         except ValueError:
             check("report: json parses", False, True)
+
+        def failing_github(since_date, until_date):
+            raise RuntimeError("gh failed")
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = report(["--since", "2026-12-13", "--until", "2026-12-14",
+                           "--claude-dir", os.path.join(attr, "claude", "projects"),
+                           "--opencode-db", attr_db, "--ledger", ledger],
+                          github=failing_github)
+        check("report: a failed GitHub read exits 1", code, 1)
+        check("report: a failed GitHub read prints one line",
+              "the per-step table failed" in err.getvalue(), True)
+        bad_db = os.path.join(attr, "bad.db")
+        with open(bad_db, "w") as f:
+            f.write("not sqlite")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = report(["--since", "2026-12-13", "--until", "2026-12-14",
+                           "--claude-dir", os.path.join(attr, "claude", "projects"),
+                           "--opencode-db", bad_db, "--ledger", ledger],
+                          github=fake_github)
+        check("report: an unreadable opencode store exits 1", code, 1)
+        check("report: an unreadable opencode store prints a line",
+              "cannot read the opencode store" in err.getvalue(), True)
 
     if failures:
         return 1

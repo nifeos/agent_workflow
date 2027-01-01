@@ -601,6 +601,8 @@ def summarize(fetch, since, until, token_rows=None, ledger=None, claude_dir=None
             print(f'lane_measures: no Claude Code store at {claude_dir}', file=sys.stderr)
         else:
             try:
+                with os.scandir(claude_dir):
+                    pass
                 _, _, claude_steps = step.claude_scan(claude_dir, start, end, index)
             except OSError as err:
                 print(f'lane_measures: cannot read the Claude Code store {claude_dir}: {err}',
@@ -1646,6 +1648,20 @@ def selftest():
                       opencode_db=missing)
         expect('summarize stores: empty Claude store is read',
                'no Claude Code store at' in errs.getvalue(), False)
+        unreadable_claude = os.path.join(tmp, 'unreadable-claude')
+        os.makedirs(unreadable_claude)
+        os.chmod(unreadable_claude, 0)
+        try:
+            errs = io.StringIO()
+            with contextlib.redirect_stderr(errs):
+                summarize(fake_pages(), datetime.date(2026, 12, 7),
+                          datetime.date(2026, 12, 8), token_rows=None,
+                          ledger=missing, claude_dir=unreadable_claude,
+                          opencode_db=missing)
+            expect('summarize stores: unreadable Claude line',
+                   'cannot read the Claude Code store' in errs.getvalue(), True)
+        finally:
+            os.chmod(unreadable_claude, 0o700)
         bad_ledger = os.path.join(tmp, 'unreadable-ledger')
         with open(bad_ledger, 'w') as f:
             f.write('{}\n')
