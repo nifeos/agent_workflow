@@ -4,7 +4,7 @@ environment.
 
     script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
                        [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]
-                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
+                       [--egress github] [--model ROUTE] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...
     script/sandbox probe [--private PATH]... [--runtime crun|runsc] [--egress github]
     script/sandbox --selftest
 
@@ -18,7 +18,7 @@ holding only the mount points and those links, so nothing comes from an image, a
 system that is read-only; podman's own `/proc` in its own PID namespace, with `/proc/keys` masked, a
 `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
 session directory are the only places it can write; no network, since the sandbox has only a
-loopback interface, and no way out unless `--egress github` is given; no capability and no new
+loopback interface, and no way out unless `--egress github` or `--model` is given; no capability and no new
 privilege; podman's default seccomp profile extended to refuse the kernel keyring calls, the
 namespace and mount calls, the process inspection calls and the kernel and system administration
 calls, so no nested namespace exists, no process can attach to another with `ptrace` or read its
@@ -46,10 +46,21 @@ token sockets, and `network=none` gives runsc its own loopback.
 nothing else. Before podman starts, the launcher starts the proxy of `script/sandbox_egress.py` in
 its own process, on a Unix socket in a directory of this run alone, and binds that directory
 read-only at `/run/egress` in the sandbox. A read-only mount does not stop `connect`, and the
-sandbox still has no network, so the socket is the only way out. In the sandbox `forward`, from a
+sandbox still has no network, so the egress socket is the only way to those hosts. In the sandbox `forward`, from a
 copy of the module in that directory, listens on `127.0.0.1:3128`, sets `HTTPS_PROXY` and runs
 COMMAND. The proxy decides, outside the sandbox, so nothing inside can change its answer; `forward`
 is no part of the boundary.
+
+`--model ROUTE` gives one run a model proxy on its loopback, through `serve` of `script/sandbox_model.py` as
+a child in a session of its own with an environment the launcher builds. ROUTE is `vercel` (the Vercel AI
+Gateway with opencode's key), `claude` (Anthropic with Claude Code's login) or `gateway` (the address in
+the host's `opencode.json` with its key file). The launcher mounts the run's directory read-only at
+`/run/egress` and runs `forward` with `--model-socket /run/egress/model` on `127.0.0.1:3129`, and builds
+each route's environment from nothing: `vercel` sets `OPENCODE_CONFIG_CONTENT` with the placeholder and
+loopback address; `claude` sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_OAUTH_TOKEN`; `gateway` copies only
+`name`, `package`, `compatibility` and `models` from `OPENCODE_CONFIG` and rebuilds `settings`, so no key,
+address or path reaches the plan. `--pass-environment` of a model credential or `OPENCODE_CONFIG_CONTENT`
+is refused with `--model`. Without `--egress github`, `forward` sets no `HTTPS_PROXY` and removes the proxy variables. The model log is `<root>/.model/<session>.log`.
 
 `--token ROLE:OWNER/NAME`, with `--egress github`, lets `git` over `https://github.com` and `gh`
 work in the run as that role. The launcher starts `serve` of `script/sandbox_token.py` as a child in
@@ -93,7 +104,8 @@ ended exits 128 plus the signal's number; a run that a signal ends before its co
 comes while podman starts; 127 when the command is not found and 126 when it cannot run; `run`
 removes its container in each case.
 A token broker that does not start is exit 3. A revocation that GitHub does not confirm keeps
-COMMAND's code and prints a line on standard error.
+COMMAND's code and prints a line on standard error. A model proxy that does not start is exit 3; a
+model proxy that does not end cleanly keeps COMMAND's exit code and prints a line on standard error.
 
 ENVIRONMENT. The boundary is measured against the passwd home, the session root is its
 `.local/state/agent_workflow-sandbox` and podman is `/usr/bin/podman`; no environment variable
@@ -103,6 +115,10 @@ gives the session bus path that `probe` measures. Inside the sandbox the environ
 `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the passed names. With `--egress`,
 `forward` also sets `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` and `no_proxy`, and removes
 `HTTP_PROXY`, `http_proxy`, `ALL_PROXY` and `all_proxy`, whatever `--pass-environment` copied.
+With `--model`, `vercel` sets `OPENCODE_CONFIG_CONTENT`, `claude` sets `ANTHROPIC_BASE_URL` and
+`CLAUDE_CODE_OAUTH_TOKEN`, and `gateway` sets `OPENCODE_CONFIG_CONTENT`, each from nothing;
+`--pass-environment` of a model credential or `OPENCODE_CONFIG_CONTENT` is refused. With `--model` and
+without `--egress github`, `forward` sets no `HTTPS_PROXY` and removes the proxy variables.
 With `--token`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_KEY_1`, `GIT_CONFIG_VALUE_0` and
 `GIT_CONFIG_VALUE_1` are set and `/run/egress/bin` begins `PATH`, whatever was copied.
 
@@ -111,9 +127,10 @@ FILES. The session root and each session directory are mode 0700. The passwd hom
 home or absolute, and a line beginning with `#` is a comment; `XDG_CONFIG_HOME` may name another
 such file. The passwd home's `.config/agent_workflow/installation_token.toml` (or the path in
 `INSTALLATION_TOKEN_CONFIG`, or one under `XDG_CONFIG_HOME`) holds the Apps' key files, which are
-private too. A run with `--egress` keeps the proxy's socket and the copy of the module in
-`/run/user/<uid>/agent_workflow-sandbox/egress/<run>/` while it runs, and appends one line for each
-request to `<root>/.egress/<session>.log`.
+private too. A run with `--egress` or `--model` keeps its run directory, holding a copy of
+`sandbox_egress.py`, under `/run/user/<uid>/agent_workflow-sandbox/egress/<run>/` while it runs; with
+`--egress` it holds `socket` and writes `<root>/.egress/<session>.log`; with `--model` it holds `model`
+and writes `<root>/.model/<session>.log`, whose directory is mode 0700.
 With `--token`, the run's directory also holds the socket `token`, `sandbox_token.py` and, where the
 host has `gh`, `bin/gh`, and `<root>/.token/<session>.log` gets the broker's lines.
 
@@ -122,6 +139,7 @@ EXAMPLES.
     script/sandbox run --session lane --read-only ~/projects/nife -- true
     script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
     script/sandbox run --session lane --egress github -- git ls-remote https://github.com/nifeos/agent_workflow
+    script/sandbox run --session lane --model vercel -- true
     script/sandbox run --session lane --egress github \
         --token junior-engineer:calef/agent-workflow-permission-canary -- gh pr list
     script/sandbox run --session build --runtime runsc -- \
@@ -142,7 +160,7 @@ same memory size; under runsc `TasksMax` counts gVisor's host tasks, about two f
 the measured run, so fewer than 4096 processes fit, and a run that passes the memory limit ends
 whole with exit 137. The sandbox replaced bubblewrap because a ruling chose podman for its
 seccomp profile and its configuration. There is no Landlock layer inside. There is no resolver, and
-without `--egress` nothing is reached. With it, what a session can read it can send to GitHub, to
+without `--egress github` or `--model` nothing is reached. With `--egress github`, what a session can read it can send to GitHub, to
 any repository or gist that its token may write, or to an account whose token it carries itself. A
 program that does not read `HTTPS_PROXY` reaches nothing, and that includes `git` over SSH. The log
 of a session name grows with each run and nothing trims it. After a launcher is killed with
@@ -192,10 +210,16 @@ A token log grows with each run and nothing trims it. The run ends only when Git
 revocation, which can take a minute, or three when the network is gone. A kill of the whole control
 group, or a crash of the host, leaves the token valid for up to an hour. A signal that comes while
 the first token is being minted takes effect when the mint ends or its time limit is over. `SIGQUIT`
-ends the container, as the other three signals do; with `--egress`, COMMAND does not get it, because
-`forward` passes on those three alone, and is killed when the container ends.
+ends the container, as the other three signals do; with `--egress` or `--model`, COMMAND does not
+get it, because `forward` passes on those three alone, and is killed when the container ends.
+With `--model`, the model proxy's limits are in `script/sandbox_model.py`, every process of the session
+can make model calls on the account of the proxy's credential (read from the host's store, login or
+key file outside the sandbox), and its standard error is discarded, so a traceback from a request
+over its memory limit reaches neither the launcher nor the session.
 
-Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
+Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242). `MODEL_SOCKET`,
+`MODEL_CREDENTIAL_NAMES`, `MODEL_START_TIMEOUT`, `MODEL_STOP_TIMEOUT`, `_prepare_run_directory`,
+`_start_model`, `_wait_for_model` and `_stop_model` are provisional, minted 2026-12-30 (UTC) by lane/1065-sandbox-model (#1086).
 """
 
 import contextlib
@@ -231,6 +255,7 @@ sys.path.insert(0, HERE)
 
 import installation_tokens
 import sandbox_egress
+import sandbox_model
 import sandbox_token
 
 ETC_ENTRIES = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
@@ -273,6 +298,11 @@ EGRESS_DIRECTORY = "/run/egress"
 TOKEN_REPOSITORIES = ("calef/agent-workflow-permission-canary",)
 TOKEN_COMMAND = ("/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_token.py")
 TOKEN_SOCKET = f"{EGRESS_DIRECTORY}/token"
+MODEL_SOCKET = f"{EGRESS_DIRECTORY}/model"
+MODEL_CREDENTIAL_NAMES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+                          "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "OPENROUTER_API_KEY", "OPENCODE_API_KEY")
+MODEL_START_TIMEOUT = 30
+MODEL_STOP_TIMEOUT = 5
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 PODMAN_HELPERS = "/usr/lib/podman"
 RUNTIME_NAME = "agent_workflow-sandbox"
@@ -381,6 +411,8 @@ class RunPlan:
     command: tuple
     egress: str | None = None
     token: tuple | None = None  # the role and the repository
+    model: str | None = None
+    model_config: str | None = None
     runtime: str = "crun"
 
 
@@ -592,6 +624,8 @@ def parse_run(args, environ, home, *, root, podman):
     memory = DEFAULT_MEMORY
     egress = None
     token = None
+    model = None
+    model_config = None
     runtime = "crun"
     command = None
     index = 0
@@ -601,7 +635,7 @@ def parse_run(args, environ, home, *, root, podman):
             command = list(args[index + 1:])
             break
         if argument in ("--session", "--read-only", "--pass-environment", "--chdir",
-                        "--memory", "--egress", "--token", "--runtime"):
+                        "--memory", "--egress", "--token", "--model", "--runtime"):
             if index + 1 >= len(args):
                 raise Refusal(f"usage: {argument} needs a value")
             value = args[index + 1]
@@ -617,6 +651,8 @@ def parse_run(args, environ, home, *, root, podman):
                 egress = value
             elif argument == "--token":
                 token = value
+            elif argument == "--model":
+                model = value
             elif argument == "--runtime":
                 runtime = value
             else:
@@ -642,6 +678,34 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal(f"usage: --egress: {egress!r} is not github")
     if token is not None:
         token = parse_token(token, egress, passed)
+    model_content = None
+    if model is not None:
+        if model not in sandbox_model.ROUTES:
+            raise Refusal(f"usage: --model: {model!r} is not a route")
+        loopback = f"http://127.0.0.1:{sandbox_egress.MODEL_FORWARD_PORT}"
+        settings = {"apiKey": sandbox_model.PLACEHOLDER, "baseURL": f"{loopback}/v1"}
+        if model == "vercel":
+            model_content = json.dumps({"providers": {"vercel": {"settings": settings}}}, separators=(",", ":"), sort_keys=True)
+        if model == "gateway":
+            config = environ.get("OPENCODE_CONFIG")
+            if not config or not os.path.isabs(config):
+                raise Refusal("usage: --model gateway needs an absolute OPENCODE_CONFIG")
+            try:
+                with open(config, encoding="utf-8") as handle:
+                    gateway = json.load(handle)["providers"]["gateway"]
+                if not isinstance(gateway, dict):
+                    raise ValueError
+            except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+                raise Refusal("--model: the gateway configuration cannot be read")
+            entry = {key: gateway[key] for key in ("name", "package", "compatibility", "models")
+                     if key in gateway}
+            entry["settings"] = settings
+            model_content = json.dumps({"providers": {"gateway": entry}},
+                                       separators=(",", ":"), sort_keys=True)
+            model_config = config
+        for name in passed:
+            if name in MODEL_CREDENTIAL_NAMES or name == "OPENCODE_CONFIG_CONTENT":
+                raise Refusal(f"usage: --model does not go with --pass-environment {name}")
     private = private_paths(environ, home)
     checked = tuple(check_read_only(path, home=home, root=root, private=private)
                     for path in read_only)
@@ -663,6 +727,12 @@ def parse_run(args, environ, home, *, root, podman):
     environment["HOME"] = session_dir
     if token:
         environment.update(token_environment(environment))  # last, so no passed name replaces one
+    if model == "claude":
+        environment["ANTHROPIC_BASE_URL"] = \
+            f"http://127.0.0.1:{sandbox_egress.MODEL_FORWARD_PORT}"
+        environment["CLAUDE_CODE_OAUTH_TOKEN"] = sandbox_model.PLACEHOLDER
+    elif model:
+        environment["OPENCODE_CONFIG_CONTENT"] = model_content
     for name, value in environment.items():
         if len(f"{name}={value}".encode()) >= 65535 or \
                 any(character in value for character in "\n\r\0"):
@@ -684,7 +754,8 @@ def parse_run(args, environ, home, *, root, podman):
         raise Refusal("the session directory is not the caller's own directory")
     return RunPlan(podman=podman, root=root, session_dir=session_dir, read_only=checked,
                    environment=environment, chdir=chdir, memory=memory,
-                   command=tuple(command), egress=egress, token=token, runtime=runtime)
+                   command=tuple(command), egress=egress, token=token, model=model,
+                   model_config=model_config, runtime=runtime)
 
 
 def _podman_files(root, uid, session, run):
@@ -703,6 +774,7 @@ def _podman_files(root, uid, session, run):
         # A session name never begins with a dot, so `.egress` is no session.
         "egress_log": os.path.join(root, ".egress", f"{session}.log"),
         "token_log": os.path.join(root, ".token", f"{session}.log"),
+        "model_log": os.path.join(root, ".model", f"{session}.log"),
         # The run's 16 hexadecimal digits alone: a Unix socket's path is at most 107 bytes, and a
         # session name can be 64.
         "egress": os.path.join(runtime, "egress", run),
@@ -866,16 +938,20 @@ def podman_argv(plan, *, files):
         if read_only:
             value += ",ro=true"
         argv += ["--mount", value]
-    if plan.egress:
+    if plan.egress or plan.model:
         argv += ["--mount", f"type=bind,source={files['egress']},"
                             f"destination={EGRESS_DIRECTORY},ro=true"]
     argv += ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"]]
     # catatonit exits 1 for a command that it cannot start. env exits 127 for one that is not
     # found and 126 for one that cannot run, as podman does without --init.
     argv += ["/usr/bin/env", "--"]
-    if plan.egress:
-        argv += ["/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_egress.py", "forward",
-                 "--socket", f"{EGRESS_DIRECTORY}/socket", "--"]
+    if plan.egress or plan.model:
+        argv += ["/usr/bin/python3", "-I", f"{EGRESS_DIRECTORY}/sandbox_egress.py", "forward"]
+        if plan.egress:
+            argv += ["--socket", f"{EGRESS_DIRECTORY}/socket"]
+        if plan.model:
+            argv += ["--model-socket", MODEL_SOCKET]
+        argv += ["--"]
     argv += plan.command
     return argv
 
@@ -963,15 +1039,19 @@ def _remove_container(plan, files, session):
         print("sandbox: could not remove this run's container", file=sys.stderr)
 
 
-def _start_egress(plan, files):
-    """Make the run's directory and its mount point, and return the proxy that listens there."""
+def _prepare_run_directory(files):
+    """Make the run directory and its mount point, with a copy of the egress module in it."""
     os.mkdir(os.path.join(files["rootfs"], EGRESS_DIRECTORY.lstrip("/")), 0o755)
     os.makedirs(os.path.dirname(files["egress"]), mode=0o700, exist_ok=True)
-    os.makedirs(os.path.dirname(files["egress_log"]), mode=0o700, exist_ok=True)
     os.mkdir(files["egress"], 0o700)
     # A copy, so that no path of a checkout is bound, whatever checkout the launcher runs from.
     with open(sandbox_egress.__file__, encoding="utf-8") as handle:
         _write_private(os.path.join(files["egress"], "sandbox_egress.py"), handle.read())
+
+
+def _start_egress(plan, files):
+    """Make the proxy's log directory, and return the proxy that listens in the run directory."""
+    os.makedirs(os.path.dirname(files["egress_log"]), mode=0o700, exist_ok=True)
     proxy = sandbox_egress.EgressProxy(os.path.join(files["egress"], "socket"),
                                        EGRESS_HOSTS[plan.egress], files["egress_log"])
     # The proxy's threads inherit this mask, so a signal always reaches the main thread, which
@@ -982,6 +1062,38 @@ def _start_egress(plan, files):
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     return proxy
+
+
+def _start_model(plan, files, home):
+    os.makedirs(os.path.dirname(files["model_log"]), mode=0o700, exist_ok=True)
+    return subprocess.Popen(
+        ["/usr/bin/python3", "-I", "-B", os.path.join(HERE, "sandbox_model.py"), "serve",
+         "--log", files["model_log"], "--socket", os.path.join(files["egress"], "model"),
+         plan.model, *([plan.model_config] if plan.model == "gateway" else [])],
+        env={"PATH": "/usr/bin:/bin", "HOME": home, "LANG": FIXED_ENVIRONMENT["LANG"],
+             "MALLOC_ARENA_MAX": "1"},
+        start_new_session=True, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL)
+
+
+def _wait_for_model(process):
+    if not select.select([process.stdout], [], [], MODEL_START_TIMEOUT)[0] or \
+            os.read(process.stdout.fileno(), 64) != b"ready\n":
+        raise OSError("the model proxy did not start")
+
+
+def _stop_model(process):
+    process.stdin.close()
+    try:
+        code = process.wait(MODEL_STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        print("sandbox: the model proxy did not end at the end of its input", file=sys.stderr)
+    else:
+        if code not in (0, 3):
+            print("sandbox: the model proxy did not end as it should", file=sys.stderr)
+    process.stdout.close()
 
 
 def _start_token(plan, files, home):
@@ -1100,6 +1212,7 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
     lock = None
     proxy = None
     broker = None
+    model_process = None
     try:
         for path in (files["directory"], files["home"], files["runtime"], files["storage"],
                      files["run_root"], files["engine_tmp"],
@@ -1146,11 +1259,16 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         _write_private(files["environment_file"],
                        "\n".join(f"{name}={plan.environment[name]}"
                                  for name in sorted(plan.environment)) + "\n")
+        if plan.egress or plan.model:
+            _prepare_run_directory(files)
         if plan.egress:
             proxy = _start_egress(plan, files)
         if plan.token and holder["signal"] is None:
             broker = _start_token(plan, files, home)
             _wait_for_token(broker)
+        if plan.model and holder["signal"] is None:
+            model_process = _start_model(plan, files, home)
+            _wait_for_model(model_process)
         if holder["signal"] is not None:
             exit_code = 128 + holder["signal"]
         else:
@@ -1179,11 +1297,13 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         print(f"sandbox: did not start ({reason or type(error).__name__})", file=sys.stderr)
         exit_code = 3
     finally:
+        if model_process is not None:
+            _stop_model(model_process)
         if broker is not None:
             _stop_token(broker)
         if proxy is not None:
             proxy.stop()
-        if plan.egress:
+        if plan.egress or plan.model:
             shutil.rmtree(files["egress"], ignore_errors=True)
         with contextlib.suppress(OSError):
             os.unlink(files["environment_file"])
@@ -1246,7 +1366,8 @@ def _usage():
     return ("    script/sandbox run --session NAME [--read-only PATH]..."
             "[--pass-environment NAME]...\n"
             "                       [--chdir PATH] [--memory SIZE] [--runtime crun|runsc]\n"
-            "                       [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
+            "                       [--egress github] [--model ROUTE] "
+            "[--token ROLE:OWNER/NAME] -- COMMAND [ARG]...\n"
             "    script/sandbox probe [--private PATH]... [--runtime crun|runsc] "
             "[--egress github]\n"
             "    script/sandbox --selftest")
@@ -1875,11 +1996,12 @@ def selftest():
         check("case 16", _case_egress)
         check("case 17", _case_egress_attempt)
         check("case 18", _case_token)
+        check("case 19", _case_model)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 17 cases pass")
+    print("sandbox selftest: 18 cases pass")
     return 0
 
 
@@ -1928,6 +2050,25 @@ def _case_flags(temporary):
     with_token = dataclasses.replace(plan, egress="github", token=("lane", "owner/name"))
     if podman_argv(with_token, files=files) != argv:
         return "a token changes podman's arguments"
+    model_plan = dataclasses.replace(plan, model="vercel")
+    model_argv = podman_argv(model_plan, files=files)
+    mount = f"type=bind,source={files['egress']},destination=/run/egress,ro=true"
+    if mount not in model_argv or model_argv.count("--mount") != len(rest[:index]) // 2 + 1:
+        return "the model mount is wrong"
+    forward = ["/usr/bin/env", "--", "/usr/bin/python3", "-I",
+               "/run/egress/sandbox_egress.py", "forward"]
+    if model_argv[model_argv.index("--rootfs") + 3:] != forward + [
+            "--model-socket", "/run/egress/model", "--", *plan.command]:
+        return "the model command is wrong"
+    both = dataclasses.replace(plan, egress="github", model="vercel")
+    both_argv = podman_argv(both, files=files)
+    if both_argv[both_argv.index("--rootfs") + 3:] != forward + [
+            "--socket", "/run/egress/socket", "--model-socket", "/run/egress/model", "--",
+            *plan.command]:
+        return "the egress and model command is wrong"
+    if podman_argv(dataclasses.replace(model_plan, token=("lane", "owner/name")),
+                   files=files) != model_argv:
+        return "a token changes model's arguments"
     if engine_argv(plan, files=files) != podman_argv(plan, files=files):
         return "engine_argv changed the crun argument list"
     runsc = dataclasses.replace(plan, runtime="runsc")
@@ -1997,6 +2138,13 @@ def _case_binds(temporary):
              "destination=/run/egress,ro=true")
     if mounts(with_egress) != mounts(argv) + [extra]:
         return f"with egress the mounts are {mounts(with_egress)}"
+    with_model = podman_argv(dataclasses.replace(plan, model="vercel"), files=files)
+    with_both = podman_argv(dataclasses.replace(plan, egress="github", model="vercel"),
+                            files=files)
+    if mounts(with_model) != mounts(argv) + [extra] or \
+            mounts(with_both) != mounts(argv) + [extra] or \
+            sum(",destination=/run/egress" in value for value in mounts(with_both)) != 1:
+        return "the model or egress and model mounts are wrong"
     return None
 
 
@@ -2051,6 +2199,7 @@ def _case_tmpfs(temporary):
         "lock": "/r/.podman/locks/s",
         "egress_log": "/r/.egress/s.log",
         "token_log": "/r/.token/s.log",
+        "model_log": "/r/.model/s.log",
         "egress": "/run/user/1000/agent_workflow-sandbox/egress/abc",
         "runtime": "/run/user/1000/agent_workflow-sandbox",
         "storage": "/run/user/1000/agent_workflow-sandbox/storage",
@@ -2143,6 +2292,65 @@ def _case_environment_arguments(temporary):
                 return "the refusal names the environment value"
             continue
         return f"a value of {len(value)} bytes was accepted"
+    model_root = os.path.join(temporary, "root-model-env")
+    def model_run(flags, environ=None):
+        return parse_run(["--session", "m", *flags, "--", "true"], dict(environ or {}),
+                         home, root=model_root, podman=PODMAN)
+    def refused(flags, environ=None):
+        try:
+            return model_run(flags, environ)
+        except Refusal as error:
+            return str(error)
+    def write(path, data):
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+    settings = {"apiKey": "placeholder", "baseURL": "http://127.0.0.1:3129/v1"}
+    content = lambda p, e: json.dumps({"providers": {p: e}}, separators=(",", ":"), sort_keys=True)
+    plan = model_run(["--model", "vercel"])
+    assert (plan.model, plan.model_config, plan.environment.get("OPENCODE_CONFIG_CONTENT")) == (
+        "vercel", None, content("vercel", {"settings": settings})), "vercel"
+    path, only = os.path.join(temporary, "gateway.json"), os.path.join(temporary, "gateway-only.json")
+    gateway = {"name": "n", "package": "p", "compatibility": "c", "models": {"m": {}},
+               "settings": {"apiKey": "CANARY1", "baseURL": "https://CANARY2/v1"}, "extra": "CANARY3"}
+    write(path, {"providers": {"gateway": gateway}})
+    plan = model_run(["--model", "gateway"], {"OPENCODE_CONFIG": path})
+    entry = {**{k: gateway[k] for k in ("name", "package", "compatibility", "models")},
+             "settings": settings}
+    assert (plan.model, plan.model_config, plan.environment.get("OPENCODE_CONFIG_CONTENT")) == (
+        "gateway", path, content("gateway", entry)), "gateway"
+    assert "CANARY" not in json.dumps(plan.environment), "gateway canary"
+    write(only, {"providers": {"gateway": {"settings": {"apiKey": "CANARY4", "baseURL": "https://CANARY5/v1"}}}})
+    plan = model_run(["--model", "gateway"], {"OPENCODE_CONFIG": only})
+    assert plan.environment.get("OPENCODE_CONFIG_CONTENT") == content(
+        "gateway", {"settings": settings}) and "CANARY" not in json.dumps(
+            plan.environment), "settings-only gateway"
+    for environ in ({}, {"OPENCODE_CONFIG": ""}, {"OPENCODE_CONFIG": "opencode.json"}):
+        assert isinstance(found := refused(["--model", "gateway"], environ), str) and "OPENCODE_CONFIG" in found, f"gateway {environ}"
+    missing, bad = os.path.join(temporary, "missing.json"), os.path.join(temporary, "bad.json")
+    for data in ({"providers": {"gateway": []}}, {"providers": "no"}, []):
+        write(bad, data)
+        for config in (missing, bad):
+            assert refused(["--model", "gateway"], {"OPENCODE_CONFIG": config}) == \
+                "--model: the gateway configuration cannot be read", "bad gateway config"
+    plan = model_run(["--model", "claude"])
+    assert (plan.environment.get("ANTHROPIC_BASE_URL"), plan.environment.get(
+        "CLAUDE_CODE_OAUTH_TOKEN"), "OPENCODE_CONFIG_CONTENT" in plan.environment) == (
+        "http://127.0.0.1:3129", sandbox_model.PLACEHOLDER, False), "claude"
+    found = refused(["--model", "no-such-route"])
+    assert isinstance(found, str) and found.startswith("usage:"), "unknown route"
+    for route in ("vercel", "claude", "gateway"):
+        environ = {"OPENCODE_CONFIG_CONTENT": "CALLER_CANARY"}
+        if route == "gateway":
+            environ["OPENCODE_CONFIG"] = path
+        assert "CALLER_CANARY" not in json.dumps(
+            model_run(["--model", route], environ).environment), f"caller config {route}"
+    for name in MODEL_CREDENTIAL_NAMES:
+        assert refused(["--model", "vercel", "--pass-environment", name], {name: "x"}) == \
+            f"usage: --model does not go with --pass-environment {name}", name
+    assert refused(["--model", "claude", "--pass-environment", "OPENCODE_CONFIG_CONTENT"], {}) == \
+        "usage: --model does not go with --pass-environment OPENCODE_CONFIG_CONTENT", "pass config"
+    assert model_run(["--model", "vercel", "--pass-environment", "PATH"],
+                     {"PATH": "/mine"}).environment.get("PATH") == "/mine", "PATH with model"
     return None
 
 
@@ -3209,6 +3417,116 @@ def _case_token(temporary):
     return None
 
 
+_MODEL_CHILD = """
+import os, sys, time
+MODE = os.path.basename(__file__)[5:-3]
+if MODE == "refused":
+    sys.stderr.write("sandbox model: did not start (the key file cannot be read)\\n")
+    sys.exit(3)
+sys.stdout.buffer.write(b"ready\\n")
+sys.stdout.buffer.flush()
+if MODE == "sleep": time.sleep(60)
+else:
+    with open(__file__ + ".note", "wb") as note:
+        while data := sys.stdin.buffer.read(65536): note.write(data); note.flush()
+    sys.exit(3 if MODE == "exit3" else 0)
+"""
+def _case_model(temporary):
+    global MODEL_STOP_TIMEOUT
+    if os.uname().machine not in MACHINES:
+        return None
+    base = tempfile.mkdtemp(prefix="m-", dir=temporary)
+    home = os.path.join(base, "home"); os.mkdir(home, 0o700)
+    session = "selftest-model-" + os.urandom(4).hex()
+    real_popen, real_timeout = subprocess.Popen, MODEL_STOP_TIMEOUT; module = os.path.join(HERE, "sandbox_model.py")
+    for mode in ("ok", "refused", "exit3", "sleep"):
+        with open(os.path.join(base, f"fake-{mode}.py"), "w", encoding="utf-8") as h: h.write(_MODEL_CHILD)
+    seen, children = {}, []
+    def popen(argv, **keywords):
+        if "serve" in argv and module in argv:
+            seen["child_argv"], seen["child_keywords"] = list(argv), dict(keywords)
+            child = real_popen([os.path.join(base, f"fake-{seen['mode']}.py") if w == module else w
+                                for w in argv], **keywords)
+            children.append(child)
+            return child
+        return Podman(argv)
+    class Podman:
+        pid = os.getpid()
+        def __init__(self, argv):
+            seen["starts"] += 1
+            try: inspect(argv)
+            except Exception as error:  # noqa: BLE001
+                seen["error"] = f"{type(error).__name__}: {error}"
+        def poll(self): return 0
+        def wait(self): return 7
+    def inspect(argv):
+        mount = next(value for value in argv if ",destination=/run/egress" in value)
+        fields = dict(part.partition("=")[::2] for part in mount.split(","))
+        directory = seen["directory"] = fields["source"]
+        seen["mount_ro"] = "ro" in fields
+        seen["dir_mode"] = stat.S_IMODE(os.stat(directory).st_mode)
+        seen["holds"] = sorted(os.listdir(directory))
+        rootfs = argv[argv.index("--rootfs") + 2]
+        seen["mount_point"] = os.path.isdir(os.path.join(rootfs, "run", "egress"))
+        seen["socket"] = os.path.lexists(os.path.join(directory, "socket"))
+        index = argv.index("--model-socket") if "--model-socket" in argv else -1
+        seen["model_flag"] = argv[index:index + 2] == ["--model-socket", "/run/egress/model"]
+        seen["forward_tail"] = argv[argv.index("--rootfs") + 3:]
+    def run_once(name, *, model="vercel", egress=None, mode="ok", model_config=None):
+        root = os.path.join(base, name)
+        where = os.path.join(root, session)
+        plan = dataclasses.replace(_case_plan(temporary), root=root, session_dir=where,
+                                   chdir=where, model=model, model_config=model_config,
+                                   egress=egress)
+        seen.clear()
+        seen.update(starts=0, mode=mode)
+        with _start_stand_ins(temporary, popen, lambda *_arguments: None):
+            return (*_start_quietly(plan, home), root)
+    try:
+        code, said, root = run_once("model")
+        directory = seen.get("directory", "")
+        expected = ["/usr/bin/python3", "-I", "-B", module, "serve", "--log",
+                    os.path.join(root, ".model", f"{session}.log"), "--socket", os.path.join(directory, "model"), "vercel"]
+        keywords = seen.get("child_keywords", {})
+        assert code == 7 and not said and "error" not in seen and seen["starts"] == 1 and \
+            seen.get("child_argv") == expected
+        assert keywords.get("env") == {"PATH": "/usr/bin:/bin", "HOME": home,
+            "LANG": "C.UTF-8", "MALLOC_ARENA_MAX": "1"} and \
+            keywords.get("stderr") == subprocess.DEVNULL
+        assert (seen.get("dir_mode"), seen.get("mount_ro"), seen.get("model_flag"),
+                seen.get("mount_point")) == (0o700, True, True, True) and \
+            "sandbox_egress.py" in seen.get("holds", [])
+        assert children[-1].poll() is not None and children[-1].returncode == 0
+        assert stat.S_IMODE(os.stat(os.path.join(root, ".model")).st_mode) == 0o700
+        assert not os.path.lexists(directory)
+        config = os.path.join(base, "gateway.json")
+        code, said, root = run_once("gateway", model="gateway", model_config=config)
+        assert code == 7 and not said and seen.get("child_argv", [None])[-1] == config
+        code, said, root = run_once("both", egress="github")
+        forward = ["/usr/bin/env", "--", "/usr/bin/python3", "-I", "/run/egress/sandbox_egress.py",
+                   "forward", "--socket", "/run/egress/socket", "--model-socket", "/run/egress/model", "--"]
+        assert code == 7 and not said and "error" not in seen and seen["starts"] == 1 and \
+            seen.get("forward_tail") == forward + ["true"] and seen.get("socket") and \
+            seen.get("mount_point") and not os.path.lexists(seen.get("directory", ""))
+        code, said, root = run_once("refused", mode="refused")
+        assert code == 3 and not seen["starts"] and "the model proxy did not start" in said \
+            and children[-1].poll() is not None
+        code, said, root = run_once("exit3", mode="exit3")
+        assert code == 7 and "did not end as it should" not in said and \
+            children[-1].poll() is not None
+        MODEL_STOP_TIMEOUT = 0.2
+        code, said, root = run_once("sleep", mode="sleep")
+        assert code == 7 and said == \
+            "sandbox: the model proxy did not end at the end of its input\n" and \
+            children[-1].poll() is not None
+    finally:
+        MODEL_STOP_TIMEOUT = real_timeout
+        for child in children:
+            if child.poll() is None:
+                child.kill(); child.wait(30)
+            for stream in (child.stdin, child.stdout):
+                if stream: stream.close()
+    return None
 def _case_container(temporary):
     plan = _case_plan(temporary)
     files = _podman_files(plan.root, os.getuid(), "session", "abc")

@@ -1065,7 +1065,7 @@ beside those folders stay until a person removes them.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--runtime crun|runsc] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND`
+[--memory SIZE] [--runtime crun|runsc] [--egress github] [--model ROUTE] [--token ROLE:OWNER/NAME] -- COMMAND`
 starts a command under
 rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
 directory: the session directory read-write at the same path and owned by the caller's uid, each
@@ -1075,7 +1075,7 @@ directory that is an empty directory of the script's own so nothing comes from a
 file system read-only, podman's own `/proc` in its own PID namespace with `/proc/keys` masked, a
 `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
 session directory are the only places it can write, no network, and no way out unless `--egress
-github` is given, no capability and no new privilege, podman's default seccomp profile extended to
+github` or `--model` is given, no capability and no new privilege, podman's default seccomp profile extended to
 refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
@@ -1102,18 +1102,30 @@ public address and logs one line for each request. It does not read the request 
 limits a session to a front end and not to a site: a request under the TLS name `github.com` whose
 `Host` is `gist.github.com` still reaches that site. The model hosts are not among the two, because
 their front ends also serve sites of other owners.
-`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
-listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
-connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
+`script/sandbox_egress.py forward [--socket PATH] [--model-socket PATH] -- COMMAND` is the other end,
+inside the sandbox: `--socket` listens on `127.0.0.1:3128` as `HTTPS_PROXY`, and `--model-socket` on
+`127.0.0.1:3129`, each carrying connections to its socket. Without `--socket` it sets no proxy
+variable and removes them all. It decides nothing, since the boundary is the sandbox's lack of a
 network and the proxy outside.
 
 `script/sandbox run --egress github` gives one run a way to `github.com` and `api.github.com` on
 port 443 and to nothing else. The launcher starts the proxy before podman, in its own process, on a
 Unix socket in a directory of this run alone, which it binds read-only at `/run/egress`. The sandbox
-still has no network, so that socket is the only way out, and `forward`, from a copy of the module
-in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
+still has no network, so the egress socket is the only way to those hosts, and `forward`, from a
+copy of the module in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
+
+`script/sandbox run --model ROUTE` gives one run a model proxy on its loopback. ROUTE is `vercel` (the
+Vercel AI Gateway with opencode's `vercel` key), `claude` (Anthropic with Claude Code's login) or
+`gateway` (the address in the host's `opencode.json` with its key file). The launcher starts `serve`
+of `script/sandbox_model.py` as a child in a session of its own, mounts the run's directory read-only
+at `/run/egress`, and runs `forward` on port 3129 with `--model-socket /run/egress/model`. It builds
+each route's environment from nothing: `vercel` sets `OPENCODE_CONFIG_CONTENT` with the placeholder
+and loopback address; `claude` sets `ANTHROPIC_BASE_URL` and `CLAUDE_CODE_OAUTH_TOKEN`; `gateway`
+copies only `name`, `package`, `compatibility` and `models` from `OPENCODE_CONFIG` and rebuilds
+`settings`. `--pass-environment` of a model credential or `OPENCODE_CONFIG_CONTENT` is refused with
+`--model`. Without `--egress github`, `forward` sets no proxy variable. The log is `<root>/.model/<session>.log`.
 
 `run --egress github --token ROLE:OWNER/NAME` lets `git` over HTTPS and `gh` work in the run as that
 role. The launcher starts `serve` as a child, never holds the token and gives the run its socket, a
@@ -1140,9 +1152,9 @@ the access token of Claude Code's login; and `gateway` to the address in the hos
 `opencode.json`, with the key file that the same file names. A session gets an address on its
 loopback and no credential, and the proxy does not read the body, so a provider feature that
 fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
-process of its own, which writes `ready`, serves until its standard input ends and keeps the
-credential out of a core dump and its memory from other processes of the user. Nothing starts it
-yet (#773).
+process of its own, which writes `ready`, serves until its standard input ends, sets its
+address-space limit to `MEMORY_LIMIT` (3 GiB), discards its standard error and keeps the credential
+out of a core dump and its memory from other processes of the user. `run --model ROUTE` starts it.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
