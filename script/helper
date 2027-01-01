@@ -39,8 +39,9 @@ answer. `checks` and `merge-queue` are refused because they keep the slot, and `
 watch` covers them: `a wait for <word> keeps the slot; use script/helper watch <pull request>
 <worktree>`. A helper of the slot that runs or has an unread result refuses the call, as does an
 issue that is not the session's, a record whose first line is wrong for its kind, a date not
-later than today, a missing or self target, and a failed GitHub write; each refusal leaves the
-slot held and writes no waiting record. Names: the `wait` call, `call_wait`, `handle_wait_call`,
+later than today, a missing or self target, a missing or non-running launcher (`cannot tell which
+process runs session <session>; nothing signalled`), and a failed GitHub write; each refusal
+leaves the slot held and writes no waiting record. Names: the `wait` call, `call_wait`, `handle_wait_call`,
 `WAIT_USAGE`, `gh_issue_write` and `gh_issue_body`, and the provisional names minted 2026-12-31
 (UTC) by lane/893-slot-record.
 
@@ -164,7 +165,10 @@ a call that is killed before `delivered` gets the same result again. Not ended: 
 `helper: NOT FINISHED (exit 76): the <kind> review of <pull request> still runs after <n> s. Run
 exactly the same command again now, with no other call and no text before it.` for a review,
 `the junior of <pull request>` for `junior`, and `the fix of <pull request>` for `fix`, exit 76.
-When the server has gone and the record has not ended, the message is `helper: the server of
+For `wait`, it names the wait on <issue> and says not to run the command again until the server
+has gone or the state shows the waiting record; the wait call waits at least `4 * GH_SECONDS + 10`
+seconds, covering its four GitHub writes. When the server has gone and the record has not ended,
+the message is `helper: the server of
 <session> has gone`, exit 3. The `began` warning is only for a review record.
 
 BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone,
@@ -322,7 +326,10 @@ def unfinished_message(kind, pull_request, elapsed):
     elif kind == 'junior':
         work = f'the junior of {pull_request}'
     elif kind == 'wait':
-        work = f'the wait on {pull_request}'
+        return (f'helper: NOT FINISHED (exit {AGAIN}): the wait on {pull_request} still '
+                f'runs after {seconds} s. Do not run the command again until the server has '
+                f'gone or the state shows the waiting record; then run script/orchestrator '
+                f'status.')
     else:
         work = f'the fix of {pull_request}'
     return (f'helper: NOT FINISHED (exit {AGAIN}): {work} still '
@@ -419,7 +426,7 @@ def call_helper(kind, pull_request, worktree, text=None, field=None):
         except OSError as err:
             raise Refusal(f'cannot change to the session folder: {err.strerror}')
         began = time.monotonic()
-        deadline = began + CALL_SECONDS
+        deadline = began + max(CALL_SECONDS, 4 * GH_SECONDS + 10)
         socket_name = f'{session}.helper'
         payload = {'kind': kind, 'pull_request': pull_request, 'worktree': worktree}
         if field is not None:
@@ -3546,6 +3553,12 @@ def selftest():
             finally:
                 world.close()
 
+            check(failures, 'helper 30 a wait timeout tells the caller not to repeat',
+                  unfinished_message('wait', 'o/r#1', 130),
+                  'helper: NOT FINISHED (exit 76): the wait on o/r#1 still runs after 130 s. '
+                  'Do not run the command again until the server has gone or the state shows '
+                  'the waiting record; then run script/orchestrator status.')
+
             # 29: a wait with a pull request slot checks the owner line and writes.
             world = wait_world(issue=None, pull_request='o/r#1')
             try:
@@ -3566,7 +3579,7 @@ def selftest():
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 29 cases pass')
+    print('helper selftest: 30 cases pass')
     return 0
 
 

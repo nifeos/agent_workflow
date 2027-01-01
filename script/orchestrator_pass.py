@@ -206,8 +206,8 @@ its wait still stands, is over or its issue is gone (`script/orchestrator_issue_
 the graph, board and comments it already reads, and this step makes no GitHub read of its own. A
 record whose issue is gone is dropped in the finish and counted `wait-dropped <issue>`; a record
 whose wait stands is left alone; a record whose wait is over gives one candidate with `started`
-true, so that the one order of work puts it ahead of every issue that has not started. The
-candidate resumes the session with `continue --waiting <issue>`; when the launcher answers `no
+true, so that the one order of work puts it in the started place, ahead of every not-started
+issue that is not urgent (red main and urgent not-started work stay ahead). The candidate resumes the session with `continue --waiting <issue>`; when the launcher answers `no
 session`, the pass removes the record and starts one new senior from the record on the issue, with
 `--waiting <issue>` and `--pull-request` or `--issue` as the record gives. A refusal that begins
 `not admitted` keeps the record and stops the step (`wait-held`); a failed start or command is
@@ -28228,6 +28228,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             option(start_call, '--waiting'), option(start_call, '--pull-request'),
                             option(start_call, '--parent'), r2.commands.calls),
                            (0, [f'wait {new_session} o/a#1'], [], 'o/a#1', 'o/a#9', 'none', []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=3)
+                    state_with(waiting=[wait_slot])
+                    world = wait_world(issues=(1,))
+                    commands = Commands({
+                        ('continue', '/w'): lambda argv: (
+                            1, '', 'opencode_junior: not admitted (slots full 2/2); a waiting '
+                            'issue takes the next free slot\n', False)})
+                    r = once(commands=commands, gh=Allowance(world=world))
+                    expect('a refused waiting continue leaves the start count unchanged',
+                           (r.code, module.snapshot().get('waiting'), memory()['starts'],
+                            any(part.startswith('wait-held 1 (o/a#1')
+                                for part in r.parts)),
+                           (0, [wait_slot], [], True))
 
                 with scratch():
                     set_policy(slots=1, per_owner=3)

@@ -7,8 +7,9 @@ a command. It reads the waiting records of the host's state and the `waiting_res
 WHAT IT DOES. A record whose issue is no longer open is dropped from the host's state in the
 finish and counted `wait-dropped <issue>`; a dry run prints `would drop waiting <issue>`. A record
 whose wait still stands is left alone. A record whose wait is over gives one candidate whose order
-item has `started` true, so that the one order of work puts it ahead of every issue that has not
-started. The candidate resumes the same session with `script/opencode_junior continue <worktree>
+item has `started` true, so that the one order of work puts it in the started place, ahead of
+every not-started issue that is not urgent (red main and urgent not-started work stay ahead). The
+candidate resumes the same session with `script/opencode_junior continue <worktree>
 <session> <brief> --detach --waiting <issue>`. When the launcher answers `no session` (exit 2),
 the pass removes the record and starts one new senior from the record on the issue with `start
 <root> <brief> --agent senior-engineer --parent <parent|none> --detach --waiting <issue>` and

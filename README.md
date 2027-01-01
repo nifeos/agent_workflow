@@ -1391,9 +1391,9 @@ owner. The junior's model, the credit reserve, the token ceiling and a fresh jun
 failures stay as they are, and two juniors never write in one worktree at once. A pass, a sweep
 and `script/orchestrator take` leave the junior's end alone while its senior lives; when the
 senior has ended, a pass takes the junior's end as it takes a junior's end today, except a result
-that the senior received before it ended with exit 0, which it has already judged. A senior that
-is continued without `--waiting` or a seat's lane has no server, and neither has a foreground
-start. `status` lists a
+that the senior received before it ended with exit 0, which it has already judged. A `continue`d
+senior without `--waiting` and a seat's lane have no server, and neither has a foreground start.
+`status` lists a
 junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
 The `watch` call runs `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the server and returns
@@ -1424,11 +1424,13 @@ wait for checks or the merge queue keeps the slot and is refused (`script/helper
 as is a slot with a helper still running, a wrong record first line, a date not later than today, a
 missing or self target, and a failed GitHub write; each refusal leaves the slot held and writes no
 waiting record. A pass takes up an issue whose wait is over ahead of every issue that has not
-started, resuming the same session with `continue --waiting <issue>` when opencode can still resume
-it and otherwise starting one new senior from the record on the issue; it adds no GitHub read,
-since the issue-state step reads the graph, board and comments already. `status` prints one `slot`
-line for each slot (issue, owner, present step, live helper, since and held minutes) and one
-`waiting` line for each issue that waits outside, with what it waits for.
+started that is not urgent (red main and urgent not-started work remain ahead), resuming the same
+session with `continue --waiting <issue>` when opencode can still resume it and otherwise starting
+one new senior from the record on the issue; it adds no GitHub read, since the issue-state step
+reads the graph, board and comments already. `script/opencode_junior status` and
+`script/orchestrator status` print one `slot` line for each slot (issue, owner, present step, live
+helper, since and held minutes) and one `waiting` line for each issue that waits outside, with what
+it waits for.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
@@ -1580,7 +1582,7 @@ its own choice uses the one order of work, whose terms are in `skills/queue/orde
 whose code is `script/order_of_work.py`: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait, the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), the issues whose
-outside wait is over (`script/orchestrator_waits.py`, ahead of every issue that has not started), a
+outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
 senior within five, the Claude Sonnet senior of each lane that is
 due, a

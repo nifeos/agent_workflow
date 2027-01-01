@@ -121,8 +121,12 @@ session of a listed alarm (`previous_sweep` only).
 
 The step also says whether each record of the host's `waiting` state still waits, in
 `round_.waiting_results`, a map from the lower-case issue ref to `stands`, `over` or `gone`. It
-uses the graph, board and comments already read and makes no GitHub read for it. `_wait_stands`
-and `waiting_results` are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
+uses the graph, board and comments already read and makes no GitHub read for it. The graph holds
+open issues only and its issue dicts have no `state` field, so an issue absent from the graph is
+`gone`. `_wait_stands` and `waiting_results` are provisional, minted 2026-12-31 (UTC) by
+lane/893-slot-record; `_body_wait_line`, `_own_comments`, `_architect_question` and
+`_bench_question` are the shared question tests that `_person_question` and `_wait_stands` call,
+provisional and minted by the same lane.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#998.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007: `ALARM_REST_MINUTES`,
@@ -309,16 +313,17 @@ def classify(issues, edges, pr_links, pr_waits, pr_refs, live, scripts):
     return classified, sorted(pair_set)
 
 
-def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trusted, labels):
-    body = issue.get('body') or ''
+def _body_wait_line(body, scripts, fallback):
+    """Whether `body` has a `Waits for:` line with a non-empty who."""
     for line in fallback.lines(body):
         match = scripts.findings.WAIT_LINE.match(line)
         if match and (match.group(2) or '').strip():
             return True
-    names = set(labels)
-    person = [label for label in PERSON_LABELS if label in names]
-    if not person:
-        return False
+    return False
+
+
+def _own_comments(key, comments, scripts, wait_trusted, trusted):
+    """The trusted comments of `key` that no other account edited."""
     own = []
     for comment in comments.get(key, []) or []:
         if not isinstance(comment, dict):
@@ -328,32 +333,61 @@ def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trus
         if scripts.trust.edited_by_another(comment, trusted):
             continue
         own.append(comment)
-    if 'needs-architect' in names:
-        asks, rulings = [], []
-        for comment in own:
-            lines = [line for line in fallback.lines(comment.get('body') or '')]
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:'):
-                asks.append(comment.get('createdAt') or '')
-            if any(line.startswith('Ruling:')
-                   or (hasattr(fallback, 'RULING_HEADING')
-                       and fallback.RULING_HEADING.match(line))
-                   for line in lines):
-                rulings.append(comment.get('createdAt') or '')
-        if asks and all(max(asks) > when for when in rulings):
+    return own
+
+
+def _architect_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+    """The `needs-architect` written-question test of `_person_question`."""
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    own = _own_comments(key, comments, scripts, wait_trusted, trusted)
+    asks, rulings = [], []
+    for comment in own:
+        lines = [line for line in fallback.lines(comment.get('body') or '')]
+        first = next((line for line in lines if line), '')
+        if first.startswith('Ask:'):
+            asks.append(comment.get('createdAt') or '')
+        if any(line.startswith('Ruling:')
+               or (hasattr(fallback, 'RULING_HEADING')
+                   and fallback.RULING_HEADING.match(line))
+               for line in lines):
+            rulings.append(comment.get('createdAt') or '')
+    if asks and all(max(asks) > when for when in rulings):
+        return True
+    body_lines = list(fallback.lines(body))
+    return (any(line.startswith('Fails the two-way test:') for line in body_lines)
+            and any(line.startswith('Standing rulings:') for line in body_lines))
+
+
+def _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+    """The `needs-bench`, `needs-owner` and `needs-settings` question test."""
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    own = _own_comments(key, comments, scripts, wait_trusted, trusted)
+    for comment in own:
+        lines = list(fallback.lines(comment.get('body') or ''))
+        first = next((line for line in lines if line), '')
+        if first.startswith('Ask:') or first.startswith('Needs:'):
             return True
-        body_lines = list(fallback.lines(body))
-        if (any(line.startswith('Fails the two-way test:') for line in body_lines)
-                and any(line.startswith('Standing rulings:') for line in body_lines)):
+        if any(scripts.findings.WAIT_LINE.match(line) for line in lines):
             return True
+    return False
+
+
+def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trusted, labels):
+    body = issue.get('body') or ''
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    names = set(labels)
+    person = [label for label in PERSON_LABELS if label in names]
+    if not person:
+        return False
+    if 'needs-architect' in names and _architect_question(
+            body, key, comments, scripts, fallback, wait_trusted, trusted):
+        return True
     if any(label in names for label in ('needs-owner', 'needs-settings', 'needs-bench')):
-        for comment in own:
-            lines = list(fallback.lines(comment.get('body') or ''))
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:') or first.startswith('Needs:'):
-                return True
-            if any(scripts.findings.WAIT_LINE.match(line) for line in lines):
-                return True
+        if _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+            return True
     return False
 
 
@@ -367,49 +401,17 @@ def _wait_stands(record, issue, key, comments, issues, pairs, pr_refs, scripts, 
     kind = wait.get('kind')
     body = issue.get('body') or ''
     labels = set(_labels(issue, scripts))
-    own = []
-    for comment in comments.get(key, []) or []:
-        if not isinstance(comment, dict):
-            continue
-        if not wait_trusted(comment.get('author')):
-            continue
-        if scripts.trust.edited_by_another(comment, trusted):
-            continue
-        own.append(comment)
     if kind == 'architect':
         if 'needs-architect' not in labels:
             return 'over'
-        asks, rulings = [], []
-        for comment in own:
-            lines = list(fallback.lines(comment.get('body') or ''))
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:'):
-                asks.append(comment.get('createdAt') or '')
-            if any(line.startswith('Ruling:')
-                   or (hasattr(fallback, 'RULING_HEADING')
-                       and fallback.RULING_HEADING.match(line))
-                   for line in lines):
-                rulings.append(comment.get('createdAt') or '')
-        if asks and all(max(asks) > when for when in rulings):
-            return 'stands'
-        body_lines = list(fallback.lines(body))
-        if (any(line.startswith('Fails the two-way test:') for line in body_lines)
-                and any(line.startswith('Standing rulings:') for line in body_lines)):
+        if _architect_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
             return 'stands'
         return 'over'
     if kind == 'bench':
         if 'needs-bench' not in labels:
             return 'over'
-        for line in fallback.lines(body):
-            if scripts.findings.WAIT_LINE.match(line):
-                return 'stands'
-        for comment in own:
-            lines = list(fallback.lines(comment.get('body') or ''))
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:') or first.startswith('Needs:'):
-                return 'stands'
-            if any(scripts.findings.WAIT_LINE.match(line) for line in lines):
-                return 'stands'
+        if _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+            return 'stands'
         return 'over'
     if kind == 'date':
         _held, day, bad = scripts.triage.not_before(body, now)
@@ -1191,7 +1193,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 continue
             key = issue_ref.lower()
             issue = issues_by_key.get(key)
-            if issue is None or issue.get('state') not in (None, 'OPEN'):
+            if issue is None:
                 waiting_results[key] = 'gone'
             else:
                 waiting_results[key] = _wait_stands(
@@ -2706,6 +2708,22 @@ def selftest():
         expect('waiting: a bench wait stands with its label and question',
                (bench_stand.waiting_results.get('o/r#1'), bench_over.waiting_results.get('o/r#1')),
                ('stands', 'over'))
+
+        heading_over = waiting_pass(
+            [architect], [waiting_record('o/r#1', 'architect')],
+            {1: [comment('Ask: old', at='2026-12-28T00:00:00Z'),
+                 comment('## Ruling\nUse A', at='2026-12-29T00:00:00Z')]})
+        body_stand = waiting_pass(
+            [issue(1, labels=('needs-architect',),
+                   body='Waits for: #2; m looks again next week')],
+            [waiting_record('o/r#1', 'architect')])
+        bench_body_over = waiting_pass(
+            [issue(1, labels=('needs-bench',), body='Waits for: #2;')],
+            [waiting_record('o/r#1', 'bench')])
+        expect('waiting: heading rulings and WAIT_LINE body lines match the base test',
+               (heading_over.waiting_results.get('o/r#1'), body_stand.waiting_results.get('o/r#1'),
+                bench_body_over.waiting_results.get('o/r#1')),
+               ('over', 'stands', 'over'))
 
         date_stand = waiting_pass([issue(1, labels=('triaged',),
                                          body='Not before: 2026-12-31; later')],

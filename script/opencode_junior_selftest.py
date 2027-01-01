@@ -16676,6 +16676,28 @@ def selftest_waits(expect):
                    (1, True, []))
 
             write_state({'rows': [], 'queue': [], 'last_prune': None})
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        '[remediate]\nprune_command = ""\n')
+            plain_start = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                              'none', '--detach', '--issue', 'o/r#7')
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
+            issue_start = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                              'none', '--detach', '--issue', 'o/r#7', '--waiting', 'o/r#7')
+            issue_session = session_of(issue_start[1])
+            if issue_session:
+                wait_ended(issue_session)
+            claims_path = os.path.join(os.path.dirname(env['PATH'].split(os.pathsep)[0]),
+                                       'claims.json')
+            expect('waiting start --waiting with --issue makes no claim write',
+                   (issue_start[0], bool(issue_session), os.path.exists(claims_path)),
+                   (0, True, False))
+            expect('waiting start --waiting is not refused by the unfinished cap',
+                   (plain_start[0], 'unfinished' in plain_start[2] or 'limit 0' in plain_start[2],
+                    issue_start[0]),
+                   (2, True, 0))
+            write_state({'rows': [], 'queue': [], 'last_prune': None})
             started = run('start', worktree, brief, '--agent', 'senior-engineer', '--parent',
                           'none', '--detach', '--pull-request', 'o/r#7')
             old = session_of(started[1])
