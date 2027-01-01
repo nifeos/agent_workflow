@@ -713,9 +713,11 @@ def use_session_gh(junior):
 
 def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
     """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line
-    and its `start wait <target> <waiting>` lines, a line for each review waiting for a model
-    (`review wait <pull request> <waiting>`), when the next sweep is due, each run going and each
-    run that was cut short."""
+    and its `start wait <target> <waiting>` lines, one `slot` line for each row and one `waiting`
+    line for each outside wait, a line for each review waiting for a model (`review wait <pull
+    request> <waiting>`), when the next sweep is due, each run going and each run that was cut
+    short. The `slot` and `waiting` lines use `junior.slot_line` and `module.wait_text` and read
+    no GitHub."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -744,6 +746,14 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
         shutdown_runner = shutdown.get('command', shutting.run_command)
     print(f'shutdown {shutting.word(shutdown_path, shutdown_runner)}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count, refresh=refresh)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    helper_rows = module.helpers(state)
+    for row in state['rows']:
+        print(junior.slot_line(module, row, helper_rows, junior.read_state, lambda: now))
+    for record in module.waiting(state):
+        words = module.wait_text(record.get('wait'))
+        print(f"waiting {record.get('issue')} owner={record.get('owner')} waits={words} "
+              f"since={record.get('since')} session={record.get('session')}")
     for entry in module.reviews(state):
         waiting = entry.get('waiting')
         if isinstance(waiting, str) and waiting:
@@ -752,7 +762,6 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     if held is not None:
         print(held)
     passes = load_pass()
-    now = datetime.datetime.now(datetime.timezone.utc)
     try:
         # no `pass.json`: a damaged one must not stop this line
         word = passes.sweep_word(junior, module, state, {'sweep': {}}, now,
@@ -922,7 +931,7 @@ SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
                   'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-claude-login', 'pass-idle',
                   'pass-reviews', 'pass-standing', 'pass-blockers', 'pass-asks',
-                  'pass-security-steps', 'pass-new-work')
+                  'pass-security-steps', 'pass-new-work', 'pass-waits')
 # All parts at once took the lint to 1.97 GB of its 2 GB.
 SELFTEST_JOBS = 4
 
@@ -1165,6 +1174,43 @@ def selftest_cases(part):
                    (code, out.split('\n')[:5]),
                    (0, ['started', 'last pass none', 'timer off', 'shutdown off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
+
+        with scratch():
+            path = module.default_state_path()
+            slot = 'ses_' + 'q' * 26
+            helper = 'ses_' + 'h' * 26
+            started = '2026-12-01T00:00:00Z'
+            module.save_state(path, empty(
+                rows=[row(slot, os.getpid(), 'o', 'l', started=started)],
+                helpers=[dict(row(helper, os.getpid(), 'o', 'l', started=started),
+                              slot=slot)],
+                waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot,
+                          'worktree': '/w', 'pull_request': None,
+                          'wait': {'kind': 'architect', 'target': None, 'date': None},
+                          'since': started}]))
+            _junior.write_state(_junior.session_path(slot, '.json'),
+                                {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                                 'step': 'build'})
+            _junior.write_state(_junior.session_path(helper, '.json'),
+                                {'session': helper, 'step': 'plan-review'})
+            code, out, _err = say('status', count=lambda: 0, **person)
+            lines = out.split('\n')
+            slot_lines = [line for line in lines if line.startswith('slot ')]
+            waiting_lines = [line for line in lines if line.startswith('waiting ')]
+            expect('status prints slot and waiting lines from the orchestrator',
+                   (code, len(slot_lines),
+                    slot_lines[0].startswith(
+                        f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper} '
+                        f'since={started} held='),
+                    waiting_lines),
+                   (0, 1, True,
+                    [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
+
+        with scratch():
+            code, out, _err = say('status', count=lambda: 0, **person)
+            expect('status prints no waiting line without records',
+                   (code, [line for line in out.split('\n') if line.startswith('waiting ')]),
+                   (0, []))
 
         with scratch() as home:
             message_file = os.path.join(home, 'executive-message.md')
@@ -1789,10 +1835,11 @@ def selftest_cases(part):
             previous = 'ses_' + 'd' * 26
 
             def next_line():
-                """The exit code and the line that follows the launcher's status line."""
+                """The exit code and the `next sweep` line, after any slot and waiting lines."""
                 told = say('status', count=lambda: 0, **person)
-                lines = told[1].split('\n')
-                return (told[0], lines[5] if len(lines) > 5 else None)
+                line = next((line for line in told[1].split('\n')
+                             if line.startswith('next sweep')), None)
+                return (told[0], line)
 
             never = next_line()
             began = minutes_ago(10)
@@ -3696,6 +3743,145 @@ def helper_selftest(expect, module, scratch, empty, row):
                (no_prune, pruned, [entry['session'] for entry in module.snapshot()['helpers']],
                 list(space)),
                (('Error', 'disk below floor'), {'admitted': True}, ['h2'], []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-01T00:00:00Z'
+        module.save_state(path, empty(rows=[row(slot, os.getpid(), 'o', 'l', started=started)]))
+        record = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                  'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                 'date': None}, 'since': started}
+        module.add_waiting(path, record)
+        state = module.snapshot(path)
+        expect('waiting add removes the slot row and keeps the record',
+               (state['rows'], module.waiting(state), module.wait_text(record['wait'])),
+               ([], [record], 'architect'))
+        expect('waiting_for matches an issue, pull request or session without case',
+               (module.waiting_for(state, issue='O/R#1'),
+                module.waiting_for(state, pull_request='o/r#9'),
+                module.waiting_for(state, sessions=[slot]),
+                module.waiting_for(state, issue='o/r#9')),
+               (record, None, record, None))
+        try:
+            module.waiting({'waiting': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('waiting refuses a value that is not a list of objects', malformed,
+               "the state's waiting records are not a list of objects")
+        kinds = [
+            {'kind': 'architect', 'target': None, 'date': None},
+            {'kind': 'bench', 'target': None, 'date': None},
+            {'kind': 'date', 'target': None, 'date': '2027-01-02'},
+            {'kind': 'issue', 'target': 'o/r#9', 'date': None},
+        ]
+        try:
+            unknown = module.wait_text({'kind': 'checks', 'target': None, 'date': None})
+        except module.Error as err:
+            unknown = str(err)
+        expect('wait_text names each kind and refuses an unknown one',
+               ([module.wait_text(each) for each in kinds], unknown),
+               (['architect', 'bench', 'date 2027-01-02', 'issue o/r#9'],
+                "unknown wait kind 'checks'"))
+        bad_waits = []
+        for value in (None, {'kind': 'date'}, {'kind': 'issue'}):
+            try:
+                module.wait_text(value)
+                bad_waits.append(None)
+            except module.Error as err:
+                bad_waits.append(str(err))
+        expect('wait_text refuses a missing wait, date or target', bad_waits,
+               ['a waiting record has no wait object', 'a date wait names no date',
+                'an issue wait names no target'])
+        base_waiting = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                        'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                       'date': None}, 'since': started}
+        invalid = [
+            {'issue': 'o/r#1'},
+            dict(base_waiting, issue='bad'),
+            dict(base_waiting, owner=''),
+            dict(base_waiting, session=''),
+            dict(base_waiting, worktree=''),
+            dict(base_waiting, pull_request='bad'),
+            dict(base_waiting, since=''),
+            dict(base_waiting, wait={'kind': 'checks'}),
+            dict(base_waiting, wait={'kind': 'issue', 'target': 3, 'date': None}),
+        ]
+        problems = []
+        for bad_record in invalid:
+            try:
+                module.add_waiting(path, bad_record)
+                problems.append(None)
+            except module.Error as err:
+                problems.append(str(err))
+        expect('waiting validation names each bad field and add_waiting refuses it', problems,
+               ['a waiting record needs the keys issue, owner, session, worktree, pull_request, '
+                'wait, since', "a waiting record names no issue: 'bad'",
+                'a waiting record names no owner', 'a waiting record names no session',
+                'a waiting record names no worktree',
+                "a waiting record names a bad pull request: 'bad'",
+                'a waiting record names no time',
+                "a waiting record names a bad wait: {'kind': 'checks'}",
+                'a waiting record names a bad target: 3'])
+        expect('remove_waiting needs the session when given',
+               (module.remove_waiting(path, 'o/r#1', 'ses_' + 'z' * 26),
+                module.waiting(module.snapshot(path)),
+                module.remove_waiting(path, 'o/r#1', slot),
+                module.waiting(module.snapshot(path))),
+               (None, [record], record, []))
+
+    with scratch():
+        path = module.default_state_path()
+        first, second = 'ses_' + 'a' * 26, 'ses_' + 'b' * 26
+        started = '2026-12-01T00:00:00Z'
+        module.save_state(path, empty(rows=[
+            row(first, os.getpid(), 'o', 'l', started=started),
+            row(second, os.getpid(), 'o', 'l', started=started)]))
+        first_record = {'issue': 'o/r#1', 'owner': 'o', 'session': first, 'worktree': '/w',
+                        'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                       'date': None}, 'since': started}
+        second_record = dict(first_record, issue='O/R#1', session=second)
+        module.add_waiting(path, first_record)
+        module.add_waiting(path, second_record)
+        state = module.snapshot(path)
+        expect('waiting add replaces the same issue in another case and removes its row',
+               (len(module.waiting(state)), module.waiting(state)[0]['issue'],
+                module.waiting(state)[0]['session'], state['rows']),
+               (1, 'O/R#1', second, []))
+
+    with scratch():
+        path = module.default_state_path()
+        slot = 'ses_' + 'q' * 26
+        helper_sid = 'ses_' + 'h' * 26
+        started = '2026-12-31T11:30:00Z'
+        at = datetime.datetime(2026, 12, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        module.save_state(path, empty(
+            rows=[row(slot, os.getpid(), 'o', 'l', started=started)],
+            helpers=[dict(row(helper_sid, os.getpid(), 'o', 'l', started=started),
+                          slot=slot)],
+            waiting=[{'issue': 'o/r#2', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                      'pull_request': None,
+                      'wait': {'kind': 'architect', 'target': None, 'date': None},
+                      'since': started}]))
+        junior = load_junior()
+        junior.write_state(junior.session_path(slot, '.json'),
+                           {'session': slot, 'issue': 'o/r#1', 'owner': 'o@x',
+                            'step': 'build'})
+        junior.write_state(junior.session_path(helper_sid, '.json'),
+                           {'session': helper_sid, 'step': 'plan-review'})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = junior.run_status(junior.parse(['status'])[1], count=lambda: 0,
+                                     now=lambda: at)
+        lines = out.getvalue().split('\n')
+        expect('status prints one slot line and one waiting line',
+               (code, [line for line in lines if line.startswith('slot ')],
+                [line for line in lines if line.startswith('waiting ')]),
+               (0, [f'slot {slot} issue=o/r#1 owner=o@x step=plan-review helper={helper_sid} '
+                    f'since={started} held=30m'],
+                [f'waiting o/r#2 owner=o waits=architect since={started} session={slot}']))
 
 
 def review_selftest(expect, module, scratch, empty):
