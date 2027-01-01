@@ -13,7 +13,8 @@ hours.
 
 THE SIX-HOUR LIST. `rows` reads every node of the open board whose name matches `NAME` and whose
 `createdAt` is at least `LIST_HOURS` hours before `now`, skipping a node whose `createdAt` is missing
-or unreadable or whose name does not match. It reads `step.round.module.snapshot()` for the state,
+or unreadable or whose name does not match. A pull request whose lane line names another fleet has
+no row and is counted `other-fleet <n>`, while `open_now` still holds every pull request of `nodes`. It reads `step.round.module.snapshot()` for the state,
 and computes whether a run on this host holds the lane as the first of the live-run tests of
 `node_reason`: a state whose owner is the node's owner line, not `none`, has a running launcher, or
 `passing.lane_runs` holds for the lane. A row is a task (`task` true) when no run on this host holds
@@ -269,17 +270,7 @@ def decision_candidates(passing, sonnets, step, nodes, listed, now, not_before, 
                     isinstance(one.get('session'), str)
                     and junior.launcher_running(one['session']) for one in owned)):
                 continue
-        key = pull_request.lower()
-
-        def names(one):
-            pull_request_of = one.get('pull_request')
-            if pull_request_of:
-                return str(pull_request_of).lower() == key
-            return owner not in (None, 'none') and one.get('owner') == owner
-
-        fleet = step.fleet_owner.field_fleet(node.get('body') or '')
-        if (not any(names(one) for one in step.states) and fleet is not None
-                and fleet != step.fleet_owner.local_fleet()):
+        if step.round.fleet_skip(pull_request, node.get('body')):
             continue
         if pull_request.lower() in listed:
             continue
@@ -484,6 +475,8 @@ def rows(passing, unstarted, sonnets, idle, step, nodes, age_of, listed, now, no
             continue
         created = passing.parse_time(node.get('createdAt'))
         if created is None or now - created < limit:
+            continue
+        if step.round.fleet_skip(pull_request, node.get('body')):
             continue
         opened = passing.stamp(created)
         live = live_run(passing, step, state, node, pull_request)

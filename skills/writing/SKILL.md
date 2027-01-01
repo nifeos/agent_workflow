@@ -85,26 +85,25 @@ issue costs a triage, a lane, a review and a merge; take the first that fits:
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
-wording or an untested branch. When you cannot tell, it is not small.
-New work, such as a feature or a design, is not a finding: it gets its own issue.
+wording or an untested branch. A gap or error in a README, CONTRIBUTING, SECURITY or rustdoc text is
+small, whatever it breaks for the reader, unless it is a security matter, blocks other work or was
+asked for. When you cannot tell, it is not small. New work, such as a feature or a design, is not a
+finding: it gets its own issue.
 
-A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
-in more than one repository, is tracked in one checklist issue in partsfoundry/crate-workflows,
-which the lane that adds or tightens the check files before its pull request merges, not in an issue
-in each repository: it runs the caller census there with `--file-issue`
-(`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
-`Checklist:`, and a lane finds the open ones with
-`gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
-checklist issue has one line for each affected repository, saying which file and change it needs;
-no issue is filed in those repositories. The checklist issue carries the label
-`needs-owner` while a line is unticked, so no lane takes it, and the owner of
-partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
-repository's `crate-workflows` pin does its line's change in the same pull request; the lane
-comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it arms, and the owner of
-partsfoundry/crate-workflows ticks the line once that pull request has merged
-(`agents/repo-owner.md`, "Delegation"). A repository gets its own issue when its fix needs a
-design, a decision or more than the pin move, for example whether the crate supports 32-bit
-targets.
+A stranger run opens at most one cleanup issue, plus findings that get their own issue.
+
+One rule change that needs the same edit in many repositories is one issue with a checklist, in the
+repository that owns the rule. Its title begins `Checklist:`, and a lane finds them with `gh issue
+list -R <owner>/<repo> --state open --search 'Checklist in:title'`. Each line names a repository,
+the file and the change. It carries `needs-owner` while a line is unticked, so no lane takes it; its
+repository's owner asks each named owner to do its line, and closes it when all are ticked. One case
+is a check that a release of partsfoundry/crate-workflows adds or tightens: the lane that adds or
+tightens it runs the caller census there with `--file-issue` (`helpers/check_census.py`) before its
+pull request merges, which opens or updates the issue. A lane that moves a repository's
+`crate-workflows` pin does its line's change in the same pull request, and comments `<owner>/<repo>:
+<pull request URL>` on the checklist issue when it arms; the owner of partsfoundry/crate-workflows
+ticks the line once it merges (`agents/repo-owner.md`, "Delegation"). A repository gets its own
+issue when its fix needs a design, a decision or more than the pin move.
 
 File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever repository
 the issue is filed, whatever form that repository holds; the body is that form's `### <label>`
@@ -227,8 +226,7 @@ merged.
 `label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
 brings a decision in chat or keeps a buffer of them.
 
-Only a decision that fails the two-way test goes to the architect. It fails when it is one of these:
-a one-way door, security and trust, money, an outward step, a public name, or a standing approval.
+Only a decision that fails the two-way test goes to the architect; its categories are below.
 Any other decision is a two-way door: it never carries `needs-architect`, and the repository owner
 rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a hold that a labeler
 of nifeos/nife, nifeos/record or a crate, or nife's merge drain, put on a pull request: while what
@@ -237,19 +235,19 @@ given releases it when it names the exact change ("Release a hold under a ruling
 the owner posts its reading as a recommendation (the same section, "A labeler hold is the
 architect's alone").
 
-1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
-   out of every lane while the ask waits: an issue with `agents/repo-owner/scripts/triage.py hold
-   <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
-   a missing label, and a pull request with the label `blocked`. On a ready pull request the author
-   also makes it a draft (`gh pr ready <N> --undo`), which is what holds it. No author but
-   `script/orchestrator_asks.py` adds `needs-architect`. When a labeler hold is on already, the
-   author leaves every label as it is.
+1. The ask's author posts the `Ask:` comment below, then holds the item: an issue with
+   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a checkout
+   of nifeos/agent_workflow, which creates a missing label, and a pull request with `blocked`. On a
+   ready pull request the author also makes it a draft (`gh pr ready <N> --undo`). An ask that says
+   it fails the two-way test gets `needs-architect` when posted; a pass labels one whose author
+   forgot. When a labeler hold is on already, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
-   its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
-   reason holds, the owner replaces that label with `needs-architect`, and removes any
-   `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
+   its reason does not hold, the owner rules the ask, unless it is about a labeler hold, and takes
+   `needs-architect` off when not the architect's. When the reason holds, a pass labels it whole,
+   or the owner swaps its hold for `needs-architect`, and any `architect-ruled` left is removed so
+   it cannot release it. A full ask about
    a one-way door that a standing ruling decides is posted again as the confirmation below, or
    withdrawn when a ruling of the architect names the exact change and no hold is on that
    `ruling.py release` does not take.
@@ -283,12 +281,13 @@ Recommendation: <option>, because <reason>.
 ```
 
 `<category>` is exactly one of `one-way door`, `security and trust`, `money`, `outward step`,
-`public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
-without the line is never the architect's. In nifeos/agent_workflow a workflow
-(`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `needs-owner` on an
-issue, or `blocked` on a pull request, on an item whose newest ask lacks either line, or that has a
-comment that another account edited (README, "The needs-architect gate"). An issue that a script files for the architect carries both lines in its
-body and needs no ask.
+`public name`, `standing approval` and `calef acts` (provisional): an act only calef can do that no
+ruling left as a step (the confirmation below), asked with both lines and no options. An ask about a two-way door leaves the line out, and an ask without
+it is never the architect's. In nifeos/agent_workflow a workflow
+(`.github/workflows/needs-architect-gate.yml`) leaves `needs-architect` on an item whose newest ask
+lacks either line, and comments what it lacks, unless another account edited a comment (README, "The
+needs-architect gate"). An issue a script files for the architect carries both lines in its body
+and needs no ask.
 
 Every ask has the `Standing rulings:` line. It is `Standing rulings: <links>; <why they do not
 decide it>`, or `Standing rulings: none found in <where you looked>`. Look in the record (for a

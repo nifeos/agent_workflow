@@ -68,8 +68,8 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     # rehearsal: no slot is free, so the review is queued and the exit is 4
     [ "$code" -eq 4 ] || exit 1
 
-    # from agents/tasks/senior-engineer/answer-a-review.md: or `WAITING final-review on <owner>/<repo>#<N>`, releases
-    # the owner line (`none`, with the time) and ends its turn
+    # from agents/tasks/senior-engineer/answer-a-review.md: `WAITING plan-review on <owner>/<repo>#<N>` or
+    # `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the time) and then, unless `review_wait` printed `review-queued`, runs `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <your uuid>` as its last step, and ends its turn
     printf 'WAITING final-review on %s#%s\n' "$REPO" "$PR" > "$OUT/waiting-$N"
     gh pr comment "$PR" -R "$REPO" --body-file "$OUT/waiting-$N" > "$OUT/pr-comment-$N" 2>&1
     gh pr view "$PR" -R "$REPO" --json body --jq .body > "$BODY"
