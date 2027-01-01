@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Run a review or a junior in the slot of a detached senior, through the server beside its session.
+"""Run a review, a junior or a watch in the slot of a detached senior, through the server beside
+its session.
 
     script/helper review plan|final <owner>/<repo>#<N> <worktree>
     script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
     script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
+    script/helper watch <owner>/<repo>#<N> <worktree>
+    script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> <record-file>
+                        [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] [--reason <text>]
+    script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>
     script/helper serve <session>        (the launcher runs this)
     script/helper --selftest
 
@@ -12,10 +17,33 @@ pull request. The server starts `script/review_wait run` outside the senior's se
 senior's slot, and the call waits for its record, prints its output and exits with its status.
 The `junior` call starts a junior in the slot with the brief; `fix` sends the same junior a
 message. Each waits for its record, prints the junior's report, commits and commands, and exits
-with the junior's status. When the work still runs after `CALL_SECONDS`, the call exits `AGAIN`
-(76) and asks for the same command again. A refusal is `helper: <why>` on standard error, exit 3.
-Bad usage is exit 1, and a file that cannot be read prints `helper: cannot read <path>: <reason>`
-on standard error and exits 1.
+with the junior's status. The `watch` call waits for the checks and the merge queue: the server
+starts `script/pr_wait <pr> --timeout 3000` outside the senior's session, and the call waits for
+its record, prints its line and exits with its status. When the work still runs after
+`CALL_SECONDS`, the call exits `AGAIN` (76) and asks for the same command again. A refusal is
+`helper: <why>` on standard error, exit 3. Bad usage is exit 1, and a file that cannot be read
+prints `helper: cannot read <path>: <reason>` on standard error and exits 1.
+
+THE WAIT CALL. `wait` gives the slot up for a wait outside the factory: an answer from the
+architect, the bench, a date or another issue. The record file holds what it waits for and where
+the work stands. The server checks the caller, the issue and the slot, then writes on the issue:
+the record text as a comment, and the native form the pass already reads. For `architect`, the
+record's first non-empty line begins `Ask:` and the label is `needs-architect`; for `bench`, the
+first non-empty line begins `Needs:` or `Ask:` and the label is `needs-bench`; for `date`, the
+body gains `Not before: <date>; <reason>`; for `issue`, the issue gains a native dependency on
+`--target`, or a `Blocked-by: <target>` line in its body when GitHub refuses the native add. The
+call then writes the waiting record of `script/orchestrator.py` and removes the slot row, sends
+SIGTERM to the session's launcher, and answers `{"done": <issue>}`; the client prints
+`wait <issue> written; the slot is released` and exits 0 when it is still alive to read the
+answer. `checks` and `merge-queue` are refused because they keep the slot, and `script/helper
+watch` covers them: `a wait for <word> keeps the slot; use script/helper watch <pull request>
+<worktree>`. A helper of the slot that runs or has an unread result refuses the call, as does an
+issue that is not the session's, a record whose first line is wrong for its kind, a date not
+later than today, a missing or self target, a missing or non-running launcher (`cannot tell which
+process runs session <session>; nothing signalled`), and a failed GitHub write; each refusal
+leaves the slot held and writes no waiting record. Names: the `wait` call, `call_wait`, `handle_wait_call`,
+`WAIT_USAGE`, `gh_issue_write` and `gh_issue_body`, and the provisional names minted 2026-12-31
+(UTC) by lane/893-slot-record.
 
 THE SERVER. `serve <session>` forks: the first process waits up to 20 seconds for the word `ok` on
 a pipe, then exits 0, or 1 without it; the second is the server. The server calls `setsid`, puts
@@ -37,12 +65,13 @@ session's state file, read at each call, else refuses with `only the senior that
 may call`. `{"delivered": <id>}` marks that record and ends the call; for a `junior` or `fix`
 record that has a `state_ended`, when its junior's launcher is gone and its state still has that
 `ended`, it writes `helper_delivered: <state_ended>` into the junior's state. The kind is one of
-`plan`, `final`, `junior` or `fix`, else `the kind must be plan, final, junior or fix`; the pull
-request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull request is open and the
-owner line of its body (`OWNER_LINE`) names exactly the owner of the state file, else
-`<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not answering
-is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is a refusal.
-The same read gives the head commit and the body. For a review the rest is below.
+`plan`, `final`, `junior`, `fix` or `watch`, else `the kind must be plan, final, junior, fix or
+watch`; the pull request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull request
+is open and the owner line of its body (`OWNER_LINE`) names exactly the owner of the state file,
+else `<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not
+answering is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is
+a refusal. The same read gives the head commit and the body. For a review the rest is below; a
+`watch` goes to the watch call below, before the open check.
 
 A JUNIOR OR FIX CALL. After those checks the server calls `handle_junior_call`, which first reaps
 the juniors of the slot. The worktree is its real path, and the brief or message must be a string
@@ -111,6 +140,18 @@ log `<session>.helper.log`, and the folder `<session>.helpers` mode 0700 with `<
 `<id>.out` and `<id>.err` mode 0600. Both sides change to the folder of the session states and use
 the socket's bare name.
 
+THE WATCH CALL. A `watch` requires the owner line but not an open pull request, since an armed
+pull request here often merges within seconds. Before the owner check, an undelivered record of
+kind `watch` for the same pull request and worktree answers the call with its id, so a repeated
+call gets the watch that already runs. Otherwise the owner line must name the owner of the state
+file. The server writes the record `{"id", "kind": "watch", "pull_request", "worktree",
+"delivered": false, "started"}` with no brief file and no `head` or `body`, opens `<id>.out` and
+`<id>.err` mode 0600, and starts `script/pr_wait <pr> --timeout 3000` with standard input
+`/dev/null`, those two files and a session of its own, as the review path starts
+`script/review_wait`. A failure to open a file or to start refuses `the watch could not start:
+<err>`. The child is reaped as a review's is. `script/pr_wait` exits 0 on `merged`, 2 on an event
+and 1 on a GitHub failure; the call prints its line and exits with its status.
+
 THE CALL ITSELF. It finds the session with `launched_session` or `launched_claude`; none, or a role
 outside `LANE_ROLES`, is refused, and so is an `OPENCODE_SESSION_ID` that names another session,
 which is a subagent. It makes the worktree absolute before it changes folder. It connects: no
@@ -124,12 +165,18 @@ a call that is killed before `delivered` gets the same result again. Not ended: 
 `helper: NOT FINISHED (exit 76): the <kind> review of <pull request> still runs after <n> s. Run
 exactly the same command again now, with no other call and no text before it.` for a review,
 `the junior of <pull request>` for `junior`, and `the fix of <pull request>` for `fix`, exit 76.
-When the server has gone and the record has not ended, the message is `helper: the server of
+For `wait`, it names the wait on <issue> and says not to run the command again until the server
+has gone or the state shows the waiting record; the wait call waits at least `4 * GH_SECONDS + 10`
+seconds, covering its four GitHub writes. When the server has gone and the record has not ended,
+the message is `helper: the server of
 <session> has gone`, exit 3. The `began` warning is only for a review record.
 
 BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone,
-a junior's as well as a review's; `per_owner` does not bound helpers; a `continue`d senior and a
-seat's lane have no server; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
+a review's, a junior's or a watch's; `per_owner` does not bound helpers; a watch of the helper
+server is not counted in `helpers_per_slot`; a watch record holds no head, so a repeated call
+before delivery answers the same watch whatever the head; a `continue`d senior without `--waiting`
+and a seat's lane have no server, so neither can call `wait`; a `wait` whose comment landed but
+whose native write failed leaves the comment behind, and the owner may call again; a subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can
 edit, since it runs inside the senior's own process; a review whose senior has ended wakes nobody
 when it lands, so a sweep finds it (`script/stale_lanes`, an answered wait); the commit list is
 read from the worktree when the junior ends, so a commit that another process makes there during
@@ -145,9 +192,13 @@ Names: `JUNIOR_LAUNCHER`, `LAUNCH_SECONDS`, `call_helper`, `handle_junior_call`,
 `reap_juniors`, `junior_result`, `launcher_reason`, `juniors_pending`, the record fields
 `replaced`, `cause`, `state_exit`, `state_ended`, `word` and `stopped_by`, and the `junior` and
 `fix` calls are provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
+Names: the `watch` call, the constants `PR_WAIT` and `PR_WAIT_TIMEOUT`, `handle_watch_call`, and
+the self-test names `HELPER_TEST_PR_WAIT`, `FAKE_WATCH`, `set_watches` and `watches` are
+provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 """
 
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import importlib.machinery
@@ -166,6 +217,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REVIEW_WAIT = os.path.join(ROOT, 'script', 'review_wait')
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 JUNIOR_LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
@@ -175,6 +228,8 @@ CALL_SECONDS = 110
 AGAIN = 76
 POLL_SECONDS = 0.5
 REVIEW_TIMEOUT = 3000
+# Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+PR_WAIT_TIMEOUT = 3000
 REQUEST_BYTES = 65536
 GH_SECONDS = 30
 READ_SECONDS = 5
@@ -183,8 +238,18 @@ USAGE = (
     'usage: script/helper review plan|final <owner>/<repo>#<N> <worktree>\n'
     '       script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>\n'
     '       script/helper fix <owner>/<repo>#<N> <worktree> <message-file>\n'
+    '       script/helper watch <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> '
+    '<record-file>\n'
+    '       script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>\n'
     '       script/helper serve <session>\n'
     '       script/helper --selftest')
+WAIT_USAGE = (
+    'usage: script/helper wait <architect|bench|date|issue> <owner>/<repo>#<N> <worktree> '
+    '<record-file>\n'
+    '                        [--target <owner>/<repo>#<M>] [--date <YYYY-MM-DD>] '
+    '[--reason <text>]\n'
+    '       script/helper wait checks|merge-queue <owner>/<repo>#<N> <worktree>')
 
 _loaded = {}
 
@@ -256,8 +321,15 @@ def unfinished_message(kind, pull_request, elapsed):
     seconds = max(0, int(elapsed))
     if kind in ('plan', 'final'):
         work = f'the {kind} review of {pull_request}'
+    elif kind == 'watch':
+        work = f'the watch of {pull_request}'
     elif kind == 'junior':
         work = f'the junior of {pull_request}'
+    elif kind == 'wait':
+        return (f'helper: NOT FINISHED (exit {AGAIN}): the wait on {pull_request} still '
+                f'runs after {seconds} s. Do not run the command again until the server has '
+                f'gone or the state shows the waiting record; then run script/orchestrator '
+                f'status.')
     else:
         work = f'the fix of {pull_request}'
     return (f'helper: NOT FINISHED (exit {AGAIN}): {work} still '
@@ -336,7 +408,7 @@ def send_delivered(socket_name, record_id):
 
 
 def call_helper(kind, pull_request, worktree, text=None, field=None):
-    """The `review`, `junior` or `fix` call: `(exit code)`, printing as the contract says.
+    """The `review`, `junior`, `fix` or `watch` call: `(exit code)`, printing as the contract says.
     Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
     junior = load_launcher()
     try:
@@ -422,10 +494,55 @@ def call_helper(kind, pull_request, worktree, text=None, field=None):
         return 3
 
 
+def call_wait(wait_kind, issue, worktree, text=None, target=None, date=None, reason=None):
+    """The `wait` call: `(exit code)`, printing as the contract says. Name: provisional, minted
+    2026-12-31 (UTC) by lane/893-slot-record."""
+    junior = load_launcher()
+    try:
+        table = junior.process_arguments()
+        found = junior.launched_session(table) or junior.launched_claude(table)
+        if found is None or found[1] not in junior.LANE_ROLES:
+            raise Refusal('this is not a launched senior session')
+        _launcher_pid, _role, session = found
+        named = os.environ.get('OPENCODE_SESSION_ID')
+        if named and named != session:
+            raise Refusal('a subagent of a session cannot call its helper')
+        worktree = os.path.abspath(worktree)
+        try:
+            os.chdir(sessions_folder(junior))
+        except OSError as err:
+            raise Refusal(f'cannot change to the session folder: {err.strerror}')
+        began = time.monotonic()
+        deadline = began + max(CALL_SECONDS, 4 * GH_SECONDS + 10)
+        socket_name = f'{session}.helper'
+        payload = {'kind': 'wait', 'issue': issue, 'wait_kind': wait_kind,
+                   'worktree': worktree, 'text': text, 'target': target, 'date': date,
+                   'reason': reason}
+        request = json.dumps(payload) + '\n'
+        answer, code, message = ask_server(socket_name, session, request, deadline, 'wait',
+                                           issue, began)
+        if code is not None:
+            print(message, file=sys.stderr)
+            return code
+        if 'refused' in answer:
+            raise Refusal(str(answer['refused']))
+        if 'done' not in answer:
+            raise Refusal(f'the server of {session} has gone')
+        print(f'wait {answer["done"]} written; the slot is released')
+        return 0
+    except Refusal as err:
+        print(f'helper: {err}', file=sys.stderr)
+        return 3
+    except junior.Failure as err:
+        print(f'helper: {err}', file=sys.stderr)
+        return 3
+
+
 # ---- the server --------------------------------------------------------------------------------
 
-def caller_state(junior, session, pid):
-    """`(refusal, state)` of the caller `pid` for `session`."""
+def caller_state(junior, session, pid, wait=False):
+    """`(refusal, state)` of the caller `pid` for `session`. A `wait` call defers a missing or
+    non-running launcher to `handle_wait_call`, which refuses it with its own message."""
     refusal = 'only the senior that holds this slot may call'
     try:
         table = junior.process_arguments()
@@ -439,8 +556,13 @@ def caller_state(junior, session, pid):
     if found is None or not isinstance(state, dict):
         return refusal, state if isinstance(state, dict) else {}
     launcher, role, caller_session = found
-    if (caller_session != session or role not in junior.LANE_ROLES
-            or launcher != state.get('launcher_pid')):
+    if caller_session != session or role not in junior.LANE_ROLES:
+        return refusal, state
+    recorded = state.get('launcher_pid')
+    if wait and (not isinstance(recorded, int) or isinstance(recorded, bool)
+                 or not junior.launcher_running(session)):
+        return None, state
+    if launcher != recorded:
         return refusal, state
     return None, state
 
@@ -906,11 +1028,265 @@ def handle_junior_call(conn, session, junior, state, request):
     answer_client(conn, {'id': record_id})
 
 
+def handle_watch_call(conn, session, junior, state, request, body, children):
+    """Handle a `watch` call after its checks, before the open check. Name: provisional, minted
+    2026-12-31 (UTC) by lane/892-one-owner."""
+    pull_request = request.get('pull_request')
+    worktree = request.get('worktree')
+    helpers = f'{session}.helpers'
+    for _number, _path, record in matching_records(helpers, 'watch', pull_request, worktree):
+        answer_client(conn, {'id': record.get('id')})
+        return
+    owner = state.get('owner')
+    named = junior.OWNER_LINE.search(body or '')
+    name = named[1] if named is not None else 'none'
+    if name != owner:
+        answer_client(conn, {'refused': f'{pull_request} names the owner {name}, not {owner}; '
+                                       f'take the lane first'})
+        return
+    helpers = helpers_folder(session)
+    record_id = next_record_id(helpers)
+    record = {'id': record_id, 'kind': 'watch', 'pull_request': pull_request,
+              'worktree': worktree, 'delivered': False, 'started': junior.utc_now()}
+    record_path = os.path.join(helpers, f'{record_id}.json')
+    out_path = os.path.join(helpers, f'{record_id}.out')
+    err_path = os.path.join(helpers, f'{record_id}.err')
+    command = [sys.executable, PR_WAIT, pull_request, '--timeout', str(PR_WAIT_TIMEOUT)]
+    try:
+        out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        os.close(out_fd)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    try:
+        save_record(record_path, record)
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
+                                 stderr=err_fd, start_new_session=True)
+    except OSError as err:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the watch could not start: {err}'})
+        return
+    finally:
+        os.close(out_fd)
+        os.close(err_fd)
+    children[child.pid] = (child, record_path)
+    answer_client(conn, {'id': record_id})
+
+
 def answer_client(conn, payload):
     try:
         conn.sendall((json.dumps(payload) + '\n').encode('utf-8'))
     except OSError:
         pass
+
+
+def gh_issue_write(junior, issue, args):
+    """Run `gh` with `args` and return stdout; a failure is a Refusal. Name: provisional, minted
+    2026-12-31 (UTC) by lane/893-slot-record."""
+    try:
+        result = subprocess.run(['gh', *args], stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f'GitHub did not answer for {issue} within {GH_SECONDS} s')
+    except OSError as err:
+        raise Refusal(f'GitHub did not answer for {issue}: {err}')
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f'exit {result.returncode}'
+        raise Refusal(f'GitHub did not write the wait on {issue}: {detail}')
+    return result.stdout
+
+
+def gh_issue_body(junior, issue):
+    """The body of `issue`; a failure is a Refusal. Name: provisional, minted 2026-12-31 (UTC) by
+    lane/893-slot-record."""
+    owner, repo, number = re.fullmatch(junior.PULL_REQUEST_FORM, issue).groups()
+    return gh_issue_write(junior, issue, ['issue', 'view', number, '-R', f'{owner}/{repo}',
+                                          '--json', 'body', '--jq', '.body'])
+
+
+def wait_record_text(text):
+    """The first non-empty line of a record text, stripped."""
+    return next((line.strip() for line in text.splitlines() if line.strip()), '')
+
+
+def handle_wait_call(conn, session, junior, state, request, children):
+    """The `wait` call: write the wait on the issue, record it, free the slot and end the session.
+    Name: provisional, minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    def refuse(message):
+        answer_client(conn, {'refused': message})
+
+    wait_kind = request.get('wait_kind')
+    issue = request.get('issue')
+    worktree = request.get('worktree')
+    if not isinstance(issue, str) or not re.fullmatch(junior.PULL_REQUEST_FORM, issue):
+        refuse('bad issue')
+        return
+    if not isinstance(worktree, str) or not os.path.isdir(worktree):
+        refuse(f'{worktree} is not a folder')
+        return
+    if wait_kind in ('checks', 'merge-queue'):
+        pull_request = state.get('pull_request') or issue
+        refuse(f'a wait for {wait_kind} keeps the slot; use script/helper watch {pull_request} '
+               f'{worktree}')
+        return
+    if wait_kind not in ('architect', 'bench', 'date', 'issue'):
+        refuse('the wait kind must be architect, bench, date, issue, checks or merge-queue')
+        return
+    try:
+        orchestrator = junior.load_orchestrator()
+        state_path = orchestrator.default_state_path()
+        snapshot = orchestrator.snapshot(state_path)
+        helpers = orchestrator.helpers(snapshot)
+    except Exception as err:
+        refuse(f'cannot read the orchestrator state: {err}')
+        return
+    if (any(row.get('slot') == session and orchestrator.is_alive(row.get('pid'))
+            for row in helpers)
+            or any(child.poll() is None for child, _path in children.values())
+            or juniors_pending(junior, session)):
+        refuse('a helper of this slot runs; read its result first')
+        return
+    state_issue = state.get('issue')
+    if state_issue is not None and str(state_issue).lower() != issue.lower():
+        refuse(f'{issue} is not the issue of this slot ({state_issue})')
+        return
+    if state_issue is None and not state.get('pull_request'):
+        refuse('this slot serves no issue or pull request')
+        return
+    launcher = state.get('launcher_pid')
+    if (not isinstance(launcher, int) or isinstance(launcher, bool)
+            or not junior.launcher_running(session)):
+        refuse(f'cannot tell which process runs session {session}; nothing signalled')
+        return
+    pull_request = state.get('pull_request')
+    if pull_request:
+        try:
+            state_word, _head, body = gh_read(junior, pull_request)
+        except Refusal as err:
+            refuse(str(err))
+            return
+        if state_word != 'OPEN':
+            refuse(f'{pull_request} is {str(state_word).lower()}')
+            return
+        named = junior.OWNER_LINE.search(body or '')
+        name = named[1] if named is not None else 'none'
+        if name != state.get('owner'):
+            refuse(f'{pull_request} names the owner {name}, not {state.get("owner")}; '
+                   f'take the lane first')
+            return
+    text = request.get('text')
+    if not isinstance(text, str) or not text.strip():
+        refuse('the record is empty')
+        return
+    first = wait_record_text(text)
+    target = request.get('target')
+    date = request.get('date')
+    reason = request.get('reason')
+    if wait_kind == 'architect' and not first.startswith('Ask:'):
+        refuse('the record of an architect wait begins Ask:')
+        return
+    if wait_kind == 'bench' and not (first.startswith('Ask:') or first.startswith('Needs:')):
+        refuse('the record of a bench wait begins Needs:')
+        return
+    if wait_kind == 'date':
+        valid = (isinstance(date, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', date))
+        when = None
+        if valid:
+            try:
+                when = datetime.date.fromisoformat(date)
+            except ValueError:
+                when = None
+        if (when is None or when <= datetime.datetime.now(datetime.timezone.utc).date()
+                or not isinstance(reason, str) or not reason.strip()):
+            refuse('a date wait needs --date <YYYY-MM-DD> later than today and --reason <text>')
+            return
+    if wait_kind == 'issue':
+        if (not isinstance(target, str)
+                or not re.fullmatch(junior.PULL_REQUEST_FORM, target)
+                or target.lower() == issue.lower()):
+            refuse('an issue wait needs --target <owner>/<repo>#<M>, not itself')
+            return
+    owner, repo, number = re.fullmatch(junior.PULL_REQUEST_FORM, issue).groups()
+    helper_folder = helpers_folder(session)
+
+    def temporary(text_value):
+        fd, path = tempfile.mkstemp(dir=helper_folder, prefix='wait-', suffix='.md')
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            os.chmod(path, 0o600)
+            handle.write(text_value)
+        return path
+
+    comment_path = temporary(text)
+    try:
+        try:
+            gh_issue_write(junior, issue, ['issue', 'comment', number, '-R', f'{owner}/{repo}',
+                                           '--body-file', comment_path])
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(comment_path)
+        if wait_kind in ('architect', 'bench'):
+            label = 'needs-architect' if wait_kind == 'architect' else 'needs-bench'
+            gh_issue_write(junior, issue, ['issue', 'edit', number, '-R', f'{owner}/{repo}',
+                                           '--add-label', label])
+        elif wait_kind == 'date':
+            body = gh_issue_body(junior, issue)
+            line = f'Not before: {date}; {reason.strip()}'
+            updated = (body.rstrip('\n') + '\n' if body.strip() else '') + line + '\n'
+            body_path = temporary(updated)
+            try:
+                gh_issue_write(junior, issue, ['issue', 'edit', number, '-R',
+                                               f'{owner}/{repo}', '--body-file', body_path])
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(body_path)
+        else:
+            target_owner, target_repo, target_number = re.fullmatch(
+                junior.PULL_REQUEST_FORM, target).groups()
+            url = f'https://github.com/{target_owner}/{target_repo}/issues/{target_number}'
+            try:
+                gh_issue_write(junior, issue, ['issue', 'edit', number, '-R',
+                                               f'{owner}/{repo}', '--add-blocked-by', url])
+            except Refusal:
+                body = gh_issue_body(junior, issue)
+                line = f'Blocked-by: {target}'
+                updated = (body.rstrip('\n') + '\n' if body.strip() else '') + line + '\n'
+                body_path = temporary(updated)
+                try:
+                    gh_issue_write(junior, issue, ['issue', 'edit', number, '-R',
+                                                   f'{owner}/{repo}', '--body-file', body_path])
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.unlink(body_path)
+    except Refusal as err:
+        refuse(str(err))
+        return
+    wait = {'kind': wait_kind, 'target': target if wait_kind == 'issue' else None,
+            'date': date if wait_kind == 'date' else None}
+    record = {'issue': issue, 'owner': state.get('owner'), 'session': session,
+              'worktree': os.path.realpath(worktree),
+              'pull_request': state.get('pull_request'), 'wait': wait,
+              'since': orchestrator.utc_now()}
+    try:
+        orchestrator.add_waiting(state_path, record)
+    except Exception as err:
+        refuse(f'could not record the wait: {err}')
+        return
+    try:
+        stopping = junior.load_beside('orchestrator_stop', junior.ORCHESTRATOR_STOP_PATH)
+        stopping.kill_process(launcher, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except Exception as err:
+        refuse(f'cannot signal session {session}: {err}')
+        return
+    answer_client(conn, {'done': issue})
 
 
 def handle_call(conn, session, junior, children):
@@ -952,7 +1328,7 @@ def handle_call(conn, session, junior, children):
         answer_client(conn, {'refused': 'this system cannot tell who calls'})
         return
     pid = struct.unpack('3i', creds)[0]
-    refusal, state = caller_state(junior, session, pid)
+    refusal, state = caller_state(junior, session, pid, wait=request.get('kind') == 'wait')
     if refusal is not None:
         answer_client(conn, {'refused': refusal})
         return
@@ -980,8 +1356,11 @@ def handle_call(conn, session, junior, children):
     kind = request.get('kind')
     pull_request = request.get('pull_request')
     worktree = request.get('worktree')
-    if kind not in ('plan', 'final', 'junior', 'fix'):
-        answer_client(conn, {'refused': 'the kind must be plan, final, junior or fix'})
+    if kind == 'wait':
+        handle_wait_call(conn, session, junior, state, request, children)
+        return
+    if kind not in ('plan', 'final', 'junior', 'fix', 'watch'):
+        answer_client(conn, {'refused': 'the kind must be plan, final, junior, fix or watch'})
         return
     if not isinstance(pull_request, str) \
             or not re.fullmatch(junior.PULL_REQUEST_FORM, pull_request):
@@ -994,6 +1373,9 @@ def handle_call(conn, session, junior, children):
         state_word, head, body = gh_read(junior, pull_request)
     except Refusal as err:
         answer_client(conn, {'refused': str(err)})
+        return
+    if kind == 'watch':
+        handle_watch_call(conn, session, junior, state, request, body, children)
         return
     owner = state.get('owner')
     if state_word != 'OPEN':
@@ -1241,6 +1623,8 @@ if os.environ.get('HELPER_TEST_GH_SECONDS'):
     module.GH_SECONDS = float(os.environ['HELPER_TEST_GH_SECONDS'])
 if os.environ.get('HELPER_TEST_REVIEW_WAIT'):
     module.REVIEW_WAIT = os.environ['HELPER_TEST_REVIEW_WAIT']
+if os.environ.get('HELPER_TEST_PR_WAIT'):
+    module.PR_WAIT = os.environ['HELPER_TEST_PR_WAIT']
 if os.environ.get('HELPER_TEST_LAUNCHER'):
     module.JUNIOR_LAUNCHER = os.environ['HELPER_TEST_LAUNCHER']
 if action == 'serve':
@@ -1252,6 +1636,23 @@ if action == 'review':
 if action in ('junior', 'fix'):
     code = module.main(['helper', action, os.environ['HELPER_TEST_PR'],
                         os.environ['HELPER_TEST_WORKTREE'], os.environ['HELPER_TEST_TEXT']])
+    finish(code)
+if action == 'watch':
+    code = module.main(['helper', 'watch', os.environ['HELPER_TEST_PR'],
+                        os.environ['HELPER_TEST_WORKTREE']])
+    finish(code)
+if action == 'wait':
+    wait_kind = os.environ['HELPER_TEST_WAIT_KIND']
+    args = ['helper', 'wait', wait_kind, os.environ['HELPER_TEST_ISSUE'],
+            os.environ['HELPER_TEST_WORKTREE']]
+    if wait_kind not in ('checks', 'merge-queue'):
+        args.append(os.environ['HELPER_TEST_TEXT'])
+    for name, option in (('HELPER_TEST_TARGET', '--target'),
+                         ('HELPER_TEST_DATE', '--date'),
+                         ('HELPER_TEST_REASON', '--reason')):
+        if os.environ.get(name):
+            args.extend([option, os.environ[name]])
+    code = module.main(args)
     finish(code)
 if action == 'raw':
     with open(os.environ['HELPER_TEST_RAW_FILE'], 'rb') as f:
@@ -1317,16 +1718,61 @@ while True:
 
 GH = r'''#!/usr/bin/env python3
 import json, os, sys, time
+args = sys.argv[1:]
 try:
     with open(os.environ['HELPER_TEST_GH'], encoding='utf-8') as f:
         data = json.load(f)
 except FileNotFoundError:
     data = {'fail': 'no gh state'}
+
+def log_call(extra=None):
+    path = os.environ.get('HELPER_TEST_GH_LOG')
+    if not path:
+        return
+    entry = {'args': args}
+    if extra:
+        entry.update(extra)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(entry) + '\n')
+
+def save():
+    with open(os.environ['HELPER_TEST_GH'], 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+
+if args[:1] == ['issue']:
+    if data.get('issue_sleep'):
+        time.sleep(float(data['issue_sleep']))
+    extra = {}
+    if '--body-file' in args:
+        with open(args[args.index('--body-file') + 1], encoding='utf-8') as f:
+            extra['body_file'] = f.read()
+    log_call(extra)
+    if data.get('issue_fail'):
+        print(data['issue_fail'], file=sys.stderr)
+        sys.exit(1)
+    if args[1] == 'view':
+        sys.stdout.write(data.get('issue_body', ''))
+        sys.exit(0)
+    if args[1] == 'comment':
+        sys.exit(0)
+    if args[1] == 'edit':
+        if '--add-blocked-by' in args and data.get('fail_blocked'):
+            print(data['fail_blocked'], file=sys.stderr)
+            sys.exit(1)
+        if '--add-label' in args:
+            data.setdefault('labels', []).append(args[args.index('--add-label') + 1])
+            save()
+        if '--body-file' in args:
+            data['issue_body'] = extra.get('body_file', '')
+            save()
+        sys.exit(0)
+    sys.exit(1)
 if data.get('sleep'):
     time.sleep(float(data['sleep']))
 if data.get('fail'):
     print(data['fail'], file=sys.stderr)
     sys.exit(1)
+log_call()
 print(json.dumps({'state': data.get('state', 'OPEN'),
                   'headRefOid': data.get('headRefOid', 'a' * 40),
                   'body': data.get('body', '')}))
@@ -1504,6 +1950,33 @@ sys.exit(int(plan.get('code', 0)))
 '''
 
 
+FAKE_WATCH = r'''#!/usr/bin/env python3
+import json, os, sys, time
+log = os.environ['HELPER_TEST_WATCH_LOG']
+try:
+    with open(log, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except FileNotFoundError:
+    count = 0
+args = sys.argv[1:]
+with open(log, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'args': args}) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_WATCH_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{}]
+plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('sleep'):
+    time.sleep(float(plan['sleep']))
+if plan.get('out'):
+    sys.stdout.write(plan['out'])
+if plan.get('err'):
+    sys.stderr.write(plan['err'])
+sys.exit(int(plan.get('code', 0)))
+'''
+
+
 def write_scripts(box):
     """Write the stand-in scripts of the cases into `box`."""
     paths = {}
@@ -1515,13 +1988,15 @@ def write_scripts(box):
     paths['harness'] = os.path.join(box, 'harness.py')
     paths['fake_review'] = os.path.join(box, 'fake_review.py')
     paths['fake_junior'] = os.path.join(box, 'fake_junior.py')
+    paths['fake_watch'] = os.path.join(box, 'fake_watch.py')
     gh_bin = os.path.join(box, 'gh-bin')
     os.makedirs(gh_bin)
     paths['gh_bin'] = gh_bin
     paths['gh'] = os.path.join(gh_bin, 'gh')
     for name, text in (('launcher', LAUNCHER), ('junior_launcher', FAKE_JUNIOR),
                        ('session_program', SESSION_PROGRAM), ('harness', HARNESS),
-                       ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR), ('gh', GH)):
+                       ('fake_review', FAKE_REVIEW), ('fake_junior', FAKE_JUNIOR),
+                       ('fake_watch', FAKE_WATCH), ('gh', GH)):
         with open(paths[name], 'w', encoding='utf-8') as f:
             f.write(text)
         os.chmod(paths[name], 0o755)
@@ -1557,14 +2032,18 @@ class World:
         self.socket = os.path.join(self.sessions, self.session + '.helper')
         self.helpers = os.path.join(self.sessions, self.session + '.helpers')
         self.gh_path = os.path.join(self.home, 'gh.json')
+        self.gh_log = os.path.join(self.home, 'gh.log')
         self.review_log = os.path.join(self.home, 'reviews.log')
         self.review_plan = os.path.join(self.home, 'review-plan.json')
         self.junior_log = os.path.join(self.home, 'juniors.log')
         self.junior_plan = os.path.join(self.home, 'junior-plan.json')
+        self.watch_log = os.path.join(self.home, 'watches.log')
+        self.watch_plan = os.path.join(self.home, 'watch-plan.json')
         self.gh = {'state': 'OPEN', 'headRefOid': 'a' * 40, 'body': lane_body(self.owner)}
         self.set_gh()
         self.set_reviews([{}])
         self.set_juniors([{}])
+        self.set_watches([{}])
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('FAKE_', 'GIT_', 'HELPER_TEST_'))
                     and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -1584,7 +2063,11 @@ class World:
             'HELPER_TEST_LAUNCHER': scripts['junior_launcher'],
             'HELPER_TEST_JUNIOR_LOG': self.junior_log,
             'HELPER_TEST_JUNIOR_PLAN': self.junior_plan,
+            'HELPER_TEST_WATCH_LOG': self.watch_log,
+            'HELPER_TEST_WATCH_PLAN': self.watch_plan,
+            'HELPER_TEST_PR_WAIT': scripts['fake_watch'],
             'HELPER_TEST_GH': self.gh_path,
+            'HELPER_TEST_GH_LOG': self.gh_log,
             'HELPER_TEST_HARNESS': scripts['harness'],
             'PATH': scripts['gh_bin'] + os.pathsep + os.environ.get('PATH', os.defpath),
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -1623,6 +2106,17 @@ class World:
         except FileNotFoundError:
             return []
 
+    def set_watches(self, plans):
+        with open(self.watch_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def watches(self):
+        try:
+            with open(self.watch_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
+
     def hold_lock(self):
         path = os.path.join(self.sessions, self.session + '.lock')
         self.lock_fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -1634,10 +2128,31 @@ class World:
             self.lock_fd = None
 
     def write_state(self, launcher_pid=None, **fields):
-        state = {'session': self.session, 'owner': self.owner, 'agent': self.role,
-                 'seat_session': None, 'launcher_pid': launcher_pid, 'status': 'running'}
-        state.update(fields)
-        save_record(self.state_path, state)
+        state = load_record(self.state_path)
+        state = state if isinstance(state, dict) else {}
+        base = {'session': self.session, 'owner': self.owner, 'agent': self.role,
+                'seat_session': None, 'launcher_pid': launcher_pid, 'status': 'running'}
+        base.update(state)
+        base.update(fields)
+        if launcher_pid is not None:
+            base['launcher_pid'] = launcher_pid
+        save_record(self.state_path, base)
+
+    def write_orchestrator(self, state):
+        path = os.path.join(self.env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        save_record(path, state)
+
+    def orchestrator(self):
+        path = os.path.join(self.env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        return load_record(path) or {}
+
+    def gh_calls(self):
+        try:
+            with open(self.gh_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
 
     def start_server(self, gh_seconds=None, blocked=False):
         env = dict(self.env)
@@ -1666,7 +2181,8 @@ class World:
 
     def _launch(self, role=None, session=None, action='review', session_mode='wait',
                 env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
-                code_timeout=20, kind='plan', pull_request='o/r#1', text=None):
+                code_timeout=20, kind='plan', pull_request='o/r#1', text=None,
+                wait_kind='architect', issue='o/r#1', target=None, date=None, reason=None):
         number = next(self.counter)
         prefix = os.path.join(self.home, f'call-{number}')
         out_path, err_path = prefix + '.out', prefix + '.err'
@@ -1683,11 +2199,17 @@ class World:
             'HELPER_TEST_CALLER': json.dumps(caller), 'HELPER_TEST_START': start_path,
             'HELPER_TEST_CODE': code_path,
         })
-        if action in ('junior', 'fix'):
+        if action in ('junior', 'fix', 'wait'):
             text_path = prefix + '.md'
             with open(text_path, 'w', encoding='utf-8') as f:
                 f.write('' if text is None else text)
             env['HELPER_TEST_TEXT'] = text_path
+        if action == 'wait':
+            env.update({'HELPER_TEST_WAIT_KIND': wait_kind, 'HELPER_TEST_ISSUE': issue})
+            for name, value in (('HELPER_TEST_TARGET', target), ('HELPER_TEST_DATE', date),
+                                ('HELPER_TEST_REASON', reason)):
+                if value is not None:
+                    env[name] = value
         if call_seconds is not None:
             env['HELPER_TEST_CALL_SECONDS'] = str(call_seconds)
         if gh_seconds is not None:
@@ -2729,13 +3251,447 @@ def selftest():
                       (None, 1, 'failed'))
             finally:
                 disk_world.close()
+
+            # 19: the watch call's output, status, arguments and record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'out': 'event o/r#1 unarmed now\n', 'err': 'watch err\n',
+                                    'code': 2}])
+                world.start_server()
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.wait_delivered()
+                watches = world.watches()
+                record = (world.records() or [{}])[0]
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                refused = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                world.set_gh(body=lane_body(world.owner))
+                check(failures, "helper 19 the watch call's output, status, arguments and record",
+                      (code, out, err, len(watches),
+                       watches[0].get('args') if watches else None,
+                       record.get('kind'), record.get('delivered'), record.get('exit'),
+                       refused[0], refused[2].split('\n')[0], len(world.watches())),
+                      (2, 'event o/r#1 unarmed now\n', 'watch err\n', 1,
+                       ['o/r#1', '--timeout', '3000'], 'watch', True, 2, 3,
+                       f'helper: o/r#1 names the owner opencode@h/someone, not {world.owner}; '
+                       'take the lane first', 1))
+            finally:
+                world.close()
+
+            # 20: exit 76, joining, and a new watch after delivery.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.5, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'event o/r#1 unarmed now\n', 'code': 2}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='1.0')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                after_second = len(world.watches())
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                world.wait_delivered()
+                check(failures, 'helper 20 exit 76, joining, and a new watch after delivery',
+                      (first[0], first[1],
+                       'helper: NOT FINISHED (exit 76): the watch of o/r#1 still runs after 1 s. '
+                       'Run exactly the same command again now, with no other call and no text '
+                       'before it.' in first[2],
+                       second, after_second, third, len(world.watches()),
+                       [r.get('delivered') for r in world.records()]),
+                      (76, '', True, (0, 'merged o/r#1 abc\n', ''), 1,
+                       (2, 'event o/r#1 unarmed now\n', ''), 2, [True, True]))
+            finally:
+                world.close()
+
+            # 21: a merged pull request still gives its watch.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_watches([{'sleep': 1.2, 'out': 'merged o/r#1 abc\n', 'code': 0},
+                                   {'out': 'merged o/r#1 abc\n', 'code': 0}])
+                world.start_server()
+                first = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='0.5')
+                world.wait_record_exit(1, 5)
+                world.set_gh(state='MERGED')
+                second = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                    call_seconds='2.0')
+                world.wait_delivered()
+                third = world.call(action='watch', kind='watch', pull_request='o/r#1',
+                                   call_seconds='2.0')
+                check(failures, 'helper 21 a merged pull request still gives its watch',
+                      (first[0], second, third, len(world.watches())),
+                      (76, (0, 'merged o/r#1 abc\n', ''), (0, 'merged o/r#1 abc\n', ''), 2))
+            finally:
+                world.close()
+
+            # 22: a watch with a bad pull request form is refused with the usage.
+            world = World(box, scripts)
+            try:
+                code, out, err = world.call(action='watch', kind='watch', pull_request='bad')
+                check(failures, 'helper 22 a watch with a bad pull request form prints the usage',
+                      (code, out, err.strip() == USAGE), (1, '', True))
+            finally:
+                world.close()
+
+            # 23: a watch that cannot open its out file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.out'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.out'))
+                check(failures, 'helper 23 a watch that cannot open its out file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
+
+            # 24: a watch that cannot open its err file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.err'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.err'))
+                check(failures, 'helper 24 a watch that cannot open its err file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
+            def wait_world(issue='o/r#1', pull_request=None, **fields):
+                world = World(box, scripts)
+                world.hold_lock()
+                world.write_state(issue=issue, pull_request=pull_request, **fields)
+                world.write_orchestrator({'rows': [{
+                    'session': world.session, 'owner': world.owner, 'lane': issue,
+                    'started': '2026-12-01T00:00:00Z',
+                    'heartbeat': '2026-12-01T00:00:00Z', 'pid': os.getpid()}],
+                    'queue': [], 'last_prune': None})
+                world.start_server()
+                return world
+
+            # 25: wait architect writes the comment and label, records the wait and frees the slot.
+            world = wait_world()
+            try:
+                code, out, err = world.call(
+                    action='wait', wait_kind='architect', issue='o/r#1',
+                    text='Ask: who owns this?\n\nThe lane stands at the specification.\n')
+                calls = world.gh_calls()
+                state = world.orchestrator()
+                records = state.get('waiting') or []
+                check(failures, 'helper 25 wait architect writes the wait and frees the slot',
+                      (code, out, err, [call['args'][:2] for call in calls],
+                       calls[0].get('body_file') if calls else None,
+                       'needs-architect' in (calls[1]['args'] if len(calls) > 1 else []),
+                       state.get('rows'), len(records),
+                       (records[0].get('wait') if records else {}).get('kind')),
+                      (0, 'wait o/r#1 written; the slot is released\n', '',
+                       [['issue', 'comment'], ['issue', 'edit']],
+                       'Ask: who owns this?\n\nThe lane stands at the specification.\n',
+                       True, [], 1, 'architect'))
+            finally:
+                world.close()
+
+            # 26: waits for checks and the merge queue are refused and keep the slot.
+            got = []
+            want = []
+            for word in ('checks', 'merge-queue'):
+                world = wait_world()
+                try:
+                    code, out, err = world.call(action='wait', wait_kind=word, issue='o/r#1')
+                    message = (f'helper: a wait for {word} keeps the slot; use script/helper '
+                               f'watch o/r#1 {world.worktree}')
+                    got.append((code, out, err.strip(), message == err.strip(),
+                                world.gh_calls(), world.orchestrator().get('waiting'),
+                                len(world.orchestrator().get('rows') or [])))
+                    want.append((3, '', message, True, [], None, 1))
+                finally:
+                    world.close()
+            check(failures, 'helper 26 checks and merge-queue waits keep the slot', got, want)
+
+            # 27: bench, date and issue native forms.
+            world = wait_world()
+            try:
+                code, out, err = world.call(action='wait', wait_kind='bench', issue='o/r#1',
+                                            text='Needs: a bench run\n')
+                calls = world.gh_calls()
+                state = world.orchestrator()
+                check(failures, 'helper 27 wait bench adds needs-bench',
+                      (code, out, err, 'needs-bench' in calls[1]['args'],
+                       (state.get('waiting') or [{}])[0].get('wait', {}).get('kind')),
+                      (0, 'wait o/r#1 written; the slot is released\n', '', True, 'bench'))
+            finally:
+                world.close()
+            world = wait_world()
+            try:
+                world.set_gh(issue_body='Body\n')
+                code, out, err = world.call(action='wait', wait_kind='date', issue='o/r#1',
+                                            text='Waiting for a date.\n', date='2099-01-01',
+                                            reason='the release')
+                calls = world.gh_calls()
+                body = calls[-1].get('body_file') if calls else ''
+                state = world.orchestrator()
+                check(failures, 'helper 27 wait date writes Not before',
+                      (code, out, err, [call['args'][:2] for call in calls],
+                       'Not before: 2099-01-01; the release' in body,
+                       (state.get('waiting') or [{}])[0].get('wait', {}).get('date')),
+                      (0, 'wait o/r#1 written; the slot is released\n', '',
+                       [['issue', 'comment'], ['issue', 'view'], ['issue', 'edit']],
+                       True, '2099-01-01'))
+            finally:
+                world.close()
+            world = wait_world()
+            try:
+                world.set_gh(issue_body='Body\n', fail_blocked='gh: no')
+                code, out, err = world.call(action='wait', wait_kind='issue', issue='o/r#1',
+                                            text='Waiting for o/r#2.\n', target='o/r#2')
+                calls = world.gh_calls()
+                body = calls[-1].get('body_file') if calls else ''
+                state = world.orchestrator()
+                check(failures, 'helper 27 wait issue falls back to Blocked-by',
+                      (code, out, err, len(calls),
+                       'Blocked-by: o/r#2' in body,
+                       (state.get('waiting') or [{}])[0].get('wait', {}).get('target')),
+                      (0, 'wait o/r#1 written; the slot is released\n', '', 4, True,
+                       'o/r#2'))
+            finally:
+                world.close()
+
+            # 28: refusals leave the slot and write no waiting record.
+            refusals = []
+            for wait_kind, text, extra, want in (
+                    ('architect', 'Needs: x\n', {}, 'the record of an architect wait begins Ask:'),
+                    ('bench', 'Ruling: x\n', {}, 'the record of a bench wait begins Needs:'),
+                    ('date', 'Wait.\n', {'date': '2000-01-01', 'reason': 'past'},
+                     'a date wait needs --date <YYYY-MM-DD> later than today and --reason <text>'),
+                    ('issue', 'Wait.\n', {}, 'an issue wait needs --target <owner>/<repo>#<M>, '
+                     'not itself'),
+                    ('issue', 'Wait.\n', {'target': 'o/r#1'},
+                     'an issue wait needs --target <owner>/<repo>#<M>, not itself')):
+                world = wait_world()
+                try:
+                    code, out, err = world.call(action='wait', wait_kind=wait_kind,
+                                                issue='o/r#1', text=text, **extra)
+                    refusals.append((code, out, err.strip() == f'helper: {want}',
+                                     world.gh_calls(),
+                                     world.orchestrator().get('waiting'),
+                                     len(world.orchestrator().get('rows') or [])))
+                finally:
+                    world.close()
+            check(failures, 'helper 28 wait refusals validate before writing',
+                  refusals, [(3, '', True, [], None, 1)] * 5)
+
+            world = wait_world(issue='o/r#2')
+            try:
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n')
+                check(failures, 'helper 28 wait refuses an issue that is not the slot issue',
+                      (code, out, err.strip(),
+                       len(world.orchestrator().get('rows') or []),
+                       world.orchestrator().get('waiting')),
+                      (3, '', 'helper: o/r#1 is not the issue of this slot (o/r#2)', 1, None))
+            finally:
+                world.close()
+
+            world = wait_world(issue=None, pull_request='o/r#1')
+            try:
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n')
+                check(failures, 'helper 28 wait checks the owner line of a pull request slot',
+                      (code, out, 'names the owner opencode@h/someone' in err,
+                       len(world.orchestrator().get('rows') or []),
+                       world.orchestrator().get('waiting')),
+                      (3, '', True, 1, None))
+            finally:
+                world.close()
+
+            world = wait_world()
+            try:
+                state = world.orchestrator()
+                state['helpers'] = [{'session': 'ses_' + 'h' * 26, 'slot': world.session,
+                                     'owner': world.owner, 'lane': 'o/r#1',
+                                     'started': '2026-12-01T00:00:00Z',
+                                     'heartbeat': '2026-12-01T00:00:00Z', 'pid': os.getpid()}]
+                world.write_orchestrator(state)
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n')
+                check(failures, 'helper 28 wait refuses while a helper of the slot runs',
+                      (code, out, err.strip(), len(world.gh_calls()),
+                       len(world.orchestrator().get('rows') or []),
+                       world.orchestrator().get('waiting')),
+                      (3, '', 'helper: a helper of this slot runs; read its result first', 0, 1,
+                       None))
+            finally:
+                world.close()
+
+            world = wait_world()
+            try:
+                world.set_gh(issue_fail='gh: no')
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n')
+                check(failures, 'helper 28 wait reports a GitHub failure and keeps the slot',
+                      (code, out, err.strip(), len(world.orchestrator().get('rows') or []),
+                       world.orchestrator().get('waiting')),
+                      (3, '', 'helper: GitHub did not write the wait on o/r#1: gh: no', 1, None))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state(issue='o/r#1', pull_request=None)
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='')
+                check(failures, 'helper 28 wait refuses an empty record',
+                      (code, out, err.strip()), (3, '', 'helper: the record is empty'))
+            finally:
+                world.close()
+
+            check(failures, 'helper 30 a wait timeout tells the caller not to repeat',
+                  unfinished_message('wait', 'o/r#1', 130),
+                  'helper: NOT FINISHED (exit 76): the wait on o/r#1 still runs after 130 s. '
+                  'Do not run the command again until the server has gone or the state shows '
+                  'the waiting record; then run script/orchestrator status.')
+
+            # 29: a wait with a pull request slot checks the owner line and writes.
+            world = wait_world(issue=None, pull_request='o/r#1')
+            try:
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n')
+                state = world.orchestrator()
+                records = state.get('waiting') or []
+                check(failures, 'helper 29 wait records the pull request of the slot',
+                      (code, out, err, len(records),
+                       (records[0].get('pull_request') if records else None),
+                       state.get('rows')),
+                      (0, 'wait o/r#1 written; the slot is released\n', '', 1, 'o/r#1', []))
+            finally:
+                world.close()
+
+            # 31: a missing launcher pid refuses before any GitHub write.
+            world = wait_world()
+            try:
+                code, out, err = world.call(
+                    action='wait', wait_kind='architect', issue='o/r#1',
+                    text='Ask: who?\n', launcher_pid=False)
+                state = world.orchestrator()
+                check(failures, 'helper 31 wait refuses a missing launcher pid',
+                      (code, out, err.strip(), len(world.gh_calls()),
+                       len(state.get('rows') or []), state.get('waiting')),
+                      (3, '', 'helper: cannot tell which process runs session '
+                              f'{world.session}; nothing signalled', 0, 1, None))
+            finally:
+                world.close()
+
+            # 32: the wait deadline covers the slowest allowed GitHub writes.
+            world = wait_world()
+            try:
+                world.set_gh(issue_sleep=0.6)
+                code, out, err = world.call(action='wait', wait_kind='architect', issue='o/r#1',
+                                            text='Ask: who?\n', call_seconds=0.5)
+                state = world.orchestrator()
+                check(failures, 'helper 32 wait deadline covers slow GitHub writes',
+                      (code, out, err, len(state.get('waiting') or [])),
+                      (0, 'wait o/r#1 written; the slot is released\n', '', 1))
+            finally:
+                world.close()
+
+            # 33: handle_wait_call refuses bad requests, state errors and a missing launcher.
+            class FakeConn:
+                def __init__(self):
+                    self.data = b''
+
+                def sendall(self, data):
+                    self.data += data
+
+            class FakeOrch:
+                def default_state_path(self):
+                    return os.path.join(box, 'state.json')
+
+                def snapshot(self, _path):
+                    return {'rows': [], 'queue': []}
+
+                def helpers(self, _snapshot):
+                    return []
+
+                def is_alive(self, _pid):
+                    return False
+
+            class FakeJunior:
+                PULL_REQUEST_FORM = load_launcher().PULL_REQUEST_FORM
+                LANE_ROLES = ('senior-engineer', 'lane')
+
+                def __init__(self, orch=None, running=False):
+                    self.orch, self.running = orch, running
+
+                def load_orchestrator(self):
+                    if self.orch is None:
+                        raise RuntimeError('boom')
+                    return self.orch
+
+                def launcher_running(self, _session):
+                    return self.running
+
+            def wait_refusal(junior, state, request):
+                conn = FakeConn()
+                handle_wait_call(conn, 'ses_' + 'a' * 26, junior, state, request, {})
+                return json.loads(conn.data.decode().strip())['refused']
+
+            session = 'ses_' + 'a' * 26
+            got = [
+                wait_refusal(load_launcher(), {}, {'wait_kind': 'architect', 'issue': 'bad',
+                                                   'worktree': box}),
+                wait_refusal(load_launcher(), {},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1',
+                              'worktree': os.path.join(box, 'missing')}),
+                wait_refusal(load_launcher(), {},
+                             {'wait_kind': 'weird', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(), {'issue': 'o/r#1'},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(FakeOrch()), {},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(FakeOrch()), {'issue': 'o/r#1', 'launcher_pid': 123},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+            ]
+            check(failures, 'helper 33 handle_wait_call refuses bad input and a missing launcher',
+                  got,
+                  ['bad issue', f'{os.path.join(box, "missing")} is not a folder',
+                   'the wait kind must be architect, bench, date, issue, checks or merge-queue',
+                   'cannot read the orchestrator state: boom',
+                   'this slot serves no issue or pull request',
+                   f'cannot tell which process runs session {session}; nothing signalled'])
+            nonrunning_state = {'issue': 'o/r#1', 'launcher_pid': 123,
+                                'rows': [{'session': session}]}
+            nonrunning = wait_refusal(
+                FakeJunior(FakeOrch(), running=False), nonrunning_state,
+                {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box})
+            check(failures, 'helper 33 a non-running launcher refuses and keeps the state',
+                  (nonrunning, nonrunning_state),
+                  (f'cannot tell which process runs session {session}; nothing signalled',
+                   {'issue': 'o/r#1', 'launcher_pid': 123,
+                    'rows': [{'session': session}]}))
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 18 cases pass')
+    print('helper selftest: 33 cases pass')
     return 0
 
 
@@ -2750,6 +3706,61 @@ def main(argv):
             print(USAGE, file=sys.stderr)
             return 1
         return call_helper(argv[2], argv[3], argv[4])
+    if len(argv) == 4 and argv[1] == 'watch':
+        junior = load_launcher()
+        if not re.fullmatch(junior.PULL_REQUEST_FORM, argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        return call_helper('watch', argv[2], argv[3])
+    if len(argv) >= 3 and argv[1] == 'wait':
+        junior = load_launcher()
+        wait_kind = argv[2]
+        if wait_kind in ('checks', 'merge-queue'):
+            if len(argv) != 5 or not re.fullmatch(junior.PULL_REQUEST_FORM, argv[3]):
+                print(WAIT_USAGE, file=sys.stderr)
+                return 1
+            return call_wait(wait_kind, argv[3], argv[4])
+        if wait_kind not in ('architect', 'bench', 'date', 'issue'):
+            print(WAIT_USAGE, file=sys.stderr)
+            return 1
+        rest = argv[3:]
+        positionals, target, date, reason = [], None, None, None
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            if word in ('--target', '--date', '--reason'):
+                if index + 1 >= len(rest):
+                    print(WAIT_USAGE, file=sys.stderr)
+                    return 1
+                if word == '--target':
+                    target = rest[index + 1]
+                elif word == '--date':
+                    date = rest[index + 1]
+                else:
+                    reason = rest[index + 1]
+                index += 2
+            elif word.startswith('--'):
+                print(WAIT_USAGE, file=sys.stderr)
+                return 1
+            else:
+                positionals.append(word)
+                index += 1
+        if len(positionals) != 3 or not re.fullmatch(junior.PULL_REQUEST_FORM, positionals[0]):
+            print(WAIT_USAGE, file=sys.stderr)
+            return 1
+        issue, worktree, record_path = positionals
+        try:
+            with open(record_path, encoding='utf-8') as f:
+                text = f.read()
+        except (OSError, UnicodeError) as err:
+            reason_text = getattr(err, 'strerror', None) or str(err)
+            print(f'helper: cannot read {record_path}: {reason_text}', file=sys.stderr)
+            return 1
+        if not text.strip():
+            print('helper: the record is empty', file=sys.stderr)
+            return 3
+        return call_wait(wait_kind, issue, worktree, text=text, target=target, date=date,
+                         reason=reason)
     if len(argv) == 5 and argv[1] in ('junior', 'fix'):
         junior = load_launcher()
         pull_request, worktree, path = argv[2], argv[3], argv[4]

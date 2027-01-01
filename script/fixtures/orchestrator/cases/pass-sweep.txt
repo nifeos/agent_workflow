@@ -34,10 +34,14 @@ hold written while a seat ends
 pass untriaged after a closed hold
 sweep before seats
 sweep checkout behind
+sweep counts a sweep whose subject is not none
 sweep dry run
 sweep due (previous 61)
 sweep due (previous None)
 sweep due beside a queued watch run
+sweep ignores a drained alarm engineer
+sweep ignores a queued alarm run
+sweep ignores a running alarm engineer
 sweep ledger lost midway
 sweep ledger unreadable
 sweep limits
@@ -79,5 +83,6 @@ watch rests
 watch senior
 watch shepherd of a pull request
 watch stale
+watch target other fleet
 watch started
 watch started

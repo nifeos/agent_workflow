@@ -76,10 +76,12 @@ STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09
 STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517b5322d3'
 # ISSUE_QUERY in script/unfinished_cap.py
 UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e0936200dd'
+# SEARCH_QUERY in script/unfinished_cap.py
+UNFINISHED_SEARCH_QUERY = 'bf75551090a26c8faa8dc2872f793d144f4df62b4c2ad2c616816d8c0bfbf64b'
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # ASK_QUERY in script/orchestrator_pass.py
-ASK_QUERY = 'efe8b2ffee7a39786f217594dc0d0fc5afd18adfd84b978b0d4a1797aebc0403'
+ASK_QUERY = '1176e8c5f7c8361e359bda6ea9987b15937a22a117d5f1d47255ab6aa8734fc5'
 # QUERY in script/sonnet_fallback.py
 LANE_QUERY = 'ff6b4d5f7784504d0455bcf50b487ea2621318601c406ef61e3fe3994cc35bab'
 # SEARCH_QUERY in script/stale_lanes
@@ -96,6 +98,24 @@ REFUSALS_QUERY = 'af371cadf6fd01fc8bd4834d925637b9bd956a1f2aed02b19d9e96b663ab48
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = '1e1810ccbc58625ba59188e798a59e0f1fbf6e844330db684680b8c24b28dbd6'
 REFUSALS_OF_QUERY = '0ed6ba679f251620f311a64c448fd31296f4bc7f7b2e96982a989436e6cbaba1'
+# UNTRIAGED_QUERY in agents/repo-owner/scripts/triage.py
+UNTRIAGED_QUERY = 'ffb43ce78001a16f360f957a9638040e5d94065cf62c72ca9f8294802b8070c5'
+# untriaged_search_text in agents/repo-owner/scripts/triage.py, for the shipped settings
+UNTRIAGED_SEARCHES = {
+    'nifeos': (
+        'org:nifeos is:issue is:open archived:false no:assignee -label:"agent-ready" '
+        '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
+        '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
+        '-label:"triaged" -label:"wontfix"'),
+    'partsfoundry': (
+        'org:partsfoundry is:issue is:open archived:false no:assignee -label:"agent-ready" '
+        '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
+        '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
+        '-label:"triaged" -label:"wontfix"'),
+}
+UNTRIAGED_EXCLUDED = frozenset(
+    label for text in UNTRIAGED_SEARCHES.values()
+    for label in re.findall(r'-label:"([^"]+)"', text))
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -105,6 +125,7 @@ SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # tria
 SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
 WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
+UNTRIAGED_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # triage.untriaged_search
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 ISSUE_STATUS_PR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # issue_status
@@ -113,6 +134,7 @@ POST_REVIEW_PENDING_CALL = ([], {'o': '-f', 'r': '-f', 'n': '-F'})  # post_revie
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
 UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
+UNFINISHED_SEARCH_CALL = ([], {'q': '-f'})  # unfinished_cap.read with no issue named
 LANE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # sonnet_fallback.read
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 ASK_CALL = ([], {'q': '-f'})  # ASK_QUERY in script/orchestrator_pass.py
@@ -405,6 +427,48 @@ def set_type(state, issue_id, type_id):
     return {'data': {'updateIssueIssueType': {'issue': {'id': issue_id}}}}
 
 
+def unfinished_pulls(state):
+    """Every open pull request of the two organizations, as `unfinished_cap` asks for them."""
+    def author(login):
+        return {'__typename': 'User', 'login': login}
+
+    def labels(one):
+        return {'nodes': [{'name': label} for label in one['labels']]}
+
+    return [{'number': one['number'], 'body': one['body'], 'author': author(one['author']),
+             'repository': {'nameWithOwner': repo_name}, 'labels': labels(one),
+             'closingIssuesReferences': {'nodes': [
+                 {'number': int(n), 'repository': {'nameWithOwner': repo_name}}
+                 for n in CLOSES.findall(one['body'] or '')]}}
+            for repo_name, repo in state['repositories'].items()
+            if repo_name.split('/')[0] in ('nifeos', 'partsfoundry')
+            for one in repo['items'] if one['kind'] == 'pull_request' and is_open(one)]
+
+
+def untriaged_search(state, org):
+    """The open, unassigned issues of `org` without an excluded label, as the untriaged search
+    asks."""
+    nodes = []
+    for repo_name in sorted(state['repositories']):
+        if repo_name.split('/')[0] != org:
+            continue
+        repo = state['repositories'][repo_name]
+        for one in sorted(repo['items'], key=lambda item: item['number']):
+            if one['kind'] != 'issue' or not is_open(one):
+                continue
+            if one.get('assignees') or set(one['labels']) & UNTRIAGED_EXCLUDED:
+                continue
+            created = one.get('created_at')
+            nodes.append({
+                'number': one['number'], 'createdAt': created,
+                'updatedAt': one.get('updated_at') or created,
+                'repository': {'nameWithOwner': repo_name,
+                               'isPrivate': repo.get('private', False)}})
+    return [{'data': {'search': {
+        'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
+        'nodes': nodes}}}]
+
+
 def unfinished(state, name, number):
     """The issue, and every open pull request of the two organizations, as `ISSUE_QUERY` asks."""
     _repo, found = item(state, name, number)
@@ -415,14 +479,7 @@ def unfinished(state, name, number):
     def labels(one):
         return {'nodes': [{'name': label} for label in one['labels']]}
 
-    nodes = [{'number': one['number'], 'body': one['body'], 'author': author(one['author']),
-              'repository': {'nameWithOwner': repo_name}, 'labels': labels(one),
-              'closingIssuesReferences': {'nodes': [
-                  {'number': int(n), 'repository': {'nameWithOwner': repo_name}}
-                  for n in CLOSES.findall(one['body'] or '')]}}
-             for repo_name, repo in state['repositories'].items()
-             if repo_name.split('/')[0] in ('nifeos', 'partsfoundry')
-             for one in repo['items'] if one['kind'] == 'pull_request' and is_open(one)]
+    nodes = unfinished_pulls(state)
     return {'data': {
         'repository': {'issue': {'body': found['body'], 'author': author(found['author']),
                                  'labels': labels(found)}},
@@ -430,11 +487,22 @@ def unfinished(state, name, number):
                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
 
 
+def unfinished_search(state):
+    """Every open pull request of the two organizations, as `SEARCH_QUERY` asks."""
+    nodes = unfinished_pulls(state)
+    return {'data': {'search': {
+        'issueCount': len(nodes), 'nodes': nodes,
+        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
+
+
 def lane(state, name, number):
     """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files
     and no head commit, so it names none, and an entry that nobody edited has no editor."""
     repo = repository(state, name)
-    found = pull_request_item(state, name, number)
+    try:
+        found = pull_request_item(state, name, number)
+    except Unmatched:
+        return {'data': {'repository': {'pullRequest': None}}}
 
     def author(login):
         return {'__typename': 'User', 'login': login}
@@ -536,9 +604,11 @@ def graphql(state, words, jq):
     calls = {ISSUES_QUERY: ISSUES_CALL, ISSUES_BLOCKERS_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
              DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
-             UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
+             UNFINISHED_QUERY: UNFINISHED_CALL,
+             UNFINISHED_SEARCH_QUERY: UNFINISHED_SEARCH_CALL,
+             BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
-             WAITING_QUERY: WAITING_CALL,
+             WAITING_QUERY: WAITING_CALL, UNTRIAGED_QUERY: UNTRIAGED_CALL,
              ASK_QUERY: ASK_CALL,
              NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL,
@@ -594,10 +664,20 @@ def graphql(state, words, jq):
         return [{'data': {'search': {
             'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
             'nodes': nodes}}}]
+    if known == UNTRIAGED_QUERY:
+        org = next((name for name, text in UNTRIAGED_SEARCHES.items()
+                    if values['search'] == text), None)
+        if org is None:
+            raise Unmatched('graphql search')
+        return untriaged_search(state, org)
     if known == SET_PRIORITY_MUTATION:
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:
         return set_type(state, values['issue'], values['type'])
+    if known == UNFINISHED_SEARCH_QUERY:
+        if values['q'] != UNFINISHED_SEARCH:
+            raise Unmatched('graphql search')
+        return unfinished_search(state)
     name = f'{values["owner"]}/{values["name"]}'
     if known == NATIVE_QUERY:
         return native(state, name, int(values['number']))
@@ -734,7 +814,10 @@ def post_comment(state, words):
             or not words[4].startswith('body=')):
         raise Unmatched('issue comment call')
     name = match.group(1)
-    _repo, found = item(state, name, int(match.group(2)))
+    try:
+        _repo, found = item(state, name, int(match.group(2)))
+    except Unmatched:
+        raise GitHubError('gh: Not Found (HTTP 404)')
     return add_entry(state, found, 'comments', name, 'issuecomment', 'created_at',
                      words[4][len('body='):])
 
@@ -1136,9 +1219,12 @@ def pr(state, words):
         return emit({key: found[0][key] for key in words[5].split(',')})
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
-                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'])):
+                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'],
+                                     ['--json', 'state,body'])):
             raise Unmatched('pr view call')
         found = pull_request_item(state, words[3], int(words[1]))
+        if words[4:] == ['--json', 'state,body']:
+            return emit({'state': found['state'], 'body': found['body']})
         if words[5] == 'state':
             return emit({'state': found['state']})
         return emit({'body': found['body']}, '.body')

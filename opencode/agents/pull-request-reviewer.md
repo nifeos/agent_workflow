@@ -68,6 +68,8 @@ The brief gives a PR (URL or `owner/repo#N`). It may also say:
 - `language: <lang>`: the language of the posted text. Default: the repository's convention.
 - `focus: <text>`: areas to weigh more heavily. Review the rest anyway.
 - `out: <path>`: where to write the review file.
+- A `Launcher note (script/review_wait)` at the end: it says this review continues an earlier
+  reviewer's session and what it reads; follow it.
 
 Use `gh`. Never use `gh run watch` or a sleep loop.
 
