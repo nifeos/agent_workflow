@@ -110,6 +110,7 @@ bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 | nifeos/basalt | `gh pr merge <N> --auto --merge` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
 | nifeos/fuzz-host | `gh pr merge <N> --auto --merge` |
+| nifeos/lab | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
 In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
