@@ -2409,8 +2409,11 @@ A pull request whose lane line names another fleet is skipped unless no open pul
 fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
 (`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
 never when armed, in its merge queue or held. A ready one whose review threads are unresolved or
-unread is listed `threads-open` or `orchestrator (review threads unread)` instead. With
-`--repository` no `fleet idle` line is listed.
+unread is listed `threads-open` or `orchestrator (review threads unread)` instead; a ready one
+while a trusted open `main-red` issue stands in its repository is listed `main-red` (provisional)
+with cause `main red <issue>` unless it closes the issue or its body says `Part of` it, and
+`orchestrator (main-red unread)` when the main-red issues cannot be read. With `--repository` no
+`fleet idle` line is listed.
 On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
 <owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
 
@@ -2423,20 +2426,28 @@ answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `threads-open` for a ready pull request with an unresolved review
-thread, `release` for an owner on another host that has gone stale (a live one there reads `leave`)
+thread, `main-red` for a ready pull request while a trusted open `main-red` issue stands in its
+repository and it does not close the issue or say `Part of` it, `release` for an owner on another
+host that has gone stale (a live one there reads `leave`)
 or for a pull request of another fleet whose fleet is idle (`fleet idle`), and `orchestrator` for
 everything else, including a ready pull request whose review threads cannot be read (`review
-threads unread`), and an owner running for longer than `--running-minutes` (default 180), since an
+threads unread`), a ready pull request whose main-red issues cannot be read (`main-red unread`),
+and an owner running for longer than `--running-minutes` (default 180), since an
 end event can be lost. A ready pull request whose route would arm it (`arm`, or a `release` the
-shepherd arms after releasing) has its review threads read before that route is printed. An
+shepherd arms after releasing) has its review threads read before that route is printed, then its
+repository's open `main-red` issues when the route is still `arm` or `release`; only issues by a
+trusted author count, by the `trust.py check` rule (a member of a trusted organization or a bot in
+`[trust] bots`), and the read fails closed. An
 answered review wait prints `answered` before `waiting` and routes `new-lane` when its owner has
 ended or is `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at
 the top of the script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, one `THREADS_QUERY` GraphQL read
 per ready pull request it would arm (one call per 100 review threads, stopping at the first
-unresolved), and at most one member-list read for each trusted organization, reads the owner state
-from this machine's files, and changes nothing.
+unresolved), one `MAIN_RED_QUERY` GraphQL read per repository with a ready pull request still to
+arm after that (at most one per repository, none for a repository with no arm candidate), and at
+most one member-list read for each trusted organization, reads the owner state from this machine's
+files, and changes nothing.
 
 ## The ownership table
 
