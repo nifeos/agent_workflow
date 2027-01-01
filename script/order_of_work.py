@@ -1,17 +1,18 @@
 """The one order of work: the place of an issue or a pull request in Next and the waiting graph.
 
-`places` gives the effective waiting graph over accepted open issues, `place` gives an item's
-place from that graph and its own fields, `reason` gives the words of that place for status,
-`startable` says whether an item may start, `choose` picks the first startable item, and
-`issue_item` and `pull_request_item` build the plain items `place` reads. Every name here is
-provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965; the order is in this
-docstring until #979 creates `skills/queue/order-of-work.md`.
+The home of the order is `skills/queue/order-of-work.md`. `places` gives the effective waiting
+graph over accepted open issues, `place` gives an item's place from that graph and its own fields,
+`reason` gives the words of that place for status, `startable` says whether an item may start,
+`choose` picks the first startable item, and `issue_item` and `pull_request_item` build the plain
+items `place` reads. Every name here is provisional, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#965.
 
-The order is: a red `main`; urgent work, started or not, oldest first; started work high to low,
-oldest first within each level; work not started high to low, oldest first within each level; with
-`backlog_last` an issue in `Backlog` after every not-started issue that is not in `Backlog`; tie by
-lowercased ref. An item with no level counts as medium; an issue in `Backlog` is not startable when
-`backlog_gate` is true.
+The order is: a red `main`; an item marked `waited`, which an open pull request waits for; urgent
+work, started or not, oldest first; started work high to low, oldest first within each level; work
+not started high to low, oldest first within each level; with `backlog_last` an issue in `Backlog`
+after every not-started issue that is not in `Backlog`; tie by lowercased ref. An item with no level
+counts as medium; an issue in `Backlog` is not startable when `backlog_gate` is true. An issue
+takes the highest level, and the started state, of every issue that waits for it.
 """
 
 import sys
@@ -159,14 +160,16 @@ def place(item, places=None, backlog_last=False):
                    or item.get('open_pull_request') or entry.get('started'))
     if item.get('red'):
         group = 0
-    elif level == 'urgent':
+    elif item.get('waited'):
         group = 1
-    elif started:
+    elif level == 'urgent':
         group = 2
-    else:
+    elif started:
         group = 3
-    backlog = 1 if backlog_last and group == 3 and item.get('status') == BACKLOG else 0
-    rank = 0 if group in (0, 1) else -LEVELS.index(level)
+    else:
+        group = 4
+    backlog = 1 if backlog_last and group == 4 and item.get('status') == BACKLOG else 0
+    rank = 0 if group in (0, 1, 2) else -LEVELS.index(level)
     return (group, backlog, rank, item.get('created') or '9999', ref)
 
 
@@ -182,6 +185,8 @@ def reason(item, places=None, backlog_last=False):
                    or item.get('open_pull_request') or entry.get('started'))
     if item.get('red'):
         words = 'red main'
+    elif item.get('waited'):
+        words = 'waited for by an open pull request'
     elif level == 'urgent':
         words = 'urgent'
     elif started:

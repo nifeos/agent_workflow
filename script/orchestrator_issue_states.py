@@ -135,6 +135,15 @@ because it has no claim marker. An issue outside the waiting graph is not settle
 another fleet is counted `other-fleet` and left alone, so it may still raise a `claimed` alarm
 here. A claim with no pull request names no fleet, so any fleet may release it.
 
+The step also says whether each record of the host's `waiting` state still waits, in
+`round_.waiting_results`, a map from the lower-case issue ref to `stands`, `over` or `gone`. It
+uses the graph, board and comments already read and makes no GitHub read for it. The graph holds
+open issues only and its issue dicts have no `state` field, so an issue absent from the graph is
+`gone`. `_wait_stands` and `waiting_results` are provisional, minted 2026-12-31 (UTC) by
+lane/893-slot-record; `_body_wait_line`, `_own_comments`, `_architect_question` and
+`_bench_question` are the shared question tests that `_person_question` and `_wait_stands` call,
+provisional and minted by the same lane.
+
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#998.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007: `ALARM_REST_MINUTES`,
 `alarm_held`, `eligible_alarms`, `start_alarms`, `_ordered_alarms`, `brief_text`, `SHARED_FILES`,
@@ -322,16 +331,17 @@ def classify(issues, edges, pr_links, pr_waits, pr_refs, live, scripts):
     return classified, sorted(pair_set)
 
 
-def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trusted, labels):
-    body = issue.get('body') or ''
+def _body_wait_line(body, scripts, fallback):
+    """Whether `body` has a `Waits for:` line with a non-empty who."""
     for line in fallback.lines(body):
         match = scripts.findings.WAIT_LINE.match(line)
         if match and (match.group(2) or '').strip():
             return True
-    names = set(labels)
-    person = [label for label in PERSON_LABELS if label in names]
-    if not person:
-        return False
+    return False
+
+
+def _own_comments(key, comments, scripts, wait_trusted, trusted):
+    """The trusted comments of `key` that no other account edited."""
     own = []
     for comment in comments.get(key, []) or []:
         if not isinstance(comment, dict):
@@ -341,33 +351,102 @@ def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trus
         if scripts.trust.edited_by_another(comment, trusted):
             continue
         own.append(comment)
-    if 'needs-architect' in names:
-        asks, rulings = [], []
-        for comment in own:
-            lines = [line for line in fallback.lines(comment.get('body') or '')]
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:'):
-                asks.append(comment.get('createdAt') or '')
-            if any(line.startswith('Ruling:')
-                   or (hasattr(fallback, 'RULING_HEADING')
-                       and fallback.RULING_HEADING.match(line))
-                   for line in lines):
-                rulings.append(comment.get('createdAt') or '')
-        if asks and all(max(asks) > when for when in rulings):
+    return own
+
+
+def _architect_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+    """The `needs-architect` written-question test of `_person_question`."""
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    own = _own_comments(key, comments, scripts, wait_trusted, trusted)
+    asks, rulings = [], []
+    for comment in own:
+        lines = [line for line in fallback.lines(comment.get('body') or '')]
+        first = next((line for line in lines if line), '')
+        if first.startswith('Ask:'):
+            asks.append(comment.get('createdAt') or '')
+        if any(line.startswith('Ruling:')
+               or (hasattr(fallback, 'RULING_HEADING')
+                   and fallback.RULING_HEADING.match(line))
+               for line in lines):
+            rulings.append(comment.get('createdAt') or '')
+    if asks and all(max(asks) > when for when in rulings):
+        return True
+    body_lines = list(fallback.lines(body))
+    return (any(line.startswith('Fails the two-way test:') for line in body_lines)
+            and any(line.startswith('Standing rulings:') for line in body_lines))
+
+
+def _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+    """The `needs-bench`, `needs-owner` and `needs-settings` question test."""
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    own = _own_comments(key, comments, scripts, wait_trusted, trusted)
+    for comment in own:
+        lines = list(fallback.lines(comment.get('body') or ''))
+        first = next((line for line in lines if line), '')
+        if first.startswith('Ask:') or first.startswith('Needs:'):
             return True
-        body_lines = list(fallback.lines(body))
-        if (any(line.startswith('Fails the two-way test:') for line in body_lines)
-                and any(line.startswith('Standing rulings:') for line in body_lines)):
+        if any(scripts.findings.WAIT_LINE.match(line) for line in lines):
             return True
-    if any(label in names for label in ('needs-owner', 'needs-settings', 'needs-bench')):
-        for comment in own:
-            lines = list(fallback.lines(comment.get('body') or ''))
-            first = next((line for line in lines if line), '')
-            if first.startswith('Ask:') or first.startswith('Needs:'):
-                return True
-            if any(scripts.findings.WAIT_LINE.match(line) for line in lines):
-                return True
     return False
+
+
+def _person_question(issue, key, comments, scripts, fallback, wait_trusted, trusted, labels):
+    body = issue.get('body') or ''
+    if _body_wait_line(body, scripts, fallback):
+        return True
+    names = set(labels)
+    person = [label for label in PERSON_LABELS if label in names]
+    if not person:
+        return False
+    if 'needs-architect' in names and _architect_question(
+            body, key, comments, scripts, fallback, wait_trusted, trusted):
+        return True
+    if any(label in names for label in ('needs-owner', 'needs-settings', 'needs-bench')):
+        if _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+            return True
+    return False
+
+
+def _wait_stands(record, issue, key, comments, issues, pairs, pr_refs, scripts, fallback,
+                 wait_trusted, trusted, now):
+    """Whether the wait of `record` still stands for the open `issue`, or `over`. Name: provisional,
+    minted 2026-12-31 (UTC) by lane/893-slot-record."""
+    wait = record.get('wait') if isinstance(record, dict) else None
+    if not isinstance(wait, dict):
+        return 'over'
+    kind = wait.get('kind')
+    body = issue.get('body') or ''
+    labels = set(_labels(issue, scripts))
+    if kind == 'architect':
+        if 'needs-architect' not in labels:
+            return 'over'
+        if _architect_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+            return 'stands'
+        return 'over'
+    if kind == 'bench':
+        if 'needs-bench' not in labels:
+            return 'over'
+        if _bench_question(body, key, comments, scripts, fallback, wait_trusted, trusted):
+            return 'stands'
+        return 'over'
+    if kind == 'date':
+        _held, day, bad = scripts.triage.not_before(body, now)
+        if bad is None and day is not None and day > now.date():
+            return 'stands'
+        return 'over'
+    if kind == 'issue':
+        target = str(wait.get('target') or '').lower()
+        if not target:
+            return 'over'
+        open_keys = {str(other).lower() for other in (issues or {})}
+        pair_set = {(str(blocker).lower(), str(blocked).lower())
+                    for blocker, blocked in (pairs or ())}
+        if target in open_keys or target in pr_refs or (target, key) in pair_set:
+            return 'stands'
+        return 'over'
+    return 'over'
 
 
 def preliminary(issues, classified, pairs, live, pr_links, comments, scripts, now,
@@ -1006,6 +1085,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             _note_unread(round_, err)
             return free, allowed, False
         round_.board = nodes
+        round_.board_read = True
         graph = round_.waiting_graph(scripts)
         issues = graph.get('issues') if isinstance(graph, dict) else None
         if not isinstance(issues, dict) or (
@@ -1139,6 +1219,20 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 for number, nodes_list in found.items():
                     comments[f'{repository}#{number}'.lower()] = nodes_list
         now = round_.clock()
+        issues_by_key = {str(other).lower(): value for other, value in (issues or {}).items()}
+        waiting_results = {}
+        for record in round_.module.waiting(state):
+            issue_ref = record.get('issue') if isinstance(record, dict) else None
+            if not isinstance(issue_ref, str):
+                continue
+            key = issue_ref.lower()
+            issue = issues_by_key.get(key)
+            if issue is None:
+                waiting_results[key] = 'gone'
+            else:
+                waiting_results[key] = _wait_stands(
+                    record, issue, key, comments, issues_by_key, pairs, pr_refs, scripts,
+                    fallback, wait_trusted, trusted, now)
         states, candidates = preliminary(
             issues, classified, pairs, live, pr_links, comments, scripts, now, fallback,
             wait_trusted, trusted)
@@ -1221,6 +1315,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 refusals[f'{repository}#{number}'.lower()] = pairs_for
         for key, value in settled_refusals.items():
             refusals[key] = value
+        round_.waiting_results = waiting_results
         counts, issue_alarms, free_refs = finish(
             issues, states, candidates, refusals, pr_refs, counted_refs, scripts, now)
         pending_keys = {f'claimed:{key}' for key in pending_claims}
@@ -1733,6 +1828,9 @@ def selftest():
 
         def snapshot(self):
             return self._snapshot
+
+        def waiting(self, state):
+            return state.get('waiting', [])
 
         def is_alive(self, pid):
             return pid in self._alive
@@ -2815,6 +2913,112 @@ def selftest():
         expect('case 11: a long circle key gives a short alarm brief name',
                (len(long_key), name, len(name) <= 200),
                (500, 'alarm--' + slug + '.md', True))
+
+    with tempfile.TemporaryDirectory() as temp:
+        passing12 = FakePassing(temp)
+
+        def waiting_record(issue_ref, kind, target=None, date=None):
+            return {'issue': issue_ref, 'owner': 'o', 'session': 'ses_' + 'w' * 26,
+                    'worktree': '/w', 'pull_request': None,
+                    'wait': {'kind': kind, 'target': target, 'date': date},
+                    'since': stamp(now)}
+
+        def waiting_pass(issues_list, waiting, comments_by_number=None, edges=(), pr_refs=()):
+            graph = {'issues': as_map(issues_list), 'edges': list(edges)}
+            nodes = [{'number': int(ref.partition('#')[2]),
+                      'repository': {'nameWithOwner': ref.partition('#')[0]},
+                      'headRefName': 'lane/1-x', 'isDraft': False, 'isCrossRepository': False,
+                      'body': '**Lane:** x', 'author': {'__typename': 'User', 'login': 'm'},
+                      'pull_request': ref, 'closingIssuesReferences': {'nodes': []},
+                      'labels': {'nodes': []}, 'comments': {'nodes': []},
+                      'reviews': {'nodes': []}, 'createdAt': '2026-12-01T00:00:00Z',
+                      'lastEditedAt': None} for ref in pr_refs]
+            round_ = FakeRound(temp, passing12, graph, nodes,
+                               comments_by_number=comments_by_number or {},
+                               snapshot={'rows': [], 'queue': [], 'waiting': waiting})
+            issue_states(round_, passing12, scripts, 1, 10, 5)
+            return round_
+
+        architect = issue(1, labels=('needs-architect',))
+        stand = waiting_pass([architect], [waiting_record('o/r#1', 'architect')],
+                             {1: [comment('Ruling: old', at='2026-12-28T00:00:00Z'),
+                                  comment('Ask: new', at='2026-12-29T00:00:00Z')]})
+        over = waiting_pass([architect], [waiting_record('o/r#1', 'architect')],
+                            {1: [comment('Ask: old', at='2026-12-28T00:00:00Z'),
+                                 comment('Ruling: new', at='2026-12-29T00:00:00Z')]})
+        unlabelled = waiting_pass([issue(1, labels=('triaged',))],
+                                  [waiting_record('o/r#1', 'architect')])
+        expect('waiting: an architect wait stands until a ruling lands and needs its label',
+               (stand.waiting_results.get('o/r#1'), over.waiting_results.get('o/r#1'),
+                unlabelled.waiting_results.get('o/r#1')),
+               ('stands', 'over', 'over'))
+
+        bench_stand = waiting_pass(
+            [issue(1, labels=('needs-bench',))], [waiting_record('o/r#1', 'bench')],
+            {1: [comment('Needs: a bench test')]})
+        bench_over = waiting_pass([issue(1, labels=('triaged',))],
+                                  [waiting_record('o/r#1', 'bench')])
+        expect('waiting: a bench wait stands with its label and question',
+               (bench_stand.waiting_results.get('o/r#1'), bench_over.waiting_results.get('o/r#1')),
+               ('stands', 'over'))
+
+        heading_over = waiting_pass(
+            [architect], [waiting_record('o/r#1', 'architect')],
+            {1: [comment('Ask: old', at='2026-12-28T00:00:00Z'),
+                 comment('## Ruling\nUse A', at='2026-12-29T00:00:00Z')]})
+        body_stand = waiting_pass(
+            [issue(1, labels=('needs-architect',),
+                   body='Waits for: #2; m looks again next week')],
+            [waiting_record('o/r#1', 'architect')])
+        bench_body_over = waiting_pass(
+            [issue(1, labels=('needs-bench',), body='Waits for: #2;')],
+            [waiting_record('o/r#1', 'bench')])
+        expect('waiting: heading rulings and WAIT_LINE body lines match the base test',
+               (heading_over.waiting_results.get('o/r#1'), body_stand.waiting_results.get('o/r#1'),
+                bench_body_over.waiting_results.get('o/r#1')),
+               ('over', 'stands', 'over'))
+
+        date_stand = waiting_pass([issue(1, labels=('triaged',),
+                                         body='Not before: 2026-12-31; later')],
+                                  [waiting_record('o/r#1', 'date', date='2026-12-31')])
+        date_over = waiting_pass([issue(1, labels=('triaged',),
+                                        body='Not before: 2026-12-30; today')],
+                                 [waiting_record('o/r#1', 'date', date='2026-12-30')])
+        expect('waiting: a date wait stands before its day and is over on the day',
+               (date_stand.waiting_results.get('o/r#1'), date_over.waiting_results.get('o/r#1')),
+               ('stands', 'over'))
+
+        target = issue(2, status='Backlog', labels=())
+        issue_stand = waiting_pass([issue(1, labels=('triaged',)), target],
+                                   [waiting_record('o/r#1', 'issue', target='o/r#2')])
+        issue_over = waiting_pass([issue(1, labels=('triaged',))],
+                                  [waiting_record('o/r#1', 'issue', target='o/r#2')])
+        gone = waiting_pass([], [waiting_record('o/r#1', 'architect')])
+        expect('waiting: an issue wait stands while its target is open and gone when closed',
+               (issue_stand.waiting_results.get('o/r#1'), issue_over.waiting_results.get('o/r#1'),
+                gone.waiting_results.get('o/r#1')),
+               ('stands', 'over', 'gone'))
+
+        with tempfile.TemporaryDirectory() as temp:
+            passing13 = FakePassing(temp)
+            comments = {1: [comment('Ask: which?', at='2026-12-29T00:00:00Z')]}
+            graph = {'issues': as_map([architect]), 'edges': []}
+            without = FakeRound(temp, passing13, graph, [], comments_by_number=comments)
+            issue_states(without, passing13, scripts, 1, 10, 5)
+            with_wait = FakeRound(temp, passing13, graph, [], comments_by_number=comments,
+                                  snapshot={'rows': [], 'queue': [],
+                                            'waiting': [waiting_record('o/r#1', 'architect')]})
+            issue_states(with_wait, passing13, scripts, 1, 10, 5)
+            expect('waiting: the waiting check adds no GitHub read',
+                   len(with_wait.calls), len(without.calls))
+            failed = FakeRound(temp, passing13,
+                               {'issues': as_map([issue(1, labels=('triaged',))]), 'edges': []},
+                               [], refusals_fail='boom',
+                               snapshot={'rows': [], 'queue': [],
+                                         'waiting': [waiting_record('o/r#1', 'architect')]})
+            issue_states(failed, passing13, scripts, 1, 10, 5)
+            expect('waiting: a failed refusals read leaves waiting_results unset',
+                   getattr(failed, 'waiting_results', 'missing'), 'missing')
 
     for failure in failures:
         print(f'orchestrator_issue_states selftest: {failure}', file=sys.stderr)

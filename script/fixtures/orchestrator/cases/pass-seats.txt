@@ -177,7 +177,7 @@ remainder: an open one alone
 remainder: an untrusted author
 remainder: another organization
 remainder: before an ask
-remainder: its place is that of the newer merge
+remainder: the one order places it by its issue age
 remainder: its seat ended with exit 1, with exit 0
 remainder: only a merged part
 remainder: seated and not due
