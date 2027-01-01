@@ -74,7 +74,9 @@ folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/
 state of the daily wait check, `status-check.json` (0600), written by `script/issue_status` with
 `at`, `open`, `corrected`, `named` and `rest`, the last result of the daily status check,
 `security.json` (0600), written by `agents/repo-owner/scripts/security_findings.py`, the state of
-the hourly security check, `untriaged.json` (0600), written by
+the hourly security check, `app-installations.json` (0600), written by this pass with `at`, `code`
+and `action`, the last daily `script/app_installations report` run, `untriaged.json` (0600),
+written by
 `script/orchestrator_triage.py`, the record of the last successful untriaged search, and
 `wake.json` (0600), the wake record of
 `script/orchestrator_wake.py`: `session`, `sent`, `woke_for`, `stop`, `program`, `unanswered`,
@@ -588,6 +590,11 @@ it found a calef finding, `security-unread <n>` when there are new unread pairs,
 `close` finding of the check is seated even when no other work is there, and the seat's brief
 carries `SECURITY_FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts. Each new `calef` line is written once to `executive-message.md` beside the policy file.
+
+A pass also runs `script/app_installations report` at most once a UTC day and records its result
+in `app-installations.json` in its folder. A mismatch opens or updates the report issue and a
+match closes it; the line of the pass notes `app-installations <action>` with the action the script
+printed, or `app-installations-unread` with the timeout or exit status. A dry run runs nothing.
 
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
@@ -1155,7 +1162,11 @@ lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findi
 lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
 `Round.security_findings`, `security.json`, the notes `security`, `security-calef`,
 `security-unread`, `security-calef-failed` and `security-failed` are provisional, minted
-2026-12-30 (UTC) by lane/1025-security-findings (#1025); `Round.issue_states`,
+2026-12-30 (UTC) by lane/1025-security-findings (#1025); `APP_INSTALLATIONS_SECONDS`,
+`APP_INSTALLATIONS_NAME`, `APP_INSTALLATIONS_PATH`, `Round.app_installations_due`,
+`Round.record_app_installations`, `Round.daily_app_installations`, `app-installations.json` and
+the notes `app-installations` and `app-installations-unread` are provisional, minted 2027-01-01
+(UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
@@ -1309,6 +1320,9 @@ CHANGED_MINUTES = 15
 # how long one read of a seating test may take: the `gh` of the repo-owner scripts has no time
 # limit, and a read that hangs would hold `pass.lock` for good
 READ_SECONDS = 120
+# how long the daily App installations report may run, and the file that records its last run
+APP_INSTALLATIONS_SECONDS = 600
+APP_INSTALLATIONS_NAME = 'app-installations.json'
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
@@ -1464,6 +1478,8 @@ QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 ORDER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'order_of_work.py')
+APP_INSTALLATIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      'app_installations')
 ORDER_NAME = 'order.json'
 
 
@@ -3530,7 +3546,8 @@ class Round:
                 self.security_findings(self.scripts())
             except ReadFailed as err:
                 self.notes.append(f'security-failed ({err})')
-            # the security check takes time, and a person can pause the fleet while it runs
+            self.daily_app_installations()
+            # the daily checks take time, and a person can pause the fleet while they run
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
@@ -5596,6 +5613,70 @@ class Round:
             if key in graph['issues']:
                 graph['issues'][key]['status'] = change['status']
 
+    def app_installations_due(self):
+        """Whether `app-installations.json` in the pass folder is not today's UTC date."""
+        path = os.path.join(folder(self.module), APP_INSTALLATIONS_NAME)
+        try:
+            with open(path, encoding='utf-8') as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return True
+        if not isinstance(data, dict):
+            return True
+        at = data.get('at')
+        if (not isinstance(at, str) or parse_time(at) is None
+                or type(data.get('code')) is not int
+                or not isinstance(data.get('action'), str)):
+            return True
+        return parse_time(at).strftime('%Y-%m-%d') != self.clock().strftime('%Y-%m-%d')
+
+    def record_app_installations(self, code, action):
+        """Write `app-installations.json` in the pass folder through a temporary file."""
+        directory = folder(self.module)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        path = os.path.join(directory, APP_INSTALLATIONS_NAME)
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.app-installations-',
+                                         suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                json.dump({'at': stamp(self.clock()), 'code': code, 'action': action}, handle)
+                handle.write('\n')
+            os.replace(temporary, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+
+    def daily_app_installations(self):
+        """Run `script/app_installations report` once a UTC day and record its result."""
+        if self.dry or not self.app_installations_due():
+            return
+        code, out, _err, timed_out = self.command(
+            [sys.executable, APP_INSTALLATIONS_PATH, 'report'],
+            APP_INSTALLATIONS_SECONDS, STOP_SECONDS)
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        action = lines[-1][:LINE_LIMIT] if lines and code in (0, 1) and not timed_out else ''
+        try:
+            self.record_app_installations(code, action)
+        except OSError:
+            self.notes.append('app-installations-unread (state write failed)')
+            return
+        if timed_out:
+            self.notes.append('app-installations-unread (timeout)')
+        elif code not in (0, 1):
+            self.notes.append(f'app-installations-unread (exit {code})')
+        elif action:
+            self.notes.append(f'app-installations {action}')
+        elif code == 1:
+            self.notes.append('app-installations mismatch')
+
     def security_for(self, repository):
         """The security check's findings of `repository` that are ready for its owner seat."""
         return self.scripts().security_findings.pending(
@@ -7180,6 +7261,7 @@ def selftest(junior, module, chosen_part):
             self.gits = []
             self.moves = []
             self.makes = []
+            self.app_installations = []
 
         def __call__(self, argv, seconds, stop_seconds):
             if argv[0] == 'git':
@@ -7188,6 +7270,11 @@ def selftest(junior, module, chosen_part):
                        if not name.startswith('GIT_')}
                 done = subprocess.run(argv, env=env, capture_output=True, text=True)
                 return done.returncode, done.stdout, done.stderr, False
+            if os.path.basename(argv[1]) == 'app_installations':
+                self.app_installations.append(argv)
+                return self.answers.get(
+                    ('app_installations',),
+                    lambda _a: (0, '', '', False))(argv)
             if os.path.basename(argv[1]) == 'stable_worktree':
                 if argv[2] == 'make':
                     self.makes.append(argv)
@@ -9779,6 +9866,121 @@ def selftest(junior, module, chosen_part):
                 except module.Error as err:
                     return str(err).split(': ', 1)[1]
                 return [got['seat_first'], got['seat_skip'], got['seats_max']]
+
+            if chosen_part == 'start':
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    action = 'opened issue nifeos/agent_workflow#1107'
+                    commands = Commands({('app_installations',): lambda _a: (
+                        1, f'mismatch: 1 findings\n{action}\n', '', False)})
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('app-installations.json') or 'null')
+                    expect('pass app-installations runs once a day',
+                           (first.code, f'app-installations {action}' in first.parts,
+                            len(commands.app_installations), state),
+                           (0, True, 1, {'at': stamp(now), 'code': 1, 'action': action}))
+                    second = once(commands, Allowance(world=world), at=later(60))
+                    expect('pass app-installations not twice a day',
+                           (second.code, len(commands.app_installations)), (0, 1))
+                    third = once(commands, Allowance(world=world), at=later(24 * 60))
+                    expect('pass app-installations runs the next day',
+                           (third.code, len(commands.app_installations)), (0, 2))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('app_installations',): lambda _a: (
+                        3, '', 'app_installations: read failed: /private/key\n', False)})
+                    r = once(commands, Allowance(world=world))
+                    state = json.loads(read('app-installations.json') or 'null')
+                    expect('pass app-installations failure noted without stderr',
+                           (r.code, 'app-installations-unread (exit 3)' in r.parts,
+                            '/private/key' in r.line, len(commands.app_installations), state),
+                           (0, True, False, 1,
+                            {'at': stamp(now), 'code': 3, 'action': ''}))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('app_installations',): lambda _a: (
+                        -9, '', '', True)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass app-installations timeout noted',
+                           (r.code, 'app-installations-unread (timeout)' in r.parts),
+                           (0, True))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('app_installations',): lambda _a: (
+                        1, 'opened issue o/r#1\n', '', False)})
+                    r = once(commands, Allowance(world=world), dry=True)
+                    expect('pass app-installations dry run writes nothing',
+                           (r.code, len(commands.app_installations),
+                            read('app-installations.json')),
+                           (0, 0, None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'app-installations.json'), 'w',
+                              encoding='utf-8') as handle:
+                        handle.write('{')
+                    commands = Commands()
+                    r = once(commands, Allowance(world=world))
+                    expect('pass app-installations unread state runs again',
+                           (r.code, len(commands.app_installations)), (0, 1))
+
+                with scratch():
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   lambda *a: (1, '', '', False), None, None, None)
+                    round_.daily_app_installations()
+                    expect('pass app-installations mismatch without action',
+                           round_.notes, ['app-installations mismatch'])
+
+                with scratch():
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   lambda *a: (1, '', '', False), None, None, None)
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+                    round_.record_app_installations = fail_record
+                    round_.daily_app_installations()
+                    expect('pass app-installations state write failure noted',
+                           round_.notes, ['app-installations-unread (state write failed)'])
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_replace = os.replace
+
+                    def fail_replace(*_args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.record_app_installations(0, '')
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    expect('pass app-installations state write failure removes temporary',
+                           (raised, [name for name in os.listdir(folder(module))
+                                     if name.startswith('.app-installations-')]),
+                           (True, []))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    path = os.path.join(folder(module), 'app-installations.json')
+                    got = []
+                    for value in ([], {'at': 'x', 'code': 0, 'action': ''},
+                                  {'at': stamp(now), 'code': '0', 'action': ''},
+                                  {'at': stamp(now), 'code': 0, 'action': []}):
+                        with open(path, 'w', encoding='utf-8') as handle:
+                            json.dump(value, handle)
+                        got.append(round_.app_installations_due())
+                    expect('pass app-installations damaged state runs', got, [True] * 4)
 
             if chosen_part == 'seats':
                 with scratch():

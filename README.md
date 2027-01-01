@@ -1804,6 +1804,16 @@ one that somebody else reports: it is private until its fix has merged, and no p
 issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
 to `executive-message.md` beside the policy file.
 
+A pass also runs `script/app_installations report` at most once a UTC day and records its result
+in `app-installations.json` in the pass folder with `at`, `code` and `action`. A mismatch opens or
+updates the report issue and a match closes it; the pass line notes `app-installations <action>`
+with the action the script printed, or `app-installations-unread` with the timeout or exit status.
+A dry run runs nothing. The run costs about 190 JWT requests and five `gh` reads once a day. The
+names `app-installations.json`, `APP_INSTALLATIONS_SECONDS`, `APP_INSTALLATIONS_NAME`,
+`APP_INSTALLATIONS_PATH`, `Round.app_installations_due`, `Round.record_app_installations`,
+`Round.daily_app_installations` and the notes `app-installations` and `app-installations-unread`
+are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#821.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1888,7 +1898,8 @@ pays for both queries of that batch. The login query costs 4 GraphQL points on a
 (at most 6) and 1 to 4 for a smaller last batch; at a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
-GraphQL points. A red repository
+GraphQL points. Once a UTC day, when due, a pass also runs `script/app_installations report`,
+about 190 JWT requests and five `gh` reads. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
