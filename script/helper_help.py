@@ -25,6 +25,7 @@ KEEP_LINE = re.compile(
     r'[\s>*_-]*(?:[0-9]+[.)]\s+)?[*_]*(?:do not mark this pull request ready\b|'
     r'do not take\b|held on\b|held for\b|kept for\b|reserved for\b|left for\b|'
     r'leave for\b)', re.IGNORECASE)
+WAIT_NONE = re.compile(r'^[\W_]*(?:none|nothing)\b', re.IGNORECASE)
 RULING_LINE = re.compile(
     r'^(?:Ruling:[ \t]*\S|Ruling[ \t]*\([^\n)]*\)[ \t]*:[ \t]*\S|#+[ \t]+Ruling\b)',
     re.MULTILINE)
@@ -347,11 +348,6 @@ def _wait_refs(text, repository, deps):
         for kind, target in refs:
             if kind == 'blocked-by':
                 found.add(target.lower())
-        stripped = re.sub(r'^[\s>*-]*', '', line)
-        if stripped.startswith('WAITING '):
-            reason = stripped[len('WAITING '):]
-            for target in _named_refs(reason, repository, deps):
-                found.add(target)
         if re.match(r'(?i)^\s*(?:waits for|held on)\s*:', line):
             for target in _named_refs(line.split(':', 1)[1], repository, deps):
                 found.add(target)
@@ -370,25 +366,42 @@ def _named_refs(text, repository, deps):
 
 
 def item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists=None):
-    """The lower-case refs that `item` waits for: its native open blockers, and wait lines that a
-    trusted author wrote in its body or comments. Name: provisional, minted 2027-01-01 (UTC) in
-    nifeos/agent_workflow#896."""
+    """The lower-case refs that `item` waits for: its native open blockers, wait lines that a
+    trusted author wrote in its body or comments, and the newest trusted `WAITING` line. Name:
+    provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896."""
     found = set(item.get('blocked_by') or ())
     repository = item['repository']
     lists = (wait_lists,) if wait_lists is not None else (trust_lists,)
     if _trusted_login(item.get('author'), trust_mod, *lists):
         found.update(_wait_refs(item.get('body') or '', repository, deps))
+    waiting_candidates = []
+    if _trusted_login(item.get('author'), trust_mod, *lists):
+        for line in (item.get('body') or '').splitlines():
+            stripped = re.sub(r'^[\s>*-]*', '', line)
+            if stripped.startswith('WAITING '):
+                waiting_candidates.append(
+                    (item.get('updated_at') or item.get('created_at') or '',
+                     stripped[len('WAITING '):]))
     for comment in item.get('comments') or []:
         if not _trusted_login(comment.get('author'), trust_mod, *lists):
             continue
         found.update(_wait_refs(comment.get('body') or '', repository, deps))
+        for line in (comment.get('body') or '').splitlines():
+            stripped = re.sub(r'^[\s>*-]*', '', line)
+            if stripped.startswith('WAITING '):
+                waiting_candidates.append((comment.get('created') or '',
+                                           stripped[len('WAITING '):]))
+    if waiting_candidates:
+        _when, reason = max(waiting_candidates, key=lambda pair: pair[0])
+        if not WAIT_NONE.match(reason):
+            found.update(_named_refs(reason, repository, deps))
     found.discard(item['ref'].lower())
     return found
 
 
 def _trusted_texts(item, trust_mod, trust_lists, wait_lists=None):
     texts = []
-    lists = (trust_lists,)
+    lists = (wait_lists,) if wait_lists is not None else (trust_lists,)
     if _trusted_login(item.get('author'), trust_mod, *lists):
         texts.append((item.get('body') or '',
                       item.get('updated_at') or item.get('created_at') or '',
@@ -715,6 +728,32 @@ def _repo_owned(ref):
     return owner in ('nifeos', 'partsfoundry')
 
 
+def _private_refusal(junior, item):
+    """Why private work refuses `item`, or None. Name: provisional, minted 2027-01-01 (UTC) in
+    nifeos/agent_workflow#896."""
+    repository = item['repository']
+    try:
+        answer = json.loads(gh_run('api', f'repos/{repository}'))
+        if not (isinstance(answer, dict) and isinstance(answer.get('private'), bool)):
+            return 'its repository cannot be read'
+    except Exception as err:
+        return ('it cannot be shown to be public or ordinary work: '
+                + ' '.join(str(err).split())[:200])
+    if answer['private'] is False:
+        return None
+    if re.search(r'-ghsa(?:-[0-9a-z]{4}){3}$', repository.rsplit('/', 1)[-1], re.IGNORECASE):
+        return 'it is the private fork of a security advisory; the principal starts the report'
+    body = item.get('body') or ''
+    labels = item.get('labels') or set()
+    security = ('security' in labels
+                or any(line.strip().startswith('Security: yes') for line in body.splitlines()))
+    ordinary = any(line.strip().startswith('Security: no') for line in body.splitlines())
+    if security or not ordinary:
+        return ('it is private security work, or its class is unstated; '
+                'the principal starts the senior of a private report')
+    return None
+
+
 def _issue_refusal_for(junior, issue):
     """Why the launchable test refuses `issue`, or None. Name: provisional, minted 2027-01-01
     (UTC) in nifeos/agent_workflow#896."""
@@ -766,6 +805,8 @@ def _missing_step(item, trust_mod, review_lists):
         for review in item.get('reviews') or []:
             if not _trusted_login(review.get('author'), trust_mod, review_lists):
                 continue
+            if str(review.get('state') or '').upper() == 'DISMISSED':
+                continue
             first = [line.lstrip() for line in (review.get('body') or '').splitlines()[:3]]
             if any(any(line.startswith(header) for header in headers) for line in first):
                 return True
@@ -773,14 +814,18 @@ def _missing_step(item, trust_mod, review_lists):
 
     if plan is not None and not answered(plan) and not has_review('plan'):
         return 'plan', 'the plan review is pending'
+    final_clean = _clean_final_review(item, trust_mod, review_lists)
+    has_final = has_review('final')
     if code is None:
-        if not has_review('final'):
+        if not has_final:
             return 'final', 'the pull request has no code review'
-    elif not answered(code) and not has_review('final'):
+    elif not answered(code) and not has_final:
         return 'final', 'the code review is pending'
-    if plan is None and code is None and not has_review('final'):
-        return 'final', 'the pull request has no code review'
-    return 'work', 'its reviews are answered; the missing step is to mark it ready and arm it'
+    if not final_clean:
+        if has_final:
+            return 'work', 'the final review is not clean on the current head'
+        return 'final', 'the final review is not clean on the current head'
+    return 'work', 'its final review is clean; the missing step is to mark it ready and arm it'
 
 
 def _find_pr_worktree(junior, item):
@@ -904,6 +949,16 @@ def _follow_chain(junior, own_ref, first_target, deps, trust_mod, trust_lists, w
         path.append(current)
         item = read_gh_item(junior, current)
         nodes[current] = item
+        if item.get('state') != 'OPEN':
+            return path, current, item, 'end'
+        if hold_reasons(item, trust_mod, trust_lists, wait_lists):
+            return path, current, item, 'end'
+        if item['kind'] == 'issue' and item.get('assignees'):
+            return path, current, item, 'end'
+        if item['kind'] == 'pull_request':
+            owner = _owner_of_body(item.get('body'))
+            if owner != 'none' and not owner_ended(junior, owner):
+                return path, current, item, 'end'
         waits = sorted(item_wait_refs(item, deps, trust_mod, trust_lists, wait_lists))
         if not waits:
             return path, current, item, 'end'
@@ -1053,6 +1108,12 @@ def handle_help_call(conn, session, junior, state, request, children):
             own_pr = None
     elif own_item['kind'] == 'pull_request':
         own_pr = own_item
+    if own_pr is not None:
+        own_pr_holds = hold_reasons(own_pr, trust_mod, trust_lists, wait_lists)
+        if own_pr_holds:
+            refuse(f'the wait on {item} stays: {own_pr["ref"]} carries '
+                   f'{"; ".join(own_pr_holds)}')
+            return
     verdict, reason = wait_right(own_item, own_pr, target_item, own_ref, item, trust_mod,
                                  review_lists)
     if verdict == 'off':
@@ -1159,9 +1220,7 @@ def handle_help_call(conn, session, junior, state, request, children):
             if not _repo_owned(end_ref):
                 refuse(f'the repository of {end_ref} is not nifeos or partsfoundry')
                 return
-            author_lists = ((trust_lists, wait_lists) if fresh['kind'] == 'pull_request'
-                            else (trust_lists,))
-            if not _trusted_login(fresh.get('author'), trust_mod, *author_lists):
+            if not _trusted_login(fresh.get('author'), trust_mod, trust_lists, wait_lists):
                 refuse(f'the author of {end_ref} is not trusted')
                 return
             if fresh['kind'] == 'pull_request':
@@ -1185,6 +1244,10 @@ def handle_help_call(conn, session, junior, state, request, children):
                 holder = local_holder(junior, orchestrator, snapshot, end_ref, session)
                 if holder is not None:
                     refuse(_active_owner_refusal(junior, own_ref, end_ref, holder))
+                    return
+                reason = _private_refusal(junior, fresh)
+                if reason is not None:
+                    refuse(f'the issue {end_ref} cannot start: {reason}')
                     return
                 reason = _issue_refusal_for(junior, end_ref)
                 if reason is not None:
@@ -1210,6 +1273,10 @@ def handle_help_call(conn, session, junior, state, request, children):
                     refuse(f'could not record {end_ref}: {err}')
                     return
                 answer_client(conn, {'done': f'took {end_ref}; open its pull request'})
+                return
+            reason = _private_refusal(junior, fresh)
+            if reason is not None:
+                refuse(f'{end_ref} cannot be taken: {reason}')
                 return
             owner = _owner_of_body(fresh.get('body'))
             if owner != 'none' and owner != own_owner:
