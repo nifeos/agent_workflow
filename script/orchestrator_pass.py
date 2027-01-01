@@ -289,8 +289,9 @@ nothing is handed off, and the pass holds the lane as `no event twice`, before a
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
 from `script/opencode_junior wait <session> --timeout 0` and adds a last line that repeats the rule
-of "Ready and arm" in agents/senior-engineer.md, or, for a pull request labelled `needs-architect`
-or `needs-bench`, refuses both (`return-failed` and a rest when the waiter fails); writes the record
+of "Ready and arm" in agents/senior-engineer.md, or, for a pull request labelled `needs-architect`,
+`needs-bench` or `needs-owner`, refuses both (`return-failed` and a rest when the waiter fails);
+writes the record
 as `releasing`; reads the body again and sets the owner on the lane line to `none` (only that line
 changes, and an empty body is never written); and runs
 `start --agent senior-engineer --parent <the junior's parent> --detach --pull-request`, printing
@@ -323,7 +324,7 @@ account edited, no hold in its labels or body, and an owner line that names nobo
 level first and then oldest end, or oldest last touch when no run is known, and asks for their
 reviews highest level first and then oldest wait line first. The step reads the shared `OPEN_BOARD`
 once (`script/orchestrator_idle.py`, "THE RULE"), also when no senior ended on this host within
-`RETURN_HOURS`. A label `parked` holds, and so does `blocked` outside `SWEEP_SETS_BLOCKED`. It
+`RETURN_HOURS`. A label `parked` holds, and so does `needs-owner`. It
 waits ten minutes after a senior that ended within 24 hours or a junior that ended without a
 result, and 60 quiet minutes when an answered review leaves no senior after it, its last run is an
 ended junior that left a result, no run of it is known, or its senior ended over 24 hours ago. A
@@ -648,7 +649,10 @@ ordinary tests.
 
 A blocker of open work: an open issue that an open pull request waits for, itself or through a
 native chain of at most three links ending in a native edge, puts its repository in the queue
-with `BLOCKER_BRIEF`. It comes after a due `main-red` issue and before `seat_first`, the
+with `BLOCKER_BRIEF`. The issue-start step also starts one senior directly on it, before any new
+issue, unless it is in `Backlog` with `start_backlog` false; `start_blockers_in_seat_skip` lets
+that direct start into a repository of `seat_skip`, and `blockers` of `pass.json` counts its starts
+in 24 hours. It comes after a due `main-red` issue and before `seat_first`, the
 directions file and every other repository. It lifts the idle rest, `nothing-new` and `no-work`,
 and through `lane_starts` with the chain as `blocking` the cap, when the chain passes
 `cap.starts`'s test who waits. It still obeys the repository rest of `REST_MINUTES` after an
@@ -1188,7 +1192,9 @@ alarm` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007; `
 `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
-(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
+(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.write_blockers`,
+`blockers.json`, `start_blockers_in_seat_skip` and the word `blocker-held` are provisional, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872. `Round.open_board`,
 `Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
 in nifeos/agent_workflow#855.
 `Round.triage_step`, the key `triage_seen` of `pass.json`, `script/orchestrator_triage.py` with
@@ -1275,7 +1281,7 @@ RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review
                   'while you can call.')
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
-RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
+RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench', 'needs-owner')
 # the time that follows the owner on a lane line, and the form in which a pass writes it
 SINCE = re.compile(r'\A since ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z)')
 MINUTE_FORMAT = '%Y-%m-%dT%H:%MZ'
@@ -5173,7 +5179,7 @@ class Round:
         return types.SimpleNamespace(
             HAND_OFF_MINUTES=HAND_OFF_MINUTES, TRIAGE_AGENT_HOURS=TRIAGE_AGENT_HOURS,
             RETURN_MAY_ARM=RETURN_MAY_ARM,
-            RETURN_MAY_NOT_ARM=RETURN_MAY_NOT_ARM,
+            RETURN_MAY_NOT_ARM=RETURN_MAY_NOT_ARM, RETURN_HOLD_LABELS=RETURN_HOLD_LABELS,
             START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, LINE_LIMIT=LINE_LIMIT,
             ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
@@ -5182,7 +5188,8 @@ class Round:
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
-            folder=folder, seat_limit=seat_limit, candidate=candidate)
+            folder=folder, seat_limit=seat_limit, candidate=candidate,
+            BLOCKER_SEATS=BLOCKER_SEATS, BLOCKER_HOURS=BLOCKER_HOURS)
 
     # -- the issue starts --
 
@@ -5991,7 +5998,7 @@ class Round:
 
     def probe(self, scripts, names):
         ready = scripts.settings['labels']['ready']
-        held = (scripts.ruling.LABEL, scripts.ruling.OWNER_HOLD, scripts.ruling.HOLD)
+        held = (scripts.ruling.LABEL, scripts.ruling.OWNER_HOLD)
         found = {}
         left_out = ()
         try:
@@ -6625,6 +6632,10 @@ class Round:
         for issue, pull_request, between in found:
             if attempts >= BLOCKER_ISSUES or len(due) >= BLOCKER_ISSUES:
                 break
+            if issue['ref'].lower() in self.moved:
+                continue
+            if self.policy.get('start_backlog', True) or issue.get('status') != 'Backlog':
+                continue
             entry = self.memory.get('blockers', {}).get(issue['ref'].lower())
             if entry is not None and entry['seats'] >= BLOCKER_SEATS:
                 continue
@@ -6911,6 +6922,28 @@ class Round:
                 os.unlink(temporary)
             raise
         return path
+
+    def write_blockers(self, references):
+        """Write `blockers.json` beside `pass.json` with the issues that the launcher may start
+        with `--waited`. A dry run writes nothing. Name: provisional, minted 2027-01-01 (UTC) in
+        nifeos/agent_workflow#872."""
+        if self.dry:
+            return
+        directory = folder(self.module)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        path = os.path.join(directory, 'blockers.json')
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.blockers-', suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump({'at': stamp(self.clock()), 'issues': sorted(references)}, f,
+                          sort_keys=True)
+                f.write('\n')
+            os.replace(temporary, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
 
     def seat(self, repository, reference, skipped=False):
         """Start one repository owner; True when it started. When `skipped` is true, the brief is
@@ -7290,7 +7323,7 @@ def selftest(junior, module, chosen_part):
     def policy_text(slots=4, limit=None, per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
                     unfinished_exempt=None, claude_seniors=None, new_work_status=None,
-                    start_backlog=False):
+                    start_backlog=False, start_blockers_in_seat_skip=None):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
                            if value is not None)
@@ -7302,7 +7335,8 @@ def selftest(junior, module, chosen_part):
                 + '\n[remediate]\nprune_command = ""\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max, new_work_status=new_work_status,
-                       start_backlog=start_backlog)
+                       start_backlog=start_backlog,
+                       start_blockers_in_seat_skip=start_blockers_in_seat_skip)
         return text + f'\n[pass]\n{passes}' if passes else text
 
     def set_policy(**options):
@@ -8395,7 +8429,6 @@ def selftest(junior, module, chosen_part):
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
                                              OWNER_HOLD=shipped.ruling.OWNER_HOLD,
-                                             HOLD=shipped.ruling.HOLD,
                                              ask_label_verdict=shipped.ruling.ask_label_verdict),
                 findings=types.SimpleNamespace(
                     due=self.findings_due_now, check=self.findings_check,
@@ -9641,8 +9674,7 @@ def selftest(junior, module, chosen_part):
                         'gh_reads', os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                  'gh_reads.py'))
                     ready_labels = shipped.settings['labels']['ready']
-                    held_labels = (shipped.ruling.LABEL, shipped.ruling.OWNER_HOLD,
-                                   shipped.ruling.HOLD)
+                    held_labels = (shipped.ruling.LABEL, shipped.ruling.OWNER_HOLD)
                     expect('pass split-query moves keeps login fields with the login',
                            (gh_reads.moves(['api', 'graphql', '-f', 'query=' + probe_query(
                                 ['o/r'], ready_labels, held_labels)]),
@@ -12795,7 +12827,7 @@ def selftest(junior, module, chosen_part):
                                      'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
-                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),
+                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD')),
                            ('issue_status', ('check', 'backlog_to_todo', 'status_check_due',
                                              'save_check', 'check_status_lines')))
                         for function in functions
@@ -17011,9 +17043,7 @@ def selftest(junior, module, chosen_part):
                                               and rest[index + 1].startswith('labels[]=')]
                                     if len(labels) != len(rest) // 2:
                                         labels = []
-                                allowed = ({'needs-owner', 'needs-architect'}
-                                           if found[1] == 's'
-                                           else {'blocked', 'needs-architect'})
+                                allowed = {'needs-owner', 'needs-architect'}
                                 if labels and all(label in allowed for label in labels):
                                     if found[1] == 's' and self.refuse_label:
                                         raise junior.Failure(self.refuse_label)
@@ -18135,11 +18165,13 @@ def selftest(junior, module, chosen_part):
                     'edited comment': idle_not_due(comments=edited_last(said('Pushed.', 8), an_app)),
                     'edited review': idle_not_due(reviews=edited_last(reviewed(hour=8), an_app)),
                     **{label: idle_not_due(labels=[label]) for label in (
-                        'needs-architect', 'needs-bench', 'parked', 'held-by-lane',
-                        'held-for-red-trunk')},
-                    'blocked': blocked_lane('nifeos/agent_workflow', aw_tree)(['blocked']),
-                    'blocked nifeos/nife': blocked_lane('nifeos/nife', tree)(['blocked']),
-                    'blocked nifeos/r': blocked_lane('nifeos/r', tree)(['blocked']),
+                        'needs-architect', 'needs-bench', 'needs-owner', 'parked',
+                        'held-by-lane', 'held-for-red-trunk')},
+                    'needs-owner agent_workflow': blocked_lane(
+                        'nifeos/agent_workflow', aw_tree)(['needs-owner']),
+                    'needs-owner nifeos/nife': blocked_lane(
+                        'nifeos/nife', tree)(['needs-owner']),
+                    'needs-owner nifeos/r': blocked_lane('nifeos/r', tree)(['needs-owner']),
                     'claude senior': idle_not_due({'model': junior.CLAUDE_SONNET}),
                     'stop mark': idle_not_due({'code': 130, 'launcher_pid': 77}, stop_mark),
                     'newer junior': idle_not_due(arrange=newer_junior),
@@ -18188,8 +18220,10 @@ def selftest(junior, module, chosen_part):
                         comments=edited_last(said('Pushed.', 8, author=stranger), an_app)),
                     'blocked-by none': idle_count(body='\nBlocked-by: none\n'),
                     'blocked on nothing': idle_count(body='\n**Blocked on:** nothing.\n'),
-                    'blocked elsewhere': idle_count(labels=['blocked'], repository='nifeos/nifefs',
-                                                    worktree=blocked_tree),
+                    'blocked nifeos/nifefs': idle_count(
+                        labels=['blocked'], repository='nifeos/nifefs', worktree=blocked_tree),
+                    'blocked nifeos/agent_workflow': idle_count(
+                        labels=['blocked'], repository='nifeos/agent_workflow', worktree=aw_tree),
                 }
                 expect('idle old wait', got, dict.fromkeys(got, 1))
 
@@ -18607,7 +18641,7 @@ def selftest(junior, module, chosen_part):
                 with lanes(seniors=False):
                     agent, _owner = idle_senior(pull_request='nifeos/agent_workflow#3',
                                                 worktree=aw_tree)
-                    node = idle_lane_of(labels=['blocked'], edited=two_hours)
+                    node = idle_lane_of(labels=['needs-owner'], edited=two_hours)
                     node['repository'] = {'nameWithOwner': 'nifeos/agent_workflow'}
                     gh = Board(node)
                     blocked = passing(gh)
@@ -20504,9 +20538,7 @@ def selftest(junior, module, chosen_part):
                     for first in (11, 21)) + '\n'
                 got = {
                     'label': listed_of(labels=['held-for-red-trunk', 'held-by-lane']),
-                    'blocked': listed_of({'pull_request': 'nifeos/agent_workflow#3',
-                                          'worktree': aw_tree}, labels=['blocked'],
-                                         repository='agent_workflow'),
+                    'needs-owner': listed_of(labels=['needs-owner']),
                     'no owner line': listed_of(replace='**Lane:** `lane/x`\n\nSecurity: no\n'),
                     'no run': listed_of(False, other_senior, commands=Commands({
                         ('start', tree): lambda _argv: (1, '', 'nope', False)})),
@@ -20562,7 +20594,7 @@ def selftest(junior, module, chosen_part):
                 }
                 want = {
                     'label': 'it has the label `held-by-lane`',
-                    'blocked': 'it has the label `blocked`',
+                    'needs-owner': 'it has the label `needs-owner`',
                     'no owner line': 'its body has no owner line',
                     'no run': 'it waits for a senior that a pass starts',
                     'no run, owner': 'no run of it is known on this host',
@@ -20599,8 +20631,7 @@ def selftest(junior, module, chosen_part):
                          'words': '09:30'}
                 expect('unstarted rows', got, {
                     name: ([] if reason is None else
-                           [row_of(reason, at=times.get(name, '08:00'),
-                                   repository='agent_workflow' if name == 'blocked' else 'r')])
+                           [row_of(reason, at=times.get(name, '08:00'))])
                     for name, reason in want.items()})
 
             def holder():
@@ -20890,6 +20921,12 @@ def selftest(junior, module, chosen_part):
                       [ready_pr(3)])
                 cover('a hold label', ready_lane(labels=['held-by-lane']),
                       lambda gh: None, [])
+                blocked_ready = ready_lane()
+                blocked_ready['body'] += '\nBlocked-by: nifeos/r#2\n'
+                cover('a Blocked-by line whose item has merged', blocked_ready,
+                      lambda gh: gh.items.update({'nifeos/r#2': merged()}), [ready_pr(3)])
+                cover('a Blocked-by line whose item is open', blocked_ready,
+                      lambda gh: gh.items.update({'nifeos/r#2': open_item}), [])
                 cover('a failed check', ready_lane(commits=failing_commit), lambda gh: None, [])
                 cover('a running check', ready_lane(commits=running_commit), lambda gh: None, [])
                 cover('an open review thread', ready_lane(),
@@ -21169,11 +21206,11 @@ def selftest(junior, module, chosen_part):
 
                 # -- standing named wait --
                 got = {}
-                for label in ('needs-architect', 'needs-bench', 'parked'):
+                for label in ('needs-architect', 'needs-bench', 'needs-owner', 'parked'):
                     got[f'label {label}'] = listed_of(labels=[label], edited=two_hours)
                 expect('standing named wait: labels', got,
                        {f'label {label}': [] for label in
-                        ('needs-architect', 'needs-bench', 'parked')})
+                        ('needs-architect', 'needs-bench', 'needs-owner', 'parked')})
 
                 with lanes(seniors=False, claude_seniors=0):
                     other_senior()
@@ -21505,7 +21542,7 @@ def selftest(junior, module, chosen_part):
 
             if chosen_part == 'standing':
                 held_pair('fork', lambda age: at_age(age, fork=True))
-                for label in ('needs-architect', 'needs-bench'):
+                for label in ('needs-architect', 'needs-bench', 'needs-owner'):
                     held_pair(f'label {label}',
                               lambda age, label=label: at_age(age, labels=[label]))
 
@@ -21549,6 +21586,8 @@ def selftest(junior, module, chosen_part):
                         'it has the label `needs-architect`', at='09:00')],
                     'label needs-bench 180': [row_of(
                         'it has the label `needs-bench`', at='09:00')],
+                    'label needs-owner 180': [row_of(
+                        'it has the label `needs-owner`', at='09:00')],
                     'label parked 180': [row_of('it has the label `parked`', at='09:00')],
                     'review 180': [row_of('its review is on the list', at='09:00')],
                     'untrusted 180': [row_of('its author is not trusted', at='09:00')],
@@ -21677,6 +21716,8 @@ def selftest(junior, module, chosen_part):
                     'ask without fails': deadline_row(deadline_lane(
                         opened=opened_25, comments=[said('Ask: which?', 10, 0)])),
                     'blocked': deadline_row(deadline_lane(opened=opened_25, labels=['blocked'])),
+                    'needs-owner': deadline_row(deadline_lane(
+                        opened=opened_25, labels=['needs-owner'])),
                     'parked': deadline_row(deadline_lane(opened=opened_25, labels=['parked'])),
                     'ask waits': deadline_row(deadline_lane(
                         opened=opened_25, draft=True,
@@ -21685,7 +21726,10 @@ def selftest(junior, module, chosen_part):
                 expect('deadline not native', got, {
                     'ask without fails': ('it is ready and nobody armed it', True,
                                           'its senior or the shepherd', False),
-                    'blocked': ('it has the label `blocked`', True, 'a person', False),
+                    'blocked': ('it is ready and nobody armed it', True,
+                                'its senior or the shepherd', False),
+                    'needs-owner': ('it has the label `needs-owner`', True,
+                                    'the repository owner', False),
                     'parked': ('it has the label `parked`', True, 'a person', False),
                     'ask waits': ('an Ask: waits for its ruling', True, 'the repository owner',
                                   False),
@@ -23325,11 +23369,10 @@ def selftest(junior, module, chosen_part):
 
             def both(text, name=sonnet_pr):
                 """The writes of one ask."""
-                found = [('comment', name, text), ('label', name, 'blocked')]
                 if asks.architect_ask(text):
-                    found += [('label', name, 'needs-architect'),
-                              ('unlabel', name, 'architect-ruled')]
-                return found
+                    return [('comment', name, text), ('label', name, 'needs-architect'),
+                            ('unlabel', name, 'architect-ruled')]
+                return [('comment', name, text), ('label', name, 'needs-owner')]
 
             def told(gh):
                 """The causes of the asks that `gh` was sent, by their `Cause:` lines; a text
@@ -23638,13 +23681,13 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         if case == 'normal':
                             normal = (r.code, gh.posts == both(text), gh.unexpected)
                         elif case == 'missing':
-                            missing = (r.code, gh.posts == both(text)[:3], gh.unexpected)
+                            missing = (r.code, gh.posts == both(text)[:2], gh.unexpected)
                         elif case == 'refused':
                             refused = (r.code, 'architect-ruled not removed: boom' in r.err,
-                                       gh.posts == both(text)[:3], gh.unexpected)
+                                       gh.posts == both(text)[:2], gh.unexpected)
                         else:
                             proxied = (r.code, 'architect-ruled not removed:' in r.err,
-                                       gh.posts == both(text)[:3], gh.unexpected)
+                                       gh.posts == both(text)[:2], gh.unexpected)
                 expect('architect-ruled removed with needs-architect',
                        (normal, missing, refused, proxied),
                        ((0, True, []), (0, True, []), (1, True, True, []), (1, True, True, [])))
@@ -24381,11 +24424,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         text.endswith('\n'))
                 expect('issue ask text', got, dict.fromkeys(got, (True,) * 9))
                 expect('issue ask names and causes',
-                       (asks.ISSUE_ASK, asks.NAMES['issue'], asks.HOLDS['issue'],
+                       (asks.ISSUE_ASK, asks.NAMES['issue'],
                         asks.cause_text('issue', 'runs'), asks.cause_text('issue', 'starts'),
                         asks.event_of(issue_event)),
                        ('Ask: how does this issue go on, since an unattended pass cannot start its '
-                    'ordinary engineer?', 'ordinary', 'needs-owner',
+                    'ordinary engineer?', 'ordinary',
                         'two ordinary engineers ended without moving the issue',
                         'the launcher refused three starts of the ordinary engineer; the log of the '
                     'pass on its host has the reasons', issue_event))
@@ -25070,6 +25113,225 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('pass line: issue-started and issue-free', (first, second),
                        ((['nifeos/s#1'], True, True, True),
                         (['nifeos/s#1', 'nifeos/s#2'], True)))
+
+                # -- direct starts of the issues that open pull requests wait for (#872) --
+
+                def blocker_direct_policy(world, **options):
+                    settings = {'seat_skip': world.names(),
+                                'start_blockers_in_seat_skip': True}
+                    settings.update(options)
+                    issue_policy(world, **settings)
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    call = issue_starts_in(r)[0] if issue_starts_in(r) else []
+                    brief_path = os.path.join(folder(module), 'pass-briefs',
+                                              'opus-issue--nifeos--s--1.md')
+                    brief = contents(brief_path)
+                    listed = json.loads(contents(os.path.join(folder(module),
+                                                              'blockers.json')) or '{}')
+                    expect('blocker direct: starts with its brief and list',
+                           (issue_refs(r), '--waited' in call,
+                            call[call.index('--issue') + 1] if '--issue' in call else None,
+                            brief is not None
+                            and 'Apply the security test in script/senior_model first.' in brief
+                            and 'triage.py security nifeos/s 1' in brief,
+                            memory().get('blockers'),
+                            listed.get('issues'),
+                            'unblocks nifeos/s#1 for nifeos/r#9' in r.parts),
+                           (['nifeos/s#1'], True, 'nifeos/s#1', True,
+                            {'nifeos/s#1': {'at': stamp(now), 'seats': 1}},
+                            ['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    world = World('nifeos/a', 'nifeos/s')
+                    world.repos['nifeos/a']['ready'] = [1, 2]
+                    world.repos['nifeos/s']['ready'] = [3]
+                    for repository, numbers in (('nifeos/a', (1, 2)), ('nifeos/s', (3,))):
+                        for number in numbers:
+                            world.repos[repository]['fields'][number] = {
+                                'status': 'Todo', 'createdAt': '2026-11-30T00:00:00Z'}
+                    world.repos['nifeos/a']['edges'] = [
+                        ('nifeos/a#2', 'nifeos/a#1', True),
+                        ('nifeos/s#3', 'nifeos/a#2', True)]
+                    blocker_direct_policy(world, slots=1)
+                    gh = Board(blocker_draft(body='\nBlocked-by: nifeos/a#1\n'), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: end of a chain of three',
+                           (issue_refs(r), '--waited' in (issue_starts_in(r)[0]
+                                                         if issue_starts_in(r) else [])),
+                           (['nifeos/s#3'], True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    world.pulls = [lane_pull(number=9, body='**Lane:** x\n'
+                                             'Blocked-by: nifeos/s#1\n')]
+                    blocker_direct_policy(world, unfinished_limit=1)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: at the cap',
+                           (issue_refs(r), 'issue-started 1' in r.parts), (['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    world = World('nifeos/a', 'nifeos/s')
+                    world.repos['nifeos/a']['ready'] = [1, 2]
+                    world.repos['nifeos/s']['ready'] = [3]
+                    for repository, numbers in (('nifeos/a', (1, 2)), ('nifeos/s', (3,))):
+                        for number in numbers:
+                            world.repos[repository]['fields'][number] = {
+                                'status': 'Todo', 'createdAt': '2026-11-30T00:00:00Z'}
+                    world.repos['nifeos/a']['edges'] = [
+                        ('nifeos/a#2', 'nifeos/a#1', True),
+                        ('nifeos/s#3', 'nifeos/a#2', True)]
+                    world.pulls = [lane_pull(number=9, body='**Lane:** x\n'
+                                             'Blocked-by: nifeos/a#1\n')]
+                    blocker_direct_policy(world, unfinished_limit=1)
+                    gh = Board(blocker_draft(body='\nBlocked-by: nifeos/a#1\n'), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: at the cap at the end of a chain of three',
+                           issue_refs(r), ['nifeos/s#3'])
+
+                with lanes(seniors=False):
+                    world = issue_world([1], priority='low')
+                    world.add('o/a', ready=[2], fields={
+                        2: {'status': 'Todo', 'priority': 'urgent',
+                            'createdAt': '2026-11-01T00:00:00Z'}})
+                    blocker_direct_policy(world, seat_skip=[], slots=1)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: before a new issue', issue_refs(r),
+                           ['nifeos/s#1'])
+
+                got = []
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    with running('s', agent='senior-engineer', issue='nifeos/s#1',
+                                 started=stamp(now)):
+                        got.append(issue_refs(issue_pass(gh)))
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    state_with(rows=1, queue=[{
+                        'requested': ago(minutes=1), 'owner': 'o', 'lane': 'nifeos/s#1',
+                        'args': {'detach': True, 'session': sid('q'),
+                                 'agent': 'senior-engineer', 'issue': 'nifeos/s#1',
+                                 'pull_request': None}}])
+                    got.append(issue_refs(issue_pass(gh, per_owner=1)))
+                expect('blocker direct: nothing while a senior runs or waits', got, [[], []])
+
+                with lanes(seniors=False):
+                    world = issue_world([1], refused={1: ['blocked by open pull request']})
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    entry = (memory().get('opus_issues') or {}).get('nifeos/s#1', {})
+                    expect('blocker direct: nothing while test 4 refuses',
+                           (issue_refs(r), entry.get('at') == stamp(now),
+                            'nifeos/s#1' not in (memory().get('blockers') or {})),
+                           ([], True, True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    first = issue_pass(gh)
+                    rest = issue_pass(gh, minutes=1)
+                    second = issue_pass(gh, minutes=61)
+                    after_second = memory().get('blockers')
+                    rest2 = issue_pass(gh, minutes=62)
+                    held = issue_pass(gh, minutes=121)
+                    after_day = issue_pass(gh, minutes=24 * 60 + 61)
+                    expect('blocker direct: rests and two in 24 hours',
+                           (issue_refs(first), issue_refs(rest),
+                            any(part.startswith('issue-rests') for part in rest.parts),
+                            issue_refs(second), after_second, issue_refs(rest2),
+                            issue_refs(held),
+                            any(part.startswith('blocker-held 1') for part in held.parts),
+                            issue_refs(after_day), memory().get('blockers')),
+                           (['nifeos/s#1'], [], True, ['nifeos/s#1'],
+                            {'nifeos/s#1': {'at': stamp(later(61)), 'seats': 2}},
+                            [], [], True, ['nifeos/s#1'],
+                            {'nifeos/s#1': {'at': stamp(later(24 * 60 + 61)),
+                                            'seats': 1}}))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=['nifeos/s'],
+                                          start_blockers_in_seat_skip=False)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    call = issue_starts_in(r)[0] if issue_starts_in(r) else []
+                    expect('blocker direct: seat_skip holds unless the key is on',
+                           (issue_refs(r), '--waited' in call,
+                            'nifeos/s#1' in (memory().get('blockers') or {})),
+                           (['nifeos/s#1'], False, False))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=[], slots=16)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: moved issue is not seated again',
+                           (issue_refs(r),
+                            [part for part in r.parts if part.startswith('unblocks')]),
+                           (['nifeos/s#1'], ['unblocks nifeos/s#1 for nifeos/r#9']))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=[], slots=16)
+                    remember(opus_issues={'nifeos/s#1': {'at': stamp(now)}})
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: owner seat does not take a resting blocker',
+                           (issue_refs(r),
+                            any(part.startswith('issue-rests') for part in r.parts)),
+                           ([], True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, gh, None, None,
+                                   None, gh.world.scripts)
+                    real_replace = os.replace
+
+                    def fail_replace(*_args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.write_blockers(['nifeos/s#1'])
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    leftovers = [name for name in os.listdir(folder(module))
+                                 if name.startswith('.blockers-')]
+                    expect('blocker direct: write failure removes its temporary file',
+                           (raised, leftovers), (True, []))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    state_with()
+                    module.snapshot()
+                    before = folder_bytes()
+                    dry = issue_pass(gh, dry=True)
+                    expect('blocker direct: dry run',
+                           ([line for line in dry.lines
+                             if line.startswith(('would start issue', 'skip issue'))],
+                            folder_bytes() == before, issue_refs(dry)),
+                           (['would start issue nifeos/s#1'], True, []))
 
             # -- what the two security steps found (#556) --
 

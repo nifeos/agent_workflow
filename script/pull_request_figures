@@ -50,7 +50,7 @@ import types
 DAYS = 7
 OVER_HOURS = 6
 OVER_LONG_HOURS = 24
-HOLD_LABELS = ('needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk',
+HOLD_LABELS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk',
                'needs-owner', 'needs-settings', 'stuck', 'stalled')
 FAILED_STATES = frozenset(('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'))
 RUNNING_STATES = frozenset(('IN_PROGRESS', 'PENDING', 'QUEUED', 'WAITING'))

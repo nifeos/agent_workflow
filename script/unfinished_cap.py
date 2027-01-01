@@ -11,8 +11,9 @@ a ready issue (`script/orchestrator_pass.py`, "THE SEATS"). `trusted_by` gives b
 THE COUNT. An open pull request in nifeos or partsfoundry, draft or ready, counts when its body
 starts with `**Lane:**`, the test `agents/repo-owner.md` uses for a lane pull request; its author is
 trusted (the caller's `trusted`, over the GraphQL author), since an outsider can write an owner line
-and could otherwise stop the fleet; and it carries neither `needs-architect` nor `needs-bench`.
-`blocked` counts. One GraphQL search reads them, 100 to a page, and the same request reads the
+and could otherwise stop the fleet; and it carries neither `needs-architect` nor `needs-bench`. A
+`needs-owner` pull request counts, because the repository owner is an agent role; `blocked` holds
+nothing and counts. One GraphQL search reads them, 100 to a page, and the same request reads the
 issue. The count is unreadable when `gh` fails or times out, the answer is malformed, a node is
 null, the search reports more than 1000 results, the nodes read differ in number from
 `issueCount`, or a trust list cannot be read. An unreadable count refuses a new lane and nothing
@@ -354,8 +355,8 @@ def selftest(expect):
         return author is not None and author['login'] == 'm'
 
     pulls = [pull(1), pull(2, 'needs-architect'), pull(3, 'needs-bench'), pull(4, 'blocked'),
-             pull(5, body='no owner line'), pull(6, author='outsider')]
-    expect('cap 8 the count', [p['number'] for p in counted(pulls, trusted)], [1, 4])
+             pull(7, 'needs-owner'), pull(5, body='no owner line'), pull(6, author='outsider')]
+    expect('cap 8 the count', [p['number'] for p in counted(pulls, trusted)], [1, 4, 7])
 
     stand_in = types.SimpleNamespace(wait_trust=lambda _lists: {'wait[bot]'},
                                      author_trusted=lambda login, one: login in one)
