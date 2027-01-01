@@ -222,9 +222,9 @@ SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm. The 
 minted 2026-12-30 (UTC) by lane/919-fleet-scope. `THREADS_QUERY`, `live_threads`, the parameter
 `threads`, the `threads_open` and `threads_unread` parameters of `route` and the `threads-open`
 route word: provisional, minted 2026-12-31 (UTC) by lane/prose-to-code-stale-lanes-threads.
-`MAIN_RED_QUERY`, `live_main_red`, `main_red_author_trusted`, `repairs_main`, the `main_red`
-parameter of `collect`, the `main_red` and `main_red_unread` parameters of `route` and the
-`main-red` route word: provisional, minted 2026-12-31 (UTC) by
+`MAIN_RED_QUERY`, `live_main_red`, `main_red_author_trusted`, `repairs_main`, `PART_OF`, the
+`main_red` parameter of `collect`, the `main_red` and `main_red_unread` parameters of `route` and
+the `main-red` route word: provisional, minted 2026-12-31 (UTC) by
 lane/prose-to-code-stale-lanes-main-red.
 
 # THE API CONTRACT
@@ -296,8 +296,11 @@ by the member list already read for reviews, with `[trust] bots` in place of `re
 bot in `[trust] bots` counts and one only in `wait_bots` or `review_bots` does not. Only the first
 100 open `main-red` issues are read, and a longer list fails closed. A pull request that closes
 more than 20 issues may miss a main-red one in `closingIssuesReferences`, and one that repairs
-main only through prose other than `Part of <owner>/<repo>#<N>` (or a bare `Part of #<N>` in the
-same repository) is withheld. The main-red route does not read the newest removal from the merge
+main only through prose other than a `Part of` line naming `<owner>/<repo>#<N>` (or a bare
+`Part of #<N>` in the same repository) is withheld. A `Part of` line is read only at a line start,
+so negated or inline prose, a line break between `Part` and `of`, or code does not exempt; the
+looser `PART_OF` of `script/issue_status` is not used here. The main-red route does not read the
+newest removal from the merge
 queue, the failed-check log, a recorded `parked: sweep (main red)` row, drafts, or the other
 actions of the `main-red` row: those stay in `agents/shepherd.md` and `skills/queue/SKILL.md`.
 `mergeStateStatus` can read UNKNOWN while
@@ -353,6 +356,10 @@ HOLD_LINE = re.compile(
     r'blocked[- ]by[*_]*:|blocked[- ](?:on|by)\b[\s:*_]*'
     r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
+PART_OF = re.compile(
+    r'^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*Part[*_]*[ \t]+of[*_]*[ \t]+'
+    r'(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#([1-9][0-9]*)\b',
+    re.IGNORECASE | re.MULTILINE)
 EDITED_COMMENT = 'a comment was edited by another account'
 SELF_WAIT = 'a WAITING line waits on its own pull request'
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
@@ -548,11 +555,13 @@ _issue_status = []
 
 def repairs_main(node, repository, references):
     """True when `node` repairs main for one of the trusted `main-red` issue `references`: it
-    closes one (`closingIssuesReferences`) or its body says `Part of` one, outside code.
+    closes one (`closingIssuesReferences`) or its body has a `Part of` line for one, outside code.
 
     A bare `Part of #N` names an issue of `repository`; a full `Part of <owner>/<repo>#N` names
-    that reference. References compare without letter case. The `Part of` rule is
-    `script/issue_status`'s `PART_OF` and `strip_code`, loaded once beside this script.
+    that reference. References compare without letter case. `PART_OF` matches only at a line start,
+    after optional list or quote markers and emphasis, with horizontal white space only, so
+    negated or inline prose does not exempt; code is removed by `script/issue_status`'s
+    `strip_code`, loaded once beside this script.
     """
     if not _issue_status:
         _issue_status.append(load_beside('issue_status'))
@@ -570,7 +579,7 @@ def repairs_main(node, repository, references):
                     and type(number) is int
                     and f"{where['nameWithOwner']}#{number}".lower() in wanted):
                 return True
-    for match in status.PART_OF.finditer(status.strip_code(node.get('body') or '')):
+    for match in PART_OF.finditer(status.strip_code(node.get('body') or '')):
         ref_repo = match.group(1) or repository
         if f'{ref_repo}#{int(match.group(2))}'.lower() in wanted:
             return True
@@ -1489,7 +1498,8 @@ def main(argv):
 
 def selftest():
     """Check `assess`, `opens_review`, `timed_events`, `waiting_state`, `route`,
-    `waiting_reason`, `main`, `collect` and `live_threads` with no network call; 0 or 1.
+    `waiting_reason`, `main`, `collect`, `live_threads`, `live_main_red`,
+    `main_red_author_trusted` and `repairs_main` with no network call; 0 or 1.
 
     Every case runs even when an earlier one fails; each failure prints one line naming the case
     number and a few words of label, and the count of checks made prints on success. The fixture
@@ -2718,9 +2728,18 @@ def selftest():
     check(64, f'{label}: body says bare Part of it', listed(ready(
         body=none_body + '\nPart of #1234\n'),
         main_red=main_red_reader([red_issue])), to_arm)
+    for text in ('- Part of #1234', '> Part of #1234', '**Part of** #1234'):
+        check(64, f'{label}: a Part of line {text!r}', listed(ready(
+            body=none_body + '\n' + text + '\n'),
+            main_red=main_red_reader([red_issue])), to_arm)
     check(64, f'{label}: Part of in code does not exempt', listed(ready(
         body=none_body + '\n`Part of #1234`\n'),
         main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
+    for text in ('This is not part of #1234', 'no Part of #1234', 'not Part of #1234',
+                 'Part of\n#1234'):
+        check(64, f'{label}: {text!r} does not exempt', listed(ready(
+            body=none_body + '\n' + text + '\n'),
+            main_red=main_red_reader([red_issue])), [f'nifeos/nife#1 none idle 5m {red_route}'])
     check(64, f'{label}: failed main-red read', listed(
         ready(), main_red=main_red_reader(fails=True)),
         ['nifeos/nife#1 none idle 5m orchestrator (main-red unread)'])

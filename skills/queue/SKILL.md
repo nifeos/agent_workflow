@@ -66,7 +66,7 @@ or fork, or waiting for an unanswered review. Seven kinds are not armed:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
 - a ready one from a fork is reported to the orchestrator;
-- a ready one by any other untrusted author, such as a workflow's pin bump, routes by "Routing";
+- a ready one by any other untrusted author, such as a pin bump, routes by "Routing";
 - one with an unresolved review thread, printed `threads-open` ("Routing");
 - one printed `main-red` by `script/stale_lanes`, recorded `parked: sweep (main red)`, or removed
   from the merge queue for the failure an open `main-red` issue names, while a trusted such issue
@@ -82,8 +82,9 @@ or fork, or waiting for an unanswered review. Seven kinds are not armed:
 - **A remote owner goes stale.** An owner on another host cannot be asked whether it still runs, so
   its pull request answers for it. It is stale when its `since` time and the newest push, body edit,
   and comment or review by a trusted author ("Trusted authors") are all more than two hours old.
-  `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
-  pull request whose own author is not trusted. On `release` the shepherd acts as `agents/shepherd.md`,
+  `script/stale_lanes` prints `release` for a stale one, `leave` for a live one, neither for an
+  untrusted author's, and `main-red` or `threads-open` for a ready one withheld. On `release` the
+  shepherd acts as `agents/shepherd.md`,
   "Stalled lanes", says. One that is armed and can still move is left to the queue, and a fork's
   owner line is never read this way. Another fleet's pull request is left unless its fleet is idle:
   then the sweep lists `release (fleet idle)` and the shepherd runs `script/orchestrator handover
@@ -435,12 +436,12 @@ Read the pull request before acting, because an event can be a moment stale. Eac
 action: the first row that matches it.
 
 An unresolved thread or a trusted open `main-red` issue (test in "Seating owners") holds arming
-everywhere. For a ready pull request it would arm (including a `release`), `script/stale_lanes`
-reads its threads: any unresolved prints `threads-open` (provisional), a failed read
+everywhere. For a ready one it would arm, including a `release`, `script/stale_lanes` reads its
+threads: any unresolved prints `threads-open` (provisional), a failed read
 `orchestrator (review threads unread)`. It reads open `main-red` issues: unless it closes one
 or says `Part of` it, it prints `main-red` (provisional), cause `main red <issue>`, taking that
-row; a failed read `orchestrator (main-red unread)`. List threads as
-`agents/senior-engineer.md`, "Review threads", says; `mergeStateStatus` misses them.
+row; a failed read `orchestrator (main-red unread)`. List threads by
+`agents/senior-engineer.md`, "Review threads"; `mergeStateStatus` misses them.
 
 | event | action |
 |---|---|
