@@ -17770,14 +17770,18 @@ def selftest_waits(expect):
                 run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
                     '--detach', '--pull-request', 'o/r#7', '--waiting', 'o/r#7',
                     extra={'OPENCODE_JUNIOR_LAUNCHED': '1'}),
+                run('start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                    '--detach', '--waiting', 'o/r#7'),
             ]
             expect('waiting --waiting refusals',
                    [(code, ('--waiting needs --detach and an issue' in err,
                             '--waiting must name the --issue it takes up' in err,
-                            'inside a lane session' in err))
+                            'inside a lane session' in err,
+                            '--waiting needs --issue or --pull-request on a start' in err))
                     for code, _out, err in refused],
-                   [(1, (True, False, False)), (1, (True, False, False)),
-                    (1, (False, True, False)), (1, (False, False, True))])
+                   [(1, (True, False, False, False)), (1, (True, False, False, False)),
+                    (1, (False, True, False, False)), (1, (False, False, True, False)),
+                    (1, (False, False, False, True))])
 
             write_state({'rows': [], 'queue': [], 'last_prune': None,
                          'kept': {'slots': 2, 'at': datetime.datetime.now(
@@ -17878,6 +17882,38 @@ def selftest_waits(expect):
                     load_state().get('rows')),
                    (1, 1, 2, True, True, True, []))
 
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
+            malformed_waiting = run('continue', worktree, old, message, '--detach', '--waiting',
+                                    'o/r#7')
+            expect('waiting continue --waiting refuses malformed waiting state',
+                   (malformed_waiting[0],
+                    "the state's waiting records are not a list of objects" in malformed_waiting[2],
+                    load_state().get('rows')),
+                   (1, True, []))
+
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 1\nper_owner = 3\n'
+                        'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n')
+            busy = 'ses_' + 'b' * 26
+            write_state({'rows': [{'session': busy, 'owner': 'o', 'lane': 'o/r#9',
+                                   'started': '2026-12-01T11:00:00Z',
+                                   'heartbeat': '2026-12-01T11:00:00Z',
+                                   'pid': os.getpid()}],
+                         'queue': [], 'last_prune': None, 'waiting': [record]})
+            not_admitted = run('continue', worktree, old, message, '--detach', '--waiting',
+                               'o/r#7')
+            expect('waiting continue --waiting refuses when not admitted',
+                   (not_admitted[0],
+                    'not admitted (' in not_admitted[2]
+                    and 'a waiting issue keeps its record' in not_admitted[2],
+                    [row.get('session') for row in load_state().get('rows') or []]),
+                   (1, True, [busy]))
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 2\nper_owner = 3\n'
+                        'disk_floor_gb = 0\nunfinished_limit = 0\n\n'
+                        '[remediate]\nprune_command = ""\n')
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': [record]})
+
             release = os.path.join(tmp, 'release')
             running = run('continue', worktree, old, message, '--detach', '--waiting', 'o/r#7',
                           extra={'FAKE_OPENCODE_RUN': f'while [ ! -e {release} ]; do sleep '
@@ -17935,6 +17971,37 @@ def selftest_waits(expect):
             expect('waiting continue --waiting releases its row when the state update fails',
                    (failed_after_admit[0] != 0, load_state().get('rows')),
                    (True, []))
+
+            write_state({'rows': [], 'queue': [], 'last_prune': None, 'waiting': 'x'})
+            status_malformed = run('status')
+            expect('waiting status reports malformed waiting state',
+                   (status_malformed[0],
+                    "the state's waiting records are not a list of objects"
+                    in status_malformed[2]),
+                   (1, True))
+
+            write_state({'rows': [], 'queue': [], 'last_prune': None,
+                         'waiting': [{'issue': 'o/r#2', 'owner': 'o', 'session': 'ses_' + 'a' * 26,
+                                      'worktree': worktree, 'pull_request': None,
+                                      'wait': {'kind': 'checks', 'target': None, 'date': None},
+                                      'since': '2026-12-31T11:30:00Z'}]})
+            status_bad_wait = run('status')
+            expect('waiting status reports a bad wait record',
+                   (status_bad_wait[0], "unknown wait kind 'checks'" in status_bad_wait[2]),
+                   (1, True))
+
+            write_state({'rows': [{'session': 'ses_' + 'i' * 26, 'owner': 'o', 'lane': 'o/r#1',
+                                   'started': 'not-a-time',
+                                   'heartbeat': '2026-12-31T11:30:00Z',
+                                   'pid': os.getpid()}],
+                         'queue': [], 'last_prune': None})
+            status_bad_time = run('status')
+            bad_slots = [line for line in status_bad_time[1].split('\n')
+                         if line.startswith('slot ses_' + 'i' * 26 + ' ')]
+            expect('waiting status gives held=0m for a bad start time',
+                   (status_bad_time[0], len(bad_slots),
+                    bool(bad_slots) and bad_slots[0].endswith(' held=0m')),
+                   (0, 1, True))
 
             slot = 'ses_' + 'q' * 26
             helper = 'ses_' + 'h' * 26

@@ -540,8 +540,9 @@ def call_wait(wait_kind, issue, worktree, text=None, target=None, date=None, rea
 
 # ---- the server --------------------------------------------------------------------------------
 
-def caller_state(junior, session, pid):
-    """`(refusal, state)` of the caller `pid` for `session`."""
+def caller_state(junior, session, pid, wait=False):
+    """`(refusal, state)` of the caller `pid` for `session`. A `wait` call defers a missing or
+    non-running launcher to `handle_wait_call`, which refuses it with its own message."""
     refusal = 'only the senior that holds this slot may call'
     try:
         table = junior.process_arguments()
@@ -555,8 +556,13 @@ def caller_state(junior, session, pid):
     if found is None or not isinstance(state, dict):
         return refusal, state if isinstance(state, dict) else {}
     launcher, role, caller_session = found
-    if (caller_session != session or role not in junior.LANE_ROLES
-            or launcher != state.get('launcher_pid')):
+    if caller_session != session or role not in junior.LANE_ROLES:
+        return refusal, state
+    recorded = state.get('launcher_pid')
+    if wait and (not isinstance(recorded, int) or isinstance(recorded, bool)
+                 or not junior.launcher_running(session)):
+        return None, state
+    if launcher != recorded:
         return refusal, state
     return None, state
 
@@ -1322,7 +1328,7 @@ def handle_call(conn, session, junior, children):
         answer_client(conn, {'refused': 'this system cannot tell who calls'})
         return
     pid = struct.unpack('3i', creds)[0]
-    refusal, state = caller_state(junior, session, pid)
+    refusal, state = caller_state(junior, session, pid, wait=request.get('kind') == 'wait')
     if refusal is not None:
         answer_client(conn, {'refused': refusal})
         return
@@ -3402,19 +3408,20 @@ def selftest():
 
             # 26: waits for checks and the merge queue are refused and keep the slot.
             got = []
+            want = []
             for word in ('checks', 'merge-queue'):
                 world = wait_world()
                 try:
                     code, out, err = world.call(action='wait', wait_kind=word, issue='o/r#1')
-                    got.append((code, out, err.strip(),
-                                f'helper: a wait for {word} keeps the slot; use script/helper '
-                                f'watch o/r#1 {world.worktree}' == err.strip(),
+                    message = (f'helper: a wait for {word} keeps the slot; use script/helper '
+                               f'watch o/r#1 {world.worktree}')
+                    got.append((code, out, err.strip(), message == err.strip(),
                                 world.gh_calls(), world.orchestrator().get('waiting'),
                                 len(world.orchestrator().get('rows') or [])))
+                    want.append((3, '', message, True, [], None, 1))
                 finally:
                     world.close()
-            check(failures, 'helper 26 checks and merge-queue waits keep the slot',
-                  got, [(3, '', True, True, [], None, 1)] * 2)
+            check(failures, 'helper 26 checks and merge-queue waits keep the slot', got, want)
 
             # 27: bench, date and issue native forms.
             world = wait_world()
@@ -3608,13 +3615,78 @@ def selftest():
                       (0, 'wait o/r#1 written; the slot is released\n', '', 1))
             finally:
                 world.close()
+
+            # 33: handle_wait_call refuses bad requests, state errors and a missing launcher.
+            class FakeConn:
+                def __init__(self):
+                    self.data = b''
+
+                def sendall(self, data):
+                    self.data += data
+
+            class FakeOrch:
+                def default_state_path(self):
+                    return os.path.join(box, 'state.json')
+
+                def snapshot(self, _path):
+                    return {'rows': [], 'queue': []}
+
+                def helpers(self, _snapshot):
+                    return []
+
+                def is_alive(self, _pid):
+                    return False
+
+            class FakeJunior:
+                PULL_REQUEST_FORM = load_launcher().PULL_REQUEST_FORM
+                LANE_ROLES = ('senior-engineer', 'lane')
+
+                def __init__(self, orch=None, running=False):
+                    self.orch, self.running = orch, running
+
+                def load_orchestrator(self):
+                    if self.orch is None:
+                        raise RuntimeError('boom')
+                    return self.orch
+
+                def launcher_running(self, _session):
+                    return self.running
+
+            def wait_refusal(junior, state, request):
+                conn = FakeConn()
+                handle_wait_call(conn, 'ses_' + 'a' * 26, junior, state, request, {})
+                return json.loads(conn.data.decode().strip())['refused']
+
+            session = 'ses_' + 'a' * 26
+            got = [
+                wait_refusal(load_launcher(), {}, {'wait_kind': 'architect', 'issue': 'bad',
+                                                   'worktree': box}),
+                wait_refusal(load_launcher(), {},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1',
+                              'worktree': os.path.join(box, 'missing')}),
+                wait_refusal(load_launcher(), {},
+                             {'wait_kind': 'weird', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(), {'issue': 'o/r#1'},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(FakeOrch()), {},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+                wait_refusal(FakeJunior(FakeOrch()), {'issue': 'o/r#1', 'launcher_pid': 123},
+                             {'wait_kind': 'architect', 'issue': 'o/r#1', 'worktree': box}),
+            ]
+            check(failures, 'helper 33 handle_wait_call refuses bad input and a missing launcher',
+                  got,
+                  ['bad issue', f'{os.path.join(box, "missing")} is not a folder',
+                   'the wait kind must be architect, bench, date, issue, checks or merge-queue',
+                   'cannot read the orchestrator state: boom',
+                   'this slot serves no issue or pull request',
+                   f'cannot tell which process runs session {session}; nothing signalled'])
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 32 cases pass')
+    print('helper selftest: 33 cases pass')
     return 0
 
 

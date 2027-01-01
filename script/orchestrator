@@ -3785,6 +3785,46 @@ def helper_selftest(expect, module, scratch, empty, row):
                ([module.wait_text(each) for each in kinds], unknown),
                (['architect', 'bench', 'date 2027-01-02', 'issue o/r#9'],
                 "unknown wait kind 'checks'"))
+        bad_waits = []
+        for value in (None, {'kind': 'date'}, {'kind': 'issue'}):
+            try:
+                module.wait_text(value)
+                bad_waits.append(None)
+            except module.Error as err:
+                bad_waits.append(str(err))
+        expect('wait_text refuses a missing wait, date or target', bad_waits,
+               ['a waiting record has no wait object', 'a date wait names no date',
+                'an issue wait names no target'])
+        base_waiting = {'issue': 'o/r#1', 'owner': 'o', 'session': slot, 'worktree': '/w',
+                        'pull_request': None, 'wait': {'kind': 'architect', 'target': None,
+                                                       'date': None}, 'since': started}
+        invalid = [
+            {'issue': 'o/r#1'},
+            dict(base_waiting, issue='bad'),
+            dict(base_waiting, owner=''),
+            dict(base_waiting, session=''),
+            dict(base_waiting, worktree=''),
+            dict(base_waiting, pull_request='bad'),
+            dict(base_waiting, since=''),
+            dict(base_waiting, wait={'kind': 'checks'}),
+            dict(base_waiting, wait={'kind': 'issue', 'target': 3, 'date': None}),
+        ]
+        problems = []
+        for bad_record in invalid:
+            try:
+                module.add_waiting(path, bad_record)
+                problems.append(None)
+            except module.Error as err:
+                problems.append(str(err))
+        expect('waiting validation names each bad field and add_waiting refuses it', problems,
+               ['a waiting record needs the keys issue, owner, session, worktree, pull_request, '
+                'wait, since', "a waiting record names no issue: 'bad'",
+                'a waiting record names no owner', 'a waiting record names no session',
+                'a waiting record names no worktree',
+                "a waiting record names a bad pull request: 'bad'",
+                'a waiting record names no time',
+                "a waiting record names a bad wait: {'kind': 'checks'}",
+                'a waiting record names a bad target: 3'])
         expect('remove_waiting needs the session when given',
                (module.remove_waiting(path, 'o/r#1', 'ses_' + 'z' * 26),
                 module.waiting(module.snapshot(path)),

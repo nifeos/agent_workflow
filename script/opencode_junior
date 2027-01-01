@@ -7135,8 +7135,6 @@ def run_continue(args):
             policy = orchestrator.load_policy()
             snapshot = orchestrator.snapshot(state_path)
             records = orchestrator.waiting(snapshot)
-        except orchestrator.GateClosed as err:
-            raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         waiting_record = next(
@@ -7174,12 +7172,11 @@ def run_continue(args):
             record = ledger_record(ids, args.session)
         except OSError as err:
             raise Failure(f'cannot read the agent ledger {ids.default_ledger()}: {err.strerror}')
-        if record is None:
-            raise Failure(f'no agent for session {args.session}')
-        row_owner = owner_of(ids, record.get('parent'))
+        parent = record.get('parent') if isinstance(record, dict) else None
+        row_owner = owner_of(ids, parent)
         request = {'worktree': os.path.realpath(args.worktree),
                    'pull_request': state.get('pull_request'), 'agent': role,
-                   'parent': record.get('parent')}
+                   'parent': parent}
         try:
             decision = orchestrator.admit(policy, state_path, request, args.session, row_owner,
                                           waiting_issue, pid=os.getpid(), queue=False,
