@@ -4,3 +4,6 @@ routes: no variable, --model: pull-request-reviewer
 routes: the notes of repo-owner are the same text
 routes: no variable: repo-owner
 routes: no variable, --model: repo-owner
+routes: the notes of issue-triager are the same text
+routes: no variable: issue-triager
+routes: no variable, --model: issue-triager

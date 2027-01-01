@@ -1,0 +1,28 @@
+waiting --waiting refusals
+waiting start --waiting admits a slot a kept slot refuses new work
+waiting start never queues when the slot is refused
+waiting start --waiting with --issue makes no claim write
+waiting start --waiting is not refused by a hold label on the issue
+waiting continue --waiting refusals
+waiting continue --waiting refuses a non-lane role
+waiting continue --waiting resumes the session in its slot
+waiting continue --waiting releases its row when the state update fails
+waiting status prints one slot line, one waiting line and one taken line
+waiting status reports malformed taken state
+waiting continue --waiting refuses malformed waiting state
+waiting continue --waiting refuses when not admitted
+waiting status reports malformed waiting state
+waiting status reports a bad wait record
+waiting status gives held=0m for a bad start time
+waiting continue --waiting reports an unreadable ledger
+waiting continue --waiting reports admit gate, admit and release errors
+recover --recover refusals
+recover continue --recover resumes the lost slot
+recover start --recover starts the slot in its worktree and keeps its issue
+recover helper server identity
+recover continue --recover refusals
+recover start_helper_server leaves a live server
+recover start --recover accepts an issue slot
+recover a lost slot is never queued
+recover status prints a lost line
+recover start --recover replaces the lost row in one lock

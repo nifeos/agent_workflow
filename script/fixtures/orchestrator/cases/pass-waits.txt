@@ -1,0 +1,11 @@
+wait over takes up the issue ahead of new work
+a wait that stands starts nothing and keeps its record
+a session that cannot be resumed is replaced once
+a replacement waiting start passes --issue and --waiting
+a refused waiting continue leaves the start count unchanged
+a waiting issue closed is dropped
+a kept slot does not refuse a waiting issue
+a waiting lane is held from idle and sonnet steps
+lost slot takes up the issue and resumes once
+a lost slot dry run says what it would recover
+a held lost slot leaves its loss for a later pass

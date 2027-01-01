@@ -9,7 +9,7 @@
    opencode's default); `script/claim` refuses an agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/senior.md` says ("The owner line"); another live
-   owner is a stop. Until nife's `script/claim` writes it, add it yourself right after the
+   owner is a stop. Until nife's `script/claim` writes it, add it yourself after the
    claim.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
    Linux as a cross-check). Read an issue in nifeos or partsfoundry, and its trusted comments, with
@@ -18,7 +18,7 @@
    intake`, nobody has accepted the issue: read it no other way, and stop if you cannot work without
    it. Never run `inbox.py read`: it marks the owner's inbox as read.
 3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or Sonnet)
-   can carry out without a design judgment: the files, functions and how they change; every new
+   can carry out without a design judgment: the files, functions and their changes; every new
    name, settled by the standing naming rules; the tests, proofs and falsification patches and what
    each must print or refuse; the exact gates, in order; the commits and what each message explains;
    the `Changes:` line for each rule, setting, limit or default it changes
@@ -27,15 +27,15 @@
    a line of its own, `Security: yes (<why>)` or `Security: no`, by the test in
    `script/senior_model`.
 
-   When the work needs several pull requests, split it before the first opens as
+   When work needs several pull requests, split it before the first opens as
    `skills/writing/one-piece.md`, "Several pull requests are split before the first one opens",
    says.
 
    **Measurement of a narrowing change.** A permission or allow-list change, one that narrows what
    a role's session may run, read, write or reach (a command list, a token scope, a mount, a
    seccomp rule or a proxy rule), is measured against recorded sessions before the specification
-   is reviewed. The specification carries this measurement. It replays the calls of the affected
-   role's recorded sessions against the proposed rule without running them, for example from the
+   is reviewed; it carries this measurement. It replays the affected role's recorded sessions
+   against the proposed rule without running them, for example from the
    `.commands` file `script/opencode_junior` writes beside each run's log, with the role from
    the `agent_type` of the run's row in the agent ledger (`script/agent_id`), and states the
    sample (which sessions, how many calls and where the calls came from), the counts allowed and
@@ -46,7 +46,7 @@
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, after the
    `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
-   that its `read` wrote). Change it in place when it changes; while a pull request is open it is
+   its `read` wrote). Change it in place when it changes; while a pull request is open it is
    never a comment. Before each
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/senior.md`, "The
@@ -55,7 +55,8 @@
    The body's `Closes` line, or its `Part of` line and the issues for the rest, are as
    `skills/writing/one-piece.md`, "Its pull request closes it", says.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
-   A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
+   A `pull-request-reviewer` does each, never a fork; `script/review_wait` may continue a
+   same-kind session (nifeos/agent_workflow#767). Each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
    An owner with a helper server (`skills/queue/senior.md`, "The owner's session") starts the plan
    review in its own session with `script/helper review plan <owner>/<repo>#<N> <worktree>` as the
@@ -71,8 +72,8 @@
    rules for `n = 3` or more stay as they are.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and not a security
-   lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
-   repo-owner configuration), whose defaults are: Claude Sonnet 5.6 for a
+   lane. Name no `--model`: the model is from the capability settings (`[models.capabilities]` in the
+   repo-owner configuration), whose defaults: Claude Sonnet 5.6 for a
    plan review of a lane that is not security work or a repeat plan review of a security lane,
    DeepSeek V4.1 Flash 1214 for a low-risk final review (`script/review_wait class
    <owner>/<repo>#<N>` says whether it is one), and Claude Opus 5.6 for every other review. The
@@ -85,15 +86,15 @@
    with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review lands,
    `review-missing` when the reviewer ended and left no review that counts (a failure:
    report it and start no second reviewer for that wait), `review-queued` when no slot is free,
-   no entry of the capability can answer, or a first `plan-review` or
+   no capability entry can answer, or a first `plan-review` or
    `security-plan-review-again` entry or low-risk run left no review with too little time for the
    next entry (in all cases the review starts without
-   you: post the wait, release the owner line and end, as below), and `review-refused` when the launcher
+   you: post the wait, release the owner line and end, as below), `review-refused` when the launcher
    started none for another reason. A review starts again on the next entry of its capability when
    one leaves no review or cannot answer, including a low-risk review that left the class while it
    ran.
    The review of such a second run says so; when `review_wait` prints that
-   it does not, put the line it prints on the pull request yourself. The brief is one line,
+   it does not, put its line on the pull request yourself. The brief is one line,
    `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
    brief runs on Opus. The launcher counts the reviewer in `status` under your owner string, never
    puts it on the ordinary queue, and refuses it unless you are a `senior-engineer` or `lane`
@@ -117,14 +118,14 @@
      "Ready and arm") (step 8), when the work touches the kernel, a wire format, a published
      crate's interface or a trust, permission or acceptance boundary, or is not mechanical and
      spans over five files.
-     Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
-     junior's or your own on a lane you make yourself. Run it
+     Launch the reviewer with `final` and the pull request's URL, and answer with a commit from
+     the junior. Run it
      again only when it is not clean on the current head once its findings are answered ("Ready and
      arm"), or says it was cut short: a new review alone answers that finding.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
-     junior make it, or on a lane you make yourself make it yourself. File an issue and wait for
+     junior make it. File an issue and wait for
      it only when the change belongs to another repository, needs a design of its own, or would
      make this lane a security lane (`script/senior_model`).
    - After every finding is answered, reply on each inline review thread and resolve every thread

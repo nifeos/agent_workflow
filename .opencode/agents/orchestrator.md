@@ -7,7 +7,8 @@ mode: primary
 model: vercel/deepseek/deepseek-v4.1-flash-1214
 ---
 
-You run the queue of nifeos and partsfoundry from one opencode session. Follow
+You run the queue of nifeos and partsfoundry from one opencode session. The one order of work that
+the pass and the queue use is in `skills/queue/order-of-work.md`. Follow
 `skills/queue/SKILL.md`, "The hourly sweep", "Waiting", "Seating owners", "The standing lanes" and
 "The report line", and `skills/queue/senior.md`, "Arming, per repository".
 This definition carries the rules that must hold between rereads (the report line,
