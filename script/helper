@@ -167,6 +167,9 @@ Names: `JUNIOR_LAUNCHER`, `LAUNCH_SECONDS`, `call_helper`, `handle_junior_call`,
 Names: the `watch` call, the constants `PR_WAIT` and `PR_WAIT_TIMEOUT`, `handle_watch_call`, and
 the self-test names `HELPER_TEST_PR_WAIT`, `FAKE_WATCH`, `set_watches` and `watches` are
 provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+Names: the self-test names `keep_caller`, `linger_paths`, `release_callers`, `wait_juniors`
+and `HELPER_TEST_LINGER`, and the fake junior plan fields `gate` and `start_delay`, are
+provisional, minted 2026-12-31 (UTC) by lane/1147-helper-selftest-timing.
 """
 
 import contextlib
@@ -1291,7 +1294,7 @@ def serve(session):
 # ---- the self-test -----------------------------------------------------------------------------
 
 HARNESS = r'''#!/usr/bin/env python3
-import importlib.machinery, importlib.util, json, os, signal, socket, sys
+import importlib.machinery, importlib.util, json, os, signal, socket, sys, time
 
 def finish(code):
     path = os.environ.get('HELPER_TEST_CODE')
@@ -1300,6 +1303,13 @@ def finish(code):
         with open(temporary, 'w', encoding='utf-8') as f:
             f.write(str(code))
         os.replace(temporary, path)
+    linger = os.environ.get('HELPER_TEST_LINGER')
+    if linger:
+        deadline = time.monotonic() + 120
+        folder = os.path.dirname(linger) or '.'
+        while (not os.path.exists(linger) and os.path.isdir(folder)
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
     sys.exit(code)
 
 def load():
@@ -1445,14 +1455,16 @@ elif args and args[0] == 'continue':
         entry['message'] = f.read()
 else:
     worktree, session = (args[1] if len(args) > 1 else '.'), 'ses_' + '0' * 26
-with open(log_path, 'a', encoding='utf-8') as f:
-    f.write(json.dumps(entry) + '\n')
 try:
     with open(os.environ['HELPER_TEST_JUNIOR_PLAN'], encoding='utf-8') as f:
         plans = json.load(f)
 except (OSError, ValueError):
     plans = [{}]
 plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('start_delay'):
+    time.sleep(float(plan['start_delay']))
+with open(log_path, 'a', encoding='utf-8') as f:
+    f.write(json.dumps(entry) + '\n')
 if plan.get('launcher_exit') or plan.get('launcher_stderr') or plan.get('launcher_stdout'):
     if plan.get('launcher_stdout'):
         sys.stdout.write(plan['launcher_stdout'])
@@ -1524,7 +1536,8 @@ def stop_mark():
         json.dump(mark, f)
 sleep = float(plan.get('sleep') or 0)
 linger = float(plan.get('linger') or 0)
-if sleep or linger:
+gate = plan.get('gate')
+if sleep or linger or gate:
     write_state('running', None)
     reader, writer = os.pipe()
     pid = os.fork()
@@ -1540,6 +1553,12 @@ if sleep or linger:
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.write(writer, b'1')
         os.close(writer)
+        if gate:
+            gate_deadline = time.monotonic() + 120
+            gate_folder = os.path.dirname(gate) or '.'
+            while (not os.path.exists(gate) and os.path.isdir(gate_folder)
+                   and time.monotonic() < gate_deadline):
+                time.sleep(0.02)
         time.sleep(sleep)
         commit()
         stop_mark()
@@ -1720,6 +1739,7 @@ class World:
         self.lock_fd = None
         self.counter = itertools_count()
         self.start_files = []
+        self.linger_paths = []
 
     def set_gh(self, **fields):
         self.gh.update(fields)
@@ -1747,6 +1767,16 @@ class World:
                 return [json.loads(line) for line in f.read().splitlines() if line]
         except FileNotFoundError:
             return []
+
+    def wait_juniors(self, count=1, timeout=20):
+        """Wait until the fake junior launcher has logged `count` calls, and return the log."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            juniors = self.juniors()
+            if len(juniors) >= count:
+                return juniors
+            time.sleep(0.02)
+        return self.juniors()
 
     def set_watches(self, plans):
         with open(self.watch_plan, 'w', encoding='utf-8') as f:
@@ -1802,7 +1832,8 @@ class World:
 
     def _launch(self, role=None, session=None, action='review', session_mode='wait',
                 env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
-                code_timeout=20, kind='plan', pull_request='o/r#1', text=None):
+                code_timeout=20, kind='plan', pull_request='o/r#1', text=None,
+                keep_caller=False):
         number = next(self.counter)
         prefix = os.path.join(self.home, f'call-{number}')
         out_path, err_path = prefix + '.out', prefix + '.err'
@@ -1834,6 +1865,10 @@ class World:
                     env.pop(name, None)
                 else:
                     env[name] = value
+        if keep_caller:
+            linger_path = os.path.join(self.home, f'linger-{number}')
+            env['HELPER_TEST_LINGER'] = linger_path
+            self.linger_paths.append(linger_path)
         out_file = open(out_path, 'wb')
         err_file = open(err_path, 'wb')
         proc = subprocess.Popen([sys.executable, self.scripts['launcher'], 'start'], env=env,
@@ -1853,9 +1888,10 @@ class World:
             raise AssertionError(f'caller wrote no code: {self._read(err_path)}')
         with open(code_path, encoding='utf-8') as f:
             code = int(f.read().strip())
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        proc.wait(timeout=5)
+        if not keep_caller:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            proc.wait(timeout=5)
         out_file.close()
         err_file.close()
         return code, self._read(out_path), self._read(err_path)
@@ -1955,8 +1991,16 @@ class World:
             time.sleep(0.05)
         return not os.path.exists(self.socket)
 
+    def release_callers(self):
+        """Let the callers that a call kept alive exit."""
+        for path in self.linger_paths:
+            with open(path, 'w', encoding='utf-8'):
+                pass
+        self.linger_paths = []
+
     def close(self):
         self.release_lock()
+        self.release_callers()
         for proc in self.procs:
             with contextlib.suppress(ProcessLookupError, OSError):
                 proc.kill()
@@ -2013,7 +2057,7 @@ def selftest():
     with tempfile.TemporaryDirectory() as box:
         scripts = write_scripts(box)
 
-        def wait_junior(world, timeout=5):
+        def wait_junior(world, timeout=20):
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 for record in world.records():
@@ -2414,25 +2458,30 @@ def selftest():
             try:
                 world.hold_lock()
                 world.write_state()
-                world.set_juniors([{'sleep': 1.2, 'exit': 0,
+                gate = os.path.join(world.home, 'gate')
+                world.set_juniors([{'gate': gate, 'start_delay': 0.8, 'exit': 0,
                                     'report': 'Outcome: done\n\nlate'}])
                 world.start_server()
                 first = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                   text='slow brief', call_seconds='0.5')
-                one = len(world.juniors())
-                world.wait_record_exit(1, 5)
+                                   text='slow brief', call_seconds='0.5', keep_caller=True)
+                one = len(world.wait_juniors(1, 20))
+                wait_junior(world, 20)
+                world.release_callers()
+                with open(gate, 'w', encoding='utf-8'):
+                    pass
+                world.wait_record_exit(1, 20)
                 second = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                    text='slow brief', call_seconds='3.0')
+                                    text='slow brief', call_seconds='10.0')
                 check(failures,
                       'helper 11 a call exits 76 while the junior runs, and the next call joins '
                       'the same junior',
-                      (first[0], first[1], first[2].strip(), one, second[0],
-                       second[1].startswith('junior '), len(world.juniors())),
-                      (76, '',
-                       'helper: NOT FINISHED (exit 76): the junior of o/r#1 still runs after 0 s. '
-                       'Run exactly the same command again now, with no other call and no text '
-                       'before it.',
-                       1, 0, True, 1))
+                      (first[0], first[1],
+                       bool(re.fullmatch(r'helper: NOT FINISHED \(exit 76\): the junior of '
+                                         r'o/r#1 still runs after [0-9]+ s\. Run exactly the '
+                                         r'same command again now, with no other call and no '
+                                         r'text before it\.', first[2].strip())),
+                       one, second[0], second[1].startswith('junior '), len(world.juniors())),
+                      (76, '', True, 1, 0, True, 1))
             finally:
                 world.close()
 
@@ -2444,8 +2493,11 @@ def selftest():
                                     'report': 'Outcome: done\n\nlinger'}])
                 world.start_server()
                 first = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                   text='linger brief', call_seconds='0.4')
-                world.wait_record_exit(1, 5)
+                                   text='linger brief', call_seconds='0.4', keep_caller=True)
+                world.wait_juniors(1, 20)
+                wait_junior(world, 20)
+                world.release_callers()
+                world.wait_record_exit(1, 20)
                 check(failures,
                       'helper 11 a lingering launcher keeps the first call at 76',
                       (first[0], 'the junior of o/r#1 still runs' in first[2]),
@@ -2573,15 +2625,20 @@ def selftest():
                 empty_message = world.call(action='fix', kind='fix', pull_request='o/r#1',
                                            text='')
                 nothing = len(world.juniors())
-                world.set_juniors([{'sleep': 0.5, 'exit': 0,
+                gate = os.path.join(world.home, 'gate')
+                world.set_juniors([{'gate': gate, 'start_delay': 0.3, 'exit': 0,
                                     'report': 'Outcome: done\n\nfirst'}])
                 first = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                   text='brief A', call_seconds='0.15')
-                wait_junior(world)
-                world.wait_record_exit(1, 5)
-                junior_session = (world.records() or [{}])[0].get('junior')
+                                   text='brief A', call_seconds='0.15', keep_caller=True)
+                record = wait_junior(world, 20)
+                world.wait_juniors(1, 20)
+                world.release_callers()
+                with open(gate, 'w', encoding='utf-8'):
+                    pass
+                world.wait_record_exit(1, 20)
+                junior_session = record.get('junior')
                 differs = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                     text='brief B', call_seconds='2.0')
+                                     text='brief B', call_seconds='10.0')
                 check(failures, 'helper 15 a junior call checks the request, the pull request '
                       'and an undelivered result',
                       (owner_refusal[0], owner_refusal[2].split('\n')[0],
