@@ -2011,7 +2011,8 @@ after today (UTC).
 
 A second window carries the newest trusted decision comment in the brief, and a trusted decision
 comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
-is untrusted other than `dependabot[bot]`, whose owner line names another host, whose review is on
+is untrusted other than `dependabot[bot]`, whose owner line names another host or an owner that no
+state names, whose `**Fleet:**` field names another fleet, whose review is on
 the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
 native hold, or with a live run. The native holds are a trusted `Not before:` date,
 `needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.

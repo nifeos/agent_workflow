@@ -31,6 +31,7 @@ decision damaged memory refuses
 decision dependabot starts
 decision dependabot wait date holds
 decision dry run
+decision dry run in root
 decision ended owner named in brief
 decision failed start retried
 decision first window

@@ -369,7 +369,7 @@ in a new 24-hour window, once per window and pull request, with the brief
 and counts `decision-failed`, `decision-queued` and `decision-timeout`; a dry run prints `would
 start decision <pull request>`. A candidate is skipped when it is a fork, its author is untrusted
 other than `dependabot[bot]`, its owner line names another host or an owner no state names, its
-`**Fleet:**` field names another fleet when no state names it, its review is on the list, it has a
+`**Fleet:**` field names another fleet, its review is on the list, it has a
 trusted `STOP sonnet-fallback`, another account edited a comment, a native hold stands, a live run
 holds it, or a trusted decision comment is under 24 hours old. Native holds bind it too, a bot's
 brief drops the arming line, and the limits (two free `per_owner` admissions, fewer than
@@ -22131,6 +22131,17 @@ def selftest(junior, module, chosen_part):
                             decision_starts_in(r), os.path.exists(deadline_path()),
                             os.path.exists(deadline_brief(3))),
                            (['would start decision nifeos/r#3'], [], False, False))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    r = passing(Board(deadline_lane(opened=opened_25)), dry=True)
+                    expect('decision dry run in root',
+                           ([line for line in r.lines
+                             if line.startswith('would start decision')],
+                            decision_starts_in(r), r.commands.calls,
+                            os.path.exists(deadline_path()),
+                            os.path.exists(deadline_brief(3)),
+                            memory().get('decisions')),
+                           (['would start decision nifeos/r#3'], [], [], False, False, None))
 
                 damaged_values = [
                     [],

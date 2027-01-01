@@ -61,8 +61,8 @@ it, and leave arming to `## Dependency reviews` of `skills/queue/SKILL.md`. A ca
 skipped when its name does not match `NAME`, when its `createdAt` does not parse or is under 24
 hours old, when another account edited a trusted comment, when it is a fork, when its author is
 neither trusted nor `dependabot[bot]`, when its owner line names another host, when its owner line
-names an owner that no state names or that a running launcher holds, when no state names it and
-its `**Fleet:**` field names another fleet, when its review is on the list, when it has a trusted
+names an owner that no state names or that a running launcher holds, when its `**Fleet:**` field
+names another fleet, when its review is on the list, when it has a trusted
 `STOP sonnet-fallback` line, when a live run holds it, when `native_hold` holds it, or when a
 trusted decision comment is under 24 hours old. `decisions` in `pass.json` holds per pull request
 in lower case `{'window', 'at', 'started'}`: a failed start rests for `HAND_OFF_MINUTES` before a
@@ -365,14 +365,14 @@ def start_decisions(round_, passing, sonnets, idle, step, candidates, now, free,
         if in_root:
             if round_.dry and root_used:
                 continue
-            if root is None:
+            if root is None and not round_.dry:
                 root = round_.run_root()
                 if root is None:
                     return free, allowed, True
-            if root_used or passing.lane_runs(
+            if root_used or (root is not None and passing.lane_runs(
                     junior, round_.module, round_.module.snapshot(),
                     {'session': '', 'pull_request': '', 'worktree': root},
-                    step.states, step.ids, step.records):
+                    step.states, step.ids, step.records)):
                 continue
         else:
             if passing.lane_runs(
