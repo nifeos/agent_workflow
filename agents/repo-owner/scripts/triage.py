@@ -276,10 +276,11 @@ on its own line of the form
 `<!-- issue-claim: claim holder=<login> lane=<lane> pull=<owner>/<repo>#<N> -->` or
 `<!-- issue-claim: release holder=<login> -->`. `standing_claim` walks comments oldest first, trusts
 only one that passes `own_words` and is not `trust.outside_report`, clears the standing claim on a
-release, and sets one on a claim only when none stands; its `at` is the comment's `createdAt`. A
-pull reference is read with `gh pr view` for its `state` and `closedAt`: `OPEN` is live, and
-`CLOSED` or `MERGED` reports after `CLAIM_QUIET_HOURS` from `closedAt` (a missing or malformed
-`closedAt` reports). `CLAIM_QUIET_HOURS` is 6 and applies to a lane claim with no pull request and
+release, and sets one on a claim only when none stands; its `at` is the comment's `createdAt`,
+and it adds the flags `ready` (`ready=yes`) and `assigned` (`assigned=yes`). A pull reference is
+read with `gh pr view` for its `state`, `closedAt` and `body`: `OPEN` is live, and `CLOSED` or
+`MERGED` reports after `CLAIM_QUIET_HOURS` from `closedAt` (a missing or malformed `closedAt`
+reports). `CLAIM_QUIET_HOURS` is 6 and applies to a lane claim with no pull request and
 to an assignment with no claim comment; `CLAIM_PERSON_DAYS` is 14 and applies to a person's claim
 with no lane and no pull request. Before printing any detail `claim_lapsed` knows no open pull
 request holds the issue: `OPEN` among `issue['closed_by']` returns no detail, and
@@ -293,6 +294,16 @@ the exit code 0.
 `lapsed_claims` reads the assigned issues of an already-read list in one GraphQL read and makes
 none when there is no candidate; it falls back to one read per candidate when GitHub refuses the
 batch.
+
+`settle_lapsed_claim` settles a lapsed lane claim of an assigned issue that has no live lane or
+open pull request: it adds the configured ready label when the claim had `ready=yes` and the issue
+lacks it, posts the release comment with the release marker, and removes the assignee unless the
+claim had `assigned=yes`. It never closes an issue. A claim pull closed or merged less than
+`CLAIM_QUIET_HOURS` ago, or a merged refusal line newer than that, writes nothing and returns
+`{'pending': True}`; a claim pull of another fleet writes nothing and returns
+`{'other_fleet': True}`; a `closedBy` refusal line (a closing pull request, open or merged) holds
+the claim and returns None. A person's claim with no lane and an assignment with no claim comment
+are left alone.
 
 `revisit` prints up to three open issues that nobody has looked at for 14 days, each as
 `#<number> <title>`, oldest creation first. It takes each accepted issue, held and claimed ones
@@ -433,6 +444,12 @@ BUGS.
 29. `result['issues']` is the list before `inbox` labelled any of it.
 30. An acceptance read that keeps failing makes its repository be read at every pass, since
     `result['unread']` keeps its `triage_seen` entry `more` true.
+31. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
+    issue assigned with no standing claim; nothing retries it, so it raises the `claimed` alarm and
+    that alarm's engineer unassigns it. Any other failed write leaves the claim standing and the
+    next pass retries.
+32. A merged closing pull request that left the issue open holds the claim.
+33. A claim with no pull request names no fleet, so any fleet's pass may release it.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -468,6 +485,8 @@ minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035. The command `pieces`, the
 and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
+`release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
+nifeos/agent_workflow#1136; `_load_fleet_owner` is private.
 """
 
 import argparse
@@ -1379,7 +1398,10 @@ def is_fleet_agent(issue, trusted, settings, repo=None, current=None):
 
 
 def standing_claim(issue, trusted):
-    """The standing claim marker on an issue, or None, reading trusted comments oldest first."""
+    """The standing claim marker on an issue, or None, reading trusted comments oldest first.
+
+    The dict carries `holder`, `lane`, `pull`, `at`, and the flags `ready` (`ready=yes`) and
+    `assigned` (`assigned=yes`)."""
     claim = None
     for comment in issue.get('comments') or []:
         if not own_words(comment, trusted):
@@ -1399,6 +1421,8 @@ def standing_claim(issue, trusted):
                     'lane': values.get('lane'),
                     'pull': values.get('pull'),
                     'at': comment_time(comment.get('createdAt')),
+                    'ready': 'ready' in values,
+                    'assigned': 'assigned' in values,
                 }
     return claim
 
@@ -1414,12 +1438,12 @@ def pull_ref_parts(ref):
 
 
 def pull_state(ref, run=None):
-    """The `(state, closedAt)` of a pull reference, or a `Failure` when it cannot be read."""
+    """The `(state, closedAt, body)` of a pull reference, or a `Failure` when it cannot be read."""
     parts = pull_ref_parts(ref)
     if parts is None:
         raise Failure(f'{ref!r}: expected <owner>/<repo>#<N>')
     repo, _, _, number = parts
-    out = (run or gh)('pr', 'view', str(number), '-R', repo, '--json', 'state,closedAt')
+    out = (run or gh)('pr', 'view', str(number), '-R', repo, '--json', 'state,closedAt,body')
     try:
         answer = json.loads(out)
     except (ValueError, TypeError):
@@ -1429,7 +1453,7 @@ def pull_state(ref, run=None):
     state = answer.get('state')
     if state not in ('OPEN', 'CLOSED', 'MERGED'):
         raise Failure(f'{ref}: the pull request state is malformed')
-    return state, answer.get('closedAt')
+    return state, answer.get('closedAt'), answer.get('body')
 
 
 def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=None):
@@ -1443,9 +1467,9 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
         if pull is not None:
             if isinstance(pull, Failure):
                 raise pull
-            state, closed_at = pull
+            state, closed_at, _body = pull
         else:
-            state, closed_at = pull_state(ref, run)
+            state, closed_at, _body = pull_state(ref, run)
         if state == 'OPEN':
             return None
         closed = comment_time(closed_at)
@@ -1580,7 +1604,7 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         for alias, number in group['issues']:
             fields.append(f'{alias}:issue(number:{number}){{{timeline_fields}}}')
         for alias, number in group['pulls']:
-            fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt}}')
+            fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt body}}')
         parts.append(
             f'{ralias_of[key]}:repository(owner:' + json.dumps(group['owner']) +
             ',name:' + json.dumps(group['name']) + '){' + ' '.join(fields) + '}')
@@ -1630,7 +1654,7 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         repository = data.get(ralias)
         node = repository.get(alias) if isinstance(repository, dict) else None
         if isinstance(node, dict) and node.get('state') in ('OPEN', 'CLOSED', 'MERGED'):
-            pull_results[ref] = (node['state'], node.get('closedAt'))
+            pull_results[ref] = (node['state'], node.get('closedAt'), node.get('body'))
         else:
             pull_results[ref] = Failure(f'{ref}: the pull request state is malformed')
     found, unread = [], []
@@ -1651,6 +1675,94 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         if detail is not None:
             found.append((number, detail))
     return found, unread
+
+
+def release_comment(claim, state):
+    """The body of the release comment for a settled lane claim."""
+    holder = claim['holder']
+    lane = claim['lane']
+    if claim.get('pull'):
+        text = (f'Released by the pass: lane `{lane}` pull {claim["pull"]} {state}. '
+                'The label and assignee are as the claim found them.')
+    else:
+        text = (f'Released by the pass: lane `{lane}` has no pull request after '
+                f'{CLAIM_QUIET_HOURS} hours. The label and assignee are as the claim found them.')
+    return f'{text}\n\n<!-- issue-claim: release holder={holder} -->'
+
+
+def _load_fleet_owner():
+    """`script/fleet_owner.py` loaded by path, with no `__pycache__` left."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        '..', '..', '..', 'script', 'fleet_owner.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('fleet_owner', path)
+        spec = importlib.util.spec_from_loader('fleet_owner', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def settle_lapsed_claim(repo, issue, labels, trusted, current, dry=False, run=None):
+    """Settle a lapsed lane claim on `issue` and return `{'claim', 'state', 'refusals'}`, or None.
+
+    It returns None when the issue carries an ignored, closed or ledger label, has no standing
+    claim, has a claim with no lane or holder, has an open claim pull request, has a `closedBy`
+    refusal line, or has a refusal line whose second word is `OPEN`. It returns `{'pending': True}`
+    when the claim pull or a merged refusal line is newer than `CLAIM_QUIET_HOURS`, or a claim with
+    no pull request is younger than that, and `{'other_fleet': True}` when the claim pull names
+    another fleet. Otherwise, unless `dry`, it writes the ready label when the claim had
+    `ready=yes` and the issue lacks it, posts the release comment, and removes the holder unless
+    the claim had `assigned=yes`. It never closes an issue. A `Failure` propagates."""
+    run = run or gh
+    found = names(issue)
+    if (found & set(labels.get('ignore', ())) or found & set(labels['closed'])
+            or labels['ledger'] in found):
+        return None
+    claim = standing_claim(issue, trusted)
+    if claim is None:
+        return None
+    if not claim.get('lane') or not claim.get('holder'):
+        return None
+    if claim.get('pull'):
+        state, closed_at, body = pull_state(claim['pull'], run)
+        if state == 'OPEN':
+            return None
+        fleet = _load_fleet_owner()
+        if fleet.fleet_of(body or '', fleet.local_fleet()) != fleet.local_fleet():
+            return {'other_fleet': True}
+        closed = comment_time(closed_at)
+        if closed is not None and current - closed < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+    else:
+        at = claim.get('at')
+        if at is not None and current - at < datetime.timedelta(hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+        state = None
+    import deps  # here, since deps imports this module
+    refusals = deps.read_refusals(repo, issue['number'], run=run, trusted=trusted)
+    for line, merged_at in refusals:
+        words = line.split()
+        if line == 'closedBy' or (len(words) >= 2 and words[1] == 'OPEN'):
+            return None
+        merged = comment_time(merged_at)
+        if merged is not None and current - merged < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return {'pending': True}
+    if not dry:
+        if claim['ready'] and labels['primary_ready'] not in found:
+            run('issue', 'edit', str(issue['number']), '-R', repo, '--add-label',
+                labels['primary_ready'])
+        run('issue', 'comment', str(issue['number']), '-R', repo, '--body',
+            release_comment(claim, state))
+        if not claim['assigned']:
+            run('issue', 'edit', str(issue['number']), '-R', repo, '--remove-assignee',
+                claim['holder'])
+    return {'claim': claim, 'state': state, 'refusals': refusals}
 
 
 def is_held(issue, labels):
@@ -4648,6 +4760,265 @@ def selftest():
             cases.append((
                 'lapsed_claims lists a malformed node as unread',
                 got, ([], [1, 2, 3])))
+
+            settle_claim = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 ready=yes -->')
+            settle_claim_assigned = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 '
+                'assigned=yes -->')
+            settle_claim_nopull = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a ready=yes -->')
+            settle_claim_person = '\n\n<!-- issue-claim: claim holder=calef -->'
+            fleet_body_local = (
+                '**Lane:** `lane/a` · **Fleet:** `'
+                + _load_fleet_owner().local_fleet()
+                + '` · **Owner:** `opencode@host/agent` since 2026-12-30T00:00Z')
+            fleet_body_other = '**Lane:** `lane/a` · **Fleet:** `elsewhere`'
+            settle_now = claim_now()
+            settle_old = '2026-12-19T17:00:00Z'
+            settle_recent = '2026-12-19T23:00:00Z'
+            settle_release_merged = (
+                'Released by the pass: lane `lane/a` pull o/r#24 MERGED. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+            settle_release_closed = (
+                'Released by the pass: lane `lane/a` pull o/r#24 CLOSED. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+            settle_release_nopull = (
+                'Released by the pass: lane `lane/a` has no pull request after 6 hours. '
+                'The label and assignee are as the claim found them.\n\n'
+                '<!-- issue-claim: release holder=calef -->')
+
+            def lane_event(number, state, merged_at):
+                return {
+                    '__typename': 'CrossReferencedEvent',
+                    'source': {
+                        'number': number, 'state': state,
+                        'body': '**Lane:** `lane/a`\n\nPart of o/r#7',
+                        'headRefName': 'lane/7-x', 'mergedAt': merged_at,
+                        'isCrossRepository': False,
+                        'repository': {'nameWithOwner': 'o/r'},
+                        'author': {'__typename': 'User', 'login': 'member'}}}
+
+            def settle_fake(states, refusals=None, calls=None, fail_remove=False):
+                refusals = refusals or {}
+
+                def fake(*args, input_text=None):
+                    calls.append(args)
+                    if args[:2] == ('pr', 'view'):
+                        key = f'{args[4]}#{args[2]}'
+                        if key not in states:
+                            raise Failure('gh refused')
+                        state, closed_at, body = states[key]
+                        return json.dumps({'state': state, 'closedAt': closed_at,
+                                           'body': body})
+                    if args[:2] == ('api', 'graphql'):
+                        number = int(next(a for a in args
+                                          if a.startswith('number='))[7:])
+                        issue_data = {
+                            'blockedBy': {'nodes': []},
+                            'closedByPullRequestsReferences': {'nodes': []},
+                            'timelineItems': {'nodes': []},
+                        }
+                        issue_data.update(refusals.get(number, {}))
+                        return json.dumps({'data': {'repository': {
+                            'issue': issue_data}}})
+                    if (fail_remove and args[:2] == ('issue', 'edit')
+                            and '--remove-assignee' in args):
+                        raise Failure('gh refused')
+                    return ''
+
+                return fake
+
+            def settle_case(item, states, refusals=None, fail_remove=False):
+                calls = []
+                got = settle_lapsed_claim(
+                    'o/r', item, labels, fleet_trust, settle_now,
+                    run=settle_fake(states, refusals, calls, fail_remove))
+                settle_writes = [call for call in calls if call[:1] == ('issue',)]
+                return got, settle_writes, calls
+
+            def settle_issue(claim_body, created=None):
+                return issue(7, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                             comments=[comment(claim_body, login='calef',
+                                               created=created)])
+
+            cases.append((
+                'pull_state returns state, closedAt and body',
+                pull_state('o/r#24', lambda *args, **kwargs: json.dumps({
+                    'state': 'MERGED', 'closedAt': settle_old,
+                    'body': fleet_body_local})),
+                ('MERGED', settle_old, fleet_body_local)))
+            cases.append((
+                'pull_state missing body is None',
+                pull_state('o/r#24', lambda *args, **kwargs: json.dumps({
+                    'state': 'OPEN', 'closedAt': None})),
+                ('OPEN', None, None)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(24, 'MERGED', settle_old)]}}})
+            cases.append((
+                'settle_lapsed_claim settles a merged lane claim with no blocker',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls),
+                 got['claim']['ready'], got['claim']['assigned']),
+                ('MERGED', [('o/r#24 MERGED', settle_old)],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False, True, False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {
+                    'blockedBy': {'nodes': [{'state': 'OPEN'}]},
+                    'timelineItems': {'nodes': [
+                        lane_event(24, 'MERGED', settle_old)]}}})
+            cases.append((
+                'settle_lapsed_claim settles a merged lane claim with a blockedBy refusal',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls)),
+                ('MERGED', [('blockedBy', None), ('o/r#24 MERGED', settle_old)],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('CLOSED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim settles a closed lane claim',
+                (got['state'], got['refusals'], settle_writes,
+                 any(call[:2] == ('issue', 'close') for call in calls)),
+                ('CLOSED', [],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_closed),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')],
+                 False)))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_nopull, created=settle_old), {})
+            cases.append((
+                'settle_lapsed_claim settles a lane claim with no pull request',
+                (got['state'], got['refusals'], settle_writes),
+                (None, [],
+                 [('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+                  ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_nopull),
+                  ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_assigned),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim leaves an assigned claim and adds no label without ready',
+                (got['claim']['assigned'], got['claim']['ready'], settle_writes),
+                (True, False,
+                 [('issue', 'comment', '7', '-R', 'o/r', '--body',
+                   settle_release_merged)])))
+
+            got, settle_writes, calls = settle_case(
+                issue(7, '2026-12-01T00:00:00Z', '', assignees=('calef',)), {})
+            cases.append((
+                'settle_lapsed_claim leaves a hand assignment alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim_person), {})
+            cases.append((
+                'settle_lapsed_claim leaves a person claim alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('OPEN', None, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim leaves an open claim pull alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(25, 'OPEN', None)]}}})
+            cases.append((
+                'settle_lapsed_claim leaves an open refusal line alone',
+                (got, settle_writes), (None, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_recent, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim waits for a claim pull closed an hour ago',
+                (got, settle_writes), ({'pending': True}, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                refusals={7: {'timelineItems': {'nodes': [
+                    lane_event(24, 'MERGED', settle_recent)]}}})
+            cases.append((
+                'settle_lapsed_claim waits for a merged refusal line an hour ago',
+                (got, settle_writes), ({'pending': True}, [])))
+
+            got, settle_writes, calls = settle_case(
+                settle_issue(settle_claim),
+                {'o/r#24': ('MERGED', settle_old, fleet_body_other)})
+            cases.append((
+                'settle_lapsed_claim skips another fleet claim pull',
+                (got, settle_writes), ({'other_fleet': True}, [])))
+
+            closed_by_results = []
+            for node in (
+                    {'state': 'MERGED', 'repository': {'nameWithOwner': 'o/r'},
+                     'mergedAt': settle_old},
+                    {'state': 'OPEN', 'repository': {'nameWithOwner': 'o/r'},
+                     'isCrossRepository': False}):
+                got, settle_writes, calls = settle_case(
+                    settle_issue(settle_claim),
+                    {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                    refusals={7: {'closedByPullRequestsReferences': {'nodes': [node]}}})
+                closed_by_results.append((got, settle_writes))
+            cases.append((
+                'settle_lapsed_claim leaves a closedBy refusal line alone',
+                closed_by_results, [(None, []), (None, [])]))
+
+            failing_calls = []
+            failing = error_of(lambda: settle_lapsed_claim(
+                'o/r', settle_issue(settle_claim), labels, fleet_trust, settle_now,
+                run=settle_fake(
+                    {'o/r#24': ('MERGED', settle_old, fleet_body_local)},
+                    calls=failing_calls, fail_remove=True)))
+            comment_index = next((index for index, call in enumerate(failing_calls)
+                                  if call[:2] == ('issue', 'comment')), None)
+            remove_index = next((index for index, call in enumerate(failing_calls)
+                                 if call[:2] == ('issue', 'edit')
+                                 and '--remove-assignee' in call), None)
+            cases.append((
+                'settle_lapsed_claim raises when remove-assignee fails after the comment',
+                (failing,
+                 comment_index is not None and remove_index is not None
+                 and comment_index < remove_index),
+                ('gh refused', True)))
+            retry_item = issue(
+                7, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                comments=[comment(settle_claim, login='calef'),
+                          comment(settle_release_merged, login='calef')])
+            got, settle_writes, calls = settle_case(
+                retry_item,
+                {'o/r#24': ('MERGED', settle_old, fleet_body_local)})
+            cases.append((
+                'settle_lapsed_claim does not retry from a release comment',
+                (got, settle_writes), (None, [])))
 
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(

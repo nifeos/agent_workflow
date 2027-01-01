@@ -7595,7 +7595,8 @@ def selftest(junior, module, chosen_part):
                 state = self.world.repos[repo]['claim_pulls'].get(f'{repo}#{number}')
                 if state is None:
                     raise junior.Failure('gh: not found')
-                return json.dumps({'state': state[0], 'closedAt': state[1]})
+                body = state[2] if len(state) > 2 else None
+                return json.dumps({'state': state[0], 'closedAt': state[1], 'body': body})
             if args[:2] == ('api', 'rate_limit'):
                 return json.dumps({'resources': {'graphql': {'remaining': self.remaining},
                                                  'core': {'remaining': self.core}}})
@@ -7692,7 +7693,7 @@ def selftest(junior, module, chosen_part):
                               'viewerCanSetFields': True,
                               'issueType': None,
                               'issueFieldValues': {'nodes': []}}}}})
-            if args[:2] == ('issue', 'comment'):
+            if args[:2] in (('issue', 'edit'), ('issue', 'comment'), ('issue', 'close')):
                 return ''
             if args[:2] == ('search', 'issues'):
                 return ''.join(name + '\n' for name in self.world.names()
@@ -13439,6 +13440,87 @@ def selftest(junior, module, chosen_part):
                             True))
 
                 local_fleet = load_fleet_owner().local_fleet()
+                claim_body = (f'**Lane:** `lane/a` · **Fleet:** `{local_fleet}` · '
+                              '**Owner:** `opencode@host/agent` since 2026-11-30T00:00Z')
+
+                def claim_world(state, closed_at, body=claim_body, marker=None, number=7):
+                    marker = marker or (
+                        '<!-- issue-claim: claim holder=m lane=lane/a pull=o/a#24 ready=yes -->')
+                    comment = {'author': {'__typename': 'User', 'login': 'm'},
+                               'body': marker, 'createdAt': '2026-11-30T00:00:00Z',
+                               'lastEditedAt': None, 'editor': None}
+                    return World().add(
+                        'o/a', ready=[], assigned={number: {
+                            'comments': [comment], 'assignees': ('m',), 'status': 'Todo'}},
+                        claim_pulls={f'o/a#24': (state, closed_at, body)},
+                        fields={number: {'status': 'Todo', 'comments': [comment]}})
+
+                def claim_scripts(world):
+                    scripts = world.scripts()
+                    scripts.triage.settle_lapsed_claim = shipped.triage.settle_lapsed_claim
+                    return scripts
+
+                def issue_writes(gh):
+                    return [call for call in gh.calls
+                            if call[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                            ('issue', 'close'))]
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass settles a lapsed lane claim before the alarms',
+                           (r.code, 'claim-settled 1 (o/a#7 released)' in r.parts,
+                            issue_writes(gh)),
+                           (0, True,
+                            [('issue', 'edit', '7', '-R', 'o/a', '--add-label', 'triaged'),
+                             ('issue', 'comment', '7', '-R', 'o/a', '--body',
+                              shipped.triage.release_comment(
+                                  {'holder': 'm', 'lane': 'lane/a', 'pull': 'o/a#24',
+                                   'ready': True, 'assigned': False}, 'MERGED')),
+                             ('issue', 'edit', '7', '-R', 'o/a', '--remove-assignee', 'm')]))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('CLOSED', ago(hours=1))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass leaves a claim pull closed one hour ago pending',
+                           (r.code, 'claim-settled' not in r.line, issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8),
+                                        body='**Lane:** `lane/a` · **Fleet:** `elsewhere` ')
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect("pass leaves another fleet's lapsed claim alone",
+                           (r.code, 'other-fleet 1 (o/a#7)' in r.parts, issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = claim_world('MERGED', ago(hours=8))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, dry=True, scripts=lambda: claim_scripts(world))
+                    expect('pass dry run would settle a lapsed lane claim',
+                           (r.code, 'would settle o/a#7 released' in r.lines,
+                            issue_writes(gh)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add(
+                        'o/a', ready=[], assigned={7: {
+                            'comments': [], 'assignees': ('m',), 'status': 'Todo'}},
+                        fields={7: {'status': 'Todo', 'comments': []}})
+                    gh = Allowance(world=world)
+                    r = once(gh=gh, scripts=lambda: claim_scripts(world))
+                    expect('pass leaves a hand assignment alone',
+                           (r.code, 'claim-settled' not in r.line, issue_writes(gh)),
+                           (0, True, []))
 
                 def alarm_lane(number, fleet):
                     return {
