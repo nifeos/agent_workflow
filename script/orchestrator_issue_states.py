@@ -4,9 +4,11 @@ THE RULE. A pass computes a state for every accepted open issue whose native sta
 progress` or `In review`, every open pull request of the board, and every open issue that a chain
 from one of those reaches through a wait edge or a pull request's link. The reads are the pass's
 cached waiting graph (`Round.waiting_graph`) and open board (`script/orchestrator_sonnets.py`,
-`OPEN_BOARD`, through `read_board`), issue comments for classified issues with a person-hold label,
-and test 4 of the launchable test for the classified issues that states 1 to 4 do not settle and
-that have a ready label. No other GitHub read is made, and `script/orchestrator status` makes none.
+`OPEN_BOARD`, through `read_board`), issue comments for classified issues with a person-hold label
+and for assigned issues with no live lane or open pull request, test 4 of the launchable test for
+the classified issues that states 1 to 4 do not settle and that have a ready label, and for each
+lapsed lane claim its pull request state and test 4. No other GitHub read is made, and
+`script/orchestrator status` makes none.
 
 The start of the target set is every trust-accepted open issue whose native status is in
 `ACCEPTED_STATUSES` and every open pull request of the board. A chain is followed from every start
@@ -46,6 +48,13 @@ Each classified issue gets the first state that holds, in this order:
    label. An `OPEN` or `OPEN (branch)` line counts when its ref is in `counted_refs`, or when it is
    not in `pr_refs` and its owner is in `settings['trust']['organizations']`; a `blockedBy` line
    makes the issue `waits-issue`; `closedBy` never makes an issue `working`.
+
+Before the alarms are computed, the step settles a lapsed lane claim of an assigned issue with no
+live lane or open pull request: it writes the ready label when the claim had `ready=yes`, the
+release comment with the release marker, and the unassignment unless the claim had `assigned=yes`.
+It never closes an issue. It counts `claim-settled`, `claim-settle-failed` and `other-fleet`, and
+prints `would settle <ref> released` on a dry run. A claim that is not lapsed yet raises no
+`claimed` alarm.
 
 ALARMS AND THE STATE FILE. Every state-6 issue gives `<kind>:<lower-case ref>` with `issue` its
 display ref, `refs` empty and the reason above. A circle from `deps.waiting_order` over the graph
@@ -117,7 +126,14 @@ reads an alarm engineer's report, so an unsettled alarm stays listed by `status`
 engineer. A cleared alarm that returns is a new alarm and gets a new engineer, even while the
 earlier one still runs. A continued alarm engineer has the reason `continued`, so `previous_sweep`
 and the command of the queue skill take it for a sweep, unless it is still the recorded `engineer`
-session of a listed alarm (`previous_sweep` only).
+session of a listed alarm (`previous_sweep` only). A settlement write failure is counted and
+leaves the issue as it was, so the next pass retries, save an unassignment that failed after the
+release comment landed, which leaves the `claimed` alarm to its engineer. The comment read takes
+the last 100 comments, so an older claim marker is not seen and the issue keeps its `claimed`
+alarm. A hand assignment is read again on every pass (one comment read per 20 per repository)
+because it has no claim marker. An issue outside the waiting graph is not settled. A claim of
+another fleet is counted `other-fleet` and left alone, so it may still raise a `claimed` alarm
+here. A claim with no pull request names no fleet, so any fleet may release it.
 
 The step also says whether each record of the host's `waiting` state still waits, in
 `round_.waiting_results`, a map from the lower-case issue ref to `stands`, `over` or `gone`. It
@@ -133,7 +149,9 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007: `ALARM
 `alarm_held`, `eligible_alarms`, `start_alarms`, `_ordered_alarms`, `brief_text`, `SHARED_FILES`,
 `shared_file_alarms`, the alarm fields `second`, `tried`, `engineer` and `filed`, the words
 `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`, `alarm-owner-cap` and `would
-start alarm`.
+start alarm`. `claim-settled`, `claim-settle-failed`, `would settle`, `other-fleet` and
+`settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
+nifeos/agent_workflow#1136.
 """
 
 import contextlib
@@ -1171,6 +1189,13 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             if isinstance(pull, str) and pull.lower() in pr_refs:
                 live.add(pull.lower())
         classified, pairs = classify(issues, edges, pr_links, pr_waits, pr_refs, live, scripts)
+        settle_candidates = set()
+        for key, issue in issues.items():
+            key_lower = str(key).lower()
+            if (isinstance(issue, dict) and issue.get('accepted')
+                    and issue.get('assignees') and key_lower not in live
+                    and key_lower not in pr_links):
+                settle_candidates.add(key_lower)
         person = {}
         for key, issue in classified.items():
             if scripts.triage.names(issue) & set(PERSON_LABELS):
@@ -1178,9 +1203,18 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 number = issue.get('number')
                 if isinstance(repository, str) and repository and type(number) is int:
                     person.setdefault(repository, set()).add(number)
+        comment_numbers = {repository: set(numbers) for repository, numbers in person.items()}
+        for key in settle_candidates:
+            issue = issues.get(key)
+            if not isinstance(issue, dict):
+                continue
+            repository = issue.get('repository')
+            number = issue.get('number')
+            if isinstance(repository, str) and repository and type(number) is int:
+                comment_numbers.setdefault(repository, set()).add(number)
         comments = {}
-        for repository in sorted(person):
-            numbers = sorted(person[repository])
+        for repository in sorted(comment_numbers):
+            numbers = sorted(comment_numbers[repository])
             for start in range(0, len(numbers), COMMENTS_TOGETHER):
                 chunk = numbers[start:start + COMMENTS_TOGETHER]
                 found = _read_comments_group(round_, passing, repository, chunk)
@@ -1204,8 +1238,65 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
         states, candidates = preliminary(
             issues, classified, pairs, live, pr_links, comments, scripts, now, fallback,
             wait_trusted, trusted)
+        pending_claims = set()
+        settled_refusals = {}
+        settled = False
+        for key in sorted(settle_candidates):
+            issue = issues.get(key)
+            if issue is None:
+                continue
+            mapped_comments = [
+                {'author': ({'login': scripts.triage.author_login(node.get('author'))}
+                            if node.get('author') else None),
+                 'body': node.get('body'),
+                 'createdAt': node.get('createdAt'),
+                 'edit': {field: node.get(field)
+                          for field in ('author', 'lastEditedAt', 'editor')}}
+                for node in (comments.get(key) or []) if isinstance(node, dict)]
+            item = dict(issue, comments=mapped_comments)
+            try:
+                result = scripts.triage.settle_lapsed_claim(
+                    issue.get('repository'), item, scripts.settings['labels'], trusted, now,
+                    dry=getattr(round_, 'dry', False), run=round_.gh_read)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as err:
+                round_.count(
+                    'claim-settle-failed',
+                    f'{_issue_ref(issue)} {_cut(_one_line(err), 100)}')
+                continue
+            if result is None:
+                continue
+            if result.get('pending'):
+                pending_claims.add(key)
+                continue
+            if result.get('other_fleet'):
+                round_.count('other-fleet', _issue_ref(issue))
+                continue
+            claim = result['claim']
+            ref = _issue_ref(issue)
+            round_.count('claim-settled', f'{ref} released')
+            if getattr(round_, 'dry', False):
+                print(f'would settle {ref} released')
+            if not claim['assigned']:
+                issue['assignees'] = [
+                    assignee for assignee in (issue.get('assignees') or [])
+                    if not (isinstance(assignee, dict)
+                            and assignee.get('login') == claim['holder'])]
+            if (claim['ready'] and scripts.settings['labels']['primary_ready']
+                    not in _labels(issue, scripts)):
+                issue.setdefault('labels', []).append(
+                    {'name': scripts.settings['labels']['primary_ready']})
+            settled_refusals[key] = result['refusals']
+            settled = True
+        if settled:
+            states, candidates = preliminary(
+                issues, classified, pairs, live, pr_links, comments, scripts, now, fallback,
+                wait_trusted, trusted)
         by_repository = {}
         for key in candidates:
+            if key in settled_refusals:
+                continue
             issue = classified.get(key) or issues.get(key)
             if issue is None:
                 continue
@@ -1224,9 +1315,14 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
                 return free, allowed, False
             for number, pairs_for in found.items():
                 refusals[f'{repository}#{number}'.lower()] = pairs_for
+        for key, value in settled_refusals.items():
+            refusals[key] = value
         round_.waiting_results = waiting_results
         counts, issue_alarms, free_refs = finish(
             issues, states, candidates, refusals, pr_refs, counted_refs, scripts, now)
+        pending_keys = {f'claimed:{key}' for key in pending_claims}
+        issue_alarms = [alarm for alarm in issue_alarms
+                        if alarm.get('key') not in pending_keys]
         circle_nodes = {str(key).lower(): issue for key, issue in issues.items()}
         for node in nodes or ():
             if not isinstance(node, dict):
@@ -1292,6 +1388,7 @@ def _load_beside(name, path):
 
 
 def selftest():
+    import io
     import types
 
     here = os.path.dirname(os.path.abspath(__file__))
@@ -1313,6 +1410,7 @@ def selftest():
             'closed': ('wontfix', 'duplicate', 'invalid'),
             'ignore': ('repo-owners', 'outbound-pending', 'outbound-sent'),
             'ledger': 'repo-ledger',
+            'primary_ready': 'triaged',
         },
         'trust': {
             'organizations': ['o'],
@@ -1786,7 +1884,8 @@ def selftest():
                      board_fail=None, trust_fail=None, dry=False, notes=None, tally=None,
                      at=None, starts=(), word='-', snapshot=None, alive=(), running=(),
                      comments_by_number=None, refusal_events=None, per_owner=16,
-                     begin_outcome='started', sessions=None):
+                     begin_outcome='started', sessions=None, claim_pulls=None,
+                     blocked_by=()):
             self.notes = list(notes or [])
             self.tally = dict(tally or {})
             self.memory = {'starts': list(starts)}
@@ -1813,6 +1912,8 @@ def selftest():
             self._at = now if at is None else at
             self.comments_by_number = dict(comments_by_number or {})
             self.refusal_events = dict(refusal_events or {})
+            self.claim_pulls = dict(claim_pulls or {})
+            self.blocked_by = set(blocked_by)
             self.gh_read = self.make_reader(
                 comments_fail=comments_fail, refusals_fail=refusals_fail,
                 comments_fail_multi=comments_fail_multi,
@@ -1875,6 +1976,16 @@ def selftest():
                 round_.calls.append(args)
                 if args[:2] == ('api', '--paginate'):
                     return 'calef\n'
+                if args[:2] == ('pr', 'view'):
+                    key = f'{args[4]}#{args[2]}'
+                    if key not in round_.claim_pulls:
+                        raise deps.Failure('gh refused')
+                    state, closed_at, body = round_.claim_pulls[key]
+                    return json.dumps({'state': state, 'closedAt': closed_at,
+                                       'body': body})
+                if args[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                ('issue', 'close')):
+                    return ''
                 query = next((arg[len('query='):] for arg in args
                               if arg.startswith('query=')), '')
                 if 'comments(last:100)' in query:
@@ -1900,6 +2011,12 @@ def selftest():
 
                     def refusal_issue(number):
                         data = dict(empty)
+                        try:
+                            blocked = int(number) in round_.blocked_by
+                        except (TypeError, ValueError):
+                            blocked = False
+                        if blocked:
+                            data['blockedBy'] = {'nodes': [{'state': 'OPEN'}]}
                         events = round_.refusal_events.get(int(number)) \
                             if number is not None else None
                         if events:
@@ -2194,6 +2311,142 @@ def selftest():
                 free_alarm['first_seen'] if free_alarm else None),
                ((1, 0, False), 'ok', {'o/r#13': old_free},
                 'the credit word refused allows no start', stamp(now)))
+
+    # 12. lapsed lane claim settlement before the alarms.
+    local_fleet = scripts.triage._load_fleet_owner().local_fleet()
+    claim_pull_body = (
+        '**Lane:** `lane/a` · **Fleet:** `' + local_fleet
+        + '` · **Owner:** `opencode@host/agent` since 2026-12-30T00:00Z')
+    other_fleet_body = '**Lane:** `lane/a` · **Fleet:** `elsewhere`'
+    claim_marker = (
+        '<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 ready=yes -->')
+    eight_hours = stamp(now - datetime.timedelta(hours=8))
+    one_hour = stamp(now - datetime.timedelta(hours=1))
+    seven_hours = stamp(now - datetime.timedelta(hours=7))
+    release_merged = (
+        'Released by the pass: lane `lane/a` pull o/r#24 MERGED. '
+        'The label and assignee are as the claim found them.\n\n'
+        '<!-- issue-claim: release holder=calef -->')
+    release_closed = (
+        'Released by the pass: lane `lane/a` pull o/r#24 CLOSED. '
+        'The label and assignee are as the claim found them.\n\n'
+        '<!-- issue-claim: release holder=calef -->')
+    settle_writes = [
+        ('issue', 'edit', '7', '-R', 'o/r', '--add-label', 'triaged'),
+        ('issue', 'comment', '7', '-R', 'o/r', '--body', release_merged),
+        ('issue', 'edit', '7', '-R', 'o/r', '--remove-assignee', 'calef')]
+    settle_writes_closed = [
+        settle_writes[0],
+        ('issue', 'comment', '7', '-R', 'o/r', '--body', release_closed),
+        settle_writes[2]]
+
+    def merged_event(merged_at):
+        return [{
+            '__typename': 'CrossReferencedEvent',
+            'source': {'number': 24, 'state': 'MERGED',
+                       'body': '**Lane:** `lane/a`\n\nPart of o/r#7',
+                       'headRefName': 'lane/7-a', 'isCrossRepository': False,
+                       'repository': {'nameWithOwner': 'o/r'},
+                       'author': {'__typename': 'User', 'login': 'm'},
+                       'mergedAt': merged_at}}]
+
+    def run_settlement(claim_pulls, refusal_events=None, blocked_by=(),
+                       dry=False, comments_nodes=None):
+        with tempfile.TemporaryDirectory() as temp:
+            passing = FakePassing(temp)
+            comments_by_number = (
+                {7: [comment(claim_marker, author='calef')]}
+                if comments_nodes is None else comments_nodes)
+            round_ = FakeRound(
+                temp, passing,
+                {'issues': as_map([issue(7, status='Todo',
+                                         assignees=('calef',))]), 'edges': []},
+                [], comments_by_number=comments_by_number,
+                claim_pulls=claim_pulls, blocked_by=blocked_by,
+                refusal_events=refusal_events or {}, dry=dry)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                result = issue_states(round_, passing, scripts, 0, 10, 5)
+            status, saved = read_state(temp)
+            return result, status, saved, round_, out.getvalue()
+
+    def issue_calls(round_):
+        return [call for call in round_.calls if call[:1] == ('issue',)]
+
+    def alarm_keys(saved):
+        return [alarm['key'] for alarm in saved['alarms']]
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('MERGED', eight_hours, claim_pull_body)},
+        refusal_events={7: merged_event(eight_hours)})
+    expect('case 12: a merged Part of lane claim settles before the alarms',
+           (result, status, 'claimed:o/r#7' in alarm_keys(saved),
+            'merged-part:o/r#7' in alarm_keys(saved),
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_),
+            any(call[:2] == ('issue', 'close') for call in round_.calls)),
+           ((0, 5, False), 'ok', False, True, True, settle_writes, False))
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('MERGED', eight_hours, claim_pull_body)},
+        refusal_events={7: merged_event(eight_hours)}, blocked_by={7})
+    expect('case 12: a merged Part of lane claim with a blocker waits',
+           (result, status, saved['alarms'], saved['counts'][WAITS_ISSUE],
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_),
+            any(call[:2] == ('issue', 'close') for call in round_.calls)),
+           ((0, 5, False), 'ok', [], 1, True, settle_writes, False))
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('CLOSED', eight_hours, claim_pull_body)})
+    expect('case 12: a closed lane claim settles to free',
+           (result, status, 'claimed:o/r#7' in alarm_keys(saved),
+            saved['counts'][FREE], saved['alarms'],
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_),
+            any(call[:2] == ('issue', 'close') for call in round_.calls)),
+           ((0, 5, False), 'ok', False, 1, [], True, settle_writes_closed, False))
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('MERGED', one_hour, claim_pull_body)},
+        refusal_events={7: merged_event(one_hour)})
+    expect('case 12: a claim pull closed an hour ago is pending and raises no claimed alarm',
+           (result, status, 'claimed:o/r#7' in alarm_keys(saved),
+            saved['alarms'], ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_)),
+           ((0, 5, False), 'ok', False, [], False, []))
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('CLOSED', seven_hours, claim_pull_body)})
+    expect('case 12: a claim pull closed seven hours ago is settled',
+           (('claim-settled', 'o/r#7 released') in round_.counts,
+            saved['counts'][FREE], issue_calls(round_)),
+           (True, 1, settle_writes_closed))
+
+    result, status, saved, round_, _ = run_settlement({}, comments_nodes={})
+    expect('case 12: a hand assignment keeps its claimed alarm',
+           (result, status, 'claimed:o/r#7' in alarm_keys(saved),
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_)),
+           ((0, 5, False), 'ok', True, False, []))
+
+    result, status, saved, round_, _ = run_settlement(
+        {'o/r#24': ('MERGED', eight_hours, other_fleet_body)},
+        refusal_events={7: merged_event(eight_hours)})
+    expect('case 12: another fleet claim pull is counted and left alone',
+           (result, status, ('other-fleet', 'o/r#7') in round_.counts,
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_)),
+           ((0, 5, False), 'ok', True, False, []))
+
+    result, status, saved, round_, out = run_settlement(
+        {'o/r#24': ('MERGED', eight_hours, claim_pull_body)},
+        refusal_events={7: merged_event(eight_hours)}, dry=True)
+    expect('case 12: a dry run prints would settle and writes nothing',
+           (result, status, 'would settle o/r#7 released' in out,
+            ('claim-settled', 'o/r#7 released') in round_.counts,
+            issue_calls(round_), saved),
+           ((0, 5, False), 'missing', True, True, [], None))
 
     # 11. alarm_held, eligible_alarms, brief_text, merge_state second/filed, shared-files,
     # valid_state and start_alarms.

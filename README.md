@@ -1722,7 +1722,8 @@ alarm, or `issue states: no pass has read them` or `issue states: unread`
 an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
 when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
-board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+board, the comments of person-hold issues and of assigned issues with no live lane or open pull
+request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
@@ -1743,9 +1744,16 @@ reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gi
 each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
 pull request on another in the same repository (a `shared-files` alarm), and for each free issue
 that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
-RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
-for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
-and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+RULE"). Before the alarms are computed it settles a lapsed lane claim of an assigned issue with no
+live lane or open pull request: it adds `triaged` when the claim had `ready=yes`, posts the release
+comment with the release marker, and removes the assignee unless the claim had `assigned=yes`; it
+never closes an issue. A claim pull closed or merged less than `CLAIM_QUIET_HOURS` ago, or a
+merged refusal line newer than that, writes nothing and raises no `claimed` alarm; a claim pull of
+another fleet writes nothing and is counted `other-fleet`; a hand assignment is left alone. It
+counts `claim-settled`, `claim-settle-failed` and `other-fleet`, and a dry run prints `would settle
+<ref> released`. It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm
+engineer for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`,
+`alarm-rests` and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
@@ -1828,10 +1836,15 @@ itself, and the issue-state step reads them through `Round.review_trust` for
 reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
 one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
 `not-triaged` do not settle (one request for each 20 in a repository, at least one for each
-repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
-for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
-more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
-else read them. When a waiting review or a queued request names an issue or a pull request, a pass reads
+repository that holds one, halved on failure). The step also reads the comments of assigned issues
+with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
+with the person-hold comments), and for each candidate its claim pull request state and body (one
+`gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
+comment and the unassignment for each settled claim. At the measured snapshot that is 27 calls of
+`gh` for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up
+to 4 more for the board (1), the open issues (1 paginated call) and the member lists (2) when
+nothing else read them. That measured call count predates the settlement reads. When a waiting
+review or a queued request names an issue or a pull request, a pass reads
 the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
 open board when no other step has, to store its order fields; the issue-state step has normally
 read the graph and the board already when they are needed, and the waiting graph and the open board
