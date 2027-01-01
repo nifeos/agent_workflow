@@ -27386,7 +27386,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     with scratch() as home:
                         set_policy(slots=1)
                         live_row_state()
-                        wake_session = sid('w')
+                        wake_session = sid('w') + str(os.getpid())
                         store_path = os.environ['OPENCODE_DB']
                         os.makedirs(os.path.dirname(store_path), exist_ok=True)
                         with contextlib.closing(sqlite3.connect(store_path)) as db:
@@ -27448,16 +27448,20 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             while (not ready() and child.poll() is None
                                    and time.monotonic() < deadline):
                                 time.sleep(0.01)
-                            r = passing(Board())
+                            was_ready = ready() and child.poll() is None
+                            r = passing(Board()) if was_ready else None
                             pass_log = read('pass.log') or ''
                             try:
                                 with open(tmux_log, encoding='utf-8') as handle:
                                     tmux_text = handle.read()
                             except FileNotFoundError:
                                 tmux_text = ''
-                            got = (r.code,
+                            got = (r.code if r is not None else 'child not ready',
                                    f'woke {wake_session} {stamp(now)}' in pass_log,
                                    f'send-keys -t %5 -l {wake_step.WAKE_LINE}' in tmux_text)
+                            if not got[1]:
+                                got += ([line for line in pass_log.splitlines()
+                                         if 'wake' in line],)
                         finally:
                             child.kill()
                             child.wait()
