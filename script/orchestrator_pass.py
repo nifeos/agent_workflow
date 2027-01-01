@@ -17202,7 +17202,7 @@ def selftest(junior, module, chosen_part):
                     write_usage(week=0.89)
                     r = passing(week_gh([3, 4, 5, 6]))
                     expect('week sonnet 0.89 all four start',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             [part for part in r.parts if part.startswith('claude-')]),
                            (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5', 'nifeos/r#6'], []))
 
@@ -17210,7 +17210,7 @@ def selftest(junior, module, chosen_part):
                     write_usage(week=0.90)
                     r = passing(week_gh([3, 4, 5, 6]))
                     expect('week sonnet 0.90 holds the medium lane',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             f'claude-week-wait 1 ({week_reason_text})' in r.parts,
                             'nifeos/r#6' in entries(), 'sonnet-rests' in r.line,
                             'sonnet-failed' in r.line,
@@ -17219,7 +17219,7 @@ def selftest(junior, module, chosen_part):
                             False, False))
                     r2 = passing(week_gh([3, 4, 5, 6]), at=later(1))
                     expect('week sonnet 0.90 holds it next pass',
-                           (sorted(call[-1] for call in sonnet_starts_in(r2)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r2)),
                             f'claude-week-wait 1 ({week_reason_text})' in r2.parts,
                             'nifeos/r#6' in entries()),
                            ([], True, False))
@@ -17237,7 +17237,7 @@ def selftest(junior, module, chosen_part):
                     write_usage(week=0.90)
                     r = passing(week_gh([8]))
                     expect('week sonnet 0.90 red main starts',
-                           ([call[-1] for call in sonnet_starts_in(r)],
+                           ([call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)],
                             [part for part in r.parts if part.startswith('claude-week-wait')]),
                            (['nifeos/r#8'], []))
 
@@ -17247,7 +17247,7 @@ def selftest(junior, module, chosen_part):
                     note = (f'claude-usage-old (read {before_reset} before the reset '
                             f'{passed_reset})')
                     expect('week sonnet after reset all four start',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)), note in r.parts,
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)), note in r.parts,
                             [part for part in r.parts if part.startswith('claude-week-wait')]),
                            (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5', 'nifeos/r#6'], True, []))
 
@@ -17257,7 +17257,7 @@ def selftest(junior, module, chosen_part):
                     reason = (f'Claude week limit 0.90 reached (week 0.90); '
                               f'reset {passed_reset}')
                     expect('week sonnet fresh record after reset limits again',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             f'claude-week-wait 1 ({reason})' in r.parts),
                            (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5'], True))
 
@@ -17265,7 +17265,7 @@ def selftest(junior, module, chosen_part):
                     write_usage(week=0.90)
                     r = passing(week_gh([3, 5]))
                     expect('week sonnet cap at limit',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             'sonnet-bound 1 (nifeos/r#5 1 of 1 Claude seniors run)' in r.parts),
                            (['nifeos/r#3'], True))
 
@@ -17273,7 +17273,7 @@ def selftest(junior, module, chosen_part):
                     clear_usage()
                     r = passing(week_gh([3, 5]))
                     expect('week sonnet claude_seniors cap',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             'sonnet-bound 1 (nifeos/r#5 1 of 1 Claude seniors run)' in r.parts,
                             'claude-usage-unread (missing)' in r.parts),
                            (['nifeos/r#3'], True, True))
@@ -17282,7 +17282,7 @@ def selftest(junior, module, chosen_part):
                     clear_usage()
                     r = passing(week_gh([3, 5]))
                     expect('week sonnet claude_seniors 0 does not cap',
-                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                           (sorted(call[call.index('--pull-request') + 1] for call in sonnet_starts_in(r)),
                             [part for part in r.parts if part.startswith('sonnet-bound')]),
                            (['nifeos/r#3', 'nifeos/r#5'], []))
 
@@ -26602,7 +26602,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     def files():
                         found = {}
                         for name in sorted(os.listdir(folder(module))):
-                            with open(os.path.join(folder(module), name), 'rb') as f:
+                            path = os.path.join(folder(module), name)
+                            if path == usage_path():
+                                continue  # the harness writes the fixture usage file
+                            with open(path, 'rb') as f:
                                 found[name] = f.read()
                         return found
 

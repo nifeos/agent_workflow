@@ -6428,6 +6428,13 @@ def selftest_week(check, home):
             ran.clear()
             code, out, err = run(arguments(name), name=name)
             queued.append((code, out, len(ran)))
+            if name == pr5:
+                # pin pr5 as older so the one order of work puts pr4 second, whatever the second
+                state = orchestrator.snapshot()
+                for entry in orchestrator.reviews(state):
+                    if entry.get('pull_request') == pr5:
+                        entry['queued'] = old
+                orchestrator.save_state(state_path, state)
         check('week 0.90 medium and medium-security queue',
               queued,
               [(4, [f'event {pr5} review-queued 1 ({reason})'], 0),
