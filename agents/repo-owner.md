@@ -121,8 +121,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
    `triage.py revisit <owner>/<repo>`, `triage.py missing <owner>/<repo>`, `triage.py claimed
    <owner>/<repo>`, `triage.py pieces <owner>/<repo>`, `triage.py escaped <owner>/<repo>`, the
-   fill, then `triage.py inbox <owner>/<repo>`) before or after its item; a
-   one-item brief cannot narrow the run past this step.
+   fill, then `triage.py inbox <owner>/<repo>`) before or after its item.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
    the ledger's Health records the day of the last run and its exit status, and a day already
@@ -140,11 +139,11 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    yours; else leave it. When the wait is over, release the hold label with `triage.py release
    <owner>/<repo> <N> --label <label>`. Only then run `deps.py migrate <owner>/<repo>`
    ("Dependencies").
-7. Top up before you report, whatever item the brief names: after the item and the triage step,
-   and before the ledger update and the report, launch lanes for the launchable issues as "The
-   top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
-   cannot narrow the run past this step. A triage-only run ("Triage") is the one run that does not
-   top up.
+7. Top up before you report, whatever the brief names: after the item and triage, and before the
+   ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
+   the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
+   `seat_skip` seat, which starts only that lane. A triage-only run ("Triage") also does not top
+   up.
 
 ## The roadmap
 
@@ -295,10 +294,11 @@ or a shepherd close the pull request with `script/close_pull_request <pr> --done
 <left>`; its branch stays.
 
 An issue labelled `escaped-defect` with no field takes its first level from its Severity, with
-`high` giving `urgent`. `inbox` writes that level to
-the native `Priority` field, not the body, and never raises or lowers a set field, even below the
-Severity; a level set later by a person or `set-priority` is kept. It handles authors inside and
-outside `[trust]` alike. The rule and Severity rubric are in `skills/escaped-defects/SKILL.md`.
+`high` giving `urgent`. `inbox` writes that level to the native `Priority` field, not the body,
+never lowers a set field, and raises one to `urgent` for a trusted `main-red` label; a level set
+later by a person or `set-priority` is kept. The rubric is in `skills/escaped-defects/SKILL.md`.
+
+A trusted `main-red` label makes any issue `urgent`, and nothing lowers it while it stands.
 
 `inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
@@ -310,7 +310,7 @@ issue changes. Set the right one, higher or lower, with `triage.py set-priority 
 to go below what an open issue that waits behind the issue needs; it leaves a level that a person
 set by hand, where the owner comments on the issue instead. `triage.py set-priority` accepts
 `urgent` for work that meets the definition and is not an escaped defect; an escaped defect takes
-`urgent` only with Severity `high`. Broken merged code is filed as an escaped defect. When the
+`urgent` only with Severity `high` or `main-red`. Broken merged code is filed as an escaped defect. When the
 roadmap shows that an accepted issue's priority is too low, or an issue that waits on it has a
 higher one, set it higher the same way.
 
@@ -1001,7 +1001,7 @@ brief, or let the hook or the launcher write it.
 
 ## The top-up
 
-Every owner run except a triage-only run ends its work by topping up. The throttle is the
+Every owner run except a triage-only or `seat_skip` one ends its work by topping up. The throttle is the
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
 

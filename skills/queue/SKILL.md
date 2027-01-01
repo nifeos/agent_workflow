@@ -1143,23 +1143,24 @@ skill forbids. The session leaves such a direction undone and says so in its rep
 
 A red main lifts a repository's rest. Each pass (every 5 minutes with the timer) files or names a
 `main-red` issue for each repository of both organizations where a workflow's newest completed push
-run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever else files one sets
-`main-red` on it, creating a missing label with `agents/repo-owner/scripts/palette.py create
-<owner>/<repo> main-red`. It counts only from a trusted author
-(`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a bot in
-`[trust] bots` like `nife-smelter[bot]` included. Set it when you file: seats count from the
-issue's opening, so after two ended seats it lifts nothing. File a new one then. When such an issue is due (`script/orchestrator_pass.py`,
-"THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
-`nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
-unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
-the issue for `<owner>/<repo>#<N>`:
+run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever files one sets
+`main-red` (creating a missing one with `agents/repo-owner/scripts/palette.py create
+<owner>/<repo> main-red`) and Priority `urgent` in the same step. It counts only from a trusted
+author (`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a
+bot in `[trust] bots` like `nife-smelter[bot]` included. Triage raises it where missing or lower,
+for a label that a `[trust]` member or bot set, and nothing lowers it while it stands. Set it when
+filing: seats count from its opening, so one older than two ended seats lifts nothing; file a new
+one then. When due ("THE SEATS"), the next pass seats the repository's owner first, whatever rest
+or `nothing-new` stands; a hold, `seats_max`, the slots, the daily limit and the cap still apply.
+`seat_skip` does not hide it: a skipped repository is seated to start that lane alone, with no
+top-up. The issue-start step ignores it. A seat's brief adds:
 
 ```
 The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
 lane before any other.
 ```
 
-The orchestrator's session, where it seats, does the same.
+The orchestrator's session does the same.
 
 A pass also seats a repository for an issue that an open pull request waits for, after those with a
 due `main-red` issue (`script/orchestrator_pass.py`, "A blocker of open work"). The brief then has
