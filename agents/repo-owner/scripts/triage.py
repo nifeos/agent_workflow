@@ -291,10 +291,6 @@ read that raises `Failure` prints
 `triage: #<number>: claim pull not read` on standard error, prints no line for that issue, and keeps
 the exit code 0.
 
-`lapsed_claims` reads the assigned issues of an already-read list in one GraphQL read and makes
-none when there is no candidate; it falls back to one read per candidate when GitHub refuses the
-batch.
-
 `settle_lapsed_claim` settles a lapsed lane claim of an assigned issue that has no live lane or
 open pull request: it adds the configured ready label when the claim had `ready=yes` and the issue
 lacks it, posts the release comment with the release marker, and removes the assignee unless the
@@ -419,37 +415,35 @@ BUGS.
 15. A level that a person sets by hand to `initial_priority`, or to the last recorded level, is not
     told from an agent's.
 16. A body Priority line or `### Priority` section is ignored.
-17. An assignment that a person keeps, with no claim comment, reads as lapsed, so the pass seats an
-    owner for it `CLAIM_SEATS` times in each `CLAIM_HOURS` while it stands.
-18. The waiting graph search reads at most 1000 open issues, since GitHub search returns no more.
-19. An edge to or from a pull request is ignored, so a chain through a pull request is not followed,
+17. The waiting graph search reads at most 1000 open issues, since GitHub search returns no more.
+18. An edge to or from a pull request is ignored, so a chain through a pull request is not followed,
     and a `Blocks:` line in a pull request body is not read.
-20. `deps.refusals` reads native blockers only, so `blockers` takes an issue blocked only by a text
+19. `deps.refusals` reads native blockers only, so `blockers` takes an issue blocked only by a text
     line as startable.
-21. A circle is printed by `triage.py` and not written to any issue.
-22. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
+20. A circle is printed by `triage.py` and not written to any issue.
+21. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
     still counts an issue that a `Not before:` line holds.
-23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
+22. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
     hides a later `Not before:` line. So does a code block that opens on a list item's own line,
     such as `- ```sh`, since only its closing marker is seen.
-24. A level raised by `inbox` for a `main-red` label or set by the record follow-up has no
+23. A level raised by `inbox` for a `main-red` label or set by the record follow-up has no
     `Priority set to <word>: <reason>` record comment, so after the label is removed
     `set-priority` reads it as set by hand; posting the comment on the issue restores the record.
-25. A `main-red` label whose timeline fills `TIMELINE_PAGES` pages reads as not trusted, and a
+24. A `main-red` label whose timeline fills `TIMELINE_PAGES` pages reads as not trusted, and a
     timeline read failure ends `inbox` with exit 1.
-26. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
+25. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
     bots`; see nifeos/agent_workflow#1117.
-27. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
-28. A label changed between the search and `inbox` is still passed to `inbox`.
-29. `result['issues']` is the list before `inbox` labelled any of it.
-30. An acceptance read that keeps failing makes its repository be read at every pass, since
+26. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
+27. A label changed between the search and `inbox` is still passed to `inbox`.
+28. `result['issues']` is the list before `inbox` labelled any of it.
+29. An acceptance read that keeps failing makes its repository be read at every pass, since
     `result['unread']` keeps its `triage_seen` entry `more` true.
-31. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
+30. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
     issue assigned with no standing claim; nothing retries it, so it raises the `claimed` alarm and
     that alarm's engineer unassigns it. Any other failed write leaves the claim standing and the
     next pass retries.
-32. A merged closing pull request that left the issue open holds the claim.
-33. A claim with no pull request names no fleet, so any fleet's pass may release it.
+31. A merged closing pull request that left the issue open holds the claim.
+32. A claim with no pull request names no fleet, so any fleet's pass may release it.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -465,8 +459,8 @@ lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provision
 2026-12-26 (UTC) in nifeos/agent_workflow#724. The command claimed, CLAIM_MARKER, CLAIM_FIELD,
 CLAIM_QUIET_HOURS, CLAIM_PERSON_DAYS, in_trusted_org, comment_time, trusted_triage_time,
 standing_claim, pull_state and claim_lapsed, and the setting host_days, are provisional, minted
-2026-12-26 (UTC) in nifeos/agent_workflow#705. `lapsed_claims` and `pull_ref_parts` are
-provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757. The command revisit, with
+2026-12-26 (UTC) in nifeos/agent_workflow#705. `pull_ref_parts` is provisional, minted
+2026-12-27 (UTC) in nifeos/agent_workflow#757. The command revisit, with
 REVISIT_DAYS, REVISIT_LIMIT, updated_at and old_issues, is provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#713. open_issues is provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#448. priority_text, print_circles and the command blockers are provisional,
@@ -1515,166 +1509,6 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
                 hours=CLAIM_QUIET_HOURS):
             return None
     return detail
-
-
-def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
-    """The `(found, unread)` of the accepted assigned issues of `items` whose claim has lapsed:
-    `(number, detail)` in `items` order, and the numbers whose claim read failed; one GraphQL
-    read, none when there is no candidate, with one read per candidate when GitHub refuses the
-    batch."""
-    import deps  # here, since deps imports this module
-    if current is None:
-        current = now()
-    base = run or gh
-
-    def run(*args, input_text=None):
-        try:
-            return base(*args) if input_text is None else base(*args, input_text=input_text)
-        except Failure:
-            raise
-        except Exception as err:
-            raise Failure(str(err))
-
-    ignored = set(labels.get('ignore', ()))
-    holds = set(labels['holds'])
-    closed_labels = set(labels['closed'])
-    candidates = []
-    for issue in items:
-        found = names(issue)
-        if (found & ignored or found & holds or labels['ledger'] in found
-                or found & closed_labels or not issue.get('assignees')):
-            continue
-        if not issue_accepted(repo, issue, trusted, run=run):
-            continue
-        if 'OPEN' in (issue.get('closed_by') or ()):
-            continue
-        candidates.append(issue)
-    if not candidates:
-        return [], []
-    owner, _, name = repo.partition('/')
-    groups = {}
-    order = []
-
-    def group_of(group_owner, group_name):
-        key = f'{group_owner}/{group_name}'.lower()
-        if key not in groups:
-            groups[key] = {'owner': group_owner, 'name': group_name,
-                           'issues': [], 'pulls': []}
-            order.append(key)
-        return key
-
-    repo_key = group_of(owner, name)
-    issue_alias = {}
-    for index, issue in enumerate(candidates):
-        alias = f'i{index}'
-        issue_alias[issue['number']] = alias
-        groups[repo_key]['issues'].append((alias, issue['number']))
-    pull_alias = {}
-    pull_groups = {}
-    pull_for_issue = {}
-    malformed_pull = {}
-    for issue in candidates:
-        number = issue['number']
-        claim = standing_claim(issue, trusted)
-        if claim is not None and claim.get('pull'):
-            ref = claim['pull']
-            parts = pull_ref_parts(ref)
-            if parts is None:
-                malformed_pull[number] = Failure(
-                    f'{ref!r}: expected <owner>/<repo>#<N>')
-            else:
-                _repo, powner, pname, pnumber = parts
-                if ref not in pull_alias:
-                    alias = f'p{len(pull_alias)}'
-                    pull_alias[ref] = alias
-                    key = group_of(powner, pname)
-                    groups[key]['pulls'].append((alias, pnumber))
-                    pull_groups[ref] = key
-                pull_for_issue[number] = ref
-    ralias_of = {key: f'r{index}' for index, key in enumerate(order)}
-    timeline_fields = (
-        'timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{'
-        '... on CrossReferencedEvent{source{... on PullRequest{number state body '
-        'headRefName mergedAt isCrossRepository author{__typename login} '
-        'repository{nameWithOwner}}}}}}')
-    parts = []
-    for key in order:
-        group = groups[key]
-        fields = []
-        for alias, number in group['issues']:
-            fields.append(f'{alias}:issue(number:{number}){{{timeline_fields}}}')
-        for alias, number in group['pulls']:
-            fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt body}}')
-        parts.append(
-            f'{ralias_of[key]}:repository(owner:' + json.dumps(group['owner']) +
-            ',name:' + json.dumps(group['name']) + '){' + ' '.join(fields) + '}')
-    query = 'query Claims{' + ' '.join(parts) + '}'
-    try:
-        out = run('api', 'graphql', '-f', 'query=' + query)
-    except Failure:
-        found, unread = [], []
-        for issue in candidates:
-            try:
-                detail = claim_lapsed(repo, issue, trusted, current, run=run)
-            except Failure:
-                unread.append(issue['number'])
-                continue
-            if detail is not None:
-                found.append((issue['number'], detail))
-        return found, unread
-    try:
-        answer = json.loads(out)
-    except (ValueError, TypeError):
-        raise Failure('the claim read is malformed')
-    if not isinstance(answer, dict) or not isinstance(answer.get('data'), dict):
-        raise Failure('the claim read is malformed')
-    data = answer['data']
-    issue_refusals = {}
-    for issue in candidates:
-        number = issue['number']
-        ralias = ralias_of[repo_key]
-        repository = data.get(ralias)
-        node = repository.get(issue_alias[number]) if isinstance(repository, dict) else None
-        try:
-            if not isinstance(node, dict):
-                raise TypeError
-            timeline = node['timelineItems']
-            events = timeline['nodes'] if isinstance(timeline, dict) else None
-            if not isinstance(events, list):
-                raise TypeError
-            issue_refusals[number] = deps.lane_refusals(repo, number, events, trusted)
-        except Failure as err:
-            issue_refusals[number] = err
-        except (AttributeError, KeyError, TypeError):
-            issue_refusals[number] = Failure(
-                f'{repo}#{number}: the read of test 4 is malformed')
-    pull_results = {}
-    for ref, alias in pull_alias.items():
-        ralias = ralias_of[pull_groups[ref]]
-        repository = data.get(ralias)
-        node = repository.get(alias) if isinstance(repository, dict) else None
-        if isinstance(node, dict) and node.get('state') in ('OPEN', 'CLOSED', 'MERGED'):
-            pull_results[ref] = (node['state'], node.get('closedAt'), node.get('body'))
-        else:
-            pull_results[ref] = Failure(f'{ref}: the pull request state is malformed')
-    found, unread = [], []
-    for issue in candidates:
-        number = issue['number']
-        if number in malformed_pull:
-            pull = malformed_pull[number]
-        elif number in pull_for_issue:
-            pull = pull_results[pull_for_issue[number]]
-        else:
-            pull = None
-        try:
-            detail = claim_lapsed(repo, issue, trusted, current,
-                                  pull=pull, refusals=issue_refusals[number])
-        except Failure:
-            unread.append(number)
-            continue
-        if detail is not None:
-            found.append((number, detail))
-    return found, unread
 
 
 def release_comment(claim, state):
@@ -4541,225 +4375,6 @@ def selftest():
                      '')))
             finally:
                 globals()['now'] = claim_saved_now
-
-            def lapsed_fake(states, parts, fail_batch, calls):
-                def fake(*args, input_text=None):
-                    calls.append(args)
-                    if args[:2] == ('pr', 'view'):
-                        key = f'{args[4]}#{args[2]}'
-                        if key not in states:
-                            raise Failure('gh refused')
-                        state, closed_at = states[key]
-                        return json.dumps({'state': state, 'closedAt': closed_at})
-                    if args[:2] == ('api', 'graphql'):
-                        query_arg = next(a for a in args if a.startswith('query='))
-                        if query_arg == 'query=' + deps.REFUSALS_QUERY:
-                            return json.dumps({'data': {'repository': {'issue': {
-                                'blockedBy': {'nodes': []},
-                                'closedByPullRequestsReferences': {'nodes': []},
-                                'timelineItems': {'nodes': []}}}}})
-                        query = query_arg[len('query='):]
-                        if query.startswith('query Claims'):
-                            if 'mergedAt isCrossRepository author{__typename login} ' not in query:
-                                raise AssertionError(
-                                    'the claims query lacks the pull request fields')
-                            if fail_batch:
-                                raise Failure('claim read refused')
-                            data = {}
-                            for block in re.finditer(
-                                    r'(r\d+):repository\(owner:"([^"]*)",'
-                                    r'name:"([^"]*)"\)\{', query):
-                                ralias, owner, name = block.groups()
-                                depth, end = 0, None
-                                for position in range(block.end() - 1, len(query)):
-                                    if query[position] == '{':
-                                        depth += 1
-                                    elif query[position] == '}':
-                                        depth -= 1
-                                        if depth == 0:
-                                            end = position
-                                            break
-                                text = query[block.end():end]
-                                answer = data.setdefault(ralias, {})
-                                for alias, number in re.findall(
-                                        r'(i\d+):issue\(number:(\d+)\)', text):
-                                    answer[alias] = {'timelineItems': {'nodes': [
-                                        {'source': pull}
-                                        for pull in parts.get(int(number), [])]}}
-                                for alias, number in re.findall(
-                                        r'(p\d+):pullRequest\(number:(\d+)\)', text):
-                                    state = states.get(f'{owner}/{name}#{number}')
-                                    answer[alias] = (
-                                        None if state is None else
-                                        {'state': state[0], 'closedAt': state[1]})
-                            return json.dumps({'data': data})
-                    raise AssertionError(args)
-                return fake
-
-            def lapsed_case(fixture, states, parts=None, fail_batch=False):
-                calls = []
-                fake = lapsed_fake(states, parts or {}, fail_batch, calls)
-                got = lapsed_claims('o/r', fixture, labels, fleet_trust,
-                                    current=claim_now(), run=fake)
-                return calls, got
-
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')])],
-                {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')})
-            cases.append((
-                'lapsed_claims reports a merged claim pull in one read',
-                (len(calls), got),
-                (1, ([(1, 'lane `lane/a` pull o/r#24 MERGED')], []))))
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')])],
-                {'o/r#24': ('OPEN', None)})
-            cases.append((
-                'lapsed_claims omits an open claim pull',
-                (len(calls), got), (1, ([], []))))
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')]),
-                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_b, login='calef')])],
-                {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z'),
-                 'o/r#25': ('OPEN', None)})
-            cases.append((
-                'lapsed_claims reads two assigned issues in one query',
-                (len(calls), got),
-                (1, ([(1, 'lane `lane/a` pull o/r#24 MERGED')], []))))
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=())], {})
-            cases.append((
-                'lapsed_claims no assigned issue reads nothing',
-                (len(calls), got), (0, ([], []))))
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')]),
-                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_b, login='calef')])],
-                {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')},
-                fail_batch=True)
-            cases.append((
-                'lapsed_claims falls back when the batch is refused',
-                (sum(1 for call in calls if 'query Claims' in ' '.join(call)), got),
-                (1, ([(1, 'lane `lane/a` pull o/r#24 MERGED')], [2]))))
-            calls, got = lapsed_case(
-                [issue(9, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       assigned_at='2026-11-30T00:00:00Z')],
-                {},
-                parts={9: [{'number': 24, 'state': 'OPEN',
-                            'headRefName': 'lane/9-x',
-                            'body': '**Lane:** `lane/9-x`\n\nPart of o/r#9',
-                            'mergedAt': None, 'isCrossRepository': False,
-                            'repository': {'nameWithOwner': 'o/r'}}]})
-            cases.append((
-                'lapsed_claims omits an open lane pull',
-                (len(calls), got), (1, ([], []))))
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',)),
-                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',))],
-                {},
-                parts={1: [{'number': 24, 'state': 'OPEN',
-                            'headRefName': 'lane/1-x',
-                            'body': '**Lane:** `lane/1-x`\n\nPart of o/r#1',
-                            'mergedAt': None, 'isCrossRepository': True,
-                            'repository': {'nameWithOwner': 'o/r'}}]})
-            cases.append((
-                'lapsed_claims leaves one unreadable author to its own issue',
-                (len(calls), got),
-                (1, ([(2, 'assigned to @calef, no claim comment')], [1]))))
-
-            calls = []
-            got = lapsed_claims(
-                'o/r',
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       label_names=(sorted(labels['holds'])[0],)),
-                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       author={'login': 'stranger'})],
-                labels, fleet_trust,
-                run=lapsed_fake({}, {}, False, calls))
-            cases.append((
-                'lapsed_claims skips held and unaccepted issues without a claim read',
-                (got, any('query Claims' in ' '.join(call) for call in calls)),
-                (([], []), False)))
-
-            calls = []
-
-            def foreign_fake(*args, input_text=None):
-                calls.append(args)
-                if args[:2] == ('pr', 'view'):
-                    state, closed_at = {'o/r#24': (
-                        'MERGED', '2026-12-01T00:00:00Z')}[f'{args[4]}#{args[2]}']
-                    return json.dumps({'state': state, 'closedAt': closed_at})
-                if args[:2] == ('api', 'graphql'):
-                    query_arg = next(a for a in args if a.startswith('query='))
-                    if query_arg == 'query=' + deps.REFUSALS_QUERY:
-                        return json.dumps({'data': {'repository': {'issue': {
-                            'blockedBy': {'nodes': []},
-                            'closedByPullRequestsReferences': {'nodes': []},
-                            'timelineItems': {'nodes': []}}}}})
-                    if query_arg.startswith('query=query Claims'):
-                        raise RuntimeError('foreign')
-                raise AssertionError(args)
-
-            got = lapsed_claims(
-                'o/r',
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')])],
-                labels, fleet_trust, current=claim_now(), run=foreign_fake)
-            cases.append((
-                'lapsed_claims turns a foreign read error into a failure',
-                got, ([(1, 'lane `lane/a` pull o/r#24 MERGED')], [])))
-
-            claim_pull_zero = (
-                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#0 -->')
-            calls, got = lapsed_case(
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_zero, login='calef')])], {})
-            cases.append((
-                'lapsed_claims reports a malformed claim pull as unread',
-                got, ([], [1])))
-
-            def raw_fake(raw):
-                def fake(*args, input_text=None):
-                    if args[:2] == ('api', 'graphql'):
-                        query_arg = next(a for a in args if a.startswith('query='))
-                        if query_arg.startswith('query=query Claims'):
-                            return raw
-                    raise AssertionError(args)
-                return fake
-
-            malformed_answers = [
-                error_of(lambda raw=raw: lapsed_claims(
-                    'o/r',
-                    [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                           comments=[comment(claim_pull_a, login='calef')])],
-                    labels, fleet_trust, current=claim_now(), run=raw_fake(raw)))
-                for raw in ('not json', '[]')]
-            cases.append((
-                'lapsed_claims refuses a malformed answer',
-                malformed_answers, ['the claim read is malformed'] * 2))
-
-            raw_node_answer = json.dumps({'data': {'r0': {
-                'i0': None,
-                'i1': {'timelineItems': None},
-                'i2': {'timelineItems': {'nodes': []}},
-                'p0': {'state': 'MERGED', 'closedAt': '2026-12-01T00:00:00Z'},
-                'p1': None}}})
-            got = lapsed_claims(
-                'o/r',
-                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_a, login='calef')]),
-                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       assigned_at='2026-11-30T00:00:00Z'),
-                 issue(3, '2026-12-01T00:00:00Z', '', assignees=('calef',),
-                       comments=[comment(claim_pull_b, login='calef')])],
-                labels, fleet_trust, current=claim_now(), run=raw_fake(raw_node_answer))
-            cases.append((
-                'lapsed_claims lists a malformed node as unread',
-                got, ([], [1, 2, 3])))
 
             settle_claim = (
                 '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 ready=yes -->')
