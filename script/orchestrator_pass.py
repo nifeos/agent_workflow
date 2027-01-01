@@ -963,8 +963,9 @@ status` names a sweep or a watch run that a pass started after the commit of its
 holds the repository until its entry leaves `pass.json`. A pass that ends before the move, such as one of a paused fleet, begins the span of
 `not_moved_since` again. The query sees the newest 100 open issues,
 so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
-counted: the next one starts an hour later. An entry of `seat_skip` that names no repository with a
-ledger is not reported, so a misspelled one skips nothing. A `move` that is stopped or fails during its checkout can leave changed files and
+counted: the next one starts an hour later. An entry of `seat_skip` that names no active repository
+of either organization is not reported, so a misspelled one skips nothing. A `move` that is stopped
+or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
 the checkout right. A changed file in a checkout that is on `main` ends each pass as `on-branch`,
 without its name. New work that is refused a kept slot joins the queue, and in a later pass the
@@ -1006,8 +1007,9 @@ A failed `schedule` or `workflow_dispatch` run is not red. A workflow with no ru
 `MAIN_RED_PAGE` (30) push runs of a repository is not seen, and a removed or renamed workflow whose
 last run failed stays red until that run leaves those 30. The repository list is cached for an hour,
 so a repository created or moved then is not checked until it is read again. A repository without a
-ledger issue is not seated by the pass for its `main-red` issue. A closed `main-red` issue is not
-filed again for the same failed run while that run stands. One closed before every push run of its
+ledger issue is seated by the pass for its `main-red` issue like any other active repository. A
+closed `main-red` issue is not filed again for the same failed run while that run stands. One closed
+before every push run of its
 fix has completed can be followed by a second issue for the same break, when the newest failed run
 is then one that `red_runs` does not hold. `pass.lock` covers one host, so two hosts whose timers
 both run can each file an issue for the same run. The step added about 75 s to a pass over 60

@@ -1298,7 +1298,7 @@ After the standing lines, `deadline` lines name each pull request open over six 
 
 The repo-owner role spreads one repository at a time: one seat for one repository, one session per
 seat, and the next repository is named only after the previous seat's first report shows the gate
-below. Once a repository has a ledger, the seating pass in "Seating owners" seats its owners.
+below. The seating pass in "Seating owners" seats the active repositories of both organizations.
 
 ### The order
 
