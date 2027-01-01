@@ -33,16 +33,16 @@ wrappers, are left out of the can-run lines by `lines_left_out`.
 
 `shard` computes the units of <base-checkout> and <head-checkout> together, gives each a weight
 from the table `WEIGHTS` (seconds; whole-script values are from the coverage run of #1155, the
-larger of base and head, and the two scripts with parts carry derived sums of their part times; a
-script with parts splits its weight across its parts; a unit not named there has `DEFAULT_WEIGHT`),
-and places the units in order of decreasing weight into the lightest of N shards, ties to the
-lowest shard. It prints the JSON list of `[script, part]` of shard K (1 to N), so every runner
-computes the same assignment. A new heavy unit is one unit and sets the floor of its shard.
-`measure --units` reads such a list, runs the units that exist in the checkout (a unit missing
-from that side is skipped) and writes a partial result: the fields of a result, `python`,
-`failed`, `retried` and `scripts`, plus `units`, the list of `{script, part, status, first}` for
-each unit run. Without `--units`, `measure` runs all units and writes the result alone, without
-`units`.
+larger of base and head, and the two scripts with parts carry conservative upper bounds above the
+observed part-time sums; a script with parts splits its weight across its parts; a unit not named
+there has `DEFAULT_WEIGHT`), and places the units in order of decreasing weight into the lightest
+of N shards, ties to the lowest shard. It prints the JSON list of `[script, part]` of shard K (1 to
+N), so every runner computes the same assignment. A new heavy unit is one unit and sets the floor
+of its shard. `measure --units` reads such a list, runs the units that exist in the checkout (a
+unit missing from that side is skipped) and writes a partial result: the fields of a result,
+`python`, `failed`, `retried` and `scripts`, plus `units`, the list of
+`{script, part, status, first}` for each unit run. Without `--units`, `measure` runs all units and
+writes the result alone, without `units`.
 
 `merge` joins the partial results of one side into one result in the form of a result: the `run`
 lines of each script are joined, the `lines` of a script must be the same in every partial, a
@@ -108,9 +108,9 @@ LIMIT = 1500
 NOISE = 3
 JOBS = 2
 # Seconds of a unit. Whole-script values are from the coverage run of #1155 (the larger of base and
-# head); the two scripts with parts carry derived sums of their part times under the recorder, not
-# whole-script times printed in that run, and their parts share the whole. A unit not listed has
-# DEFAULT_WEIGHT, the average measured unit.
+# head). The two scripts with parts carry conservative upper bounds, not whole-script times from
+# that run and above the part-time sums in the sharded runs, so their parts share the whole. A unit
+# not listed has DEFAULT_WEIGHT, the average measured unit.
 WEIGHTS = {
     "script/opencode_junior": 1900.0,
     "script/canary": 587.8,
@@ -1247,11 +1247,16 @@ def selftest_merge(top, cases):
     done = selftest_call("merge", out, first, second, "--expect", "2")
     cases.append(("merge accepts the expected number of partials",
                   done.returncode == 0, (done.returncode, done.stderr)))
-    for arguments in (("--expect", "x"), ("--expect",)):
+    for arguments in (("--expect", "x"), ("--expect", "²"), ("--expect",)):
         done = selftest_call("merge", out, first, *arguments)
         cases.append((f"merge refuses --expect {' '.join(arguments)}",
-                      done.returncode == 2 and "wants a number" in done.stderr,
+                      done.returncode == 2 and "wants a number" in done.stderr
+                      and "Traceback" not in done.stderr,
                       (done.returncode, done.stderr)))
+    done = selftest_call("merge", out, first, second, "--expect", "2", "--expect", "2")
+    cases.append(("merge refuses a repeated --expect",
+                  done.returncode == 2 and "more than once" in done.stderr,
+                  (done.returncode, done.stderr)))
 
 
 def selftest():
@@ -1292,12 +1297,16 @@ def main(argv):
     if len(argv) >= 4 and argv[1] == "merge":
         arguments = argv[3:]
         expect = None
+        if arguments.count("--expect") > 1:
+            print("line_coverage: merge --expect given more than once", file=sys.stderr)
+            return 2
         if "--expect" in arguments:
             index = arguments.index("--expect")
-            if index + 1 == len(arguments) or not arguments[index + 1].isdigit():
+            value = arguments[index + 1] if index + 1 < len(arguments) else ""
+            if not value.isascii() or not value.isdigit():
                 print("line_coverage: merge --expect wants a number", file=sys.stderr)
                 return 2
-            expect = int(arguments[index + 1])
+            expect = int(value)
             arguments = arguments[:index] + arguments[index + 2:]
         return merge(argv[2], arguments, expect)
     print(__doc__.split("\n\n")[1], file=sys.stderr)
