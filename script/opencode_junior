@@ -366,7 +366,8 @@ issue on which no lane may start any more (`refuse_taken_issue`): both when it i
 `per_owner`, its state has no `seat_session`, and the end of the seat does not stop it. Names
 `--request`, `requested_by`, `REQUESTED_REASON` and `refuse_taken_issue` are provisional, minted
 2026-12-27 (UTC) in nifeos/agent_workflow#788; `refuse_issue_start` is provisional, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943.
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `--waited`, `refuse_waited_issue` and
+`blockers.json` are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
 
 `stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
 prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
@@ -549,6 +550,14 @@ ordinary lane: no seat is asked for, its owner is that of `--parent`, `none` for
 queued, and it has a proof at the start (`refuse_issue_start`) and a guard against a second start
 (`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
 `seat_of_caller`.
+
+`--waited` on a detached `--issue` start asks for a direct start of an issue that an open pull
+request waits for: only a caller outside every lane session may, `--issue` must be on the list that
+`script/orchestrator pass` writes to `blockers.json` beside the orchestrator state
+(`refuse_waited_issue`), and the start asks `refuse_second_senior` and `refuse_taken_issue` at
+once, again after the cap test and again when `drain` starts a queued one. A caller inside a lane
+session is refused. The names `--waited`, `refuse_waited_issue` and `blockers.json` are provisional,
+minted 2027-01-01 (UTC) in nifeos/agent_workflow#872.
 
 Inside a launcher session, `start <dir> <brief> --agent senior-engineer|lane --parent <uuid>
 --detach --issue <owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts
@@ -5476,6 +5485,26 @@ def refuse_taken_issue(issue):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def refuse_waited_issue(issue):
+    """Raise SeniorRefused when `issue` is not on the list of issues that an open pull request
+    waits for, as `script/orchestrator pass` writes it to `blockers.json` beside the orchestrator
+    state. Name: provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#872."""
+    try:
+        orchestrator = load_orchestrator()
+        path = os.path.join(os.path.dirname(orchestrator.default_state_path()), 'blockers.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        listed = data['issues']
+        if not isinstance(listed, list) or not all(isinstance(ref, str) for ref in listed):
+            raise ValueError
+    except Exception:
+        raise SeniorRefused(f'senior refused: {issue} is not on the list of issues that open '
+                            'pull requests wait for')
+    if issue.lower() not in {ref.lower() for ref in listed}:
+        raise SeniorRefused(f'senior refused: {issue} is not on the list of issues that open '
+                            'pull requests wait for')
+
+
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
     `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
@@ -5915,6 +5944,7 @@ def start_run(args, admitted, held):
     reviewer_of = getattr(args, 'reviewer_of', None)
     swept_by = getattr(args, 'swept_by', None)
     requested_by = getattr(args, 'requested_by', None)
+    waited = bool(getattr(args, 'waited', False))
     handed_off = getattr(args, 'handed_off', False)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
@@ -6000,10 +6030,12 @@ def start_run(args, admitted, held):
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES
                    and recover_issue is None)
+    if waited:
+        refuse_waited_issue(issue)
     if (swept_by is not None or requested_by is not None or seat_session is not None
             or proof_issue):
         refuse_second_senior(args.pull_request or issue, session)
-    if requested_by is not None and issue is not None:
+    if (requested_by is not None or waited) and issue is not None:
         refuse_taken_issue(issue)
     lane_class = None
     if capability == 'senior-fallback':
@@ -6024,6 +6056,9 @@ def start_run(args, admitted, held):
         refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
+    if waited:
+        refuse_waited_issue(issue)
+        refuse_taken_issue(issue)
     if (args.detach and issue is not None and role in LANE_ROLES and waiting_issue is None
             and recover_issue is None):
         claim_start(issue)
@@ -6045,7 +6080,7 @@ def start_run(args, admitted, held):
                        'issue': None if (waiting_issue or recover_issue) else issue,
                        'waiting': waiting_issue, 'recover': recover_issue,
                        'swept_by': swept_by, 'requested_by': requested_by,
-                       'step': getattr(args, 'step', None),
+                       'waited': waited, 'step': getattr(args, 'step', None),
                        'reason': getattr(args, 'reason', None)}
             if waiting_issue is not None:
                 lane = waiting_issue
@@ -6258,6 +6293,7 @@ def queued_start(entry):
     args.reviewer_of = None
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
+    args.waited = bool(stored.get('waited'))
     args.chosen = stored.get('chosen', False)
     args.step = stored.get('step')
     args.reason = stored.get('reason')
@@ -8589,6 +8625,7 @@ def parse(argv):
         swept_by = None
         request = False
         requested_by = None
+        waited = False
         step = None
         reason = None
         line = False
@@ -8608,8 +8645,8 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--chosen',
-                       '--issue', '--slot', '--line', '--request', '--step', '--reason',
-                       '--resume', '--waiting', '--recover'),
+                       '--issue', '--slot', '--line', '--request', '--waited', '--step',
+                       '--reason', '--resume', '--waiting', '--recover'),
              'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
                           '--pull-request', '--waiting', '--recover'),
              'wait': ('--timeout', '--line'),
@@ -8635,6 +8672,9 @@ def parse(argv):
             i += 1
         elif arg == '--chosen' and arg in flags:
             ns.chosen = True
+            i += 1
+        elif arg == '--waited' and arg in flags:
+            ns.waited = True
             i += 1
         elif arg == '--slot' and arg not in flags:
             raise Failure('--slot needs a foreground start of a pull-request-reviewer')
@@ -8700,6 +8740,17 @@ def parse(argv):
         if not (inside_lane_session() and inside_seat()):
             raise Failure('--request queues a start for a repo-owner seat that the launcher '
                           'started, and only from inside it')
+    if ns.waited:
+        if (not ns.detach or ns.issue is None or ns.pull_request is not None
+                or ns.repository is not None or ns.session is not None
+                or ns.agent not in LANE_ROLES or ns.model is not None or ns.request
+                or ns.waiting is not None):
+            raise Failure('--waited needs --detach, --agent senior-engineer or --agent lane, '
+                          '--issue, and no --pull-request, --repository, --session, --model or '
+                          '--request')
+        if inside_lane_session():
+            raise Failure('a waited-for issue start is refused inside a lane session: only a '
+                          'caller outside every lane session may start it')
     if ns.issue is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.issue):
             raise Failure(f'bad --issue {ns.issue!r}')

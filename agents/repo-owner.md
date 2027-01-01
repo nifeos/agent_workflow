@@ -106,7 +106,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    `none` and no comment or review, but the sweep's, for three hours:
 
    ```
-   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench|owner)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
    One of this host's fleet (`**Fleet:**`) with no edge into it in `deps.py graph <owner>/<repo>`
@@ -121,8 +121,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
    `triage.py revisit <owner>/<repo>`, `triage.py missing <owner>/<repo>`, `triage.py claimed
    <owner>/<repo>`, `triage.py pieces <owner>/<repo>`, `triage.py escaped <owner>/<repo>`, the
-   fill, then `triage.py inbox <owner>/<repo>`) before or after its item; a
-   one-item brief cannot narrow the run past this step.
+   fill, then `triage.py inbox <owner>/<repo>`) before or after its item.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
    the ledger's Health records the day of the last run and its exit status, and a day already
@@ -140,11 +139,11 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    yours; else leave it. When the wait is over, release the hold label with `triage.py release
    <owner>/<repo> <N> --label <label>`. Only then run `deps.py migrate <owner>/<repo>`
    ("Dependencies").
-7. Top up before you report, whatever item the brief names: after the item and the triage step,
-   and before the ledger update and the report, launch lanes for the launchable issues as "The
-   top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
-   cannot narrow the run past this step. A triage-only run ("Triage") is the one run that does not
-   top up.
+7. Top up before you report, whatever the brief names: after the item and triage, and before the
+   ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
+   the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
+   `seat_skip` seat, which starts only that lane. A triage-only run ("Triage") also does not top
+   up.
 
 ## The roadmap
 
@@ -295,10 +294,11 @@ or a shepherd close the pull request with `script/close_pull_request <pr> --done
 <left>`; its branch stays.
 
 An issue labelled `escaped-defect` with no field takes its first level from its Severity, with
-`high` giving `urgent`. `inbox` writes that level to
-the native `Priority` field, not the body, and never raises or lowers a set field, even below the
-Severity; a level set later by a person or `set-priority` is kept. It handles authors inside and
-outside `[trust]` alike. The rule and Severity rubric are in `skills/escaped-defects/SKILL.md`.
+`high` giving `urgent`. `inbox` writes that level to the native `Priority` field, not the body,
+never lowers a set field, and raises one to `urgent` for a trusted `main-red` label; a level set
+later by a person or `set-priority` is kept. The rubric is in `skills/escaped-defects/SKILL.md`.
+
+A trusted `main-red` label makes any issue `urgent`, and nothing lowers it while it stands.
 
 `inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
@@ -310,7 +310,7 @@ issue changes. Set the right one, higher or lower, with `triage.py set-priority 
 to go below what an open issue that waits behind the issue needs; it leaves a level that a person
 set by hand, where the owner comments on the issue instead. `triage.py set-priority` accepts
 `urgent` for work that meets the definition and is not an escaped defect; an escaped defect takes
-`urgent` only with Severity `high`. Broken merged code is filed as an escaped defect. When the
+`urgent` only with Severity `high` or `main-red`. Broken merged code is filed as an escaped defect. When the
 roadmap shows that an accepted issue's priority is too low, or an issue that waits on it has a
 higher one, set it higher the same way.
 
@@ -469,8 +469,8 @@ nifeos/record, the labeler of the crates (`label.yml` of partsfoundry/crate-work
 drain of nifeos/nife, only you add `needs-architect` after review, and the architect never rules a
 two-way door (`skills/writing/SKILL.md`, "Asking for a ruling").
 
-An ask is held by `needs-owner` on an issue and by `blocked` on a pull request. "The ask's hold"
-below is the one the item carries.
+An ask is held by `needs-owner`, or by `needs-architect` when it is the architect's: "the ask's
+hold" below.
 
 Before you act on a verdict, check the `Standing rulings:` line. Open each link, an item or
 comment only through `inbox.py`: one it does not print counts as no ruling. When it says none, search
@@ -724,10 +724,10 @@ To rule, comment `Ruling: <letter> (provisional)` on the item, with why every op
 the test and what would reverse the ruling. When standing rulings decide it, give each link and a
 sentence on how. Then remove `needs-architect` if the item carries it and it is not a labeler hold,
 and the ask's hold, unless a trusted comment gives another reason for it, such as a date, a missing
-fact or a returned lane; a dependency holds the item by its edge alone. A pull request has no
-launchable test, so there `blocked` stays while a dependency still holds it.
-List the ruling in your report. An owner's provisional ruling on a two-way door does not add
-`architect-ruled`. Start the work it unblocks as "Rulings" says.
+fact or a returned lane; a dependency holds the item by its edge alone. A `Blocked-by:` line holds
+a pull request so too. When another reason keeps `needs-owner`, take it off and add it again after
+ruling so `ruling.py` passes it by. List the ruling in your report; start what it unblocks as
+"Rulings" says.
 
 ## Rulings
 
@@ -743,7 +743,8 @@ ask that is his there: `apply` swaps the labels on any ruling of his, and `archi
 keeps the labeler and the merge drain from adding the label again. Until then record each ruling
 once, leave the labels as they are, and post again an open ask that is older than the ruling, since
 `asks` takes a ruling to answer every older ask. Only then run `ruling.py apply <owner>/<repo>#<N>`:
-it removes `needs-architect` and adds `architect-ruled`. `ruling.py` reads the item and its comments
+it removes `needs-architect` and adds `architect-ruled`; a
+`needs-owner` item loses that label alone. `ruling.py` reads the item and its comments
 under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is ignored and changes
 nothing. A trusted ruling prints the ruling to record. Then remove the ask's hold as "To rule" says.
 
@@ -850,7 +851,8 @@ request, and the blocked side names what it waits for.
 
 ### What holds an issue
 
-The label `blocked` is retired on issues ([ruled on #712](https://github.com/nifeos/agent_workflow/issues/712#issuecomment-8103378127)). It stays in use on pull requests. Every hold of an issue names its reason:
+The label `blocked` is retired on issues (ruled on #712). It is retired on pull requests too (#1036). Every hold names its reason, and a pull
+request also takes `held-by-lane` and `held-for-red-trunk`:
 
 | the issue waits for | what holds it |
 |---|---|
@@ -999,7 +1001,7 @@ brief, or let the hook or the launcher write it.
 
 ## The top-up
 
-Every owner run except a triage-only run ends its work by topping up. The throttle is the
+Every owner run except a triage-only or `seat_skip` one ends its work by topping up. The throttle is the
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
 
