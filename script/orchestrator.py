@@ -11,7 +11,7 @@ section or key, or a value of the wrong type or range, is refused. The keys are 
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
-`start_backlog` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`start_backlog`, `start_blockers_in_seat_skip` and `session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
 ignored whatever their value, and named in one line on stderr when `announce` is true:
 `orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
@@ -108,6 +108,13 @@ starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open is
 checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
 The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
+`[pass]` `start_blockers_in_seat_skip` is read by `script/orchestrator pass` alone. It is false
+when absent, from `PASS_DEFAULTS`, and true lets a pass start directly, as a blocker of open work,
+an issue in a repository that `seat_skip` lists. The ruling on nifeos/agent_workflow#872 chose it
+over ignoring `seat_skip` on every host or keeping the list always. A checkout from before the key
+refuses the whole file (`unknown key`) as with the other pass keys. The name is provisional, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872.
+
 `[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
 and every session below it may use before the launcher ends the run and refuses to continue it,
 over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
@@ -129,7 +136,8 @@ way back if seniors end their turn instead of calling again.
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943; `[budget]` and
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `start_blockers_in_seat_skip`, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
@@ -334,7 +342,8 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
-                 'new_work_status': None, 'start_backlog': True}
+                 'new_work_status': None, 'start_backlog': True,
+                 'start_blockers_in_seat_skip': False}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
@@ -351,7 +360,7 @@ SECTIONS = {
     'remediate': ('prune_command',),
     'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
-             'start_backlog'),
+             'start_backlog', 'start_blockers_in_seat_skip'),
     'budget': ('session_tokens', 'call_seconds'),
 }
 RETIRED_QUEUE_KEYS = ('order', 'minutes_per_rank')
@@ -466,6 +475,9 @@ def _check_value(path, key, value):
     elif key == 'start_backlog':
         if not isinstance(value, bool):
             raise Error(f'{path}: start_backlog must be true or false')
+    elif key == 'start_blockers_in_seat_skip':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: start_blockers_in_seat_skip must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')

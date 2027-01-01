@@ -629,7 +629,10 @@ seats the repository by the ordinary tests.
 
 A blocker of open work: an open issue that an open pull request waits for, itself or through a
 native chain of at most three links ending in a native edge, puts its repository in the queue
-with `BLOCKER_BRIEF`. It comes after a due `main-red` issue and before `seat_first`, the
+with `BLOCKER_BRIEF`. The issue-start step also starts one senior directly on it, before any new
+issue, unless it is in `Backlog` with `start_backlog` false; `start_blockers_in_seat_skip` lets
+that direct start into a repository of `seat_skip`, and `blockers` of `pass.json` counts its starts
+in 24 hours. It comes after a due `main-red` issue and before `seat_first`, the
 directions file and every other repository. It lifts the idle rest, `nothing-new` and `no-work`,
 and through `lane_starts` with the chain as `blocking` the cap, when the chain passes
 `cap.starts`'s test who waits. It still obeys the repository rest of `REST_MINUTES` after an
@@ -1162,7 +1165,9 @@ alarm` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007; `
 `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
-(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
+(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.write_blockers`,
+`blockers.json`, `start_blockers_in_seat_skip` and the word `blocker-held` are provisional, minted
+2027-01-01 (UTC) in nifeos/agent_workflow#872. `Round.open_board`,
 `Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
 in nifeos/agent_workflow#855.
 `Round.triage_step`, the key `triage_seen` of `pass.json`, `script/orchestrator_triage.py` with
@@ -5097,7 +5102,8 @@ class Round:
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
-            folder=folder, seat_limit=seat_limit, candidate=candidate)
+            folder=folder, seat_limit=seat_limit, candidate=candidate,
+            BLOCKER_SEATS=BLOCKER_SEATS, BLOCKER_HOURS=BLOCKER_HOURS)
 
     # -- the issue starts --
 
@@ -6510,6 +6516,10 @@ class Round:
         for issue, pull_request, between in found:
             if attempts >= BLOCKER_ISSUES or len(due) >= BLOCKER_ISSUES:
                 break
+            if issue['ref'].lower() in self.moved:
+                continue
+            if self.policy.get('start_backlog', True) or issue.get('status') != 'Backlog':
+                continue
             entry = self.memory.get('blockers', {}).get(issue['ref'].lower())
             if entry is not None and entry['seats'] >= BLOCKER_SEATS:
                 continue
@@ -6796,6 +6806,28 @@ class Round:
                 os.unlink(temporary)
             raise
         return path
+
+    def write_blockers(self, references):
+        """Write `blockers.json` beside `pass.json` with the issues that the launcher may start
+        with `--waited`. A dry run writes nothing. Name: provisional, minted 2027-01-01 (UTC) in
+        nifeos/agent_workflow#872."""
+        if self.dry:
+            return
+        directory = folder(self.module)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        path = os.path.join(directory, 'blockers.json')
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.blockers-', suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump({'at': stamp(self.clock()), 'issues': sorted(references)}, f,
+                          sort_keys=True)
+                f.write('\n')
+            os.replace(temporary, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
 
     def seat(self, repository, reference):
         """Start one repository owner; True when it started."""
@@ -7164,7 +7196,7 @@ def selftest(junior, module, chosen_part):
     def policy_text(slots=4, limit=None, per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
                     unfinished_exempt=None, claude_seniors=None, new_work_status=None,
-                    start_backlog=False):
+                    start_backlog=False, start_blockers_in_seat_skip=None):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
                            if value is not None)
@@ -7176,7 +7208,8 @@ def selftest(junior, module, chosen_part):
                 + '\n[remediate]\nprune_command = ""\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max, new_work_status=new_work_status,
-                       start_backlog=start_backlog)
+                       start_backlog=start_backlog,
+                       start_blockers_in_seat_skip=start_blockers_in_seat_skip)
         return text + f'\n[pass]\n{passes}' if passes else text
 
     def set_policy(**options):
@@ -24863,6 +24896,178 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('pass line: issue-started and issue-free', (first, second),
                        ((['nifeos/s#1'], True, True, True),
                         (['nifeos/s#1', 'nifeos/s#2'], True)))
+
+                # -- direct starts of the issues that open pull requests wait for (#872) --
+
+                def blocker_direct_policy(world, **options):
+                    settings = {'seat_skip': world.names(),
+                                'start_blockers_in_seat_skip': True}
+                    settings.update(options)
+                    issue_policy(world, **settings)
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    call = issue_starts_in(r)[0] if issue_starts_in(r) else []
+                    brief_path = os.path.join(folder(module), 'pass-briefs',
+                                              'opus-issue--nifeos--s--1.md')
+                    brief = contents(brief_path)
+                    listed = json.loads(contents(os.path.join(folder(module),
+                                                              'blockers.json')) or '{}')
+                    expect('blocker direct: starts with its brief and list',
+                           (issue_refs(r), '--waited' in call,
+                            call[call.index('--issue') + 1] if '--issue' in call else None,
+                            brief is not None
+                            and 'Apply the security test in script/senior_model first.' in brief
+                            and 'triage.py security nifeos/s 1' in brief,
+                            memory().get('blockers'),
+                            listed.get('issues'),
+                            'unblocks nifeos/s#1 for nifeos/r#9' in r.parts),
+                           (['nifeos/s#1'], True, 'nifeos/s#1', True,
+                            {'nifeos/s#1': {'at': stamp(now), 'seats': 1}},
+                            ['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    world = World('nifeos/a', 'nifeos/s')
+                    world.repos['nifeos/a']['ready'] = [1, 2]
+                    world.repos['nifeos/s']['ready'] = [3]
+                    for repository, numbers in (('nifeos/a', (1, 2)), ('nifeos/s', (3,))):
+                        for number in numbers:
+                            world.repos[repository]['fields'][number] = {
+                                'status': 'Todo', 'createdAt': '2026-11-30T00:00:00Z'}
+                    world.repos['nifeos/a']['edges'] = [
+                        ('nifeos/a#2', 'nifeos/a#1', True),
+                        ('nifeos/s#3', 'nifeos/a#2', True)]
+                    blocker_direct_policy(world, slots=1)
+                    gh = Board(blocker_draft(body='\nBlocked-by: nifeos/a#1\n'), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: end of a chain of three',
+                           (issue_refs(r), '--waited' in (issue_starts_in(r)[0]
+                                                         if issue_starts_in(r) else [])),
+                           (['nifeos/s#3'], True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    world.pulls = [lane_pull(number=9, body='**Lane:** x\n'
+                                             'Blocked-by: nifeos/s#1\n')]
+                    blocker_direct_policy(world, unfinished_limit=1)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: at the cap',
+                           (issue_refs(r), 'issue-started 1' in r.parts), (['nifeos/s#1'], True))
+
+                with lanes(seniors=False):
+                    world = World('nifeos/a', 'nifeos/s')
+                    world.repos['nifeos/a']['ready'] = [1, 2]
+                    world.repos['nifeos/s']['ready'] = [3]
+                    for repository, numbers in (('nifeos/a', (1, 2)), ('nifeos/s', (3,))):
+                        for number in numbers:
+                            world.repos[repository]['fields'][number] = {
+                                'status': 'Todo', 'createdAt': '2026-11-30T00:00:00Z'}
+                    world.repos['nifeos/a']['edges'] = [
+                        ('nifeos/a#2', 'nifeos/a#1', True),
+                        ('nifeos/s#3', 'nifeos/a#2', True)]
+                    world.pulls = [lane_pull(number=9, body='**Lane:** x\n'
+                                             'Blocked-by: nifeos/a#1\n')]
+                    blocker_direct_policy(world, unfinished_limit=1)
+                    gh = Board(blocker_draft(body='\nBlocked-by: nifeos/a#1\n'), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: at the cap at the end of a chain of three',
+                           issue_refs(r), ['nifeos/s#3'])
+
+                with lanes(seniors=False):
+                    world = issue_world([1], priority='low')
+                    world.add('o/a', ready=[2], fields={
+                        2: {'status': 'Todo', 'priority': 'urgent',
+                            'createdAt': '2026-11-01T00:00:00Z'}})
+                    blocker_direct_policy(world, seat_skip=[], slots=1)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    expect('blocker direct: before a new issue', issue_refs(r),
+                           ['nifeos/s#1'])
+
+                got = []
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    with running('s', agent='senior-engineer', issue='nifeos/s#1',
+                                 started=stamp(now)):
+                        got.append(issue_refs(issue_pass(gh)))
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    state_with(rows=1, queue=[{
+                        'requested': ago(minutes=1), 'owner': 'o', 'lane': 'nifeos/s#1',
+                        'args': {'detach': True, 'session': sid('q'),
+                                 'agent': 'senior-engineer', 'issue': 'nifeos/s#1',
+                                 'pull_request': None}}])
+                    got.append(issue_refs(issue_pass(gh, per_owner=1)))
+                expect('blocker direct: nothing while a senior runs or waits', got, [[], []])
+
+                with lanes(seniors=False):
+                    world = issue_world([1], refused={1: ['blocked by open pull request']})
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    entry = (memory().get('opus_issues') or {}).get('nifeos/s#1', {})
+                    expect('blocker direct: nothing while test 4 refuses',
+                           (issue_refs(r), entry.get('at') == stamp(now),
+                            'nifeos/s#1' not in (memory().get('blockers') or {})),
+                           ([], True, True))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    first = issue_pass(gh)
+                    rest = issue_pass(gh, minutes=1)
+                    second = issue_pass(gh, minutes=61)
+                    after_second = memory().get('blockers')
+                    rest2 = issue_pass(gh, minutes=62)
+                    held = issue_pass(gh, minutes=121)
+                    after_day = issue_pass(gh, minutes=24 * 60 + 61)
+                    expect('blocker direct: rests and two in 24 hours',
+                           (issue_refs(first), issue_refs(rest),
+                            any(part.startswith('issue-rests') for part in rest.parts),
+                            issue_refs(second), after_second, issue_refs(rest2),
+                            issue_refs(held),
+                            any(part.startswith('blocker-held 1') for part in held.parts),
+                            issue_refs(after_day), memory().get('blockers')),
+                           (['nifeos/s#1'], [], True, ['nifeos/s#1'],
+                            {'nifeos/s#1': {'at': stamp(later(61)), 'seats': 2}},
+                            [], [], True, ['nifeos/s#1'],
+                            {'nifeos/s#1': {'at': stamp(later(24 * 60 + 61)),
+                                            'seats': 1}}))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world, seat_skip=['nifeos/s'],
+                                          start_blockers_in_seat_skip=False)
+                    gh = Board(blocker_draft(), world=world)
+                    r = issue_pass(gh)
+                    call = issue_starts_in(r)[0] if issue_starts_in(r) else []
+                    expect('blocker direct: seat_skip holds unless the key is on',
+                           (issue_refs(r), '--waited' in call,
+                            'nifeos/s#1' in (memory().get('blockers') or {})),
+                           (['nifeos/s#1'], False, False))
+
+                with lanes(seniors=False):
+                    world = issue_world([1])
+                    blocker_direct_policy(world)
+                    gh = Board(blocker_draft(), world=world)
+                    state_with()
+                    module.snapshot()
+                    before = folder_bytes()
+                    dry = issue_pass(gh, dry=True)
+                    expect('blocker direct: dry run',
+                           ([line for line in dry.lines
+                             if line.startswith(('would start issue', 'skip issue'))],
+                            folder_bytes() == before, issue_refs(dry)),
+                           (['would start issue nifeos/s#1'], True, []))
 
             # -- what the two security steps found (#556) --
 

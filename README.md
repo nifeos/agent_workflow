@@ -1843,7 +1843,13 @@ An open issue with the label `main-red` by a trusted author, which says that mai
 both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
-hold its lane when the wait is direct or through a chain of at most three native links.
+hold its lane when the wait is direct or through a chain of at most three native links. A pass also
+starts one senior directly on such an issue, before any new issue and before owner seats
+(`script/orchestrator_opus_issues.py`): the start uses `--waited`, its brief applies the security
+test in `script/senior_model` first and ends after adding the label with `triage.py security` when
+the issue is security work, the issue rests an hour after a try, and it gets at most two such
+seniors in 24 hours. `[pass] start_blockers_in_seat_skip` holds such a start in a repository of
+`seat_skip` unless it is true.
 
 Before a detached issue start, the fleet claims the issue on GitHub (`script/fleet_claim.py`): a
 comment on the issue itself. It reads the live claims first: when the earliest is this fleet's it
@@ -1894,7 +1900,10 @@ The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") star
 engineer of the next launchable triaged open issue or issues, before new owners. Every repository
 of both organizations is included, there is no repository list and `seat_skip` is ignored, private
 repositories are included for ordinary work, and private security work is skipped as the launcher
-skips it. The search is the waiting graph, and a pass starts nothing unless every page was read.
+skips it. An issue of the list that open pull requests wait for goes before every other new issue,
+after a `main-red` issue; its start uses `--waited` and `blockers.json` beside the pass state holds
+the list that the launcher checks. The search is the waiting graph, and a pass starts nothing
+unless every page was read.
 The order is the one order of work, whose terms are in `skills/queue/order-of-work.md`. With
 `[pass] start_backlog` false, an issue in `Backlog` is not started, except a `main-red` one that the
 pass moves to `Todo` once its tests pass. Each start runs
@@ -1958,6 +1967,11 @@ It is read by `script/orchestrator pass` and the launcher's issue proof,
 and it is provisional until the sorting of nifeos/agent_workflow#853 is done. A checkout from
 before the key refuses the whole file ("unknown key"), so add it only once every checkout on the
 host that starts runs has it.
+
+`[pass]` may also hold `start_blockers_in_seat_skip`, false when absent. True lets a pass start
+directly, as an issue that open pull requests wait for, an issue in a repository that `seat_skip`
+lists (nifeos/agent_workflow#872). A checkout from before the key refuses the whole file ("unknown
+key"), so add it only once every checkout on the host that starts runs has it.
 
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A

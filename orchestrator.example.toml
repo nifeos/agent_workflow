@@ -73,6 +73,10 @@ seats_max = 4
 # (the switch for #853 part 6 once open issues are sorted). A checkout older than the key refuses
 # the file ("unknown key"), so add it only once each checkout that starts runs has it.
 # start_backlog = true
+# `start_blockers_in_seat_skip` is false when absent; true lets a pass start directly, as a blocker
+# of open work, an issue in a repository that `seat_skip` lists (#872). A checkout older than the
+# key refuses the file ("unknown key").
+# start_blockers_in_seat_skip = false
 
 # The most weighted input-equivalent tokens that one opencode session and the sessions below it
 # may use before the launcher ends the run and refuses to continue it; 150000000 when absent.

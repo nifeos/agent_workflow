@@ -1427,11 +1427,16 @@ def selftest_seat_lanes_fixtures():
             session7 = (f"S7=$(awk '$1==\"session\"{{print $2}}' {mark('s7.out')})")
             wait_call = nested(unset, 'wait', '"$S7"', '--timeout', '0', pid_name='w.pid')
             wait7 = f'{wait_call} > {mark("w7.out")} 2>&1; echo $? > {mark("w7.code")}'
+            waited = nested(unset, 'start', q(tmp), q(brief), '--agent', 'senior-engineer',
+                            '--parent', '"$SEAT"', '--detach', '--issue', 'o/r#7', '--waited',
+                            pid_name='waited.pid')
             seat = write_script('seat.sh', [
                 seat_line,
                 f'echo "$SEAT" > {mark("seat")}',
                 status('status0'),
                 lane_start('o/r#7', '"$SEAT"', 's7', own_run),
+                f'{waited} > {mark("waited.out")} 2> {mark("waited.err")}; '
+                f'echo $? > {mark("waited.code")}',
                 lane_start('o/r#8', '"$SEAT"', 's8'),
                 session7,
                 wait7,
@@ -1466,21 +1471,36 @@ def selftest_seat_lanes_fixtures():
                            '--parent', 'none', '--detach', '--issue', 'o/r#7',
                            FAKE_OPENCODE_SAY='done', **extra)
 
+            def waited_start(**extra):
+                return run('start', tmp, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--issue', 'o/r#7', '--waited',
+                           FAKE_OPENCODE_SAY='done', **extra)
+
             orchestrator = load_orchestrator()
             queue_state = orchestrator.default_state_path()
 
-            def issue_request(session):
-                return {'worktree': os.path.abspath(tmp),
-                        'brief': os.path.abspath(brief),
-                        'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
-                        'session': session, 'detach': True, 'pull_request': None,
-                        'parent': 'none', 'agent': 'senior-engineer',
-                        'repository': None, 'line': False,
-                        'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+            def put_blockers(issues):
+                directory = os.path.dirname(queue_state)
+                os.makedirs(directory, exist_ok=True)
+                with open(os.path.join(directory, 'blockers.json'), 'w',
+                          encoding='utf-8') as stream:
+                    json.dump({'at': '2026-12-01T12:00:00Z', 'issues': list(issues)}, stream)
 
-            def enqueue_issue(session):
-                orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
-                                     'test')
+            def issue_request(session, waited=False):
+                request = {'worktree': os.path.abspath(tmp),
+                           'brief': os.path.abspath(brief),
+                           'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                           'session': session, 'detach': True, 'pull_request': None,
+                           'parent': 'none', 'agent': 'senior-engineer',
+                           'repository': None, 'line': False,
+                           'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+                if waited:
+                    request['waited'] = True
+                return request
+
+            def enqueue_issue(session, waited=False):
+                orchestrator.enqueue(queue_state, issue_request(session, waited), 'none',
+                                     'o/r#7', 'test')
 
             def start_issue():
                 r = ordinary_start()
@@ -1531,6 +1551,7 @@ def selftest_seat_lanes_fixtures():
                     wait_call=wait_call, wait7=wait7, seat=seat, refusal=refusal,
                     proof_path=proof_path, set_proof=set_proof, clear_proof=clear_proof,
                     state_files=state_files, ordinary_start=ordinary_start,
+                    waited_start=waited_start, put_blockers=put_blockers,
                     orchestrator=orchestrator, queue_state=queue_state,
                     issue_request=issue_request, enqueue_issue=enqueue_issue,
                     start_issue=start_issue, parse_message=parse_message,
@@ -1625,6 +1646,10 @@ def selftest_seat_lanes_1(expect):
                 [False, False]))
         expect('seat lane 12 a seat lane cannot start a lane',
                (f.first('nested.code'), f.first('nested.err')), ('1', f.refusal))
+        expect('launcher waited start: refused inside a lane session',
+               (f.first('waited.code'), f.first('waited.err')),
+               ('1', 'opencode_junior: a waited-for issue start is refused inside a lane '
+                     'session: only a caller outside every lane session may start it'))
 
         triage_done = os.path.join(f.tmp, 'triager.done')
         triage_script = f.write_script('triager.sh', [
@@ -1744,6 +1769,32 @@ def selftest_seat_lanes_2(expect):
                (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
                 True, None))
 
+        f.put_blockers(['o/r#8'])
+        before = f.state_files()
+        r = f.waited_start()
+        expect('launcher waited start: refused for an issue not on the list',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7 is not on the list of issues that '
+                'open pull requests wait for', True, None))
+
+        f.put_blockers(['o/r#7'])
+        r = f.waited_start()
+        waited = session_of_text(r.stdout)
+        f.watched.append(waited)
+        if waited:
+            f.run('wait', waited, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(waited) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        waited_state = (read_state(session_path(waited, '.json'))
+                        if waited else None)
+        expect('launcher waited start: allowed on the list',
+               (r.returncode, bool(waited), waited_state is not None
+                and waited_state.get('issue') == 'o/r#7'
+                and waited_state.get('seat_session') is None),
+               (0, True, True))
+
 
 def selftest_seat_lanes_3(expect):
     """A second start refused, a state appearing during the proof, and drain."""
@@ -1859,6 +1910,20 @@ def selftest_seat_lanes_3(expect):
                 sound_state is not None and sound_state.get('issue') == 'o/r#7'
                 and sound_state.get('seat_session') is None),
                ((0, True, True, True, None), 0, True, True))
+
+        waited_drain_session = 'ses_' + 'e' * 26
+        f.put_blockers(['o/r#7'])
+        f.enqueue_issue(waited_drain_session, waited=True)
+        f.put_blockers([])
+        r_waited = f.run('drain', FAKE_OPENCODE_SAY='done')
+        expect('launcher waited start: drain asks the list again',
+               (r_waited.returncode,
+                'opencode_junior: dropped the queued start of o/r#7: senior refused: o/r#7 '
+                'is not on the list of issues that open pull requests wait for'
+                in r_waited.stderr,
+                f.orchestrator.snapshot(f.queue_state)['queue'] == [],
+                session_of_text(r_waited.stdout)),
+               (0, True, True, None))
 
 
 def selftest_seat_lanes_4(expect):

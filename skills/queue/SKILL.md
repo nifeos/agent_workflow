@@ -1163,7 +1163,9 @@ The orchestrator's session, where it seats, does the same.
 
 A pass also seats a repository for an issue that an open pull request waits for, after those with a
 due `main-red` issue (`script/orchestrator_pass.py`, "A blocker of open work"). The brief then has
-the lines of `BLOCKER_BRIEF` there.
+the lines of `BLOCKER_BRIEF` there. A pass starts a senior directly on such an issue before new
+issues and owner seats; `[pass] start_blockers_in_seat_skip` false holds it in a `seat_skip`
+repository.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
