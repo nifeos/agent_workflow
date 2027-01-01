@@ -28,14 +28,14 @@ nothing new. An issue with the label `security` is an end like any other, since 
 like any other (`script/orchestrator_pass.py`, BUGS). A taken issue and a circle are left alone.
 
 BUGS. An owner that already runs in the repository is not told, so the issue waits until that seat
-ends. A repository of `seat_skip` is never seated, so nothing starts there and the standing list
-shows the pull request. A pass that reads no board (no slot, or no senior that ended here in 24
-hours) starts nothing for a blocker. An untriaged blocker with a missing field starts nothing
-until an issue-triager fills its fields and a later pass labels it. An issue behind a circle is
-started although the circle still stands.
-The wait of a lane that wrote a later comment without a `WAITING` line still counts. An issue
-whose only open blocker is not accepted has no edge in the graph, so it is an end. `chain_ends`
-does not show that it waits, and the caller's launchable tests decide.
+ends. A repository of `seat_skip` is seated only for a due `main-red` issue, so a blocker there
+gets no lane from a seat and the standing list shows the pull request. A pass that reads no board
+(no slot, or no senior that ended here in 24 hours) starts nothing for a blocker. An untriaged
+blocker with a missing field starts nothing until an issue-triager fills its fields and a later
+pass labels it. An issue behind a circle is started although the circle still stands. The wait of
+a lane that wrote a later comment without a `WAITING` line still counts. An issue whose only open
+blocker is not accepted has no edge in the graph, so it is an end. `chain_ends` does not show that
+it waits, and the caller's launchable tests decide.
 
 Name: provisional, `script/orchestrator_blockers.py` and `chain_ends`, minted 2026-12-28 (UTC) in
 [#843](https://github.com/nifeos/agent_workflow/issues/843).

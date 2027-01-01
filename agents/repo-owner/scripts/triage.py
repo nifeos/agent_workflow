@@ -148,7 +148,12 @@ the age past which an untriaged issue is stale for `stale`, and `host_days`, the
 host-account issue's oldest trusted `Triage: missing` comment after which it is fleet-agent-filed;
 the shipped values remain 10, 24 and 7, and all three are integers at least 1. `inbox` reads the
 untriaged issues oldest first and
-stops after the configured budget. An issue is acted on when its author is trusted under `[trust]`
+stops after the configured budget. Before the pending loop, it makes one pass over the accepted
+open issues carrying `main-red`, in number order: when `main_red_in_force` holds,
+`set_main_red_priority` raises a missing or lower native `Priority` field to `urgent` (in a dry
+run it prints the line and writes nothing). That pass counts against neither the budget nor the
+triaged or missing counts, and `inbox` posts no comment and never edits a body. An issue is acted
+on when its author is trusted under `[trust]`
 or `trust.py` accepts it (`trust.acceptance`); an issue that is not accepted is printed as
 `#<number> untrusted intake`, with no title, body or comment, is neither labelled nor commented on,
 and does not count against the budget. An acceptance check that raises `config.Failure` withholds
@@ -170,19 +175,21 @@ Origin, Should have caught, Customer, Driver, Scope, Acceptance, Dependencies.
 
 An escaped defect with no field takes its first level from its Severity (`high`, `medium` or `low`):
 `urgent` for `high`, else the Severity. No level comes from the body, and a set field is never
-raised or lowered, even below the Severity. GitHub shows the same login for an owner's write and a
-person's, so `inbox` never lowers a set field, whoever set it, and a level set later by a person or
+raised or lowered, even below the Severity, save that a trusted `main-red` label raises a missing
+or lower field to `urgent`. GitHub shows the same login for an owner's write and a person's, so
+`inbox` never lowers a set field, whoever set it, and a level set later by a person or
 `set-priority` is kept.
 
 For each complete, accepted issue, directly before the ready label, `inbox` reads the issue again
-and writes the native `Priority` field when it is unset and `initial_priority` derives a level, and
-the issue type when the issue has none: `Bug` for an escaped defect, else `Task`. A set type is
-never changed, and a field holding an option that is not a level is never written over. It posts
-no comment and never edits a body. An organization without the field, the option or an enabled type
-of that name is left as it is, and so is a repository owned by a user. A read or write that fails
-prints `#<number> native <field|type> not written: <reason>`, and the issue is labelled all the
-same. After the `#<N> triaged: <primary>` line, when the field is unset and `initial_priority` is
-None, `inbox` also prints `#<N> no priority`.
+and writes the native `Priority` field when it is unset and `initial_priority` derives a level, or
+when a trusted `main-red` label raises a missing or lower field to `urgent`, and the issue type
+when the issue has none: `Bug` for an escaped defect, else `Task`. A set type is never changed, and
+a field holding an option that is not a level is never written over. It posts no comment and never
+edits a body. An organization without the field, the option or an enabled type of that name is left
+as it is, and so is a repository owned by a user. A read or write that fails prints `#<number>
+native <field|type> not written: <reason>`, and the issue is labelled all the same. After the
+`#<N> triaged: <primary>` line, when the field is unset and `initial_priority` is None and no
+trusted `main-red` label raises it, `inbox` also prints `#<N> no priority`.
 
 `migrate` fills in the native `Priority` field and the type of the issues that are triaged already,
 which `inbox` does not revisit. It takes each open issue that carries a ready label and no closed,
@@ -204,7 +211,9 @@ written stays, and a field written before a refused type is printed first. To go
 `set-priority` sets the native `Priority` field of one open issue to `--priority <word>` (`low`,
 `medium`, `high` or `urgent`), higher or lower, and needs `--reason <why>` with non-empty stripped
 text. `urgent` is accepted for work that meets the definition and is not an escaped defect; an
-escaped defect takes it only with Severity `high`. It takes held, claimed and untriaged issues
+escaped defect takes it only with Severity `high`. While a trusted `main-red` label stands it
+refuses any word other than `urgent`, and it accepts `urgent` there even for an escaped defect of
+Severity not `high` and a field set by hand. It takes held, claimed and untriaged issues
 too. It comments `Priority set to <word>:
 <reason>` on the issue as the record of the level it set; a level with no such trusted comment, and
 no older `Priority raised from <old> to <new>:` comment, is read as set by hand when it differs
@@ -395,7 +404,7 @@ BUGS.
     reads as set by hand. Posting `Priority set to <word>: <reason>` on the issue restores the
     record.
 14. A set field is never raised by Severity, so a level set below an escaped defect's Severity is
-    kept.
+    kept; a trusted `main-red` label still raises it to `urgent`.
 15. A level that a person sets by hand to `initial_priority`, or to the last recorded level, is not
     told from an agent's.
 16. A body Priority line or `### Priority` section is ignored.
@@ -412,10 +421,17 @@ BUGS.
 23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
     hides a later `Not before:` line. So does a code block that opens on a list item's own line,
     such as `- ```sh`, since only its closing marker is seen.
-24. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
-25. A label changed between the search and `inbox` is still passed to `inbox`.
-26. `result['issues']` is the list before `inbox` labelled any of it.
-27. An acceptance read that keeps failing makes its repository be read at every pass, since
+24. A level raised by `inbox` for a `main-red` label or set by the record follow-up has no
+    `Priority set to <word>: <reason>` record comment, so after the label is removed
+    `set-priority` reads it as set by hand; posting the comment on the issue restores the record.
+25. A `main-red` label whose timeline fills `TIMELINE_PAGES` pages reads as not trusted, and a
+    timeline read failure ends `inbox` with exit 1.
+26. A `main-red` label set by `nifeos-agents[bot]` does not count: the App is not in `[trust]
+    bots`; see nifeos/agent_workflow#1117.
+27. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
+28. A label changed between the search and `inbox` is still passed to `inbox`.
+29. `result['issues']` is the list before `inbox` labelled any of it.
+30. An acceptance read that keeps failing makes its repository be read at every pass, since
     `result['unread']` keeps its `triage_seen` entry `more` true.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
@@ -450,7 +466,8 @@ the keywords `comment`, `trusted` and `result` of `inbox`, and `needs_fields` ar
 minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035. The command `pieces`, the constants `AFTER_MERGE`,
 `MEASUREMENT` and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`,
 and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#1028.
+nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
+provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 """
 
 import argparse
@@ -532,6 +549,7 @@ PRIORITIES = ('low', 'medium', 'high')
 # Severity of `high` gives it.
 LEVELS = (*PRIORITIES, 'urgent')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
+MAIN_RED_LABEL = 'main-red'
 PRIORITY_SET_COMMENT = 'Priority set to {level}: {reason}'
 PRIORITY_RECORD = re.compile(
     r'^Priority (?:set to (low|medium|high|urgent)|raised from \S+ to '
@@ -1225,6 +1243,28 @@ def issue_author_trusted(issue, trusted):
     return trust.author_trusted(author_login(issue.get('author')), trusted)
 
 
+def main_red_in_force(repo, issue, trusted, run=None):
+    """True when `issue`'s `main-red` label is in force: its newest `main-red` label event is a
+    `labeled` event by a trusted account. A `Failure` of the timeline read propagates."""
+    run = run or gh
+    if MAIN_RED_LABEL not in names(issue):
+        return False
+    events = trust.timeline(repo, issue['number'], run=run)
+    if events is None:
+        return False
+    newest = None
+    for event in events:
+        if event.get('label') == MAIN_RED_LABEL and event.get('event') in (
+                'labeled', 'unlabeled'):
+            newest = event
+    if newest is None or newest['event'] != 'labeled':
+        return False
+    actor = newest.get('actor') or {}
+    login = author_login({'login': actor.get('login'),
+                          '__typename': 'Bot' if actor.get('type') == 'Bot' else 'User'})
+    return trust.author_trusted(login, trusted)
+
+
 def issue_accepted(repo, issue, trusted, run=gh, unread=None):
     """True when the author is trusted or `trust.acceptance` accepts the issue.
 
@@ -1776,23 +1816,26 @@ def read_native(repo, number, run=None):
         raise Failure('the answer is malformed')
 
 
-def native_writes(issue, found):
+def native_writes(issue, found, main_red=False):
     """`(level, option, type_name, type_id)`: what is to be written to an issue, given what
     `read_native` found. `issue` carries the `priority` just read. Sends nothing.
 
     `level` is None when the field needs no write, and `option`, the field's and the option's ID,
     is then None too, as it is when the organization lacks either. A set field is never written
-    over, raised or lowered, even when it is an option outside `LEVELS`. `type_name` is None when
-    the issue has a type, and `type_id` is None when no enabled type has that name."""
+    over, raised or lowered, even when it is an option outside `LEVELS`, save that `main_red`
+    raises a missing or lower field to `urgent`. `type_name` is None when the issue has a type,
+    and `type_id` is None when no enabled type has that name."""
     value = found['value']
     level = None
     option = None
-    if value is None:
+    if main_red and (value is None or (value in LEVELS and value != 'urgent')):
+        level = 'urgent'
+    elif value is None:
         level = initial_priority(issue)
-        if level is not None and found['field'] is not None:
-            field, options = found['field']
-            if level in options:
-                option = (field, options[level])
+    if level is not None and found['field'] is not None:
+        field, options = found['field']
+        if level in options:
+            option = (field, options[level])
     type_name = None
     if found['type'] is None:
         type_name = 'Bug' if ESCAPED_DEFECT_LABEL in names(issue) else 'Task'
@@ -1805,6 +1848,35 @@ def set_priority(issue_id, option, run=None):
     field, option_id = option
     run('api', 'graphql', '-f', f'issue={issue_id}', '-f', f'field={field}',
         '-f', f'option={option_id}', '-f', 'query=' + SET_PRIORITY_MUTATION)
+
+
+def set_main_red_priority(repo, issue, dry_run=False):
+    """Raise the native `Priority` field of one accepted open issue whose trusted `main-red` label
+    is in force to `urgent`, when it is unset or below. A dry run prints the line and writes
+    nothing. It never lowers a level and posts no comment."""
+    number = issue['number']
+    if dry_run:
+        old = priority_for(issue)
+        if old is None or old != 'urgent':
+            print(f'#{number} Priority {old or "unset"} to urgent')
+        return
+    try:
+        found = read_native(repo, number)
+    except Failure as err:
+        first = next(iter(str(err).strip().splitlines()), '')
+        print(f'#{number} native field not written: {first}')
+        return
+    value = found['value']
+    option = found['field']
+    if (value is None or (value in LEVELS and value != 'urgent')) \
+            and option is not None and 'urgent' in option[1]:
+        try:
+            set_priority(found['id'], (option[0], option[1]['urgent']))
+        except Failure as err:
+            first = next(iter(str(err).strip().splitlines()), '')
+            print(f'#{number} native field not written: {first}')
+            return
+        print(f'#{number} Priority {value or "unset"} to urgent')
 
 
 def set_filed_priority(repo, number, word, reason, run=None):
@@ -1830,7 +1902,7 @@ def set_type(issue_id, type_id):
        '-f', 'query=' + SET_TYPE_MUTATION)
 
 
-def write_native(repo, issue):
+def write_native(repo, issue, main_red=False):
     """Write the native `Priority` field and the issue type of an issue being triaged.
 
     A failure is printed, not raised."""
@@ -1847,7 +1919,7 @@ def write_native(repo, issue):
         return
     value = found['value']
     fresh = dict(issue, priority=value if value in LEVELS else None)
-    _, option, _, type_id = native_writes(fresh, found)
+    _, option, _, type_id = native_writes(fresh, found, main_red=main_red)
     if option is not None:
         try:
             set_priority(found['id'], option)
@@ -1865,8 +1937,18 @@ def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None
     budget = settings['triage']['budget']
     if trusted is None:
         trusted = trust.load_trust(settings, run=gh)
-    pending = sorted(untriaged(issues(repo), labels),
+    items = issues(repo)
+    pending = sorted(untriaged(items, labels),
                      key=lambda i: (i.get('createdAt') or '', i['number']))
+    main_red = set()
+    for issue in sorted(items, key=lambda i: i['number']):
+        if MAIN_RED_LABEL not in names(issue):
+            continue
+        if not issue_accepted(repo, issue, trusted):
+            continue
+        if main_red_in_force(repo, issue, trusted):
+            main_red.add(issue['number'])
+            set_main_red_priority(repo, issue, dry_run=dry_run)
     acted = 0
     triaged = 0
     missing = 0
@@ -1886,10 +1968,11 @@ def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None
             if dry_run:
                 primary = labels['primary_ready']
             else:
-                write_native(repo, issue)
+                write_native(repo, issue, main_red=number in main_red)
                 primary = apply_ready_label(repo, number, labels, current=issue)
             print(f'#{number} triaged: {primary}')
-            if issue.get('priority') is None and initial_priority(issue) is None:
+            if (issue.get('priority') is None and initial_priority(issue) is None
+                    and number not in main_red):
                 print(f'#{number} no priority')
             triaged += 1
             acted += 1
@@ -2034,6 +2117,10 @@ def set_priority_level(repo, number, word, reason, settings):
     value = found['value']
     if value is not None and value not in LEVELS:
         raise Failure(f'#{number} Priority is set to an option that is not a level')
+    red = main_red_in_force(repo, issue, trusted)
+    if red and word != 'urgent':
+        raise Failure(f'#{number} Priority cannot be set to {word} while '
+                      f'{MAIN_RED_LABEL} stands')
     escaped = ESCAPED_DEFECT_LABEL in names(issue)
     severity = severity_word(issue.get('body') or '') if escaped else None
     needed, refs = waiting_behind(repo, number, settings, items, trusted)
@@ -2049,10 +2136,10 @@ def set_priority_level(repo, number, word, reason, settings):
     if value == word:
         print(f'#{number} Priority is {word}')
         return 0
-    if hand_set(issue, value, trusted):
+    if hand_set(issue, value, trusted) and not red:
         raise Failure(f'#{number} Priority {value} was set by hand, so it is left; comment on '
                       'the issue instead')
-    if word == 'urgent' and escaped and severity != 'high':
+    if word == 'urgent' and escaped and severity != 'high' and not red:
         raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
     if found['field'] is None or word not in found['field'][1]:
         raise Failure(f'#{number} the organization has no Priority option {word}')
@@ -3090,10 +3177,12 @@ def selftest():
                           'issueType': None if kind is None else {'name': kind},
                           'issueFieldValues': {'nodes': values}}}}}
 
-        def fake_inbox(fixture, page_size=None, raw=None, fail=None, repository='o/r', **native):
+        def fake_inbox(fixture, page_size=None, raw=None, fail=None, repository='o/r',
+                       timelines=None, **native):
             """`raw` is the text of the answer to `NATIVE_QUERY`, `fail` maps a step (`read`,
-            `field`, `type` or `comment`) to the message its call is refused with, and `native`
-            goes to `native_answer`."""
+            `field`, `type` or `comment`) to the message its call is refused with, `timelines`
+            maps an issue number to its projected timeline events, and `native` goes to
+            `native_answer`."""
             recorded = []
             fail = fail or {}
 
@@ -3122,6 +3211,11 @@ def selftest():
 
             def fake(*args, input_text=None):
                 recorded.append(args)
+                if args[:1] == ('api',) and len(args) > 1 and '/timeline?' in args[1]:
+                    number = int(args[1].split('/issues/')[1].split('/')[0])
+                    events = (timelines or {}).get(number, [])
+                    return '\n'.join(
+                        [json.dumps(len(events)), *(json.dumps(e) for e in events)]) + '\n'
                 if args[:2] == ('api', 'graphql'):
                     if 'query=' + NATIVE_QUERY in args:
                         refuse('read')
@@ -5203,12 +5297,14 @@ def selftest():
             def done_lines(number, *before):
                 return [*before, done[0].format(number), done[1]]
 
-            def triage(number, body, priority=None, label_names=(), author=None, **native):
+            def triage(number, body, priority=None, label_names=(), author=None,
+                       timelines=None, **native):
                 """One `inbox` run over one issue: its mutations, its comments' texts, its output,
                 whether it was labelled, and its calls."""
                 fake, recorded = fake_inbox(
                     [issue(number, '2026-12-19T00:00:00Z', body, priority=priority,
-                           label_names=label_names, author=author)], **native)
+                           label_names=label_names, author=author)],
+                    timelines=timelines, **native)
                 rc, out, _ = run_main(['inbox', 'o/r'], fake)
                 return (writes(recorded),
                         [call[-1] for call in recorded if call[:2] == ('issue', 'comment')],
@@ -5225,6 +5321,11 @@ def selftest():
 
             def type_writes(found):
                 return [write for write in found if write[0] == 'type']
+
+            def red_event(event='labeled', login='member', kind='User',
+                          created='2026-12-19T01:00:00Z'):
+                return {'event': event, 'created_at': created, 'label': 'main-red',
+                        'actor': {'login': login, 'type': kind}, 'app': False}
 
             low_fields = all_fields.replace('**Priority:** high', '**Priority:** low')
             defect = ('escaped-defect',)
@@ -5696,10 +5797,10 @@ def selftest():
                 [unwritten('the answer is malformed')] * 3))
 
             def set_priority_run(word, fixture, number=140, reason='because', fail=None,
-                                 repo='o/r', **native):
+                                 repo='o/r', timelines=None, **native):
                 if isinstance(fixture, dict):
                     fixture = [fixture]
-                fake, recorded = fake_inbox(fixture, fail=fail, **native)
+                fake, recorded = fake_inbox(fixture, fail=fail, timelines=timelines, **native)
                 rc, out, err = run_main(
                     ['set-priority', repo, str(number), '--priority', word, '--reason', reason],
                     fake)
@@ -6079,8 +6180,183 @@ def selftest():
                 got[:4],
                 refusal('Priority medium is below high needed by o/r#150, o/r#151, which '
                         'wait behind it')))
+            red_refusal = refusal('Priority cannot be set to high while main-red stands')
+            got = set_priority_run(
+                'high', target(low_fields, 'low', ('main-red',)),
+                timelines={140: [red_event()]})
+            cases.append((
+                'set-priority: a trusted main-red label refuses a non-urgent word',
+                (got[:4], issue_comments(got)), (red_refusal, [])))
+            got = set_priority_run(
+                'urgent', target(severe('medium'), label_names=defect + ('main-red',)),
+                timelines={140: [red_event()]})
+            cases.append((
+                'set-priority: a trusted main-red label accepts urgent for an escaped defect '
+                'of Severity medium',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            got = set_priority_run(
+                'high', target(low_fields, label_names=('main-red',)),
+                timelines={140: [red_event(login='outsider')]})
+            cases.append((
+                'set-priority: an untrusted main-red label does not stop a change',
+                (got[:4], issue_comments(got)),
+                (wrote('high', 'unset'), [record_call()])))
             deps.graph = saved_graph
             cases.append(('set-priority: restores deps graph', deps.graph is saved_graph, True))
+
+            got = triage(150, all_fields, label_names=('main-red',),
+                         timelines={150: [red_event()]})
+            cases.append((
+                'a trusted main-red label makes an untriaged issue urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#150 Priority unset to urgent', '#150 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
+            got = triage(151, all_fields,
+                         author={'login': 'app/nife-smelter', 'is_bot': True},
+                         label_names=('main-red',),
+                         timelines={151: [red_event(login='nife-smelter[bot]', kind='Bot')]})
+            cases.append((
+                'an App-filed issue with a trusted bot main-red label is urgent without a '
+                'comment',
+                (field_writes(got[0]), type_writes(got[0]), got[1], got[2], got[3]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 [], ['#151 Priority unset to urgent', '#151 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], True)))
+            got = triage(152, all_fields, priority='low', label_names=('main-red',),
+                         timelines={152: [red_event()]})
+            cases.append((
+                'a main-red label raises a low field to urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[2]),
+                ([priority_write('Urgent'), priority_write('Urgent')], [('type', 'T_Task')],
+                 ['#152 Priority low to urgent', '#152 triaged: triaged',
+                  'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(153, all_fields, priority='urgent', label_names=('main-red',),
+                         timelines={153: [red_event()]})
+            cases.append((
+                'a main-red label does not write a field already urgent',
+                (field_writes(got[0]), type_writes(got[0]), got[2]),
+                ([], [('type', 'T_Task')],
+                 ['#153 triaged: triaged',
+                  'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(154, all_fields, label_names=('main-red',),
+                         timelines={154: [red_event()]},
+                         values=[{'name': 'Someday', 'field': {'name': 'Priority'}}])
+            cases.append((
+                'a main-red label does not write over an option outside the levels',
+                (field_writes(got[0]), got[2]),
+                ([], ['#154 triaged: triaged',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(155, all_fields, label_names=('main-red',),
+                         timelines={155: [red_event(login='outsider')]})
+            cases.append((
+                'a main-red label by an untrusted account changes nothing',
+                (field_writes(got[0]), got[2]),
+                ([], ['#155 triaged: triaged', '#155 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(156, all_fields, label_names=('main-red',),
+                         timelines={156: [red_event(created='2026-12-19T01:00:00Z'),
+                                          red_event('unlabeled',
+                                                    created='2026-12-19T02:00:00Z')]})
+            cases.append((
+                'a main-red label followed by its removal changes nothing',
+                (field_writes(got[0]), got[2]),
+                ([], ['#156 triaged: triaged', '#156 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            got = triage(157, all_fields)
+            cases.append((
+                'an issue without a main-red label changes nothing',
+                (field_writes(got[0]), got[2],
+                 [call for call in got[4] if '/timeline?' in ' '.join(call)]),
+                ([], ['#157 triaged: triaged', '#157 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], [])))
+
+            fake, recorded = fake_inbox(
+                [issue(158, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={158: [red_event()]})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox raises an already triaged issue for a trusted main-red label',
+                (rc, field_writes(writes(recorded)), out.splitlines(),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, [priority_write('Urgent')],
+                 ['#158 Priority low to urgent',
+                  'inbox: triaged 0, missing 0, untriaged remaining 0'], [])))
+            fake, recorded = fake_inbox(
+                [issue(158, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={158: [red_event()]})
+            rc, out, _ = run_main(['inbox', 'o/r', '--dry-run'], fake)
+            cases.append((
+                'inbox --dry-run prints the main-red raise and writes nothing',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))
+                  or 'query=' + NATIVE_QUERY in call]),
+                (0, ['#158 Priority low to urgent',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
+
+            got = triage(159, all_fields, label_names=('main-red',),
+                         timelines={159: [red_event()] * 100})
+            cases.append((
+                'a main-red timeline filling TIMELINE_PAGES reads as not trusted',
+                (field_writes(got[0]), got[2],
+                 len([call for call in got[4] if '/timeline?' in ' '.join(call)])),
+                ([], ['#159 triaged: triaged', '#159 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], 5)))
+            fake, recorded = fake_inbox(
+                [issue(160, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={160: [red_event()]}, fail={'read': 'read refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a failed native read',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#160 native field not written: read refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
+            fake, recorded = fake_inbox(
+                [issue(161, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={161: [red_event()]}, fail={'field': 'field refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a refused Priority write',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#161 native field not written: field refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'],
+                 [priority_write('Urgent')], [])))
+            fake, recorded = fake_inbox(
+                [issue(162, '2026-12-19T00:00:00Z', all_fields,
+                       author={'login': 'stranger'}, label_names=('main-red',))])
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox skips a main-red issue that is not accepted',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded if '/timeline?' in ' '.join(call)]),
+                (0, ['#162 untrusted intake',
+                     'inbox: triaged 0, missing 0, untriaged remaining 1'], [], [])))
+
+            def native_found(value):
+                return {'id': 'I_150', 'value': value, 'type': None,
+                        'field': ('F_priority', {'urgent': 'F_priority_Urgent',
+                                                 'low': 'F_priority_Low'}),
+                        'types': {'Task': 'T_Task', 'Bug': 'T_Bug'}}
+
+            plain = issue(150, '2026-12-19T00:00:00Z', all_fields)
+            cases.append((
+                'native_writes with main_red raises a missing or lower field to urgent',
+                [native_writes(plain, native_found(value), main_red=True)[:2]
+                 for value in (None, 'low', 'urgent')],
+                [('urgent', ('F_priority', 'F_priority_Urgent')),
+                 ('urgent', ('F_priority', 'F_priority_Urgent')),
+                 (None, None)]))
 
             fixture_ob = [
                 issue(111, '2026-12-19T00:00:00Z', half_fields,

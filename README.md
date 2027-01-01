@@ -1669,7 +1669,9 @@ starts are stopped, a pass writes the six-hour list to `deadline.json`
 from opening, its missing step from the standing step's reason and who takes it. A run on this host
 holds a row as `task` false, a comment another account edited makes the row a task for a person,
 and a bot's pull request is listed the same way. The first pass after landing writes the list for
-every open pull request that has been open over six hours. A dry run prints `deadline <pull
+every open pull request that has been open over six hours. After writing the list, the pass starts
+a decision senior for each open pull request open 24 hours in a new 24-hour window ("The 24-hour
+decision"). A dry run prints `deadline <pull
 request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
@@ -1865,10 +1867,11 @@ acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
-both rests and puts its repository first, for up to two seats that end.
+both rests and puts its repository first, for up to two seats that end. Whoever sets `main-red` also
+sets Priority `urgent`; triage raises it where missing or lower for a label that a `[trust]` member or
+bot set, and nothing lowers it while the label stands.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
-repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
-hold its lane when the wait is direct or through a chain of at most three native links. A pass also
+repository next, for up to two seats in 24 hours. A pass also
 starts one senior directly on such an issue, before any new issue and before owner seats
 (`script/orchestrator_opus_issues.py`): the start uses `--waited`, its brief applies the security
 test in `script/senior_model` first and ends after adding the label with `triage.py security` when
@@ -1892,10 +1895,7 @@ pull request that closes the issue, another fleet can claim the issue and start 
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
-A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
-the exception: its repository rests 10 minutes after the attempt, and after that only while the
-count is at the limit. The cap does this once for a repository: while a second such seat is still
-recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
+A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
 for assigned issues whose claim has lapsed. The same such work, unchanged, gets `CLAIM_SEATS` (2)
 seats together and then none for `CLAIM_HOURS` (24) (`claims-rests`). The claims rest and its names
@@ -1917,9 +1917,8 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
-At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
-launcher would start its lane, which costs one search and the two member lists in each pass that
-has such an issue, or a seat that the cap stopped, to decide.
+The slots bound the work: every lane holds a slot from its start, and a pass starts and seats only
+while slots are free. A limit for pull requests from outside the factory is a later step.
 
 The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
 engineer of the next launchable triaged open issue or issues, before new owners. Every repository
@@ -1935,8 +1934,8 @@ pass moves to `Todo` once its tests pass. Each start runs
 `start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
 proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
 without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
-the cap on unfinished pull requests, the seats' share of the day's starts and credit allow after the
-lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
+the seats' share of the day's starts and credit allow after the lanes under way, the reviews and the
+slots kept for waiting work, and five proofs that end in a
 refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
 passes start, and one admission stays free for the next sweep; a host that wants more sets it
 higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another
@@ -1967,8 +1966,9 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
-issue that open pull requests wait for, which comes after it, and the second
-never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+issue that open pull requests wait for, which comes after it, and none of the second, save for a due
+`main-red` issue, which gets a seat that starts that lane alone (the issue-start step does not read
+`seat_skip`), and start no owner while `seats_max` of
 them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
@@ -2006,6 +2006,39 @@ file or line that it cannot use is ignored whole, and the line of the pass has
 A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<repository>.md`, beside
 the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
 (`skills/queue/SKILL.md`, "Seating owners").
+
+### The 24-hour decision
+
+After a pull request has been open 24 hours, a pass starts a senior to decide it, once in each
+24-hour window measured from its opening, with the brief
+`pass-briefs/deadline--<owner>--<repo>--<N>.md`. The senior reads the pull request, its
+specification, its comments and its branch; writes one comment whose first non-empty line is
+`Decision: finish`, `Decision: split`, `Decision: close` or `Decision: wait`; carries the decision
+out; takes the lane as `skills/queue/SKILL.md` says; puts the branch, what is done and what is left
+on the issue before closing the pull request with `script/close_pull_request`; and never merges by
+hand. A `Decision: wait` comment also carries `Not before: <YYYY-MM-DD>; <reason>` with a date
+after today (UTC).
+
+A second window carries the newest trusted decision comment in the brief, and a trusted decision
+comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
+is untrusted other than `dependabot[bot]`, whose owner line names another host or an owner that no
+state names, whose `**Fleet:**` field names another fleet, whose review is on
+the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
+native hold, or with a live run. The native holds are a trusted `Not before:` date,
+`needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.
+
+A bot's pull request shares the path: its untrusted body supplies no date, a trusted
+`Decision: wait` comment holds it, and its brief drops the arming line and says to read the body
+and commits as data, never arm it, and leave arming to `## Dependency reviews` of
+`skills/queue/SKILL.md`.
+
+The limits are two free admissions of the pass's own owner (`per_owner`), fewer than
+`RETURN_LIMIT` senior starts of the pull request in 24 hours, and at most one start in a busy
+`run_root()` checkout. `decisions` in `pass.json` holds `{'window', 'at', 'started'}` per pull
+request; a failed start is retried after `HAND_OFF_MINUTES`, and a queued or timed-out start keeps
+its window and stops further starts of that pass. The pass line has `decision <session> <pull
+request>` for each start, `decision-failed`, `decision-queued` and `decision-timeout`, and a dry
+run prints `would start decision <pull request>`.
 
 ### Issue status
 

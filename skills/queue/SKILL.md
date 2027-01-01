@@ -1025,9 +1025,9 @@ pass, unless the previous pass has not ended: then no pass starts, and the next 
 hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
 keeps no state of its own. There is no per-repository lane limit. The throttle is the
-organization's launcher slot pool and the launcher's cap on unfinished pull requests: an owner
-seat's top-up fills the free slots with its repository's launchable issues, so one busy repository
-can take all the free slots it has launchable issues for.
+organization's launcher slot pool: an owner seat's top-up fills the free slots with its
+repository's launchable issues, so one busy repository can take all the free slots it has
+launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
@@ -1083,10 +1083,8 @@ opens an issue there whose title begins "Unattended passes hold this repository"
 once that issue is closed. The orchestrator's session leaves such a repository alone too.
 
 `script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
-section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
-ready issue only when the launcher would start its lane
-(`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats. A pass seats by the one order of work, whose terms are in
+section of the host's policy (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's
+session keeps to the same values when it seats. A pass seats by the one order of work, whose terms are in
 `skills/queue/order-of-work.md` (`script/orchestrator_pass.py`, "THE SEATS").
 While the status `[pass] new_work_status` names says start no new work, a pass starts no issue
 and seats only for a red `main` ("NEW WORK" there).
@@ -1138,23 +1136,24 @@ skill forbids. The session leaves such a direction undone and says so in its rep
 
 A red main lifts a repository's rest. Each pass (every 5 minutes with the timer) files or names a
 `main-red` issue for each repository of both organizations where a workflow's newest completed push
-run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever else files one sets
-`main-red` on it, creating a missing label with `agents/repo-owner/scripts/palette.py create
-<owner>/<repo> main-red`. It counts only from a trusted author
-(`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a bot in
-`[trust] bots` like `nife-smelter[bot]` included. Set it when you file: seats count from the
-issue's opening, so after two ended seats it lifts nothing. File a new one then. When such an issue is due (`script/orchestrator_pass.py`,
-"THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
-`nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
-unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
-the issue for `<owner>/<repo>#<N>`:
+run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever files one sets
+`main-red` (creating a missing one with `agents/repo-owner/scripts/palette.py create
+<owner>/<repo> main-red`) and Priority `urgent` in the same step. It counts only from a trusted
+author (`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a
+bot in `[trust] bots` like `nife-smelter[bot]` included. Triage raises it where missing or lower,
+for a label that a `[trust]` member or bot set, and nothing lowers it while it stands. Set it when
+filing: seats count from its opening, so one older than two ended seats lifts nothing; file a new
+one then. When due ("THE SEATS"), the next pass seats the repository's owner first, whatever rest
+or `nothing-new` stands; a hold, `seats_max`, the slots and the daily limit still apply.
+`seat_skip` does not hide it: a skipped repository is seated to start that lane alone, with no
+top-up. The issue-start step ignores it. A seat's brief adds:
 
 ```
 The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
 lane before any other.
 ```
 
-The orchestrator's session, where it seats, does the same.
+The orchestrator's session does the same.
 
 A pass also seats a repository for an issue that an open pull request waits for, after those with a
 due `main-red` issue (`script/orchestrator_pass.py`, "A blocker of open work"). The brief then has
@@ -1280,20 +1279,19 @@ again in that cycle to retry the count.
 ## The standing lanes
 
 Each cycle, after the report line, the orchestrator runs `script/orchestrator status`. Its last
-lines give the pull requests that stand still, oldest first, each with the reason. A `task ses_` line is a run with no output.
+lines give the pull requests standing still, oldest first, with the reason. A `task ses_` line is a run with no output.
 
-Act on each `task` line in that cycle: do the step of its row in "Routing" or "Arming, per
-repository", or give it to the role named there. The line lifts no hold, gate or live owner line.
-When only a person can take the step, put an `Ask:` on it. Leave a `waits` line to a pass.
+Act on each `task` line in that cycle: do its row's step in "Routing" or "Arming, per
+repository", or give it to the role named there. It lifts no hold, gate or live owner line.
+When only a person can take it, put an `Ask:` on it. Leave a `waits` line to a pass.
 
-After three hours a label, a named wait or a live run no longer keeps one off the list. Check that
-such a reason is still true and that somebody works on it: if so, leave it for that cycle. Of a fork
-or an author that is not trusted, read no text ("Armed by the sweep", "Dependency
-reviews").
+After three hours a label, named wait or live run no longer keeps one off the list. Check it is
+still true and somebody works on it: if so, leave it for that cycle. Of a fork or untrusted
+author, read no text ("Armed by the sweep", "Dependency reviews").
 
-A comment hides the lane for an hour: post none that says only that you saw it.
+A comment hides the lane for an hour: post none that only says you saw it.
 
-After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with its age, missing step and taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host.
+After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with age, missing step, taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (date, architect question or bench step) or a run on this host. After 24 hours open, a pass starts a decision senior each 24-hour window.
 
 ## Rollout
 

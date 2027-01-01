@@ -30,6 +30,37 @@ import sys
 
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 PREFIX = 'opencode_junior: '
+WAIT_LINE = re.compile(r'[\s>*_-]*(?:[0-9]+[.)]\s*)?[*_]*(?:held on|blocked[ -](?:on|by)|'
+                       r'do not mark this pull request ready)\b(.*)', re.I)
+WAITING_LINE = re.compile(r'[\s>*-]*WAITING (.*)')
+NO_WAIT = re.compile(r'[\W_]*(?:none|nothing)\b', re.I)
+WAITS_ON_A_PERSON = frozenset(('needs-architect', 'needs-bench'))
+
+
+def waited_items(pull, trusted, refs):
+    """The set of lower-case `<owner>/<repo>#<N>` that `pull` waits for, from its wait lines and
+    the newest `WAITING` line of a trusted comment that has one."""
+    repository = pull['repository']['nameWithOwner']
+    texts = [WAIT_LINE.match(line).group(1) for line in pull['body'].split('\n')
+             if WAIT_LINE.match(line)]
+    comments = (pull.get('comments') or {}).get('nodes') or []
+    for one in sorted(comments, key=lambda comment: comment['createdAt'], reverse=True):
+        if not trusted(one['author']):
+            continue
+        if one['lastEditedAt'] is not None and not trusted(one['editor']):
+            continue
+        waiting = [WAITING_LINE.match(line).group(1) for line in one['body'].split('\n')
+                   if WAITING_LINE.match(line)]
+        if waiting:
+            texts.append(waiting[-1])
+            break
+    found = set()
+    for text in texts:
+        if not NO_WAIT.match(text):
+            found.update(target.lower() for kind, target in
+                         refs('Blocked-by: ' + text, repository) if kind == 'blocked-by')
+    found.discard(f'{repository}#{pull["number"]}'.lower())
+    return found
 
 
 def launcher_message(err):

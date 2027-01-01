@@ -449,7 +449,6 @@ class Canary:
                 f'disk_floor_gb = {self.disk_floor}\n'
                 # the canary starts and stops each session itself
                 'helpers_per_slot = 0\n'
-                f'unfinished_exempt = [{json.dumps(self.repository)}]\n'
                 # no launcher starts the next step itself: this run counts and stops its own starts
                 '\n[pass]\nstarts_per_day = 0\n')
 
@@ -2265,8 +2264,8 @@ def check_settings(rig, expect):
     policy = module.load_policy(env=canary.env, announce=False)
     expect(24, 'the policy',
            tuple(policy[key] for key in (
-               'slots', 'per_owner', 'disk_floor_gb', 'unfinished_exempt', 'reserve_usd')),
-           (4, 4, 0, [REPOSITORY], module.DEFAULTS['reserve_usd']))
+               'slots', 'per_owner', 'disk_floor_gb', 'reserve_usd')),
+           (4, 4, 0, module.DEFAULTS['reserve_usd']))
     wanted = config.load(env={})
     wanted['lease']['repository'] = REPOSITORY
     wanted['claim']['command'] = ''
@@ -2618,10 +2617,7 @@ def selftest():
                     f.write(text)
                 os.chmod(os.path.join(tmp, 'bin', name), 0o755)
             with open(os.path.join(tmp, 'policy.toml'), 'w', encoding='utf-8') as f:
-                # the exempt repository keeps the launcher's cap on unfinished pull requests from
-                # reading GitHub
                 f.write('[host]\nslots = 6\nper_owner = 6\ndisk_floor_gb = 0\n'
-                        'unfinished_exempt = ["o/r"]\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
             for check in checks:
                 rig = None
