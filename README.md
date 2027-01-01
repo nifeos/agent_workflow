@@ -1671,6 +1671,9 @@ unread` when that file cannot be read. It also prints a `finding <days>d <text>`
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
 days after it was first seen, and `findings: unread` when its state cannot be read, and
 `findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
+prints the untriaged record from `untriaged.json`: `untriaged <n>, oldest <hours>h, read <at>`, or
+`untriaged 0, read <at>`, or `untriaged: no pass has read them` when the file is absent, or
+`untriaged: unread` when it is malformed (`script/orchestrator_triage.py`). Beside those lines it
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
@@ -1703,6 +1706,20 @@ RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts 
 for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
 and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
+
+A pass also runs the mechanical triage of every repository after the issue starts and before the
+seats: it searches both organizations once each for open, unassigned issues that carry no ready,
+closed, ignore or ledger label, in repositories that are not archived, writes `untriaged.json`
+with their count and oldest creation, runs `triage.py inbox` with `comment=False` once for each
+repository whose `(number, updatedAt)` digest changed or whose last run stopped at its budget or
+had an unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or
+` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
+`triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
+`pass.json`. A pass that ends before that step (for example for slots, the daily limit, a credit
+word, GitHub low, or a stopped word of an earlier step) triages nothing
+(`script/orchestrator_triage.py`). The triage step and its names
+`untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
