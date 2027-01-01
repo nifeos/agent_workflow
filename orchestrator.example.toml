@@ -54,7 +54,8 @@ starts_per_day = 200
 # `main-red` issue, which comes first, and one with an issue that open pull requests wait for,
 # which comes after it; [] when absent.
 seat_first = ["o/r"]
-# Repositories that a pass never seats; [] when absent. The issue-start step ignores it.
+# Repositories that a pass seats only for a due `main-red` issue; [] when absent. The
+# issue-start step ignores it.
 seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4

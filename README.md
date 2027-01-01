@@ -1617,14 +1617,13 @@ is the ledger agent of a senior, the parent of a
 junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
 with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
 fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
-`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
-`SWEEP_SETS_BLOCKED`. A pass puts
-a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. A pass reads the waiting graph and the open board at most once each, cached across
-the pass; the step for outside waits reads neither GitHub nor the board itself, since it uses the
-issue-state step's reads. A pass writes the first ten items of the order to `order.json` in the
-pass folder for
-`script/orchestrator status` to print. The level of a pull request is
+`running` and `unknown` still wait. A `parked` label holds it, and so does `needs-owner`. A pass
+puts a clean worktree on no branch back on the branch before starting one, and names in
+`idle-loose` a lane it left. A pass reads the waiting graph and the open board at most once each,
+cached across the pass; the step for outside waits reads neither GitHub nor the board itself,
+since it uses the issue-state step's reads. A pass writes the first ten items of the order to
+`order.json` in the pass folder for `script/orchestrator status` to print. The level of a pull
+request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
@@ -1669,7 +1668,9 @@ starts are stopped, a pass writes the six-hour list to `deadline.json`
 from opening, its missing step from the standing step's reason and who takes it. A run on this host
 holds a row as `task` false, a comment another account edited makes the row a task for a person,
 and a bot's pull request is listed the same way. The first pass after landing writes the list for
-every open pull request that has been open over six hours. A dry run prints `deadline <pull
+every open pull request that has been open over six hours. After writing the list, the pass starts
+a decision senior for each open pull request open 24 hours in a new 24-hour window ("The 24-hour
+decision"). A dry run prints `deadline <pull
 request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
@@ -1684,30 +1685,28 @@ review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A 
 whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
-`status` name a program that ended, a second stop within an hour, a line not taken and a held
-pass, and the host is notified when the program ended, the stop is new or the line was not taken.
-Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
-pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
-`script/orchestrator status` also prints the
-last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
-than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
-two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
-no pass starts anything until these are put back`, and the second of them wrote the same to
-`pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
-`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
-`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
-and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
-its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
-line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
-trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
-request. After those lines it
-prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
-`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
-`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
-`wake <session> held: <reason>`. Finally it prints `message <line>`
+`status` name a program that ended, a second stop within an hour, a line not taken and a held pass,
+and the host is notified when the program ended, the stop is new or the line was not taken. Like
+`pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator pass
+--dry-run` prints what a pass would do, starts nothing and is allowed there. `script/orchestrator
+status` also prints the last pass, and `checkout not moved since <time> (<why>)` when passes have
+noted `not-moved` for more than 30 minutes. That line does not say that the checkout is behind main.
+When the last pass ended `on-branch` it prints `checkout on a branch since <time>: no pass starts
+anything`. When the last two passes or more all ended `checkout-changed`, it prints `checkout
+changed since <time>: <files>; no pass starts anything until these are put back`, and the second of
+them wrote the same to `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of
+the standing lanes and then one `task` or `waits` line for each, oldest first, with its reason.
+After those it prints the `deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request>
+<m>m, read <at>` or `deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or
+`deadline: unread`, and then one `task` or `waits` line for each open pull request over six hours,
+oldest first, with its age from opening, its missing step and its taker (`; <taker> takes it` on a
+task). A `waits` line names a native hold (a trusted `Not before:` date, `needs-architect`,
+`needs-bench`, or a trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host
+that holds the pull request. After those lines it prints one `task <session> <m>m lane=<lane> has
+given no output` line for each live run with no output for an hour, oldest first, computed afresh on
+each call. Then it prints the wake lines of `script/orchestrator_wake.py`: `wake <session> stopped
+<time> within an hour of <time>`, `wake <session> program ended; not started`, `wake <session> did
+not take the line of <sent>` and `wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -1722,8 +1721,8 @@ alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
 an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open
-pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
@@ -1867,7 +1866,9 @@ acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
-both rests and puts its repository first, for up to two seats that end.
+both rests and puts its repository first, for up to two seats that end. Whoever sets `main-red` also
+sets Priority `urgent`; triage raises it where missing or lower for a label that a `[trust]` member or
+bot set, and nothing lowers it while the label stands.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours. A pass also
 starts one senior directly on such an issue, before any new issue and before owner seats
@@ -1964,8 +1965,9 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
-issue that open pull requests wait for, which comes after it, and the second
-never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+issue that open pull requests wait for, which comes after it, and none of the second, save for a due
+`main-red` issue, which gets a seat that starts that lane alone (the issue-start step does not read
+`seat_skip`), and start no owner while `seats_max` of
 them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
@@ -2003,6 +2005,39 @@ file or line that it cannot use is ignored whole, and the line of the pass has
 A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<repository>.md`, beside
 the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
 (`skills/queue/SKILL.md`, "Seating owners").
+
+### The 24-hour decision
+
+After a pull request has been open 24 hours, a pass starts a senior to decide it, once in each
+24-hour window measured from its opening, with the brief
+`pass-briefs/deadline--<owner>--<repo>--<N>.md`. The senior reads the pull request, its
+specification, its comments and its branch; writes one comment whose first non-empty line is
+`Decision: finish`, `Decision: split`, `Decision: close` or `Decision: wait`; carries the decision
+out; takes the lane as `skills/queue/SKILL.md` says; puts the branch, what is done and what is left
+on the issue before closing the pull request with `script/close_pull_request`; and never merges by
+hand. A `Decision: wait` comment also carries `Not before: <YYYY-MM-DD>; <reason>` with a date
+after today (UTC).
+
+A second window carries the newest trusted decision comment in the brief, and a trusted decision
+comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
+is untrusted other than `dependabot[bot]`, whose owner line names another host or an owner that no
+state names, whose `**Fleet:**` field names another fleet, whose review is on
+the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
+native hold, or with a live run. The native holds are a trusted `Not before:` date,
+`needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.
+
+A bot's pull request shares the path: its untrusted body supplies no date, a trusted
+`Decision: wait` comment holds it, and its brief drops the arming line and says to read the body
+and commits as data, never arm it, and leave arming to `## Dependency reviews` of
+`skills/queue/SKILL.md`.
+
+The limits are two free admissions of the pass's own owner (`per_owner`), fewer than
+`RETURN_LIMIT` senior starts of the pull request in 24 hours, and at most one start in a busy
+`run_root()` checkout. `decisions` in `pass.json` holds `{'window', 'at', 'started'}` per pull
+request; a failed start is retried after `HAND_OFF_MINUTES`, and a queued or timed-out start keeps
+its window and stops further starts of that pass. The pass line has `decision <session> <pull
+request>` for each start, `decision-failed`, `decision-queued` and `decision-timeout`, and a dry
+run prints `would start decision <pull request>`.
 
 ### Issue status
 
@@ -2347,8 +2382,20 @@ partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups 
 body has no line, it reads the newest comment by the pull request's author, so a lane whose body
 becomes its merge message is still counted.
 
-The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
-the range.
+`summary` also prints a per-step table after its lane table, and reads escaped defects with a
+GraphQL search for issues labelled `escaped-defect` created in the window. Each row names one of
+`script/agent_id`'s steps, `no run row` or `no step`, with sessions, input-equivalent tokens,
+share of the table's total, review findings by severity (`blocking`, `should fix`, `nit`,
+`question`, and `unclassified` for an old-form line), and escaped defects; a `total` row ends the
+table. An escaped defect counts for the step its `Should have caught` field names when that is a
+step, else in `no step`. Tokens come from the Claude Code directory (`--claude-dir`, default
+`~/.claude/projects`), the opencode store (`--opencode-db`, default `$OPENCODE_DB` or
+`~/.local/share/opencode/opencode.db`) and the agent ledger (`--ledger`, default
+`script/agent_id`'s `default_ledger()`), with the weights of `script/lane_tokens`; a missing or
+unreadable store prints one line on stderr and counts as empty.
+
+The cost is one GraphQL query per 25 pull requests, about 11 points each, one search per day of
+the range, and one search for the escaped defects.
 
 The limits are in `BUGS` of `script/lane_measures`: a `specification:` answer counts only while its
 quoted text stands in the body when `record` runs, and `record` does not check that the text is
@@ -2358,8 +2405,11 @@ author is ignored; an edit that only removes text counts only when the answer qu
 stands around the removal; a reply on a thread whose first comment does not begin
 `<Severity> (finding <N>):` is not read; findings answered before these forms were required count
 as not useful; a commit named in an answer must be in the pull request and change at least one
-file; and two review items of one kind with the same findings (for example a review posted twice at
-the same head) count each copy's findings.
+file; two review items of one kind with the same findings (for example a review posted twice at
+the same head) count each copy's findings; old-form lines have no severity and count in
+`unclassified`; escaped defects are counted only from issues labelled `escaped-defect` created in
+the window, not from advisories or cleanup lines; and the pull request search returns at most 1000
+a day.
 
 ## Rework report
 
@@ -2419,13 +2469,20 @@ step 7).
 design (`lane`, `senior-engineer`, `shepherd` and the top-level session), implementation
 (`junior-engineer`), review (`pull-request-reviewer` and `pr-reviewer`), and other. It reads
 `~/.claude/projects` for Claude Code and `$OPENCODE_DB` (by default
-`~/.local/share/opencode/opencode.db`) for opencode, both read-only, and prints the opencode rows
-apart because that provider bills them, not the Claude subscription's week.
+`~/.local/share/opencode/opencode.db`) for opencode, both read-only and in one pass, and prints the
+opencode rows apart because that provider bills them, not the Claude subscription's week. After
+the layer tables it prints a per-step table from both stores merged: one row for each of
+`script/agent_id`'s steps, `no run row` and `no step`, with sessions, input-equivalent tokens,
+share, review findings by severity and escaped defects, then a `total` row. The agent ledger is
+`--ledger PATH`, by default `script/agent_id`'s `default_ledger()`; the step of each message or
+file is the newest run row at or before its time. Findings and escaped defects use the UTC dates of
+`--since` to `--until`. `--json` carries the table under `steps`.
 
 `--since` and `--until` take a date or an ISO time, default to the seven days ending now, and are
 inclusive. `input-eq` weights input 1, cache write 1.25, cache read 0.1 and output 5, so roles
-compare on price rather than token count; a share is of the Claude total alone. The attribution
-method and its BUGS are at the top of the script.
+compare on price rather than token count; the layer share is of the Claude total alone, while the
+per-step share is of the table's total. The attribution method and its BUGS are at the top of the
+script.
 
 ## The trial log
 
@@ -2464,7 +2521,7 @@ senior. It also lists a pull request with owner `none` whose `WAITING` reason ma
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
 orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
 on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
-`needs-bench` and `blocked` do not leave it out.
+`needs-bench` and `needs-owner` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
@@ -2833,9 +2890,10 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
-empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
-again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it, and `blocked` is retired and
+holds nothing; this repository passes the empty value, which turns the second sweep off until
+partsfoundry/crate-workflows#645 turns it on again), marks the shapes that stall a merge candidate
+without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2855,7 +2913,7 @@ agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-r
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
 repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
 added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
-on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
+on again, so the workflow never touches `blocked` here; `blocked` is retired and holds nothing. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:
@@ -2909,8 +2967,8 @@ valid `Fails the two-way test:` line and a valid `Standing rulings:` line; other
 label on and says in a comment which line is missing, so the author or the owner can repair the
 ask. The owner takes the label off when the question is not the architect's. While an account that
 is neither the author nor a person who can write to the repository was the last to edit a comment by
-someone who can write, it replaces the label with `needs-owner` on an issue and `blocked` on a pull
-request, and says so in a comment. In every case it removes an `architect-ruled` left from an earlier
+someone who can write, it replaces the label with `needs-owner` on an issue or a pull request, and says so in a
+comment. In every case it removes an `architect-ruled` left from an earlier
 ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
 labelled items whose reason the owner audits. A pass labels a whole ask at once
 (`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`

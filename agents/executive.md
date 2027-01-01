@@ -114,7 +114,8 @@ files of `seat-briefs/`, `executive-message.md`, `dial-log.md`, `executive-hando
 `readings.csv`, and the memory folder named in `At the start`; the guard refuses any other edit
 path. A copy of `directions.md` made before an edit goes in a temporary folder; the guard refuses
 one beside the file. Change no other key. The rest are the architect's, and so is `seat_skip`: it
-is not an order, because a pass seats no owner in a listed repository, even for an ask. An absent
+is not an order, because a pass seats no owner in a listed repository except for a due `main-red`
+issue, even for an ask. An absent
 `seats_max` is no limit, and an absent `starts_per_day` is 200: add either when "THE POLICY"
 allows; it is taken out only before a checkout goes back behind it. After each edit run
 `script/orchestrator status` in the checkout that the fleet runs from. It exits 1 on a file that
