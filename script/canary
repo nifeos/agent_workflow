@@ -2573,9 +2573,18 @@ def selftest():
             fleet_owner = load_file('fleet_owner',
                                     os.path.join(ROOT, 'script', 'fleet_owner.py'))
             fleet = fleet_owner.local_fleet()
-            gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
+            nodes = ','.join('{"number":%d,"body":"","labels":{"nodes":[]}}' % number
+                             for number in range(1, 30))
+            issues_json = '[{"data":{"repository":{"issues":{"nodes":[%s]}}}}]' % nodes
+            gh = (f'#!/bin/sh\nprintf "%s" "$*" | tr "\\n" " " >> "{calls}"; '
+                  f'echo >> "{calls}"\n'
                   'if [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
                   '  printf \'%s\\n\' \'{"private": false}\'\n'
+                  '  exit 0\n'
+                  'fi\n'
+                  'if [ "$1" = api ] && [ "$2" = graphql ] && [ "$3" = --paginate ] '
+                  '&& [ "$4" = --slurp ]; then\n'
+                  f'  printf \'%s\\n\' {shlex.quote(issues_json)}\n'
                   '  exit 0\n'
                   'fi\n'
                   'if [ "$1" = api ] && [ "$2" = graphql ]; then\n'
@@ -2641,7 +2650,9 @@ def selftest():
                     r'|api -X POST repos/o/r/issues/[0-9]+/comments -f body=Model choice for '
                     r'[a-z-]+: .* ran\.$'
                     r'|api --paginate orgs/[^/]+/members\?per_page=100 --jq \.\[\]\.login$'
-                    r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments\?per_page=100$',
+                    r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments\?per_page=100$'
+                    r'|api graphql --paginate --slurp -f owner=o -f name=r -f query='
+                    r'query\(\$owner: String!, \$name: String!, \$endCursor: String\) \{.*$',
                     line)], [])
     finally:
         START_SECONDS, GH_SECONDS = saved_seconds

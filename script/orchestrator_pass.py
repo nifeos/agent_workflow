@@ -1993,16 +1993,18 @@ class ReadFailed(Exception):
 
 
 def seat_scripts(junior):
-    """The repo-owner scripts and `script/issue_status` that the seating tests call, and their
-    settings."""
+    """The repo-owner scripts, `script/security_senior.py` and `script/issue_status` that the
+    seating tests call, and their settings."""
     loaded = {name: junior.load_repo_script(name)
               for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings', 'palette',
                            'security_findings')}
+    security_senior = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
     issue_status = junior.load_beside(
         'issue_status',
         os.path.join(os.path.dirname(os.path.abspath(__file__)), 'issue_status'))
     return types.SimpleNamespace(settings=loaded['triage'].config.load(),
-                                 issue_status=issue_status, **loaded)
+                                 issue_status=issue_status,
+                                 security_senior=security_senior, **loaded)
 
 
 # what a query reads of each ready issue, and `read_ready` reads of its answer
@@ -6618,7 +6620,8 @@ class Round:
 
     def work(self, scripts, repository, counts):
         """The reference that gives the repository work, or None. `triage.ready` reads the date
-        hold at the pass clock."""
+        hold at the pass clock, and an issue whose `### The engineer` field names another engineer
+        or model (`security_senior.engineer_refusal`) gives no work."""
         ready, held, pulls, _others = counts
         settings = scripts.settings
         if ready > 0:
@@ -6626,7 +6629,9 @@ class Round:
             issues = self.issues.get(repository)
             if issues is None:
                 issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
-            found = scripts.triage.ready(issues, settings['labels'], current=self.clock())
+            found = [issue for issue in scripts.triage.ready(
+                issues, settings['labels'], current=self.clock())
+                if scripts.security_senior.engineer_refusal(issue, scripts.triage) is None]
             listed = self.listed(repository)
             numbers = sorted(
                 (issue['number'] for issue in found),
@@ -8245,6 +8250,7 @@ def selftest(junior, module, chosen_part):
         def scripts(self):
             return types.SimpleNamespace(
                 settings=shipped.settings,
+                security_senior=shipped.security_senior,
                 lease=types.SimpleNamespace(find_issue=self.find_issue,
                                             parse_table=shipped.lease.parse_table,
                                             live=shipped.lease.live),
@@ -8260,6 +8266,7 @@ def selftest(junior, module, chosen_part):
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
                     lapsed_claims=shipped.triage.lapsed_claims,
                     not_before=shipped.triage.not_before,
+                    field_text=shipped.triage.field_text,
                     untriaged_search=shipped.triage.untriaged_search,
                     missing_fields=shipped.triage.missing_fields,
                     has_triage_comment=shipped.triage.has_triage_comment,
@@ -11801,6 +11808,16 @@ def selftest(junior, module, chosen_part):
                     world.repos['o/a']['fields'][1]['body'] = (
                         'Not before: 2026-12-01; next weekly run')
                     expect('pass seats an owner on a Not before day',
+                           seated_in(seat_pass(world)), ['o/a'])
+                with scratch():
+                    world = waits(a=(1, medium))
+                    world.repos['o/a']['fields'][1]['body'] = '### The engineer\n\nClaude Opus\n'
+                    expect('pass seats no owner before an engineer ruling',
+                           seated_in(seat_pass(world)), [])
+                with scratch():
+                    world = waits(a=(1, medium))
+                    world.repos['o/a']['fields'][1]['body'] = '### The engineer\n\nany\n'
+                    expect('pass seats an owner on an engineer ruling of any',
                            seated_in(seat_pass(world)), ['o/a'])
                 expect('pass a day does not raise a medium to high',
                        ordered(a=(2, high), b=(25, medium)), ['o/a', 'o/b'])
@@ -24363,6 +24380,37 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             issue.get('status') if issue else None, started),
                            (['nifeos/s#1'], 'Todo', True))
 
+                with lanes(seniors=False):
+                    world = issue_world({1: {'body': '### The engineer\n\nClaude Opus or Fable\n'}})
+                    issue_policy(world)
+                    r = issue_pass(issue_board(world=world))
+                    stayed = memory().get('opus_issues')
+                with lanes(seniors=False):
+                    world = issue_world({1: {'body': '### The engineer\n\nClaude Opus or Fable\n'}})
+                    issue_policy(world)
+                    dry = issue_pass(issue_board(world=world), dry=True)
+                    expect('issue skip: an engineer ruling for another engineer',
+                           (issue_refs(r), stayed,
+                            [line for line in dry.lines if line.startswith('skip issue ')]),
+                           ([], {'nifeos/s#1': {'at': stamp(now)}},
+                            ['skip issue nifeos/s#1 its engineer ruling does not allow '
+                             'the ordinary engineer: Claude Opus or Fable']))
+
+                with lanes(seniors=False):
+                    world = issue_world({1: {'body': 'Not before: 2026-12-02; Claude week resets\n'}})
+                    issue_policy(world)
+                    r = issue_pass(issue_board(world=world))
+                    stayed = memory().get('opus_issues')
+                with lanes(seniors=False):
+                    world = issue_world({1: {'body': 'Not before: 2026-12-02; Claude week resets\n'}})
+                    issue_policy(world)
+                    dry = issue_pass(issue_board(world=world), dry=True)
+                    expect('issue skip: a Not before day holds the issue',
+                           (issue_refs(r), stayed,
+                            [line for line in dry.lines if line.startswith('skip issue ')]),
+                           ([], {}, ['skip issue nifeos/s#1 it is not ready: it is not triaged, '
+                                     'is held, or is claimed']))
+
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'
                 fleet = load_fleet_owner().local_fleet()
@@ -27052,7 +27100,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 try:
                     reason, at, issue = security.issue_start_refusal(
                         'o/r', 1, proof_triage, proof_deps, proof_trust, shipped.settings, lists,
-                        gh, start_backlog=start_backlog)
+                        gh, current=now, start_backlog=start_backlog)
                     return reason, at, None if issue is None else issue['number']
                 except Exception as err:
                     return 'raised', type(err).__name__, str(err)
@@ -27181,6 +27229,49 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            event(what='unlabeled', label='triaged', at=set_at),
                            event(actor='x', label='triaged', at=set_at)])),
                        refused_as('the ready label was not set by a trusted account'))
+                expect('issue start proof: an engineer ruling for another engineer refuses',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\nClaude Opus or Fable\n')),
+                       refused_as('its engineer ruling does not allow the ordinary engineer: '
+                                  'Claude Opus or Fable'))
+                expect('issue start proof: an engineer ruling of any starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\nany\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: an engineer ruling of none starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\nnone\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: a bold any starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\n**Any.**\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: an empty engineer field starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\n_No response_\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: an engineer ruling of any with an Agent ID line starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\nany\n\n'
+                                            'Agent ID: 01a2cafd-e91e-792a-ad92-8eb7ac66f42d\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: an empty engineer field with an Agent ID line starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\n_No response_\n\n'
+                                            'Agent ID: 01a2cafd-e91e-792a-ad92-8eb7ac66f42d\n')),
+                       (None, set_at, 1))
+                expect('issue start proof: an engineer ruling is quoted shortened',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='### The engineer\n\n' + 'x' * 300 + '\n'))[0],
+                       'its engineer ruling does not allow the ordinary engineer: ' + 'x' * 200)
+                expect('issue start proof: a Not before day ahead refuses',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='Not before: 2026-12-02; Claude week resets\n')),
+                       not_ready)
+                expect('issue start proof: a Not before day past starts',
+                       started(ProofGh(labels=('triaged',), events=[ready_event],
+                                       body='Not before: 2026-11-30; Claude week resets\n')),
+                       (None, set_at, 1))
 
             # -- silent runs --
             def pass_log_path(at, suffix='.jsonl'):

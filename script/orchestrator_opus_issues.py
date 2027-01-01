@@ -3,7 +3,9 @@ or issues.
 
 `script/orchestrator_pass.py` imports this module in `Round.opus_issues` and calls `opus_issues`; it
 is not a command. The launcher's proof (`issue_start_refusal` of `script/security_senior.py`, asked
-again at the start) stays the only judge of a start: every test here only withholds one.
+again at the start) stays the only judge of a start: every test here only withholds one. The proof
+also refuses an issue whose `### The engineer` field names another engineer or model, and a dry
+run shows the ruling it read.
 
 WHAT IT DOES. It reads the waiting graph (every page, or starts nothing) and sorts its open issues
 by `script/order_of_work.py`: urgent first; then started work high to low; then not-started work

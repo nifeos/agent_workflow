@@ -118,20 +118,20 @@ if args[:2] == ['api', 'graphql']:
         print(json.dumps({'data': {'repository': repository}}))
     elif 'issues(first: 100' in query:
         write_state()
-        node = {'number': 7, 'title': 't',
-                'labels': {'nodes': [{'name': name} for name in labels]},
-                'assignees': {'nodes': [{'login': login} for login in assignees]},
-                'createdAt': '2026-11-30T10:00:00Z',
-                'updatedAt': '2026-11-30T10:00:00Z',
-                'status': {'name': status},
-                'subIssues': {'totalCount': len(sub_issues),
-                              'nodes': [{'state': state} for state in sub_issues]},
-                'body': body, 'comments': {'nodes': []},
-                'closedByPullRequestsReferences': {'nodes': []},
-                'timelineItems': {'nodes': []},
-                'issueFieldValues': {'nodes': []},
-                'author': {'__typename': 'User', 'login': author}}
-        nodes = [node] if proof.get('listed', True) else []
+        nodes = [{'number': number, 'title': 't',
+                  'labels': {'nodes': [{'name': name} for name in labels]},
+                  'assignees': {'nodes': [{'login': login} for login in assignees]},
+                  'createdAt': '2026-11-30T10:00:00Z',
+                  'updatedAt': '2026-11-30T10:00:00Z',
+                  'status': {'name': status},
+                  'subIssues': {'totalCount': len(sub_issues),
+                                'nodes': [{'state': state} for state in sub_issues]},
+                  'body': body, 'comments': {'nodes': []},
+                  'closedByPullRequestsReferences': {'nodes': []},
+                  'timelineItems': {'nodes': []},
+                  'issueFieldValues': {'nodes': []},
+                  'author': {'__typename': 'User', 'login': author}}
+                 for number in range(1, 30)] if proof.get('listed', True) else []
         print(json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]))
     elif 'issue(number:$number)' in query and 'closedByPullRequestsReferences' in query:
         print(json.dumps({'data': {'repository': {'issue': {
@@ -1767,6 +1767,37 @@ def selftest_seat_lanes_2(expect):
                 session_of_text(r.stdout)),
                (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
                 True, None))
+
+        def seat_lane(body, name):
+            f.set_proof(body=body)
+            done = os.path.join(f.tmp, name + '.done')
+            script = f.write_script(name + '-seat.sh', [
+                f.seat_line, f.lane_start('o/r#7', '"$SEAT"', name), f'touch {f.q(done)}'])
+            r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/r',
+                      '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                      FAKE_OPENCODE_RUN=f'sh {f.q(script)}', FAKE_OPENCODE_RUN_DONE=done)
+            seat_session = session_of_text(r.stdout)
+            f.watched.append(seat_session)
+            if seat_session:
+                f.run('wait', seat_session, '--timeout', '60')
+            lane_session = session_of_text(f.text(name + '.out'))
+            if lane_session:
+                f.watched.append(lane_session)
+            f.clear_proof()
+            return f.first(name + '.code'), f.first(name + '.err'), lane_session
+
+        expect('seat lane 21 an engineer ruling refuses a seat lane',
+               seat_lane('### The engineer\n\nClaude Opus\n', 'ruling'),
+               ('2', 'opencode_junior: senior refused: its engineer ruling does not allow the '
+                     'ordinary engineer', None))
+        expect('seat lane 22 an engineer ruling of any starts a seat lane',
+               (lambda code, err, session: (code, bool(session)))(
+                   *seat_lane('### The engineer\n\nany\n', 'any')),
+               ('0', True))
+        expect('seat lane 23 a Not before day ahead refuses a seat lane',
+               seat_lane('Not before: 2099-01-01; x\n', 'notbefore'),
+               ('2', 'opencode_junior: senior refused: o/r#7 is not ready: a Not before line '
+                     'holds it', None))
 
         f.put_blockers(['o/r#8'])
         before = f.state_files()
@@ -4315,8 +4346,9 @@ sys.exit(1)
         env.update(OPENCODE_BIN=STAND_IN, PATH=bindir + os.pathsep + env['PATH'],
                    FAKE_OPENCODE_PID_FILE=mark('pid'), GIT_CEILING_DIRECTORIES=tmp)
 
-        def put_issues(*numbers, labels=('triaged',)):
-            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]}}
+        def put_issues(*numbers, labels=('triaged',), body=''):
+            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]},
+                      'body': body}
                      for n in numbers]
             with open(mark('issues.json'), 'w') as f:
                 json.dump([{'data': {'repository': {'issues': {'nodes': nodes}}}}], f)
@@ -4562,6 +4594,17 @@ def selftest_seat_requests_9(expect):
                 len(f.orchestrator.snapshot(scratch)['queue'])),
                ([(None, 'per_owner cap 1/1 for o, queued starts included'), (1, 'why'),
                  (None, 'per_owner cap 2/2 for o, queued starts included'), (2, 'why')], 2))
+        f.put_test4()
+        f.put_issues(7, body='### The engineer\n\nClaude Opus\n')
+        f.inside(SEAT_ROLE, 'ruling', [f.call('ruling', *f.ask('--issue', 'o/r#7'))])
+        expect('seat request 10 an engineer ruling refuses a requested start',
+               (f.result('ruling'), f.queue()),
+               (('2', 'opencode_junior: senior refused: its engineer ruling does not allow the '
+                      'ordinary engineer'), []))
+        f.put_issues(7, body='### The engineer\n\nany\n')
+        f.inside(SEAT_ROLE, 'any', [f.call('any', *f.ask('--issue', 'o/r#7'))])
+        expect('seat request 11 an engineer ruling of any queues a requested start',
+               f.result('any'), f.queued(1))
 
 
 def selftest_seat_requests_10(expect):
@@ -9128,6 +9171,14 @@ def selftest_orchestrator(expect):
             if command[:1] == ['gh']:
                 if command[:3] == ['gh', 'api', '--paginate']:
                     return subprocess.CompletedProcess(command, 0, 'member\n', '')
+                if (command[:4] == ['gh', 'api', 'graphql', '--paginate']
+                        and 'issues(first: 100' in ' '.join(command)):
+                    nodes = [{'number': number, 'body': '', 'labels': {'nodes': []}}
+                             for number in range(1, 30)]
+                    return subprocess.CompletedProcess(
+                        command, 0,
+                        json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]),
+                        '')
                 if (len(command) == 3 and command[1] == 'api'
                         and re.fullmatch(r'repos/[^/]+/[^/]+', command[2])):
                     return subprocess.CompletedProcess(command, 0, '{"private": false}\n', '')
