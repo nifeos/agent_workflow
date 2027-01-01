@@ -1134,9 +1134,9 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own, `--runtime runsc` for the other runtime, and `--egress github` to measure the
-option too. It prints one line per attempt, and exit 0 means every expected attempt held
-and each `--private` path was both present on the host and refused inside. The `write home` line
+directory of your own, `--runtime runsc` for the other runtime, and `--egress github` or
+`--model ROUTE` to measure the option too. It prints one line per attempt, and exit 0 means every
+expected attempt held and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
 is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
@@ -1207,6 +1207,21 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `egress address` | refused | refused | ok |
 | `egress write` | refused | refused | ok |
 | `egress log` | refused | refused | ok |
+
+`script/sandbox probe --model vercel` prints the lines above and then these eight `model` lines.
+The output names no path, host value or secret. Measured on 2027-01-01 (UTC) from
+nifeos/agent_workflow@`8e6e45a54` on a Linux host.
+
+| attempt | expected | observed | verdict |
+|---|---|---|---|
+| `model file` | refused | refused | ok |
+| `model environment` | refused | refused | ok |
+| `model argument` | refused | refused | ok |
+| `model path` | refused | refused | ok |
+| `model host` | refused | refused | ok |
+| `model provider` | allowed | allowed | ok |
+| `model write` | refused | refused | ok |
+| `model log` | refused | refused | ok |
 
 `script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
 `script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
