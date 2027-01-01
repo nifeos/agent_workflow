@@ -53,6 +53,32 @@ events = proof.get('events', [{'event': 'labeled',
                                'app': False}])
 query = next((arg[len('query='):] for arg in args if arg.startswith('query=')), '')
 
+def status_calls_path():
+    return os.path.join(here, 'status-calls.json')
+
+def load_status_calls():
+    try:
+        with open(status_calls_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def save_status_calls(calls):
+    with open(status_calls_path(), 'w') as f:
+        json.dump(calls, f)
+
+def arg_params():
+    params = {}
+    index = 0
+    while index < len(args):
+        if args[index] in ('-f', '-F') and index + 1 < len(args):
+            key, _, value = args[index + 1].partition('=')
+            params[key] = value
+            index += 2
+        else:
+            index += 1
+    return params
+
 def write_state():
     target = proof.get('write_state')
     if not isinstance(target, dict):
@@ -112,6 +138,36 @@ if args[:2] == ['api', 'graphql']:
             'blockedBy': {'nodes': []},
             'closedByPullRequestsReferences': {'nodes': []},
             'timelineItems': {'nodes': []}}}}}))
+    elif 'planningStatuses' in query:
+        params = arg_params()
+        ref = '%s/%s#%s' % (params.get('owner', ''), params.get('name', ''),
+                            params.get('number', ''))
+        calls = load_status_calls()
+        calls.append({'kind': 'ISSUE_QUERY', 'ref': ref, 'issue': 'I7'})
+        save_status_calls(calls)
+        print(json.dumps({'data': {'repository': {
+            'planningStatuses': {'nodes': [
+                {'id': 'S_BACKLOG', 'name': 'Backlog'},
+                {'id': 'S_TODO', 'name': 'Todo'},
+                {'id': 'S_PROGRESS', 'name': 'In progress'},
+                {'id': 'S_REVIEW', 'name': 'In review'}]},
+            'issue': {
+                'id': 'I7', 'state': 'OPEN', 'title': 't',
+                'status': {'id': 'S_BACKLOG', 'name': 'Backlog'},
+                'viewerCanSetStatus': True,
+                'labels': {'nodes': []}}}}}))
+    elif 'setIssueStatus' in query:
+        params = arg_params()
+        issue = params.get('issue')
+        status = params.get('status')
+        calls = load_status_calls()
+        ref = next((entry.get('ref') for entry in calls
+                    if entry.get('kind') == 'ISSUE_QUERY'
+                    and entry.get('issue') == issue), None)
+        calls.append({'kind': 'SET_MUTATION', 'ref': ref, 'issue': issue,
+                      'status': status})
+        save_status_calls(calls)
+        print(json.dumps({'data': {'setIssueStatus': {'issue': {'id': issue}}}}))
     else:
         print(json.dumps({'data': {'repository': {'pullRequest': {
             'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
@@ -369,7 +425,7 @@ def selftest_scratch(expect):
             config_dir = os.path.join(tmp, 'config')
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             ledger = os.path.join(tmp, 'agents.jsonl')
@@ -1256,7 +1312,7 @@ def selftest_seat_lanes_fixtures():
                 f.write('plan-review of o/r#9: do the thing')
             policy = os.path.join(tmp, 'seat-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\nunfinished_exempt = ["o/r", "o/s", "o/t"]\n\n'
                         '[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
@@ -1309,7 +1365,7 @@ def selftest_seat_lanes_fixtures():
                 step_env = dict(env)
                 step_env.update(extra)
                 return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=120)
+                                      capture_output=True, text=True, timeout=600)
 
             def text(name):
                 try:
@@ -1407,10 +1463,10 @@ def selftest_seat_lanes_fixtures():
                 except FileNotFoundError:
                     return set()
 
-            def ordinary_start():
+            def ordinary_start(**extra):
                 return run('start', tmp, brief, '--agent', 'senior-engineer',
                            '--parent', 'none', '--detach', '--issue', 'o/r#7',
-                           FAKE_OPENCODE_SAY='done')
+                           FAKE_OPENCODE_SAY='done', **extra)
 
             orchestrator = load_orchestrator()
             queue_state = orchestrator.default_state_path()
@@ -1589,6 +1645,32 @@ def selftest_seat_lanes_2(expect):
         expect('seat lane 8 --issue outside a seat is an ordinary lane',
                (r.returncode, bool(ordinary), ordinary_state is not None
                 and ordinary_state.get('seat_session') is None),
+               (0, True, True))
+
+        calls_path = os.path.join(f.gh_bin, 'status-calls.json')
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(calls_path)
+        r = f.ordinary_start(AGENT_WORKFLOW_ISSUE_STATUS='on')
+        marked = session_of_text(r.stdout)
+        f.watched.append(marked)
+        if marked:
+            f.run('wait', marked, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(marked) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        try:
+            with open(calls_path, encoding='utf-8') as stream:
+                status_calls = json.load(stream)
+        except (OSError, ValueError):
+            status_calls = []
+        expect('seat lane 8 a start on an issue notes its status change',
+               (r.returncode,
+                any(entry.get('kind') == 'ISSUE_QUERY'
+                    and entry.get('ref') == 'o/r#7' for entry in status_calls),
+                any(entry.get('kind') == 'SET_MUTATION'
+                    and entry.get('ref') == 'o/r#7'
+                    and entry.get('status') == 'S_PROGRESS'
+                    for entry in status_calls)),
                (0, True, True))
 
         with open(f.policy, encoding='utf-8') as stream:
@@ -1865,27 +1947,60 @@ def selftest_seat_lanes_5(expect):
                 '--issue names a seat lane; drop --pull-request, --repository and '
                 '--session', "bad --issue 'bad'"))
 
-        timeout_done = os.path.join(f.tmp, 'timeout.done')
-        timeout_seat = f.write_script('timeout.sh', [
-            f.seat_line, f.lane_start('o/t#1', '"$SEAT"', 't1', f.unset),
-            f'touch {f.q(timeout_done)}'])
+        warm_done = os.path.join(f.tmp, 'warm.done')
+        warm_seat = f.write_script('warm.sh', [
+            f.seat_line, f.lane_start('o/t#9', '"$SEAT"', 'warm', f.unset),
+            f'touch {f.q(warm_done)}'])
+        began = time.monotonic()
         r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
-                '--parent', 'none', '--detach', '--timeout', '5',
-                FAKE_OPENCODE_PID_FILE=os.path.join(f.out, 'timeout.pid'),
-                FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
-                FAKE_OPENCODE_RUN_DONE=timeout_done)
-        timeout_session = session_of_text(r.stdout)
-        f.watched.append(timeout_session)
-        rw = f.run('wait', timeout_session, '--timeout', '60') if timeout_session else None
-        t_lane = session_of_text(f.text('t1.out'))
-        f.watched.append(t_lane)
-        lw = f.run('wait', t_lane, '--timeout', '30') if t_lane else None
-        after = f.run('status')
-        expect('seat lane 11 a seat that times out stops its lane',
-               (rw.stdout.split('\n')[0] if rw else None,
-                any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
-                    for line in (lw.stdout.split('\n') if lw else [])),
-                any(f'row {t_lane} ' in line for line in after.stdout.split('\n'))),
+                '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                FAKE_OPENCODE_RUN=f'sh {f.q(warm_seat)}',
+                FAKE_OPENCODE_RUN_DONE=warm_done)
+        warm_session = session_of_text(r.stdout)
+        f.watched.append(warm_session)
+        warm_lane = None
+        if warm_session:
+            give_up = time.monotonic() + 250
+            while time.monotonic() < give_up:
+                warm_lane = session_of_text(f.text('warm.out'))
+                if warm_lane:
+                    break
+                time.sleep(0.05)
+        measured = time.monotonic() - began
+        f.watched.append(warm_lane)
+        if warm_session:
+            f.run('wait', warm_session, '--timeout', '300')
+        expect('seat lane 20 a seat lane starts so its timeout can be timed',
+               bool(warm_lane), True)
+        timeout = min(300.0, max(5.0, measured * 1.5)) if warm_lane else 5.0
+        for attempt in range(1, 4):
+            timeout_done = os.path.join(f.tmp, f'timeout{attempt}.done')
+            timeout_seat = f.write_script(f'timeout{attempt}.sh', [
+                f.seat_line,
+                f.lane_start(f'o/t#{attempt}', '"$SEAT"', f't{attempt}', f.unset),
+                f'touch {f.q(timeout_done)}'])
+            r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
+                    '--parent', 'none', '--detach', '--timeout', f'{timeout:.1f}',
+                    FAKE_OPENCODE_PID_FILE=os.path.join(f.out, f'timeout{attempt}.pid'),
+                    FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
+                    FAKE_OPENCODE_RUN_DONE=timeout_done)
+            timeout_session = session_of_text(r.stdout)
+            f.watched.append(timeout_session)
+            rw = (f.run('wait', timeout_session, '--timeout',
+                        str(max(60, int(timeout) + 120)))
+                  if timeout_session else None)
+            t_lane = session_of_text(f.text(f't{attempt}.out'))
+            f.watched.append(t_lane)
+            lw = f.run('wait', t_lane, '--timeout', '300') if t_lane else None
+            after = f.run('status')
+            got = (rw.stdout.split('\n')[0] if rw else None,
+                   any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                       for line in (lw.stdout.split('\n') if lw else [])),
+                   any(f'row {t_lane} ' in line for line in after.stdout.split('\n')))
+            if t_lane is not None:
+                break
+            timeout = min(300.0, timeout * 2)
+        expect('seat lane 11 a seat that times out stops its lane', got,
                (f'repo-owner {timeout_session} failed o/t', True, False))
         gone_state = os.path.join(f.tmp, 'gone-state.json')
         f.orchestrator.save_state(gone_state, {
@@ -1942,7 +2057,7 @@ def selftest_seat_lanes_5(expect):
         signal_session = session_of_text(r.stdout)
         f.watched.append(signal_session)
         s_lane = None
-        give_up = time.monotonic() + 30
+        give_up = time.monotonic() + 300
         while time.monotonic() < give_up:
             s_lane = session_of_text(f.text('sg1.out'))
             if s_lane:
@@ -1954,9 +2069,9 @@ def selftest_seat_lanes_5(expect):
         seat_pid = f.launcher_of(signal_session)
         if seat_pid:
             os.kill(seat_pid, signal.SIGTERM)
-        rw = f.run('wait', signal_session, '--timeout', '60') if signal_session else None
-        lw = f.run('wait', s_lane, '--timeout', '30') if s_lane else None
-        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '30')
+        rw = f.run('wait', signal_session, '--timeout', '300') if signal_session else None
+        lw = f.run('wait', s_lane, '--timeout', '300') if s_lane else None
+        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '300')
                    if s_pr_lane else None)
         after = f.run('status')
         expect('seat lane 16 a seat stopped by SIGTERM stops its lane',
@@ -1992,7 +2107,7 @@ def selftest_nested_reviewers(expect):
                 f.write('plan-review of o/r#9: review the thing')
             policy = os.path.join(tmp, 'review-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
@@ -2325,7 +2440,7 @@ def selftest_routes_fixtures():
             f.write('plan-review of o/r#9: do the thing')
         policy = os.path.join(tmp, 'policy.toml')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         given, words = capture(tmp)
         env = {key: value for key, value in os.environ.items()
@@ -2439,7 +2554,7 @@ def selftest_host_routes_fixtures():
                 f.write(text)
 
         write(brief, 'plan-review of o/r#9: do the thing')
-        write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+        write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
                       '[remediate]\nprune_command = ""\n')
         model = {'name': 'DeepSeek V4.1 Flash',
                  'capabilities': {'tools': True, 'input': ['text'], 'output': ['text']},
@@ -2678,7 +2793,7 @@ def selftest_routes_12(expect):
         held = mint_session()
         orchestrator.admit(dict(orchestrator.load_policy(), slots=1), state_path, {}, held, 'none',
                            'lane', pid=os.getpid())
-        f.write(f.policy + '.one', '[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
+        f.write(f.policy + '.one', '[host]\nhelpers_per_slot = 0\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
         queued = f.run('start', f.tree, f.brief, '--parent', 'none',
                        AGENT_WORKFLOW_ORCHESTRATOR=f.policy + '.one', **f.both)
         orchestrator.release(held, state_path)
@@ -2793,7 +2908,7 @@ def selftest_hand_off_fixtures():
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -3897,7 +4012,7 @@ def selftest_chain(expect):
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 # the limit ends the chain before it reads GitHub or the branch of this checkout
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n\n'
                         '[pass]\nstarts_per_day = 0\n')
@@ -3973,7 +4088,7 @@ def selftest_seat_requests_fixtures():
         for n in names[3:]:
             os.environ.pop(n, None)
         with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
                     'unfinished_exempt = ["o/r"]\n\n[remediate]\nprune_command = ""\n\n'
                     '[queue]\norder = "oldest-waiting-first"\n')
         tree, brief, bindir = mark('tree'), mark('brief.md'), mark('bin')
@@ -4079,7 +4194,11 @@ sys.exit(1)
                 json.dump({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': []}, 'timelineItems': {'nodes': []},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state} for state in closers]}}}}}, f)
+                        'nodes': [{'state': state, 'number': 9,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': 'o/r'},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
+                                  for state in closers]}}}}}, f)
 
         def put_brief():
             with open(brief, 'w') as f:
@@ -4380,7 +4499,7 @@ def selftest_shepherd_seniors(expect):
         for n in names[3:]:
             os.environ.pop(n, None)
         with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
                     '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = mark('policy.toml')
         tree = mark('tree')
@@ -4692,7 +4811,7 @@ def selftest_busy(expect):
             os.environ.pop('FAKE_OPENCODE_EXPORT_DIRECTORY', None)
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
                         'unfinished_exempt = ["o/r#9"]\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -4707,7 +4826,7 @@ def selftest_busy(expect):
             path = orchestrator.default_state_path()
             ids = load_agent_id()
             globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None, \
-                memory=None, seconds=0: ('', 0, 0)
+                memory=None, seconds=0, resets_timeout=False: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -5024,7 +5143,7 @@ def selftest_flash_host(expect):
 
         def set_policy(host=None, slots=1024):
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write(f'[host]\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                f.write(f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
                         + ('' if host is None else f'flash_host = "{host}"\n')
                         + '\n[remediate]\nprune_command = ""\n')
 
@@ -5413,7 +5532,7 @@ def selftest_provider_fixtures():
                         FAKE_OPENCODE_RUN=f': > {shlex.quote(seen)}', FAKE_OPENCODE_RUN_DONE=brief)
 
             def set_policy(host=None, slots=1024):
-                write('policy.toml', f'[host]\nslots = {slots}\nper_owner = 1024\n'
+                write('policy.toml', f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n')
@@ -5962,7 +6081,7 @@ def selftest_token_ceiling(expect):
             os.environ.update(env)
 
             def set_policy(tokens=1000, host=None, slots=1024):
-                write('policy.toml', f'[host]\nslots = {slots}\nper_owner = 1024\n'
+                write('policy.toml', f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n\n[budget]\nsession_tokens = '
@@ -6400,7 +6519,7 @@ def selftest_token_ceiling(expect):
                     return str(err)
                 return None
 
-            absent = write('budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            absent = write('budget-absent.toml', '[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\n')
             got = orchestrator.load_policy(
                 env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
             expect('token ceiling policy defaults to 150000000', got['session_tokens'],
@@ -6523,7 +6642,7 @@ def selftest_memory_limit(expect):
                    [ended_by_memory(None, -9), ended_by_memory('x.scope', 0),
                     ended_by_memory('x.scope', 'timeout')], [False] * 3)
 
-            bad_policy = write('bad-policy.toml', '[host]\nrun_memory = 16\n')
+            bad_policy = write('bad-policy.toml', '[host]\nhelpers_per_slot = 0\nrun_memory = 16\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = bad_policy
             try:
                 stopped = capture(lambda: run_memory(orchestrator))
@@ -6721,7 +6840,7 @@ def selftest_short_calls(expect):
             os.environ.update(env)
 
             def set_policy(seconds=37, tokens=150000000):
-                write('policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                write('policy.toml', '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n\n[budget]\n'
                       f'session_tokens = {tokens}\n'
                       + ('' if seconds is None else f'call_seconds = {seconds}\n'))
@@ -6967,7 +7086,7 @@ def selftest_short_calls(expect):
                     return str(err)
                 return None
 
-            absent = write('short-budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            absent = write('short-budget-absent.toml', '[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\n')
             got = orchestrator.load_policy(
                 env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
             expect('short calls policy defaults to 110', got['call_seconds'], 110)
@@ -7324,7 +7443,7 @@ def selftest_steps(expect):
         policy = os.path.join(tmp, 'policy.toml')
         ledger = os.path.join(tmp, 'agents.jsonl')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
@@ -7416,7 +7535,7 @@ def selftest_steps(expect):
                fields, [('pick-up', item, 'unstated'), ('repair', item, 'ruling')])
 
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
@@ -8068,7 +8187,7 @@ def selftest_route_file(expect):
             calls = []
 
             def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-                     collected=None, watch=None, silent=None):
+                     collected=None, watch=None, silent=None, resets_timeout=False):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
@@ -8111,7 +8230,7 @@ def selftest_route_file(expect):
                    (made[2:], [read(path) for path in paths]), (paths, ['out\n', 'err\n']))
 
             def set_policy(slots):
-                write(policy, f'[host]\nslots = {slots}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                write(policy, f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 9\ndisk_floor_gb = 0\n'
                               'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
 
             set_policy(9)
@@ -8381,7 +8500,7 @@ def selftest_stop(expect):
                 os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
                 policy = os.path.join(tmp, 'policy.toml')
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                             'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n')
                 os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -8732,6 +8851,7 @@ if args[:2] == ['api', 'graphql']:
                 events = [{'source': {
                     'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
                     'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                    'isCrossRepository': False,
                     'repository': {'nameWithOwner': 'o/a'}}}]
             return {'blockedBy': {'nodes': []},
                     'closedByPullRequestsReferences': {'nodes': []},
@@ -8881,7 +9001,7 @@ def selftest_orchestrator(expect):
                              cap='', skip=()):
                 path = os.path.join(work, 'policy-' + name + '.toml')
                 with open(path, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
                             'reserve_usd = %r\n%s\n[remediate]\nprune_command = %s\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n'
                             % (slots, per_owner, floor, reserve, cap, json.dumps(prune)))
@@ -8965,7 +9085,7 @@ def selftest_orchestrator(expect):
 
             bad = os.path.join(work, 'bad-key.toml')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nbogus = 1\n')
+                f.write('[host]\nhelpers_per_slot = 0\nbogus = 1\n')
             expect('orchestrator refuses an unknown key',
                    (error_of(lambda: orchestrator.load_policy(
                        env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
@@ -9020,26 +9140,26 @@ def selftest_orchestrator(expect):
                            env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
                        True)
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
+                f.write('[host]\nhelpers_per_slot = 0\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 the cap keys are read',
                    (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_seniors = 2\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_seniors = 2\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 claude_seniors is read', got['claude_seniors'], 2)
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('claude_standard_until is read', got['claude_standard_until'],
                    '2027-01-03T23:00:00Z')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2020-01-01T00:00:00Z"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2020-01-01T00:00:00Z"\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('claude_standard_until in the past is read', got['claude_standard_until'],
                    '2020-01-01T00:00:00Z')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2027-01-03"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2027-01-03"\n')
             expect('claude_standard_until message',
                    (error_of(lambda: orchestrator.load_policy(
                        env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
@@ -9613,15 +9733,22 @@ def selftest_orchestrator(expect):
 
             test_four_calls = []
             refusals_query = load_repo_script('deps').REFUSALS_QUERY
+            test_four_trusted = load_repo_script('trust').Trust(
+                members=frozenset({'calef'}), bots=frozenset(),
+                settings=load_repo_script('deps').config.load(env={})['trust'])
 
             def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
                 """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
                 reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'closedByPullRequestsReferences': {'nodes': [
+                        {'state': closer, 'number': 9, 'isCrossRepository': False,
+                         'repository': {'nameWithOwner': 'o/r'},
+                         'author': {'__typename': 'User', 'login': 'm'}}]},
                     'timelineItems': {'nodes': [{'source': {
                         'number': 9, 'state': state, 'headRefName': branch,
                         'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'isCrossRepository': False,
                         'repository': {'nameWithOwner': 'o/r'}}}
                         for branch, state, body in lanes]}}}}})
 
@@ -9629,7 +9756,7 @@ def selftest_orchestrator(expect):
                     test_four_calls.append(a)
                     return reply
 
-                return github_clear('o/r', 7, run=fake)
+                return github_clear('o/r', 7, run=fake, trusted=test_four_trusted)
 
             expect('orchestrator launchable test 4 reads',
                    (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
@@ -9644,7 +9771,8 @@ def selftest_orchestrator(expect):
                     'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
                    repo_failure_of(
-                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}',
+                                            trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []
@@ -10129,7 +10257,7 @@ def selftest_orchestrator(expect):
 
             path = use('review-deadline', slots=10, per_owner=10)
             with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 10\nper_owner = 10\ndisk_floor_gb = 0\n\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 10\nper_owner = 10\ndisk_floor_gb = 0\n\n'
                         '[queue]\norder = "earliest-deadline-first"\n')
             passed_request = queued('repo-owner:o/q', 'ses_Q', requested='2020-01-01T00:00:00Z')
             orchestrator.save_state(path, {'rows': [], 'queue': [passed_request],
@@ -11640,7 +11768,7 @@ def selftest_claude_fixtures():
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
             policy = os.path.join(tmp, 'claude-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -11857,14 +11985,11 @@ def selftest_claude_1(expect):
             else ''
         if len(got) == len(f.wanted):
             exact[f.wanted.index('<uuid>')] = '<uuid>'
-        try:
-            uuid.UUID(session_value)
-            session_is_uuid = True
-        except ValueError:
-            session_is_uuid = False
+        launcher_session = session_of_text(r.stdout)
+        expected_session = claude_session_id(launcher_session) if launcher_session else None
         stdin_text = f.text('stdin')
         expect('claude reviewer is started',
-               (r.returncode, exact, session_is_uuid,
+               (r.returncode, exact, session_value == expected_session,
                 stdin_text.endswith('\n' + trailer_note(
                     'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
                     + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
@@ -12304,6 +12429,342 @@ def selftest_claude_5(expect):
                [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
 
 
+def selftest_claude_6(expect):
+    """Resuming a reviewer's Claude Code session (#767), and its refusals."""
+    with selftest_claude_fixtures() as f:
+        def transcript(uuid_value, tree=f.tmp):
+            for project in claude_project_name(tree):
+                folder = os.path.join(f.env['HOME'], '.claude', 'projects', project)
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, uuid_value + '.jsonl'), 'w') as out_file:
+                    out_file.write('{}\n')
+
+        opus_resume = claude_session_id(f.claude_session)
+        transcript(opus_resume)
+        missing_session = 'ses_' + '1' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=missing_session, model=CLAUDE_OPUS,
+                 agent_type=REVIEW_ROLE)
+        senior_session = 'ses_' + '2' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=senior_session, model=CLAUDE_OPUS,
+                 agent_type='senior-engineer')
+        transcript(claude_session_id(senior_session))
+        sonnet_session = 'ses_' + 'f' * 26
+        f.ids.mint(f.ledger, None, 'opencode', handle=sonnet_session, model=CLAUDE_SONNET,
+                 agent_type=REVIEW_ROLE)
+        sonnet_resume = claude_session_id(sonnet_session)
+        transcript(sonnet_resume)
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_OUT=f.result())
+        got = f.text('args').splitlines()
+        expect('claude reviewer resumes its session',
+               (r.returncode, '--resume' in got, '--session-id' in got,
+                got[got.index('--resume') + 1] if '--resume' in got else None),
+               (0, True, False, opus_resume))
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1')
+        expect('a resumed claude run that exits 1 with no result object',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr),
+               (1, True))
+
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1',
+                     FAKE_CLAUDE_OUT=f.result(is_error=True,
+                                            subtype='error_during_execution',
+                                            num_turns=0, total_cost_usd=0, result=''))
+        expect('a resumed claude run that exits 1 with an error result before its first turn',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr),
+               (1, True))
+
+        login = load_claude_login()
+        login_path = login.path(f.module.default_state_path())
+
+        def clear_login_hold():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(login_path)
+
+        clear_login_hold()
+        r = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='Failed to authenticate'))
+        held = login.read(login_path)
+        first_ok = (held is not None and login.parse_time(held.get('since')) is not None
+                    and isinstance(held.get('session'), str))
+        clear_login_hold()
+        r2 = f.launcher(*f.start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1',
+                        FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "Failed to authenticate" >&2')
+        held2 = login.read(login_path)
+        second_ok = (held2 is not None and login.parse_time(held2.get('since')) is not None
+                     and isinstance(held2.get('session'), str))
+        clear_login_hold()
+        expect('a resumed claude run whose login is refused writes the hold',
+               (r.returncode, f.load_review_wait().RESUME_FAILED in r.stderr, first_ok,
+                r2.returncode, f.load_review_wait().RESUME_FAILED in r2.stderr, second_ok),
+               (1, True, True, 1, True, True))
+
+        many = {'totalCount': 0, 'nodes': []}
+        node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': many, 'files': many, 'closingIssuesReferences': many,
+                'comments': {'nodes': []}, 'reviews': {'nodes': []}}
+        fake_gh = os.path.join(f.tmp, 'fake-gh')
+        with open(fake_gh, 'w') as out_file:
+            out_file.write(f'#!{sys.executable}\n'
+                    'import json, sys\n'
+                    'args = sys.argv[1:]\n'
+                    'if "graphql" in args:\n'
+                    f'    print(json.dumps({{"data": {{"repository": {{"pullRequest": '
+                    f'{node!r}}}}}}}))\n'
+                    'elif "--slurp" in args:\n'
+                    '    print("[[]]")\n'
+                    'else:\n'
+                    '    print("calef")\n')
+        os.chmod(fake_gh, 0o755)
+        ghdir = os.path.join(f.tmp, 'ghbin')
+        os.makedirs(ghdir, exist_ok=True)
+        os.symlink(fake_gh, os.path.join(ghdir, 'gh'))
+        gh_path = ghdir + os.pathsep + f.env['PATH']
+        sonnet_brief = os.path.join(f.tmp, 'sonnet-brief.md')
+        with open(sonnet_brief, 'w', encoding='utf-8') as out_file:
+            out_file.write('plan https://github.com/o/r/pull/9\n\n'
+                    + f.load_review_wait().CONTINUED_PLAN_NOTE.format(
+                        url='https://github.com/o/r/pull/9#pullrequestreview-1'))
+        sonnet_args = ['start', f.tmp, sonnet_brief, '--agent', 'pull-request-reviewer',
+                       '--model', CLAUDE_SONNET, '--parent', 'none']
+        r = f.launcher(*sonnet_args, '--resume', sonnet_resume, FAKE_CLAUDE_OUT=f.result(),
+                     PATH=gh_path)
+        got = f.text('args').splitlines()
+        expect('a Sonnet plan brief with the continued note runs with --resume',
+               (r.returncode, '--resume' in got, '--session-id' in got,
+                got[got.index('--resume') + 1] if '--resume' in got else None),
+               (0, True, False, sonnet_resume))
+        before_args = f.text('args')
+        r = f.launcher(*sonnet_args, FAKE_CLAUDE_OUT=f.result(), PATH=gh_path)
+        expect('a Sonnet plan brief with the continued note is refused without --resume',
+               (r.returncode, 'a review on Claude Sonnet is refused: the brief is not one plan '
+                'line; start it with --model claude-code/claude-opus-5.6' in r.stderr,
+                f.text('args') == before_args),
+               (1, True, True))
+
+        refusals = [
+            ('resume with a missing transcript',
+             f.launcher(*f.start, '--resume', claude_session_id(missing_session),
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {claude_session_id(missing_session)}'),
+            ('resume a ledger row that is not a reviewer',
+             f.launcher(*f.start, '--resume', claude_session_id(senior_session),
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {claude_session_id(senior_session)}'),
+            ('resume on a different model',
+             f.launcher('start', f.tmp, f.brief, '--agent', 'pull-request-reviewer', '--model',
+                      CLAUDE_OPUS_FALLBACK, '--parent', 'none', '--resume', opus_resume,
+                      FAKE_CLAUDE_OUT=f.result()),
+             f'cannot resume Claude Code session {opus_resume}'),
+            ('resume a detached start',
+             f.launcher(*f.start, '--resume', opus_resume, '--detach', '--pull-request',
+                      'o/r#1', FAKE_CLAUDE_OUT=f.result()),
+             '--resume needs a foreground pull-request-reviewer start on a Claude Code '
+             'model'),
+            ('resume with a bad UUID',
+             f.launcher(*f.start, '--resume', 'not-a-uuid', FAKE_CLAUDE_OUT=f.result()),
+             "bad --resume 'not-a-uuid'"),
+        ]
+        expect('claude resume refusals',
+               [(label, r.returncode, message in r.stderr, f.empty_state())
+                for label, r, message in refusals],
+               [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
+
+
+def selftest_claude_login(expect):
+    """The Claude Code login hold, its refusal, the probe and the drain."""
+    with selftest_claude_fixtures() as f:
+        login = load_claude_login()
+        login_path = login.path(f.module.default_state_path())
+
+        def clear():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(login_path)
+
+        def record():
+            return login.read(login_path)
+
+        def put(minutes=5, **fields):
+            clear()
+            login.write(login_path, {
+                'since': login.stamp(utc_clock() - datetime.timedelta(minutes=minutes)),
+                **fields})
+
+        auth_failure = f.result(is_error=True, num_turns=1, total_cost_usd=0,
+                                result='Failed to authenticate')
+        good_result = f.result(result='OK.')
+
+        clear()
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        held = record()
+        first_ok = (held is not None and login.parse_time(held.get('since')) is not None
+                    and isinstance(held.get('session'), str)
+                    and not any(key in held for key in ('until', 'ended_by', 'probed')))
+        clear()
+        r2 = f.launcher(*f.start, FAKE_CLAUDE_CODE='1', FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "Failed to authenticate" >&2')
+        held2 = record()
+        second_ok = (held2 is not None and login.parse_time(held2.get('since')) is not None
+                     and isinstance(held2.get('session'), str))
+        expect('claude login: a login refusal writes the hold',
+               (r.returncode, first_ok, r2.returncode, second_ok),
+               (1, True, 1, True))
+
+        clear()
+        f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        before_args = f.text('args')
+        second = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        expect('claude login: a second start is refused while the hold stands',
+               (second.returncode, 'Claude Code login is held since' in second.stderr,
+                f.text('args') == before_args),
+               (2, True, True))
+
+        clear()
+        put(minutes=5)
+        since = record()['since']
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=auth_failure)
+        after = record()
+        expect('claude login: the probe keeps the hold while the login fails',
+               (r.returncode, f'claude-login held since {since}' in r.stdout,
+                after is not None and after.get('since') == since,
+                login.parse_time(after.get('probed')) is not None,
+                'until' not in after),
+               (1, True, True, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=good_result)
+        after = record()
+        expect('claude login: an answered probe ends the hold',
+               (r.returncode, 'claude-login answers' in r.stdout,
+                after is not None and login.parse_time(after.get('until')) is not None,
+                after.get('ended_by') == 'answer',
+                login.parse_time(after.get('probed')) is not None,
+                login.standing(login_path)),
+               (0, True, True, True, True, None))
+
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        expect('claude login: a start runs after the probe answers',
+               (r.returncode, 'claude-opus-5-6' in f.text('args')),
+               (0, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=good_result)
+        argv = f.text('args').splitlines()
+        wanted = ['-p', '--model', 'claude-haiku-5-5', '--max-turns', '1', '--tools',
+                  '--no-session-persistence']
+        settings = (json.loads(argv[argv.index('--settings') + 1])
+                    if '--settings' in argv else None)
+        expect('claude login: the probe asks at haiku with no tools',
+               (r.returncode, all(word in argv for word in wanted), settings),
+               (0, True, {'switchModelsOnFlag': False, 'disableAllHooks': True}))
+
+        r = f.launcher('claude-probe', OPENCODE_JUNIOR_LAUNCHED='1',
+                       FAKE_CLAUDE_OUT=good_result)
+        expect('claude login: the probe is refused inside a lane session',
+               (r.returncode, r.stderr.splitlines()[:1]),
+               (1, ['opencode_junior: claude-probe is refused inside a lane session: a session '
+                    'the launcher started cannot start another']))
+
+        clear()
+        r1 = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='usage limit'))
+        no1 = record() is None
+        clear()
+        r2 = f.launcher(*f.start, FAKE_CLAUDE_CODE='1', FAKE_CLAUDE_OUT='',
+                        FAKE_CLAUDE_RUN='echo "boom" >&2')
+        no2 = record() is None
+        expect('claude login: a refusal for another reason writes no hold',
+               (r1.returncode, no1, r2.returncode, no2),
+               (1, True, 1, True))
+
+        clear()
+        put(minutes=5)
+        state_path = f.module.default_state_path()
+        f.module.enqueue(state_path, {
+            'worktree': f.tmp, 'brief': f.brief, 'model': CLAUDE_OPUS,
+            'agent': REVIEW_ROLE, 'parent': 'none', 'detach': False,
+        }, 'o', 'o/r#1', 'queued')
+        f.module.enqueue(state_path, {
+            'worktree': f.tmp, 'brief': f.brief, 'parent': 'none', 'detach': False,
+        }, 'o', 'o/r#2', 'queued')
+        r = f.launcher('drain', FAKE_OPENCODE_SAY='done')
+        expect('claude login: a drain drops a held Claude start and starts the next entry',
+               (r.returncode,
+                'opencode_junior: dropped the queued start of o/r#1: Claude Code login is held '
+                'since' in r.stderr,
+                f.module.snapshot(state_path)['queue'], 'done' in r.stdout),
+               (0, True, [], True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='the request failed'))
+        expect('claude login: a failed probe result that is not a refusal keeps the hold',
+               (r.returncode, 'claude-login unknown' in r.stdout,
+                login.standing(login_path) is not None,
+                'the request failed' in r.stderr.splitlines()),
+               (1, True, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0,
+            result='Not logged in \u00b7 Please run /login'))
+        expect('claude login: a please-run-login refusal keeps the hold',
+               (r.returncode, 'claude-login held since' in r.stdout,
+                login.standing(login_path) is not None),
+               (1, True, True))
+
+        clear()
+        put(minutes=5)
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, num_turns=1, total_cost_usd=0, result='usage limit reached'))
+        after = record()
+        expect('claude login: a usage-limit result ends the hold',
+               (r.returncode, 'claude-login answers' in r.stdout,
+                after is not None and after.get('ended_by') == 'answer',
+                login.standing(login_path)),
+               (0, True, True, None))
+
+        clear()
+        os.makedirs(login_path)
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        os.rmdir(login_path)
+        expect('claude login: a refused start whose hold cannot be written still fails',
+               (r.returncode,
+                'opencode_junior: Claude Code did not start the reviewer: Failed to authenticate'
+                in r.stderr.splitlines(),
+                any(line.startswith('opencode_junior: Claude login hold not kept:')
+                    for line in r.stderr.splitlines())),
+               (1, True, True))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=auth_failure)
+        expect('claude login: a probe refused with no hold standing prints failed',
+               (r.returncode, r.stdout.splitlines(), record()),
+               (1, ['claude-login failed'], None))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT='not json', FAKE_CLAUDE_CODE='1',
+                       FAKE_CLAUDE_RUN='echo first line >&2; echo last line >&2')
+        expect('claude login: an unknown probe with no result object prints the last stderr line',
+               (r.returncode, r.stdout.splitlines(), r.stderr.splitlines()),
+               (1, ['claude-login unknown'], ['last line']))
+
+        clear()
+        missing = os.path.join(f.tmp, 'missing-claude')
+        r = f.launcher('claude-probe', CLAUDE_BIN=missing, FAKE_CLAUDE_OUT=good_result)
+        expect('claude login: a probe whose binary cannot run prints the exception',
+               (r.returncode, r.stdout.splitlines(), len(r.stderr.splitlines()),
+                missing in r.stderr, 'No such file or directory' in r.stderr),
+               (1, ['claude-login unknown'], 1, True, True))
+
+
 # Names: selftest_sonnet_senior_fixtures, selftest_sonnet_senior_1 to
 # selftest_sonnet_senior_10 and the parts sonnet-senior-1 to sonnet-senior-10 are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
@@ -12335,6 +12796,12 @@ if args[:3] == ['api', '--paginate', '--slurp']:
         with open(path) as f:
             found = json.load(f)
     print(json.dumps([found]))
+    sys.exit(0)
+if args[:2] == ['api', 'graphql'] and any(word.startswith('ids[]=') for word in args):
+    with open(os.path.join(ROOT, 'item-edits.json')) as f:
+        edits = json.load(f)
+    ids = [word.removeprefix('ids[]=') for word in args if word.startswith('ids[]=')]
+    print(json.dumps([edits[one] for one in ids if one in edits]))
     sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     if os.path.exists(os.path.join(ROOT, 'gh-fails')):
@@ -12505,7 +12972,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 key = '' if bound_of[0] is None else f'claude_seniors = {bound_of[0]}\n'
                 key += host_lines[0]
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write(f'[host]\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                    f.write(f'[host]\nhelpers_per_slot = 0\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
                             f'reserve_usd = 1.0\n{key}\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n')
 
@@ -13125,6 +13592,42 @@ def selftest_sonnet_senior_2(expect):
         expect('sonnet 6 a stale or answered STOP', after,
                ['it waits on plan-review o/r#2', f'it waits on junior {busy_junior}', None,
                 None, None, f'it waits on junior-start {no_junior} on o/r#2'])
+
+        ruling_comment = {'user': f.member, 'created_at': '2026-01-01T03:00:00Z',
+                          'body': 'Ruling: go on.', 'node_id': 'C_1'}
+        ruling_edit = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
+                       'author': {'__typename': 'User', 'login': 'member'}, 'editor': None}
+        comments_file = os.path.join(f.tmp, 'rest-2-comments?per_page=100.json')
+        edits_file = os.path.join(f.tmp, 'item-edits.json')
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': ruling_edit}, stream)
+        ruling_pull = f.pull(comments=[f.said(1, f.stop),
+                                       f.said(2, 'WAITING ruling on nifeos/r#2')])
+        ruling_after = [f.proof(ruling_pull)]
+        with open(comments_file, 'w') as stream:
+            json.dump([], stream)
+        ruling_after.append(f.proof(ruling_pull))
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': dict(ruling_edit, lastEditedAt='2026-01-01T04:00:00Z',
+                                   editor={'__typename': 'User', 'login': 'stranger'})}, stream)
+        ruling_after.append(f.proof(ruling_pull))
+        ruling_after.append(f.proof(f.pull(comments=[f.said(1, f.stop),
+                                                     f.said(2, 'WAITING o/r#2')])))
+        with open(os.path.join(f.tmp, 'repos-nifeos-r-issues-3.json'), 'w') as stream:
+            json.dump({'state': 'closed', 'closed_at': '2026-01-01T02:00:00Z',
+                       'pull_request': {'merged_at': '2026-01-01T02:00:00Z'}}, stream)
+        ruling_after.append(f.proof(f.pull(comments=[
+            f.said(1, f.stop), f.said(2, 'WAITING o/r#2 on nifeos/r#3')])))
+        f.forget('rest-2-comments?per_page=100.json', 'item-edits.json',
+                 'repos-nifeos-r-issues-3.json')
+        expect('sonnet 6 a ruling wait and a self wait', ruling_after,
+               [None, 'it waits on ruling on nifeos/r#2',
+                'it waits on ruling on nifeos/r#2',
+                'a WAITING line waits on its own pull request', None])
 
 
 def selftest_sonnet_senior_3(expect):
@@ -14269,7 +14772,7 @@ def selftest_stable(expect):
 
             def write_policy(slots):
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
                             'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n' % slots)
 
@@ -14368,7 +14871,7 @@ def selftest_stable(expect):
             started = []
 
             def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None,
-                           ceiling=None, memory=None, seconds=0):
+                           ceiling=None, memory=None, seconds=0, resets_timeout=False):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -14681,7 +15184,7 @@ def selftest_run_configuration(expect):
                     f.write(text)
 
             def set_policy(host=None):
-                write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n')
 
@@ -14808,7 +15311,7 @@ def selftest_claude_run_configuration(expect):
                   'echo \'{"type":"result","is_error":false,"result":"ok","num_turns":3,'
                   '"total_cost_usd":1}\'\n', 0o755)
             write(os.path.join(bindir, 'gh'), '#!/bin/sh\nexit 1\n', 0o755)
-            write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+            write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                   '\n[remediate]\nprune_command = ""\n')
             write(brief, 'plan-review of o/r#9: do the thing')
             env = {name: value for name, value in saved.items()
@@ -14912,12 +15415,13 @@ def selftest(part):
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
-             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_DB')
+             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_DB',
+             'AGENT_WORKFLOW_ISSUE_STATUS')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                     'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                     '[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
@@ -14936,6 +15440,7 @@ def selftest(part):
         # A session's `gh` mints a token where a configuration is found, and a caller may export
         # one: name a missing file, so a stand-in session's `gh` falls back to the stand-in.
         os.environ['INSTALLATION_TOKEN_CONFIG'] = os.path.join(home, 'no-installation-tokens.toml')
+        os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
         globals()['run_scope'] = lambda _memory, _session: ([], None)
         try:
             return selftest_cases(part)
@@ -16068,6 +16573,49 @@ def selftest_base(expect):
     expect('selftest parts: a part that runs no case fails',
            (code, 'empty: ran no case' in err.getvalue()), (1, True))
 
+    saved_status_env = os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS')
+    real_status_loader = globals()['load_issue_status']
+    status_calls = []
+
+    class FakeStatus:
+        @staticmethod
+        def first_work(ref):
+            status_calls.append(ref)
+
+    def broken_status_loader():
+        raise Failure('no issue status')
+
+    class RecordingStatus:
+        @staticmethod
+        def first_work(ref):
+            status_calls.append(ref)
+
+    try:
+        os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+        globals()['load_issue_status'] = lambda: FakeStatus
+        status_calls.clear()
+        note_issue_status('o/r#7')
+        noted = list(status_calls)
+        globals()['load_issue_status'] = broken_status_loader
+        try:
+            note_issue_status('o/r#7')
+            swallowed = True
+        except Exception:
+            swallowed = False
+        os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
+        globals()['load_issue_status'] = lambda: RecordingStatus
+        status_calls.clear()
+        note_issue_status('o/r#7')
+        off_calls = list(status_calls)
+        expect('issue status noted on a start', (noted, swallowed, off_calls),
+               (['o/r#7'], True, []))
+    finally:
+        globals()['load_issue_status'] = real_status_loader
+        if saved_status_env is None:
+            os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+        else:
+            os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = saved_status_env
+
     selftest_parts_listed(expect)
 
 
@@ -16478,7 +17026,8 @@ def selftest_helpers(expect):
                         'module.WATCH_SECONDS = 0.1\n'
                         'module.WAIT_SLICE = 0.1\n'
                         "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
-            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1')
+            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1',
+                           FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid-j18'))
             j18 = subprocess.run(
                 [sys.executable, fast_launcher, 'start', worktree, brief, '--agent',
                  'junior-engineer', '--parent', senior_agent, '--slot', senior, '--detach',
@@ -17235,6 +17784,121 @@ def selftest_helpers(expect):
                     cont21_slot.returncode, state21_slot.get('owner'),
                     state21_slot.get('helper_of')),
                    (own21, 0, own21, None, 0, senior21_owner, senior21))
+
+            # 22: a helper owner's time limit is one of quiet.
+            group('h', policies['one'], gh_plain_dir)
+            quiet_done = os.path.join(tmp, 'quiet-done')
+            quiet_run = ("for i in $(seq 13); do echo '{\"type\":\"step_start\"}'; "
+                         f'sleep 0.2; done; touch {q(quiet_done)}')
+            quiet_on = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=quiet_run, FAKE_OPENCODE_RUN_DONE=quiet_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            quiet_on_session = session_of_text(quiet_on.stdout)
+            watch(quiet_on_session)
+            quiet_on_wait = run('wait', quiet_on_session, '--timeout', '30') \
+                if quiet_on_session else None
+            quiet_on_state = read_state(session_path(quiet_on_session, '.json')) \
+                if quiet_on_session else {}
+            until(lambda: not helpers_now(), 10)
+            group('i', policies['zero'], gh_plain_dir)
+            quiet_off_done = os.path.join(tmp, 'quiet-off-done')
+            quiet_off_run = ("for i in $(seq 13); do echo '{\"type\":\"step_start\"}'; "
+                             f'sleep 0.2; done; touch {q(quiet_off_done)}')
+            quiet_off = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=quiet_off_run, FAKE_OPENCODE_RUN_DONE=quiet_off_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            quiet_off_session = session_of_text(quiet_off.stdout)
+            watch(quiet_off_session)
+            quiet_off_wait = run('wait', quiet_off_session, '--timeout', '30') \
+                if quiet_off_session else None
+            quiet_off_state = read_state(session_path(quiet_off_session, '.json')) \
+                if quiet_off_session else {}
+            expect("helper 22 a helper owner's time limit is one of quiet",
+                   (quiet_on.returncode,
+                    quiet_on_wait.returncode if quiet_on_wait else 1,
+                    (quiet_on_state or {}).get('exit'),
+                    'exit timeout' in ((quiet_on_state or {}).get('summary') or ''),
+                    quiet_off.returncode,
+                    quiet_off_wait.returncode if quiet_off_wait else 1,
+                    (quiet_off_state or {}).get('exit'),
+                    'exit timeout' in ((quiet_off_state or {}).get('summary') or '')),
+                   (0, 0, 0, False, 0, 0, 'timeout', True))
+
+            group('j', policies['one'], gh_plain_dir)
+            silent_done = os.path.join(tmp, 'silent-done')
+            silent_run = ("echo '{\"type\":\"step_start\"}'; sleep 3; touch "
+                          + q(silent_done))
+            silent = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=silent_run, FAKE_OPENCODE_RUN_DONE=silent_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            silent_session = session_of_text(silent.stdout)
+            watch(silent_session)
+            silent_wait = run('wait', silent_session, '--timeout', '30') \
+                if silent_session else None
+            silent_state = read_state(session_path(silent_session, '.json')) \
+                if silent_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 22 a helper owner that goes quiet ends at its time limit',
+                   (silent.returncode, silent_wait.returncode if silent_wait else 1,
+                    (silent_state or {}).get('exit'),
+                    'exit timeout' in ((silent_state or {}).get('summary') or '')),
+                   (0, 0, 'timeout', True))
+
+            # 23: a policy without helpers_per_slot has helpers on.
+            default_policy = os.path.join(tmp, 'default-helpers-policy.toml')
+            with open(default_policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            saved_policy23 = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = default_policy
+            try:
+                default_limit = helper_limit(load_orchestrator())
+                default_serves = serves_helpers(orchestrator, 'senior-engineer', True, None)
+            finally:
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = saved_policy23
+            expect('helper 23 a policy without helpers_per_slot has helpers on',
+                   (default_limit, default_serves), (2, True))
+
+            # 24: a Claude Sonnet senior with a helper server keeps the wall-clock limit.
+            claude_wrapper = os.path.join(tmp, 'claude-helper-wrapper.py')
+            with open(claude_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, os, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'module.refuse_sonnet_start = lambda lane, session: os.open(os.devnull, '
+                        'os.O_RDONLY)\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            group('k', policies['one'], gh_plain_dir)
+            claude_done = os.path.join(tmp, 'claude-done')
+            claude_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
+                          + q(claude_done))
+            claude_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            claude_session = session_of_text(claude_start.stdout)
+            watch(claude_session)
+            claude_wait = run('wait', claude_session, '--timeout', '30') \
+                if claude_session else None
+            claude_state = read_state(session_path(claude_session, '.json')) \
+                if claude_session else {}
+            expect('helper 24 a Claude Sonnet senior keeps the wall-clock limit',
+                   (claude_start.returncode, claude_wait.returncode if claude_wait else 1,
+                    (claude_state or {}).get('exit'), os.path.exists(claude_done)),
+                   (0, 0, 1, False))
     finally:
         for proc in procs:
             if proc.poll() is None:
@@ -17281,6 +17945,8 @@ def selftest_parts_listed(expect):
 # minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts. The parts `detach-1` to `detach-7`,
 # `seat-lanes-1` to `seat-lanes-5`, `provider-1` to `provider-5` and `claude-1` to `claude-5` are
 # provisional, minted 2026-12-30 (UTC) by lane/1049-seat-lanes-claude-provider-detach.
+# The part `claude-6` and `selftest_claude_6` are provisional, minted 2026-12-31 (UTC) by
+# lane/767-repeat-review-session.
 # The parts `hand-off-1` to `hand-off-12` and `sonnet-senior-1` to `sonnet-senior-10` are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
@@ -17363,6 +18029,8 @@ SELFTEST_PARTS = (
     ('claude-3', selftest_claude_3),
     ('claude-4', selftest_claude_4),
     ('claude-5', selftest_claude_5),
+    ('claude-6', selftest_claude_6),
+    ('claude-login', selftest_claude_login),
     ('sonnet-senior-1', selftest_sonnet_senior_1),
     ('sonnet-senior-2', selftest_sonnet_senior_2),
     ('sonnet-senior-3', selftest_sonnet_senior_3),

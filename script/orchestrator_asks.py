@@ -31,7 +31,9 @@ carries the ask's reason label, `needs-architect` when the ask fails the two-way
 that was not set stays missing until a person adds it. A lane gets at most one ask for one cause of
 one event, and none while an ask there has no ruling, so each further ask needs a ruling by a
 trusted author first. After an ask about a cause in SECURITY a lane gets no other ask about its
-Sonnet senior. The pass never removes or repeats `needs-architect` or `needs-owner`.
+Sonnet senior. Posting an ask never removes or repeats `needs-architect` or `needs-owner`;
+`Round.architect_asks` (`script/orchestrator_pass.py`, "THE ASK LABELS") can put `needs-architect`
+back.
 
 GitHub is the memory of an ask. The comment carries its cause and its event on lines of their own,
 and `asked` reads them, so that a pass that dies after the post, a lost `pass.json`, a dropped entry
@@ -51,13 +53,15 @@ what one host sees, and the ask holds the lane on every host, so a host that los
 another that has one until the ask is ruled. An outage of GitHub, or another passing refusal, that
 lasts over three tries, which is two hours or more, asks too. RUNS, FULL and REFUSED repeat the
 wording of `script/opencode_junior`, and no test compares them, so a change there must change them
-here. The count of refused starts and the cause of an entry do not name the kind of senior, so a
+here. The prefix `Claude Code login is held ` repeats `hold_refusal` of `script/claude_login.py`,
+and no test compares it either. The count of refused starts and the cause of an entry do not name
+the kind of senior, so a
 Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
 no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
 then pick its color, and the owner's label repair corrects that. In nifeos/agent_workflow the
 `needs-architect` gate counts an ask only from an author who can write and, for a bot, is in
-`[trust] bots`, so on a host whose `gh` login is the agents' App the gate replaces `needs-architect`
-with the hold once.
+`[trust] bots`, so on a host whose `gh` login is the agents' App the gate leaves `needs-architect`
+on and comments that the item lacks both lines, although the ask has them.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -110,7 +114,7 @@ ISSUE_CAUSES = {
 SECURITY = ('security-label', 'security-issue', 'security-file', 'security-body')
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
-    r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
+    r'|public name|standing approval|calef acts)[;:.,][ \t]+\S', re.M | re.I)
 # how a refusal begins that says the lane moves (RUNS), and one that says the host is full (FULL)
 RUNS = ('a senior already runs or waits on ', 'a Sonnet senior already runs on ',
         'a Claude senior already runs on ')
@@ -153,12 +157,14 @@ def plain(message):
 
 
 def passes_by(message):
-    """Whether the refusal `message` says that the lane moves, that the host is full, or that
-    another fleet holds the issue's claim (`claim refused: `, nifeos/agent_workflow#955)."""
+    """Whether the refusal `message` says that the lane moves, that the host is full, that the
+    Claude Code login is held, or that another fleet holds the issue's claim (`claim refused: `,
+    nifeos/agent_workflow#955)."""
     if message.startswith('claim refused: '):
         return True
     reason = plain(message)
-    return reason.startswith(RUNS) or FULL.match(reason) is not None
+    return (reason.startswith('Claude Code login is held ') or reason.startswith(RUNS)
+            or FULL.match(reason) is not None)
 
 
 def cause_of(reason):

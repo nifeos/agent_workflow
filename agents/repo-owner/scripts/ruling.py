@@ -59,16 +59,20 @@ author who counts as an ask's author would, that starts `Ask withdrawn: <the ask
 by white space or nothing. That form is provisional, minted 2026-12-24 (UTC) by
 lane/304-dependency-review-results.
 
-`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by an
-author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
-`Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
-can write, and needs both lines. A line that says `none found in` is not valid on an item that has
-an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
-ask. Otherwise it adds `needs-owner` to an issue or a pull request, removes `needs-architect`, and
-says in a comment what the item lacks, in that order, so the item is never without a hold. When the
-item carries `architect-ruled`,
-a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
-that replaces the label with the hold, so an older ruling cannot release the new hold. It changes
+`gate` runs when the `needs-architect` label is added. It keeps the label on a whole ask: the newest
+ask by an author who can write to the repository carries a valid `Fails the two-way test:` line and
+a valid `Standing rulings:` line; when there is no ask, the item's own body counts only for an
+author who can write, and needs both lines. A line that says `none found in` is not valid on an item
+that has an earlier ruling by such an author: a comment older than the ask, or any comment when
+there is no ask. The categories of the `Fails the two-way test:` line are one-way door, security
+and trust, money, outward step, public name, standing approval and `calef acts` (provisional), an
+act only calef can do asked with the `Fails the two-way test:` and `Standing rulings:` lines and no
+options. When the newest ask by a writer lacks a line, the gate leaves `needs-architect` on and
+posts a comment naming what the item lacks, so the author or the owner repairs the ask; the owner
+takes the label off when the question is not the architect's. When the item carries
+`architect-ruled`, a new `needs-architect` label removes it in the same call, in the kept branch,
+in the branch that keeps the label over a missing line and in the branch that replaces the label
+with the hold, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
 every private member's ask, and an outsider never holds write permission. A withdrawn ask is not
@@ -108,7 +112,8 @@ it and `gate` refuses it, until the same issue. `pending` and `apply` do not rea
 as a heading, so an item that keeps `needs-architect` after one is listed by neither `pending` nor
 `asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
 workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
-gate checks that a reason is stated, not that it is true, for both lines, and it does not check
+gate checks that a reason is stated, not that it is true, for both lines, and accepts `calef acts`
+on the same `Fails the two-way test:` line as any category, and it does not check
 that a ruling is named: the owner's audit does that. A ruling by
 the architect whose `Ruling:` line carries a provisional mark (`(provisional)` or `<letter>,
 provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
@@ -138,7 +143,8 @@ lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provision
 2026-12-28 (UTC) in nifeos/agent_workflow#808; `HOLD` and `ask_hold` are removed 2026-12-30 (UTC)
 in nifeos/agent_workflow#1036. `ask_label_verdict` is
 provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#948. `UNDATED_RULED` is provisional,
-minted 2026-12-30 (UTC) in nifeos/agent_workflow#990.
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#990. `KEPT` and the category `calef acts` are
+provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#995.
 """
 
 import contextlib
@@ -165,7 +171,7 @@ PROVISIONAL = re.compile(
     r'\(provisional[ \t]*[),;:]|,[ \t]+provisional[ \t]*(?:[(.,;:]|$)', re.I)
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
-    r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
+    r'|public name|standing approval|calef acts)[;:.,][ \t]+\S', re.M | re.I)
 STANDING = re.compile(
     r'^Standing rulings:[ \t]*(?:(none found in)[ \t]+[^\s<]'
     r'|(?!none\b)[^\s<;][^\n;]*;[ \t]+[^\s<])',
@@ -177,6 +183,10 @@ LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on 
                 'longer decides')
 REFUSED = ('`needs-architect` was replaced with `{hold}`: this item lacks {lacking}, so {step} '
            '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling").')
+KEPT = ('`needs-architect` stays on: this item lacks {lacking}, so {step} '
+        '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling"). '
+        'The author or the owner repairs the ask; the owner takes the label off when the '
+        "question is not the architect's.")
 CHECK_FIRST = "it is the repository owner's to check first"
 RULE_FIRST = "the decision is the repository owner's to rule provisionally"
 LANE_HOLD = 'held-by-lane'
@@ -581,10 +591,10 @@ def writes(repo, user, bots):
 
 
 def gate(target, settings):
-    """Keep the architect hold on a valid one-way ask, or replace it with `needs-owner` on an
-    issue or a pull request.
+    """Keep the label on a valid ask; when a line is missing, keep the label and comment what the
+    item lacks; only a comment that another account edited replaces the label with the hold.
 
-    Both branches remove a stale `architect-ruled`, so an older ruling cannot release the new
+    Every branch removes a stale `architect-ruled`, so an older ruling cannot release the new
     hold."""
     repo, _, number_text = target.partition('#')
     number = int(number_text)
@@ -619,26 +629,34 @@ def gate(target, settings):
         before = ask.get('created_at')
     if edited:
         missing = [LACKS_OWN_WORDS]
-    else:
-        missing = lacks(text, earlier_ruling(comments, counts, before))
+        hold = OWNER_HOLD
+        gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+           '-f', f'labels[]={hold}')
+        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
+        if RULED in labels:
+            gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
+            print(f'{reference} removed architect-ruled')
+        gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
+           '-f', 'body=' + REFUSED.format(
+               hold=hold, lacking=' and '.join(missing),
+               step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
+        print(f'{reference} replaced needs-architect with {hold}')
+        return 0
+    missing = lacks(text, earlier_ruling(comments, counts, before))
     if not missing:
         if RULED in labels:
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
             print(f'{reference} removed architect-ruled')
         print(f'{reference} kept needs-architect: {fails_category(text)}')
         return 0
-    hold = OWNER_HOLD
-    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
-       '-f', f'labels[]={hold}')
-    gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
     if RULED in labels:
         gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
         print(f'{reference} removed architect-ruled')
+    lacking = ' and '.join(missing)
+    step = RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-       '-f', 'body=' + REFUSED.format(
-           hold=hold, lacking=' and '.join(missing),
-           step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
-    print(f'{reference} replaced needs-architect with {hold}')
+       '-f', 'body=' + KEPT.format(lacking=lacking, step=step))
+    print(f'{reference} kept needs-architect: this item lacks {lacking}')
     return 0
 
 
@@ -1716,6 +1734,14 @@ def selftest():
         body = '\n\n'.join(['Ask: which option?', *lines])
         add('o/lines', number, [LABEL], comments=[[
             comment(number, '2027-02-01T09:00:00Z', body), *beside]])
+    add('o/lines', 304, [LABEL], comments=[[
+        comment(304, '2027-02-01T09:00:00Z',
+                'Ask: Confirm a time for one reboot.\n\nFails the two-way test: calef acts; '
+                'calef names the time.\n\nStanding rulings: none found in design/decisions/')]])
+    add('o/lines', 305, [LABEL], comments=[[
+        comment(305, '2027-02-01T09:00:00Z',
+                'Ask: Confirm a time for one reboot.\n\nFails the two-way test: calef acts; '
+                'calef names the time.')]])
     for number, lines, beside in ((320, [two_way, named], ()), (321, [two_way], ()),
                                   (322, [named], ()),
                                   (323, [two_way, none_found], (ruled_early,))):
@@ -1872,6 +1898,13 @@ def selftest():
                  '-f', f'body={body}'),
             )
 
+        def left_writes(repo, number, lacking, step):
+            body = KEPT.format(lacking=lacking, step=step)
+            return (
+                ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
+                 '-f', f'body={body}'),
+            )
+
         def upper_first(text):
             return text[0].upper() + text[1:]
 
@@ -1899,7 +1932,7 @@ def selftest():
         ]
 
         for category in ('one-way door', 'security and trust', 'money', 'outward step',
-                         'public name', 'standing approval'):
+                         'public name', 'standing approval', 'calef acts'):
             cases.append((
                 f'each category is read: {category}',
                 (fails_category(f'Fails the two-way test: {category}; it matters.'),
@@ -2036,17 +2069,17 @@ def selftest():
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gategone#71'])
         cases.append((
-            'gate replaces the label without the line',
+            'gate keeps the label and says what is missing without the line',
             (rc, out, made_writes),
-            (0, 'o/gategone#71 replaced needs-architect with needs-owner\n',
-             replaced_writes('o/gategone', 71))))
+            (0, f'o/gategone#71 kept needs-architect: this item lacks {both_lines}\n',
+             left_writes('o/gategone', 71, both_lines, provisionally))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatenoask#72'])
         cases.append((
-            'gate replaces the label on an item with no ask',
+            'gate keeps the label and says what is missing on an item with no ask',
             (rc, out, made_writes),
-            (0, 'o/gatenoask#72 replaced needs-architect with needs-owner\n',
-             replaced_writes('o/gatenoask', 72))))
+            (0, f'o/gatenoask#72 kept needs-architect: this item lacks {both_lines}\n',
+             left_writes('o/gatenoask', 72, both_lines, provisionally))))
 
         scripted, outside = (run_main(['gate', 'o/gatescript#73']),
                              run_main(['gate', 'o/gateoutside#74']))
@@ -2057,15 +2090,15 @@ def selftest():
         cases.append((
             'gate ignores the body of an outside author',
             (outside[0], outside[1], outside[4]),
-            (0, 'o/gateoutside#74 replaced needs-architect with needs-owner\n',
-             replaced_writes('o/gateoutside', 74))))
+            (0, f'o/gateoutside#74 kept needs-architect: this item lacks {both_lines}\n',
+             left_writes('o/gateoutside', 74, both_lines, provisionally))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatepull#82'])
         cases.append((
-            'gate replaces the label with needs-owner on a pull request',
+            'gate keeps the label and says what is missing on a pull request',
             (rc, out, made_writes),
-            (0, 'o/gatepull#82 replaced needs-architect with needs-owner\n',
-             replaced_writes('o/gatepull', 82, label=OWNER_HOLD))))
+            (0, f'o/gatepull#82 kept needs-architect: this item lacks {both_lines}\n',
+             left_writes('o/gatepull', 82, both_lines, provisionally))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatelabel#75'])
         cases.append((
@@ -2084,15 +2117,13 @@ def selftest():
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatesecond#81'])
         cases.append((
-            'gate removes an old architect-ruled when it replaces the hold',
+            'gate keeps the label and says what is missing and removes an old architect-ruled',
             (rc, out, made_writes),
             (0, 'o/gatesecond#81 removed architect-ruled\n'
-                'o/gatesecond#81 replaced needs-architect with needs-owner\n',
-             (('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/labels',
-               '-f', 'labels[]=needs-owner'),
-              ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
-              ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
-              replaced_writes('o/gatesecond', 81)[2]))))
+                f'o/gatesecond#81 kept needs-architect: this item lacks {both_lines}\n',
+             (('api', '-X', 'DELETE',
+               'repos/o/gatesecond/issues/81/labels/architect-ruled'),
+              *left_writes('o/gatesecond', 81, both_lines, provisionally)))))
         permission_reads = [call for call in made_calls if 'collaborators' in ' '.join(call)]
         cases.append((
             'gate reads the permission of each login once',
@@ -2107,8 +2138,8 @@ def selftest():
             ((kept_bot[0], kept_bot[1], kept_bot[4], called[0]),
              (gone_bot[0], gone_bot[1], gone_bot[4], called[1])),
             ((0, 'o/gatebot#76 kept needs-architect: money\n', (), False),
-             (0, 'o/gatebot#77 replaced needs-architect with needs-owner\n',
-              replaced_writes('o/gatebot', 77), False))))
+             (0, f'o/gatebot#77 kept needs-architect: this item lacks {both_lines}\n',
+              left_writes('o/gatebot', 77, both_lines, provisionally), False))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatefail#78'])
         cases.append((
@@ -2152,10 +2183,10 @@ def selftest():
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatewithdrawn#96'])
         cases.append((
-            'gate replaces the label when the only ask is withdrawn',
+            'gate keeps the label and says what is missing when the only ask is withdrawn',
             (rc, out, made_writes),
-            (0, 'o/gatewithdrawn#96 replaced needs-architect with needs-owner\n',
-             replaced_writes('o/gatewithdrawn', 96))))
+            (0, f'o/gatewithdrawn#96 kept needs-architect: this item lacks {both_lines}\n',
+             left_writes('o/gatewithdrawn', 96, both_lines, provisionally))))
 
         for name, text, want_line in (
                 ('links and a reason', 'Standing rulings: #1, #2; neither names it.', 'named'),
@@ -2193,8 +2224,8 @@ def selftest():
             return (0, f'o/lines#{number} kept needs-architect: money\n', ())
 
         def refused(number, lacking, step):
-            return (0, f'o/lines#{number} replaced needs-architect with needs-owner\n',
-                    replaced_writes('o/lines', number, lacking, step))
+            return (0, f'o/lines#{number} kept needs-architect: this item lacks {lacking}\n',
+                    left_writes('o/lines', number, lacking, step))
 
         only_standing = 'a valid `Standing rulings:` line'
         only_two_way = 'a valid `Fails the two-way test: <category>; <why>` line'
@@ -2215,12 +2246,16 @@ def selftest():
                 ('a ruling newer than the ask is no earlier ruling', 314, kept(314)),
                 ('a comment with no ruling is no earlier ruling', 315, kept(315)),
                 ('a body with both lines is kept', 320, kept(320)),
-                ('a body without the standing line is replaced', 321,
+                ('a body without the standing line keeps the label and says what is missing', 321,
                  refused(321, only_standing, check_first)),
-                ('a body without the two-way line is replaced', 322,
+                ('a body without the two-way line keeps the label and says what is missing', 322,
                  refused(322, only_two_way, provisionally)),
                 ('a ruled item without an ask needs a named ruling', 323,
-                 refused(323, changed, check_first))):
+                 refused(323, changed, check_first)),
+                ('gate keeps an ask with the calef acts category', 304,
+                 (0, 'o/lines#304 kept needs-architect: calef acts\n', ())),
+                ('gate names the standing line when a calef acts ask lacks it', 305,
+                 refused(305, only_standing, check_first))):
             cases.append((name, gated(number), want_gate))
 
         kept_own = own_comments('o/report', 1, trust.load_trust(config.load(env={}), run=fake))[0]

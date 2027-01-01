@@ -125,6 +125,13 @@ def brief_text(issue, may_arm):
         'nifeos/agent_workflow.',
         '- If it is security work by the test in script/senior_model, the body of your pull '
         'request says Security: yes, with the reason, on a line of its own.',
+        '- When your session has a helper server (`script/opencode_junior` gives one under '
+        '`helpers_per_slot`), keep your session and the lane from the claim to the merge: call '
+        '`script/helper review plan`, `script/helper junior`, `script/helper fix` and '
+        '`script/helper watch <owner>/<repo>#<N> <worktree>` in it, answer each result there, and '
+        'do not hand off or end on a `WAITING` line while you can call '
+        '(`skills/queue/senior.md`, "The owner\'s session"). The hand-off, the wait lines and the '
+        'chain are the safety net for a session without a helper server.',
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
         f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
         '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
@@ -150,7 +157,8 @@ def brief_text(issue, may_arm):
         '- If something stops you before the draft exists, say why in a comment on the issue, run '
         f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),
-        '- Take this lane until its pull request is armed. If something stops you after the draft '
+        '- Take this lane until its pull request is armed, and with a helper server until it is '
+        'merged. If something stops you after the draft '
         'exists, end as your definition says for it, with a WAITING or STOP line or an Ask: '
         'comment on the pull request. Never end with an open draft that has none of these.',
     )) + '\n'
@@ -158,13 +166,14 @@ def brief_text(issue, may_arm):
 
 class Reads:
     """What the proofs of one pass read of a repository, each read once: the `reads` of
-    `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. `together`
+    `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. The edges
+    are shared through `Round.edges`; `issues` and `refusals` keep their own caches. `together`
     has per repository the numbers whose test 4 is read in one call, once; when that call fails,
     and for another number, each is read alone, so that one issue cannot fail the others."""
 
     def __init__(self, round_, scripts, lists, together):
         self.round_, self.scripts, self.lists, self.together = round_, scripts, lists, together
-        self.found_edges, self.found_refusals = {}, {}
+        self.found_refusals = {}
 
     def issues(self, repository):
         kept = self.round_.issues
@@ -173,21 +182,19 @@ class Reads:
         return kept[repository]
 
     def edges(self, repository):
-        if repository not in self.found_edges:
-            self.found_edges[repository] = self.scripts.deps.edges_and_withheld(
-                repository, self.scripts.settings, self.lists,
-                self.scripts.trust.ReadBudget(self.lists))
-        return self.found_edges[repository]
+        return self.round_.edges(self.scripts, repository)
 
     def refusals(self, repository, number):
         deps, run = self.scripts.deps, self.round_.gh_read
         numbers = self.together.pop(repository, ())
         if len(numbers) > 1:
             with contextlib.suppress(deps.Failure, self.round_.junior.Failure):
-                for each, pairs in deps.read_refusals_of(repository, numbers, run).items():
+                for each, pairs in deps.read_refusals_of(repository, numbers, run,
+                                                         self.lists).items():
                     self.found_refusals[repository, each] = [line for line, _merged in pairs]
         if (repository, number) not in self.found_refusals:
-            self.found_refusals[repository, number] = deps.refusals(repository, number, run)
+            self.found_refusals[repository, number] = deps.refusals(repository, number, run,
+                                                                    self.lists)
         return self.found_refusals[repository, number]
 
 

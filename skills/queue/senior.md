@@ -87,6 +87,44 @@ Rules:
   names the junior itself, so the hook's ledger allows it; the senior takes the line back for its
   own string when it returns.
 
+## The owner's session
+
+A senior that `script/opencode_junior` started detached with a helper server (`helpers_per_slot`
+over 0; README, "Helpers in a slot") keeps its session and its slot from the claim to the merge:
+plan, code, reviews, fixes, checks and the merge queue. It makes each step a `script/helper` call in
+that session: `review plan` and `review final` for the reviews, `junior` and `fix` for the code, and
+`watch` for the checks and the merge queue (`script/helper watch <owner>/<repo>#<N> <worktree>`),
+which runs `script/pr_wait` and prints and exits as it does: 0 merged, 2 an event, 1 a failure. It
+stays alive while a call runs and runs the same call again at exit 76. It routes each event of the
+watch itself by "Routing for a senior", with "Ready and arm" and "Review threads": on `unarmed` or
+`auto-merge-off` it arms the pull request as "Ready and arm" says; on `threads-open` it answers and
+resolves the threads; on a `check-failed` flake it re-runs the failed jobs once; on `check-failed`,
+`queue-unmergeable` or `ejected` with a cause in the change, or `behind` or `dirty` with a
+mechanical cause, it makes the pull request a draft first ("A fix to a ready pull request"), then
+uses `script/helper fix` and a new final review through `script/helper review final`; on `timeout`
+it calls `watch` again and keeps the owner line; on `merged` it does what a merge leaves and
+finishes as step 9 of `agents/tasks/senior-engineer/ready-and-arm.md` says; on `closed` it releases
+the owner line and reports; on any other event, or when the arming command refuses, it releases the
+owner line and names the event in its report, and the hourly sweep routes it. On exit 1 it calls
+`watch` once more; on a second exit 1 it releases the owner line and ends with `WAITING watch
+<owner>/<repo>#<N>`. On exit 3 of `watch` the server refused the call. When the message begins
+`helper: GitHub did not answer`, it calls `watch` again, and takes the next step only at the third
+such refusal in a row. At any other refusal, or at that third one, it releases the owner line if
+that still names it, reports the message, and, unless another owner has the line, ends with that
+same line. When something in "Ready and arm" withholds the arming, it does not call `watch`, or
+calls it no more: it releases the owner line, names the hold in its report and ends as step 9 says,
+with no `WAITING watch` line. After an event that it handled and that left it the owner line, it
+calls `watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
+line or end while it can make the next call. The hand-off, the `WAITING` lines and the chain are
+the safety net for a session without a helper server, and for one that is lost, is over the token
+ceiling or has to change its model.
+
+A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
+change its model. Until then the owner line names the owner and the owner's session runs on. An
+opencode owner's time limit is one of quiet, and each growth of its log moves the deadline out
+again (README, "Heavy commands"). A Claude Sonnet owner keeps the wall-clock limit, since Claude
+Code runs have no token ceiling.
+
 ## Arming, per repository
 
 Read the repository's own `AGENTS.md` first; it wins over this table.
@@ -115,13 +153,17 @@ bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
 In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
-request ready keeps its owner line until it has armed it or routed the failure. It runs `gh pr ready
-<N>`, then `script/pr_wait <owner>/<repo>#<N> --timeout 3000` ("The watcher"), arms on the `unarmed`
-event, routes any other event by "Routing", and only then sets the owner to `none`. On `timeout` it
-sets the owner to `none` and leaves the arming to the sweep's `arm` route ("Armed by the sweep"). This binds a
-Claude Code lane and an owner. An opencode senior cannot wait, so it releases the owner line after
-`gh pr ready <N>` and ends with a `WAITING watch` line
-(`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A sweep starts no watcher and follows "The finished draft" instead.
+request ready keeps its owner line until it has armed it or routed the failure. It runs `gh pr
+ready <N>`, then `script/pr_wait <owner>/<repo>#<N> --timeout 3000` ("The watcher"), arms on the
+`unarmed` event, routes any other event by "Routing", and only then sets the owner to `none`. On
+`timeout` a session without a helper server sets the owner to `none` and leaves the arming to the
+sweep's `arm` route ("Armed by the sweep"); an owner with one calls `watch` again ("The owner's
+session"). This binds a Claude Code lane and an owner. An opencode senior with a helper server
+keeps the owner line, calls `script/helper watch <owner>/<repo>#<N> <worktree>` after `gh pr ready
+<N>`, arms on `unarmed` and watches on ("The owner's session"). An opencode senior without a helper
+server cannot wait, so it releases the owner line after `gh pr ready <N>` and ends with a `WAITING
+watch` line (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A sweep starts no
+watcher and follows "The finished draft" instead.
 
 ## Armed
 
@@ -147,8 +189,9 @@ or a conflict whose cause is in the change is the senior's own work. `unarmed`, 
 `merged` go as `agents/tasks/senior-engineer/ready-and-arm.md` says ("Ready and arm",
 "Review threads"), and
 `auto-merge-off` goes as `unarmed` does. On any other event of a ready pull request, or when the
-arming command refuses, the senior starts nothing, sets the owner to `none` and names the event in
-its report, and the hourly sweep routes it.
+arming command refuses, an owner with a helper server routes the event in its session ("The owner's
+session"); any other senior starts nothing, sets the owner to `none` and names the event in its
+report, and the hourly sweep routes it.
 
 | event | action |
 |---|---|
@@ -167,3 +210,6 @@ On a lane the trial of #768 picks, the senior makes the change itself and starts
 (`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
 and starts the final review. When that review has to wait, it releases the line as step 5 there
 says.
+
+An owner with a helper server does not hand off: it keeps its session ("The owner's session"). The
+hand-off is for a session without a helper server, or one that cannot go on.

@@ -9,20 +9,28 @@ sandbox. `script/sandbox run --egress github` uses it. `--selftest` checks it, a
 inside the sandbox.
 
 THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
-pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
-cannot read, so it limits a session to a front end and not to a site. A host is admitted only when
-its front end was measured not to serve a site of another owner under another TLS name or `Host`.
-The front end of `github.com` also serves `gist.github.com`, which is GitHub's own. Measured on
-2026-12-24: a request to `github.com` and one to `api.github.com` that named another site in `Host`
-got no content of that site, and requests to `raw.githubusercontent.com`, `ai-gateway.vercel.sh`
-and `openrouter.ai` did, so those three are refused. 18 other names were tried on each admitted
-host.
+pattern or a suffix, and requires the TLS ClientHello after the 200 to name the same host as the
+CONNECT target, compared without case. A CONNECT proxy sees the host a client names and then carries
+TLS that it cannot read, so it limits a session to a front end and not to a site. A host is admitted
+only when its front end was measured not to serve a site of another owner under another TLS name or
+`Host`. The front end of `github.com` also serves `gist.github.com`, which is GitHub's own. It
+serves that site by `Host` under the TLS name `github.com` too (measured 2026-12-30), so the
+comparison of the TLS name does not close it. Measured on 2026-12-24: a request to `github.com` and
+one to `api.github.com` that named another site in `Host` got no content of that site, and requests
+to `raw.githubusercontent.com`, `ai-gateway.vercel.sh` and `openrouter.ai` did, so those three are
+refused. 18 other names were tried on each admitted host.
 
 THE REQUEST. Only the request line is read, and no header is. The proxy answers 400 to a request it
-cannot read, 403 to another method, port or host, 502 when the upstream or the log fails and 503
-above 256 live connections. A refused host is never resolved. An admitted host is resolved once, a
-connection is made only to a public address among the answers, and the log line is written before
-the client is told that the tunnel is open.
+cannot read, 403 to another method, port or host, and 503 above 256 live connections. A refused
+host is never resolved. For an admitted CONNECT the proxy answers 200 and reads the first TLS
+ClientHello, within HEAD_TIMEOUT and HELLO_LIMIT bytes, requiring its server_name extension to name
+the same host as the CONNECT target, compared without case. A ClientHello that names another host,
+has no server name, is not a TLS ClientHello, is malformed or does not arrive in time is refused as
+`refused tls name`: the client is closed, the upstream is never resolved or connected, and the log
+line holds only the CONNECT target, never the name the client sent. An admitted host is resolved
+once, a connection is made only to a public address among the answers, and `admitted` is logged
+after the name matches and the upstream is connected, and before any byte reaches the upstream.
+There is no 502 because the 200 has been sent.
 
 THE DIRECTORIES. The socket is in a directory of its own, mode 0700, that no sandboxed process can
 write. `script/sandbox` binds that directory read-only at `/run/egress` in the sandbox, and a
@@ -54,8 +62,14 @@ prints the synopsis and exits 2.
 
 BUGS. The tunnel is TLS from end to end, so the proxy sees the host and not the path, and a session
 can send what it can read to any repository its token may write, to a gist, or to an account of its
-own on an admitted host. The name in the TLS handshake is not compared with the target, so the
-boundary is what an admitted front end serves, and GitHub can change that. Model hosts,
+own on an admitted host. The server name is compared with the target, and the request inside TLS is
+not read. The `Host` inside TLS is not compared with the target, so the boundary is what an admitted
+front end serves, and GitHub can change that. With an encrypted ClientHello the name compared is the
+outer one, and the name inside it is not read. The proxy reads the first ClientHello alone. The
+front end of `github.com` answers a ClientHello with no key share with a HelloRetryRequest, and then
+answers a second ClientHello that names another host with a ServerHello (measured 2026-12-30). The
+proxy does not compare that name. A client with no server name, a ClientHello fragmented past
+`HELLO_LIMIT` or slower than `HEAD_TIMEOUT`, is refused. Model hosts,
 `raw.githubusercontent.com`, run logs, artifacts, the cargo registry and `rustup` are refused.
 There is no idle limit and no byte count. `forward` is for a network namespace of its own, because
 both ports are open to every process on the same loopback, and a second forwarder that asks for a
@@ -68,7 +82,8 @@ command does not start.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242), and `forward`, minted
 2026-12-24 (UTC) by lane/242-egress-forwarder (#242), and `--model-socket`, minted 2026-12-30 (UTC)
-by lane/1065-sandbox-model (#1085).
+by lane/1065-sandbox-model (#1085). `HELLO_LIMIT`, `hello_name` and `_read_hello` are provisional,
+minted 2026-12-30 (UTC) by lane/1063-egress-proxy (#1063).
 """
 
 import contextlib
@@ -90,6 +105,7 @@ import time
 GITHUB_HOSTS = frozenset({"github.com", "api.github.com"})
 UPSTREAM_PORT = 443
 HEAD_LIMIT = 8192
+HELLO_LIMIT = 16384
 HEAD_TIMEOUT = 10
 CONNECT_TIMEOUT = 15
 DRAIN_TIMEOUT = 1
@@ -106,7 +122,7 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 REQUEST_LINE = re.compile(r"([A-Z]{1,16}) ([^ ]+) HTTP/1\.[01]", re.ASCII)
 TARGET = re.compile(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", re.ASCII)
 UNSAFE_NETWORKS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
-REASONS = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway", 503: "Service Unavailable"}
+REASONS = {400: "Bad Request", 403: "Forbidden", 503: "Service Unavailable"}
 
 
 def decide(head, hosts):
@@ -127,6 +143,93 @@ def decide(head, hosts):
     if name.lower() not in hosts:
         return 403, "refused host", method, target.lower()
     return 200, "admitted", method, target.lower()
+
+
+def hello_name(data):
+    """`(more, name)` for bytes from the client: `more` while `data` is a prefix of a TLS
+    ClientHello, `name` the server_name host of a complete one, or `None` when it has none or is
+    malformed."""
+    def parse_body(body):
+        if len(body) <= 34:
+            return None
+        pos = 34
+        def take(size):
+            nonlocal pos
+            if pos + size > len(body):
+                raise ValueError
+            chunk = body[pos:pos + size]
+            pos += size
+            return chunk
+        try:
+            take(1 + body[pos])
+            take(int.from_bytes(take(2), "big"))
+            take(1 + body[pos])
+            extensions = take(int.from_bytes(take(2), "big"))
+        except (IndexError, ValueError):
+            return None
+        if pos != len(body):
+            return None
+        found, seen = None, False
+        while extensions:
+            if len(extensions) < 4:
+                return None
+            ext_type = int.from_bytes(extensions[:2], "big")
+            ext_length = int.from_bytes(extensions[2:4], "big")
+            if len(extensions) < 4 + ext_length:
+                return None
+            extension, extensions = extensions[4:4 + ext_length], extensions[4 + ext_length:]
+            if ext_type != 0:
+                continue
+            if seen:
+                return None
+            seen = True
+            if len(extension) < 2 or int.from_bytes(extension[:2], "big") != len(extension) - 2:
+                return None
+            cursor, name = 2, None
+            while cursor < len(extension):
+                if cursor + 3 > len(extension):
+                    return None
+                kind = extension[cursor]
+                length = int.from_bytes(extension[cursor + 1:cursor + 3], "big")
+                cursor += 3
+                if cursor + length > len(extension) or kind != 0 or name is not None:
+                    return None
+                name, cursor = extension[cursor:cursor + length], cursor + length
+            if not name:
+                return None
+            try:
+                found = name.decode("ascii")
+            except UnicodeDecodeError:
+                return None
+        return found if seen else None
+    handshake = bytearray()
+    offset = 0
+    while True:
+        rest = data[offset:]
+        if not rest:
+            return True, None
+        if (rest[0] != 0x16 or (len(rest) > 1 and rest[1] != 0x03)
+                or (len(rest) > 2 and rest[2] > 0x04)
+                or (len(rest) > 3 and rest[3] > (HELLO_LIMIT >> 8))):
+            return False, None
+        if len(rest) < 5:
+            return True, None
+        length = int.from_bytes(rest[3:5], "big")
+        if length < 1 or length > HELLO_LIMIT:
+            return False, None
+        if len(rest) < 5 + length:
+            return True, None
+        handshake += rest[5:5 + length]
+        offset += 5 + length
+        if handshake:
+            if handshake[0] != 0x01:
+                return False, None
+            if len(handshake) >= 4:
+                message_length = int.from_bytes(handshake[1:4], "big")
+                if message_length > HELLO_LIMIT:
+                    return False, None
+                if len(handshake) >= 4 + message_length:
+                    return False, parse_body(bytes(handshake[4:4 + message_length]))
 
 
 def public_addresses(answers):
@@ -212,6 +315,28 @@ def _read_head(client):
             piece = b""
         if not piece:
             return (None, b"") if data else None
+        data += piece
+
+
+def _read_hello(client, rest):
+    """`(more, name, data)` for the first TLS ClientHello after the CONNECT head, with `data` every
+    byte read starting with `rest`."""
+    deadline = time.monotonic() + HEAD_TIMEOUT
+    data = rest
+    while True:
+        more, name = hello_name(data)
+        if not more:
+            return False, name, data
+        left = deadline - time.monotonic()
+        if len(data) >= HELLO_LIMIT or left <= 0:
+            return True, None, data
+        client.settimeout(left)
+        try:
+            piece = client.recv(HELLO_LIMIT)
+        except OSError:
+            return True, None, data
+        if not piece:
+            return True, None, data
         data += piece
 
 
@@ -343,10 +468,23 @@ class EgressProxy:
         if status != 200:
             self._refuse(client, status, outcome, method, target)
             return
+        host = target.rsplit(":", 1)[0]
         try:
-            upstream = self.connect(target.rsplit(":", 1)[0])
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         except OSError:
-            self._refuse(client, 502, "refused upstream failed", method, target)
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused tls name", refused=True)
+            return
+        more, name, data = _read_hello(client, rest)
+        if more or name is None or name.lower() != host:
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused tls name", refused=True)
+            return
+        try:
+            upstream = self.connect(host)
+        except OSError:
+            with contextlib.suppress(OSError):
+                self._log(method, target, "refused upstream failed", refused=True)
             return
         with self._lock:
             if self._stopped:
@@ -357,13 +495,10 @@ class EgressProxy:
             try:
                 self._log(method, target, outcome)
             except OSError:
-                self._forget(upstream)
-                self._refuse(client, 502, "refused log failed", method, target)
                 return
             client.settimeout(None)
-            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            if rest:
-                upstream.sendall(rest)
+            if data:
+                upstream.sendall(data)
             relay(client, upstream)
         finally:
             self._forget(upstream)
@@ -602,15 +737,19 @@ class _Rig:
         client.close()
         return answer
 
-    def tunnel(self, early=b""):
-        client = self.client(_connect_head("github.com:443") + early)
+    def tunnel(self, host="github.com", early=b"", hello=None):
+        if hello is None:
+            hello = _client_hello(host)
+        client = self.client(_connect_head(host + ":443") + hello + early)
         head = b""
         while not head.endswith(b"\r\n\r\n"):
             piece = client.recv(1)
             _expect(piece, f"the tunnel did not open: {head!r}")
             head += piece
         _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
-        return client, self.accept()
+        upstream = self.accept()
+        _expect(_read_exact(upstream, len(hello)) == hello, "the hello did not reach the upstream")
+        return client, upstream
 
     def lines(self):
         with open(self.log, encoding="ascii") as handle:
@@ -622,10 +761,36 @@ def _connect_head(target, *headers):
     return "\r\n".join(lines).encode()
 
 
+def _tls_record(payload):
+    return b"\x16\x03\x01" + len(payload).to_bytes(2, "big") + payload
+
+
+def _client_hello(name, *, split=False, names=None, extensions=None, extra=b"",
+                  handshake_type=1, message_length=None):
+    if extensions is None:
+        if names is None:
+            names = [(0, name.encode())] if name is not None else []
+        entries = b"".join(bytes([kind]) + len(value).to_bytes(2, "big") + value
+                           for kind, value in names)
+        extensions = (b"\x00\x00" + (len(entries) + 2).to_bytes(2, "big")
+                      + len(entries).to_bytes(2, "big") + entries) if names else b""
+    body = (b"\x03\x03" + bytes(32) + b"\x00\x00\x02\x00\x2f\x01\x00"
+            + len(extensions).to_bytes(2, "big") + extensions)
+    length = len(body) if message_length is None else message_length
+    message = bytes([handshake_type]) + length.to_bytes(3, "big") + body
+    if split:
+        middle = len(message) // 2
+        return _tls_record(message[:middle]) + _tls_record(message[middle:]) + extra
+    return _tls_record(message) + extra
+
+
 def _read_all(connection):
     data = b""
     while True:
-        piece = connection.recv(65536)
+        try:
+            piece = connection.recv(65536)
+        except ConnectionResetError:
+            return data
         if not piece:
             return data
         data += piece
@@ -761,17 +926,62 @@ def _case_failures(directory):
     for name in ("upstream", "log"):
         os.mkdir(os.path.join(directory, name))
     rig = _Rig(os.path.join(directory, "upstream"), connect=fail)
-    _expect_answer(rig.ask(_connect_head("github.com:443")), 502, "refused upstream failed")
+    answer = rig.ask(_connect_head("github.com:443") + _client_hello("github.com"))
+    _expect(answer == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {answer!r}")
+    _expect(rig.lines()[-1].endswith("CONNECT github.com:443 refused upstream failed"),
+            f"{rig.lines()}")
 
     rig = _Rig(os.path.join(directory, "log"))
     # From here each write to the log fails: its descriptor is open for reading only.
     unwritable = os.open(os.devnull, os.O_RDONLY)
     os.dup2(unwritable, rig.proxy._log_descriptor)
     os.close(unwritable)
-    answer = rig.ask(_connect_head("github.com:443") + b"early")
-    _expect_answer(answer, 502, "refused log failed")
+    answer = rig.ask(_connect_head("github.com:443") + _client_hello("github.com"))
+    _expect(answer == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {answer!r}")
     _expect(rig.accept().recv(5) == b"", "the upstream is not closed, or a tunnel opened")
     _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
+
+    # A connection that resets before its head ends is no request.
+    class _BrokenConnection:
+        def settimeout(self, _timeout):
+            pass
+        def recv(self, _size):
+            raise OSError("reset")
+    _expect(_read_head(_BrokenConnection()) is None, "a reset head is a request")
+
+    # A client that cannot be answered fails the 200 write, and the handler reports it.
+    class _RefusingConnection:
+        def __init__(self, request):
+            self.request = request
+        def settimeout(self, _timeout):
+            pass
+        def recv(self, _size):
+            data, self.request = self.request, b""
+            return data
+        def sendall(self, _data):
+            raise OSError("closed")
+    proxy = EgressProxy(os.path.join(directory, "refusing.sock"), GITHUB_HOSTS,
+                        os.path.join(directory, "refusing.log"))
+    refused = []
+    proxy._log = lambda *args, **kwargs: refused.append((args, kwargs))
+    proxy._handle(_RefusingConnection(_connect_head("github.com:443")))
+    _expect(refused == [(("CONNECT", "github.com:443", "refused tls name"), {"refused": True})],
+            f"a client that could not be answered logged {refused}")
+
+    # An OSError out of the handler ends the serving thread and forgets its client.
+    class _ClosedConnection:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+    broken = EgressProxy(os.path.join(directory, "broken.sock"), GITHUB_HOSTS,
+                         os.path.join(directory, "broken.log"))
+    def raising(_client):
+        raise OSError("broken")
+    broken._handle = raising
+    connection = _ClosedConnection()
+    broken._serve(connection)
+    _expect(connection.closed, "a broken handler did not close its client")
 
 
 def _case_head(directory):
@@ -833,8 +1043,11 @@ def _case_log(directory):
                 _connect_head("github.com:80", *headers),
                 _connect_head("github.com:22", *headers)):
             rig.ask(request)
-        client = rig.client(_connect_head("API.github.com:443", *headers))
+        hello = _client_hello("API.GitHub.COM")
+        client = rig.client(_connect_head("API.github.com:443", *headers) + hello)
         _expect(client.recv(12) == b"HTTP/1.1 200", "the admitted request after the limit")
+        upstream = rig.accept()
+        _expect(_read_exact(upstream, len(hello)) == hello, "the hello did not reach the upstream")
         lines = rig.lines()
     form = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (.*)")
     matches = [form.fullmatch(line) for line in lines]
@@ -938,7 +1151,7 @@ def _starts_once(directory):
 
 
 def _case_stop(directory):
-    for name in ("live", "blocked"):
+    for name in ("live", "blocked", "silent"):
         os.mkdir(os.path.join(directory, name))
     rig = _Rig(os.path.join(directory, "live"))
     client, upstream = rig.tunnel()
@@ -956,7 +1169,7 @@ def _case_stop(directory):
 
     rig = _Rig(os.path.join(directory, "blocked"), connect=blocked)
     OPENED.append(release.set)
-    rig.client(_connect_head("github.com:443") + b"early")
+    rig.client(_connect_head("github.com:443") + _client_hello("github.com"))
     _expect(entered.wait(WAIT), "connect was not called")
     stopper = threading.Thread(target=rig.proxy.stop, daemon=True)
     stopper.start()
@@ -974,6 +1187,19 @@ def _case_stop(directory):
         _expect(os.path.getsize(victim) == 0, "written to the log's old descriptor number")
     finally:
         os.close(number)
+    rig.proxy._acceptor.join(2)
+    _expect(not rig.proxy._acceptor.is_alive(), "the accepting thread has not ended")
+
+    rig = _Rig(os.path.join(directory, "silent"))
+    client = rig.client(_connect_head("github.com:443"))
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        piece = client.recv(1)
+        _expect(piece, f"the tunnel did not open: {head!r}")
+        head += piece
+    _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
+    rig.proxy.stop()
+    _expect(client.recv(1) == b"", "the silent client is still open")
     rig.proxy._acceptor.join(2)
     _expect(not rig.proxy._acceptor.is_alive(), "the accepting thread has not ended")
 
@@ -1265,6 +1491,8 @@ def read(connection, size):
 first = connect("github.com:443")
 opened = b"HTTP/1.1 200 Connection established\\r\\n\\r\\n"
 assert read(first, len(opened)) == opened
+hello = HELLO
+first.sendall(hello)
 first.sendall(b"ping")
 assert read(first, 4) == b"pong"
 second = connect("example.net:443")
@@ -1284,8 +1512,10 @@ assert read(first, 5) == b"after"
 
 def _case_two_hops(directory):
     rig = _Rig(directory)
-    child = _forward(rig.path, _python(_TWO_HOPS))
+    hello = _client_hello("github.com")
+    child = _forward(rig.path, _python(_TWO_HOPS.replace("HELLO", repr(hello))))
     upstream = rig.accept()
+    _expect(_read_exact(upstream, len(hello)) == hello, "command to upstream")
     _expect(_read_exact(upstream, 4) == b"ping", "command to upstream")
     upstream.sendall(b"pong")
     _expect(upstream.recv(1) == b"", "the command's end of file did not arrive")
@@ -1417,10 +1647,205 @@ def _case_gone(directory):
     _expect(code == 0, f"exit {code}: {errors[-200:]!r}")
 
 
+def _case_hello(directory):
+    def extension(ext_type, data):
+        return ext_type.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
+
+    def sni(value):
+        entry = b"\x00" + len(value).to_bytes(2, "big") + value
+        return extension(0, len(entry).to_bytes(2, "big") + entry)
+
+    def raw(body):
+        return _tls_record(b"\x01" + len(body).to_bytes(3, "big") + body)
+    prefix = b"\x03\x03" + bytes(32)
+    hello = _client_hello("github.com")
+    table = [
+        (_client_hello("github.com"), (False, "github.com")),
+        (_client_hello("API.GitHub.COM"), (False, "API.GitHub.COM")),
+        (_client_hello("github.com", split=True), (False, "github.com")),
+        (_client_hello("github.com", extra=b"after"), (False, "github.com")),
+        (_client_hello("github.com", extensions=extension(0x000a, b"") + sni(b"github.com")), (False, "github.com")),
+        (_client_hello(None), (False, None)),
+        (_client_hello("github.com", extensions=b"\x00\x00\x00\x02\x00\x00"), (False, None)),
+        (_client_hello("github.com", names=[(1, b"x")]), (False, None)),
+        (_client_hello("github.com", names=[(0, b"github.com"), (0, b"api.github.com")]), (False, None)),
+        (_client_hello("github.com", extensions=sni(b"github.com") + sni(b"github.com")), (False, None)),
+        (_client_hello("github.com", handshake_type=2), (False, None)),
+        (_client_hello("github.com", message_length=HELLO_LIMIT + 1), (False, None)),
+        (b"\x17\x03\x01\x00\x01\x00", (False, None)),
+        (b"\x16\x03\x01\x00\x00", (False, None)),
+        (b"\x16\x02\x01\x00\x01\x00", (False, None)),
+        (b"\x16\x03\x01" + (HELLO_LIMIT + 1).to_bytes(2, "big"), (False, None)),
+        (_client_hello("github.com", names=[(0, b"github.com\xff")]), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x10\x00\x00\x00")), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x04\x00\x00\x09a")), (False, None)),
+        (raw(bytes(34)), (False, None)),
+        (raw(prefix + b"\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x10\x00\x2f"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x10\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x02\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x05\x00\x0a\x00\x10\x00"), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x01\x00")), (False, None)),
+        (_client_hello("x", extensions=extension(0, b"\x00\x0e\x00\x00\x0agithub.com")),
+         (False, None)),
+        (raw(hello[9:] + b"\x00"), (False, None)),
+        (b"early", (False, None)),
+        (b"", (True, None)),
+    ]
+    for prefix in (1, 2, 4, 5, 10, len(hello) - 1):
+        table.append((hello[:prefix], (True, None)))
+    message = hello[5:]
+    table.append((_tls_record(message[:5]) + b"\x17" + _tls_record(message[5:])[1:], (False, None)))
+    for data, expected in table:
+        found = hello_name(data)
+        _expect(found == expected, f"{data[:20]!r}: {found} != {expected}")
+
+
+def _case_tls_name(directory):
+    def fresh():
+        return _Rig(tempfile.mkdtemp(dir=directory))
+
+    def opened(client):
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            piece = client.recv(1)
+            _expect(piece, f"the tunnel did not open: {head!r}")
+            head += piece
+        _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
+
+    def refuse(rig, request):
+        before = len(rig.lines())
+        client = rig.client(request)
+        opened(client)
+        _expect(_read_all(client) == b"", "a byte arrived after the 200")
+        lines = rig.lines()
+        _expect(len(lines) == before + 1, f"lines {lines[before:]}")
+        _expect(lines[-1].endswith("CONNECT github.com:443 refused tls name"), f"{lines[-1]}")
+
+    def ends(client):
+        began = time.monotonic()
+        _expect(_read_all(client) == b"" and time.monotonic() - began < 1.5,
+                "the client was not ended in 1.5 seconds")
+    rig = fresh()
+    for request in (_connect_head("github.com:443") + _client_hello("canary-secret.example"),
+                    _connect_head("github.com:443") + _client_hello(None),
+                    _connect_head("github.com:443") + b"early"):
+        refuse(rig, request)
+    _expect(rig.calls == [], f"connected to {rig.calls}")
+    _expect("canary" not in "".join(rig.lines()), "the client's name is in the log")
+    with _patched(HELLO_LIMIT=64):
+        refuse(rig, _connect_head("github.com:443") + _client_hello("a", message_length=65))
+    _expect(rig.calls == [], f"connected to {rig.calls}")
+    before = len(rig.lines())
+    rig.client(_connect_head("github.com:443")).close()
+    deadline = time.monotonic() + 2
+    ready = False  # so that the loop always runs once, whatever the threads do
+    while not ready and time.monotonic() < deadline:
+        time.sleep(0.02)
+        ready = len(rig.lines()) > before
+    time.sleep(0.1)
+    lines = rig.lines()
+    _expect(len(lines) == before + 1 and lines[-1].endswith("CONNECT github.com:443 refused tls name"),
+            f"lines {lines[before:]}")
+    with _patched(HEAD_TIMEOUT=0.3):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        ends(client)
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+        _expect(rig.lines()[-1].endswith("CONNECT github.com:443 refused tls name"), f"{rig.lines()}")
+    with _patched(HEAD_TIMEOUT=0.5):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        hello = _client_hello("github.com")
+        began = time.monotonic()
+        for byte in hello:
+            if time.monotonic() - began > 1.5 or select.select([client], [], [], 0)[0]:
+                break
+            with contextlib.suppress(OSError):
+                client.sendall(bytes([byte]))
+            time.sleep(0.1)
+        left = 1.5 - (time.monotonic() - began)
+        if left > 0:
+            select.select([client], [], [], left)
+        _expect(time.monotonic() - began < 1.5 and _read_all(client) == b"",
+                "the slow client was not ended in 1.5 seconds")
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+    with _patched(HELLO_LIMIT=64):
+        rig = fresh()
+        client = rig.client(_connect_head("github.com:443"))
+        opened(client)
+        hello = _tls_record(b"\x01\0\0\x40" + bytes(28)) + _tls_record(bytes(28))
+        client.sendall(hello)
+        ends(client)
+        _expect(rig.calls == [], f"connected to {rig.calls}")
+    rig = fresh()
+    client, upstream = rig.tunnel(host="api.github.com", hello=_client_hello("API.GitHub.COM"))
+    _carries(client, upstream)
+    _expect(rig.lines()[-1].endswith("CONNECT api.github.com:443 admitted"), f"{rig.lines()}")
+    client, upstream = rig.tunnel(hello=_client_hello("github.com", split=True))
+    _carries(client, upstream)
+    client, upstream = rig.tunnel(early=b"after")
+    _expect(_read_exact(upstream, 5) == b"after", "the bytes after the hello")
+
+
+def _case_accept(directory):
+    class _Listener:
+        def __init__(self, results, filenos):
+            self.results = list(results)
+            self.filenos = list(filenos)
+        def accept(self):
+            result = self.results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result, None
+        def fileno(self):
+            return self.filenos.pop(0) if self.filenos else 5
+
+    class _Client:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+
+    log = os.path.join(directory, "accept.log")
+    stopped = EgressProxy(os.path.join(directory, "stopped.sock"), GITHUB_HOSTS, log)
+    stopped._stopped = True
+    stopped._accept(_Listener([TimeoutError()], []))
+    retried = EgressProxy(os.path.join(directory, "retried.sock"), GITHUB_HOSTS, log)
+    failing = _Listener([TimeoutError(), OSError(), OSError()], [5, 5, -1])
+    retried._accept(failing)
+    _expect(failing.results == [], "the proxy accept loop ended at a failure it should pass over")
+    closing = EgressProxy(os.path.join(directory, "closing.sock"), GITHUB_HOSTS, log)
+    closing._stopped = True
+    client = _Client()
+    closing._accept(_Listener([client, TimeoutError()], []))
+    _expect(client.closed, "a stopped proxy did not close an accepted client")
+
+    class _ForwardListener:
+        def __init__(self):
+            self.calls = 0
+        def accept(self):
+            self.calls += 1
+            if self.calls == 1:
+                raise OSError("closed")
+            raise SystemExit
+
+    forward = _ForwardListener()
+    thread = threading.Thread(target=_accept_forward, args=(forward, "/nonexistent"), daemon=True)
+    thread.start()
+    thread.join(WAIT)
+    _expect(not thread.is_alive() and forward.calls == 2,
+            f"the forwarder accept loop: alive {thread.is_alive()}, calls {forward.calls}")
+
+
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
          _case_no_connect, _case_failures, _case_head, _case_limit, _case_log, _case_start,
-         _case_stop, _case_loopback, _case_variables, _case_model, _case_two_hops, _case_exits,
-         _case_signals, _case_orphans, _case_gone)
+         _case_stop, _case_accept, _case_loopback, _case_variables, _case_model, _case_two_hops,
+         _case_exits, _case_signals, _case_orphans, _case_gone, _case_hello, _case_tls_name)
 
 
 def selftest():
