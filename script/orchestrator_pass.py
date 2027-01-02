@@ -2628,6 +2628,13 @@ def finding_issue_body(kind, repository):
 
     It names only the finding's kind and repository, never the finding's text, which may name a
     private repository."""
+    scope = (
+        f'Resolve the `{kind}` finding of the daily wait check for `{repository}`: run '
+        '`agents/repo-owner/scripts/findings.py check` and fix the wait, hold or dependency it '
+        'names.\n\n')
+    if kind == 'unread':
+        scope += (
+            'The check prints it as a `release` line that ends `whose tags cannot be read`.\n\n')
     return (
         '### Customer\n\n'
         f'The maintainer of `{repository}`, who needs the wait, hold or dependency that the daily '
@@ -2636,9 +2643,7 @@ def finding_issue_body(kind, repository):
         'The daily wait check (`agents/repo-owner/scripts/findings.py`) recorded a finding of '
         f'kind `{kind}` for `{repository}`.\n\n'
         '### Scope\n\n'
-        f'Resolve the `{kind}` finding of the daily wait check for `{repository}`: run '
-        '`agents/repo-owner/scripts/findings.py check` on the pass host and fix the wait, hold '
-        'or dependency it names.\n\n'
+        + scope +
         '### Acceptance\n\n'
         f'- The daily wait check reports no `{kind}` finding for `{repository}`.\n\n'
         '### Dependencies\n\n'
@@ -8129,8 +8134,8 @@ def selftest(junior, module, chosen_part):
                 if self.finding_query_fails:
                     raise junior.Failure('gh: refused')
                 return json.dumps({'data': {'repository': {'issues': {'nodes': [
-                    {'number': number, 'title': title, 'viewerDidAuthor': True}
-                    for number, title in self.finding_issues]}}}})
+                    {'number': number, 'title': title, 'viewerDidAuthor': author}
+                    for number, title, author in self.finding_issues]}}}})
             if (len(args) >= 4 and args[:3] == ('api', '-X', 'POST')
                     and re.fullmatch(r'repos/[^/]+/[^/]+/issues', args[3])):
                 self.calls.append(args)
@@ -10165,7 +10170,7 @@ def selftest(junior, module, chosen_part):
                         'text': 'hold o/r#1 names o/p#2, which is private',
                         'repositories': ['o/r']}]
                     gh = FindingGh(world=world)
-                    gh.finding_issues = [(99, finding_issue_title('hold', 'o/r'))]
+                    gh.finding_issues = [(99, finding_issue_title('hold', 'o/r'), True)]
                     r = once(gh=gh)
                     status, data = shipped.findings.read_state(folder(module))
                     expect('pass leaves an open finding issue alone',
@@ -10302,6 +10307,26 @@ def selftest(junior, module, chosen_part):
                     round_.hand_findings(gh.world.scripts)
                     expect('pass dry hand_findings writes nothing',
                            (gh.posted, gh.calls), ([], []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_issues = [(98, 'another title', True),
+                                         (99, finding_issue_title('hold', 'o/r'), False)]
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect("pass files an issue when the open issue is another's or has "
+                           "another title",
+                           (r.code, len(gh.posted), 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
 
             with scratch():
                 report = {

@@ -85,6 +85,7 @@ pass files a finding issue in each repository
 pass files a finding issue with every slot full
 pass files an issue for a finding
 pass files an issue when its Priority write is refused
+pass files an issue when the open issue is another's or has another title
 pass files one issue for two findings of a kind
 pass github failed keeps earlier seats
 pass github hangs
@@ -123,12 +124,12 @@ pass ready malformed
 pass repositories kept an hour
 pass rest allowance low
 pass rests after a failed start
-pass retries a finding issue after a failed write
 pass rests after a seat
 pass rests after a seat
 pass rests longer after a failed seat
 pass rests longer after a failed seat
 pass rests longer after an idle seat
+pass retries a finding issue after a failed write
 pass seat failed stops
 pass seat queued stops
 pass seat time limit

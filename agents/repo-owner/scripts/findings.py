@@ -37,8 +37,7 @@ stderr, and 2 on bad usage.
 
 BUGS: a release wait or a named wait is read from the issue body only; an accepted issue by an
 outside author, whose body is not edited, uses a native dependency, a date line, `needs-bench` or
-`needs-architect`; a finding for a repository that has no ledger seat waits in `findings.json` and
-appears in status when old; a finding is marked handed to a repository when the pass files its
+`needs-architect`; a finding is marked handed to a repository when the pass files its
 issue there, and a finding whose issue could not be filed stays unhanded for the next pass and is
 printed in `script/orchestrator status` two days after it was first seen; a check that fails for a
 reason other than an unreadable release target records nothing, so `due` stays true and each later

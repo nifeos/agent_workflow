@@ -2006,13 +2006,15 @@ measured pass with 35 such items and two pending rulings. The dependency migrati
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
 read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
-one measured dry run with 3 over holds, plus one label edit per released hold in a real run. Once
-a UTC day, when due, a pass also runs
-`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
-costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
-lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
-exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
-and 1 issue comment. A pass with a free slot also reads
+one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
+finding job makes one GraphQL read of a repository's open issues for each unhanded pair of
+repository and kind, and filing one issue costs 4 requests: 1 issue create, 1 GraphQL read of the
+native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once a UTC day, when due,
+a pass also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A
+red repository costs one more REST request for its open `main-red` issues, plus 2 requests for the
+trusted author lists in the pass, and filing one costs 5 requests: 1 label create (passed over when
+the label exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation
+to set it and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
