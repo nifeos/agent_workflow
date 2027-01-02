@@ -5,6 +5,7 @@ token ceiling weighted_total of 150000000 input is unchanged
 token ceiling weighted_total of nothing is zero
 token ceiling a Claude transcript counts each message once
 token ceiling a Claude transcript that is absent is None
+token ceiling an unreadable Claude transcript stops nothing and says so once
 token ceiling a foreground start is stopped
 token ceiling a stopped run leaves no scratch folder
 token ceiling a child session is counted

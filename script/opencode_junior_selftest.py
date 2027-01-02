@@ -6500,6 +6500,30 @@ def selftest_token_ceiling(expect):
 
             globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
 
+            unreadable_result = json.dumps({
+                'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 1,
+                'total_cost_usd': 0.01, 'result': 'Review posted: https://example.invalid/1',
+                'usage': {'input_tokens': 1, 'output_tokens': 1,
+                          'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}})
+            unreadable_claude = write(
+                'fake-claude-unreadable',
+                f'#!{sys.executable}\n'
+                'import sys, time\n'
+                'time.sleep(1)\n'
+                f'sys.stdout.write({unreadable_result!r})\n',
+                mode=0o755)
+            unreadable_stderr = io.StringIO()
+            with contextlib.redirect_stderr(unreadable_stderr):
+                _text, unreadable_exit, unreadable_code = run_claude(
+                    unreadable_claude, tmp, 'ses_' + '1' * 26, CLAUDE_OPUS, REVIEW_ROLE,
+                    'review', 30, ceiling=1000)
+            unreadable_lines = unreadable_stderr.getvalue().splitlines()
+            expect('token ceiling an unreadable Claude transcript stops nothing and says so once',
+                   (unreadable_exit, unreadable_code,
+                    sum('cannot be read; no token ceiling holds' in line
+                        for line in unreadable_lines)),
+                   (0, 0, 1))
+
             def written_pid():
                 """The pid that the stand-in wrote to its pid file, or None before it did."""
                 try:

@@ -137,8 +137,9 @@ nifeos/agent_workflow#896. A checkout older than the key refuses a whole policy 
 with the sessions below it, or one Claude Code session, may use over all its runs, with the input,
 output, reasoning, cache read and cache write tokens weighed at the fleet model's Token Pass
 list-price ratios (input and cache write 1, output and reasoning 4, cache read 0.02). The launcher
-ends either run when it passes the ceiling, and refuses `continue` and `hand-off` for an opencode
-session only. The default 150000000 is about $22.50 at the fleet model's Token Pass list
+ends either run when it passes the ceiling, and refuses `continue` and `hand-off` of an opencode
+session over the ceiling; a Claude Code session is never continued. The default 150000000 is about
+$22.50 at the fleet model's Token Pass list
 prices. It is an integer at least 1 and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one
 host's store 8 of 3778 launched sessions from 2026-12-13 to 2026-12-26 passed 150000000 as a raw
 sum of the five counts with the sessions below them counted (0.2 percent, and 1 counted alone). A

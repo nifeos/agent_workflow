@@ -1407,7 +1407,8 @@ ceiling is read from the session transcript every `WATCH_SECONDS`, so a run can 
 uses in that time, and a transcript that cannot be read stops nothing and prints one line on
 stderr. At the default `session_tokens` the ceiling is a distant bound for a Claude Code run; the
 largest of 1,274 Claude senior sessions up to 2027-01-02 used under 1 percent of it, so a helper
-Claude senior that loops and keeps printing can hold its slot for days. The ceiling weighs every
+Claude senior that loops and keeps printing can hold its slot for days. Calls Claude Code makes
+to a second model are not in the transcript and so are not counted. The ceiling weighs every
 model and host by the Token Pass ratios, so its dollar cost holds for the Token Pass only. The
 token-ceiling warning marker is written once per run when the write succeeds, and a write that
 fails is silent, so a session goes unwarned; the warning is added by the rule hook plugin on
