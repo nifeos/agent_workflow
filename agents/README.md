@@ -5,7 +5,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 `nifeos/record:design/tenets/documentation-standard.md`.
 
 A definition may be split into a core, `agents/<role>.md`, and one file for each task under
-`agents/tasks/<role>/`. The core lists its task files. A core may have 16,000 characters, and a
+`agents/tasks/<role>/`. The core lists its task files. The launcher names the task file of a
+senior's or reviewer's start in the brief. A core may have 16,000 characters, and a
 core with any one of its task files may have 28,000. The definitions split this way are
 `senior-engineer` (and its alias `lane`) and `pull-request-reviewer`.
 
