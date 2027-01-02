@@ -7,8 +7,10 @@ cached waiting graph (`Round.waiting_graph`) and open board (`script/orchestrato
 `OPEN_BOARD`, through `read_board`), issue comments for classified issues with a person-hold label
 and for assigned issues with no live lane or open pull request, test 4 of the launchable test for
 the classified issues that states 1 to 4 do not settle and that have a ready label, and for each
-lapsed lane claim its pull request state and test 4. No other GitHub read is made, and
-`script/orchestrator status` makes none.
+lapsed lane claim its pull request state and test 4. Test 4 for all candidate issues of all
+repositories is read in one `deps.read_refusals_many` call per 100 issue aliases, not one call per
+repository or 20 issues; a failed query is cut in halves down to single issues. No other GitHub
+read is made, and `script/orchestrator status` makes none.
 
 The start of the target set is every trust-accepted open issue whose native status is in
 `ACCEPTED_STATUSES` and every open pull request of the board. A chain is followed from every start
@@ -1346,16 +1348,18 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             if isinstance(repository, str) and repository and type(number) is int:
                 by_repository.setdefault(repository, set()).add(number)
         refusals = {}
-        for repository in sorted(by_repository):
-            numbers = sorted(by_repository[repository])
+        if by_repository:
+            by_repo = {repository: sorted(by_repository[repository])
+                       for repository in sorted(by_repository)}
             try:
-                found = round_.read(scripts.deps.read_refusals_of, repository, numbers,
+                found = round_.read(scripts.deps.read_refusals_many, by_repo,
                                     round_.gh_read, trusted)
             except passing.ReadFailed as err:
                 _note_unread(round_, err)
                 return free, allowed, False
-            for number, pairs_for in found.items():
-                refusals[f'{repository}#{number}'.lower()] = pairs_for
+            for repository, numbers_found in found.items():
+                for number, pairs_for in numbers_found.items():
+                    refusals[f'{repository}#{number}'.lower()] = pairs_for
         for key, value in settled_refusals.items():
             refusals[key] = value
         round_.waiting_results = waiting_results
@@ -2078,6 +2082,22 @@ def selftest():
                                        if arg.startswith('number=')), None)
                         return json.dumps({'data': {'repository': {
                             'issue': refusal_issue(number)}}})
+                    matches = list(re.finditer(
+                        r'(r\d+):repository\(owner:\s*"([^"]*)",\s*name:\s*"([^"]*)"\)',
+                        query))
+                    if matches:
+                        data = {}
+                        for index, match in enumerate(matches):
+                            alias = match.group(1)
+                            end = (matches[index + 1].start()
+                                   if index + 1 < len(matches)
+                                   else query.index(' fragment refusals'))
+                            text = query[match.end():end]
+                            data[alias] = {
+                                f'i{number}': refusal_issue(number)
+                                for number in re.findall(
+                                    r'i\d+:issue\(number:(\d+)\)', text)}
+                        return json.dumps({'data': data})
                     data = {alias: refusal_issue(number) for alias, number in aliases}
                     return json.dumps({'data': {'repository': data}})
                 raise AssertionError(f'unexpected read: {args}')
@@ -2142,7 +2162,7 @@ def selftest():
         test4_calls = [call for call in round_.calls if is_test4(call)]
         expect('case 8: comments and test 4 read counts',
                (result, len(comment_calls), len(test4_calls)),
-               ((3, 5, False), 3, 3))
+               ((3, 5, False), 3, 1))
         # comments halving on failure.
         half_issues = [issue(1, labels=('needs-owner',)),
                        issue(2, labels=('needs-owner',))]

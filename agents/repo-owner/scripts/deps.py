@@ -105,9 +105,15 @@ An open blocker, not prose, drops an old issue that stays open. `read_refusals_o
 pairs for a list of numbers as a dict from each number to its pairs, 20 in one call; a call that
 raises `Failure` is cut in halves down to single reads, and a failed read raises, so no number is
 missing from the dict.
+`read_refusals_many` reads a mapping of repository to numbers in one query per 100 issue aliases
+(`refusals_multi_query`) and returns `{repo: {number: pairs}}`, cutting a failed query in halves
+(`refusals_many_from`).
 A group of 20 whose every call fails costs five calls, one after the other, before it raises.
 Name: `migrate-pending`, `migrate_pending`, `pending_repositories` and `REPOSITORY` are provisional,
 minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+Name: `refusals_multi_query`, `refusals_many_from`, `read_refusals_many`,
+`read_refusals_many_slice` and `REFUSALS_MANY_TOGETHER` are provisional, minted 2027-01-02 (UTC) by
+lane/1115-seat-check-reads in nifeos/agent_workflow#1200.
 Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_query`,
 `REFUSALS_FIELDS` and `REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
@@ -249,6 +255,7 @@ query($search: String!, $endCursor: String) {
 }
 '''
 REFUSALS_TOGETHER = 20
+REFUSALS_MANY_TOGETHER = 100
 PRIVATE_REF = 'a private repository'  # what stands in place of the ref of a private issue
 
 Failure = config.Failure
@@ -1089,6 +1096,87 @@ def read_refusals_slice(repo, numbers, run=None, trusted=None):
         middle = len(numbers) // 2
         found = read_refusals_slice(repo, numbers[:middle], run, trusted)
         found.update(read_refusals_slice(repo, numbers[middle:], run, trusted))
+        return found
+
+
+def refusals_multi_query(by_repo):
+    """One GraphQL query of test 4 for a mapping of repository to numbers, each repository an
+    alias `r<k>` in the mapping's order and each issue inside it `i<N>`, with the fragment of
+    `refusals_query`."""
+    aliases = []
+    for index, (repo, numbers) in enumerate(by_repo.items()):
+        owner, _, name = repo.partition('/')
+        issues = ' '.join(
+            f'i{int(number)}:issue(number:{int(number)}){{...refusals}}'
+            for number in numbers)
+        aliases.append(
+            f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)})'
+            f'{{{issues}}}')
+    return ('query{' + ' '.join(aliases) + '} fragment refusals on Issue{'
+            + REFUSALS_FIELDS + '}')
+
+
+def refusals_many_from(data, by_repo, trusted):
+    """`{repo: {number: pairs}}` of test 4 from the `data` of the answer to
+    `refusals_multi_query`; `Failure` with the message of `read_refusals_slice` when `data` or a
+    repository is not a dict."""
+    if not isinstance(data, dict):
+        repo = next(iter(by_repo), '')
+        numbers = by_repo.get(repo, []) if repo else []
+        number = numbers[0] if numbers else 0
+        raise Failure(f'{repo}#{number}: the read of test 4 is malformed')
+    found = {}
+    for index, (repo, numbers) in enumerate(by_repo.items()):
+        repository = data.get(f'r{index}')
+        if not isinstance(repository, dict):
+            number = numbers[0] if numbers else 0
+            raise Failure(f'{repo}#{number}: the read of test 4 is malformed')
+        found[repo] = {
+            each: refusals_from(repository.get(f'i{int(each)}'), repo, each, trusted)
+            for each in numbers}
+    return found
+
+
+def read_refusals_many(by_repo, run=None, trusted=None):
+    """`{repo: {number: pairs}}` of test 4 for a mapping of repository to numbers, one query per
+    `REFUSALS_MANY_TOGETHER` issue aliases, cutting a failed query in halves as
+    `read_refusals_slice` does."""
+    if trusted is None:
+        trusted = trust.load_trust(config.load(), run=run or gh)
+    pairs = [(repo, number) for repo, numbers in by_repo.items() for number in numbers]
+    found = {}
+    for start in range(0, len(pairs), REFUSALS_MANY_TOGETHER):
+        for repo, numbers in read_refusals_many_slice(
+                pairs[start:start + REFUSALS_MANY_TOGETHER], run, trusted).items():
+            found.setdefault(repo, {}).update(numbers)
+    return found
+
+
+def read_refusals_many_slice(pairs, run=None, trusted=None):
+    """`read_refusals_many` for one slice of at most `REFUSALS_MANY_TOGETHER` pairs."""
+    if trusted is None:
+        trusted = trust.load_trust(config.load(), run=run or gh)
+    pairs = list(pairs)
+    if len(pairs) == 1:
+        repo, number = pairs[0]
+        return {repo: {number: read_refusals(repo, number, run, trusted)}}
+    chunk = {}
+    for repo, number in pairs:
+        chunk.setdefault(repo, []).append(number)
+    try:
+        out = (run or gh)('api', 'graphql', '-f',
+                          f'query={refusals_multi_query(chunk)}')
+        try:
+            answer = json.loads(out)
+        except (ValueError, TypeError):
+            answer = None
+        data = answer.get('data') if isinstance(answer, dict) else None
+        return refusals_many_from(data, chunk, trusted)
+    except Failure:
+        middle = len(pairs) // 2
+        found = read_refusals_many_slice(pairs[:middle], run, trusted)
+        for repo, numbers in read_refusals_many_slice(pairs[middle:], run, trusted).items():
+            found.setdefault(repo, {}).update(numbers)
         return found
 
 
@@ -2532,6 +2620,121 @@ def selftest_body():
     got = read_refusals_of('o/r', [1, 2], run=fake_f, trusted=trusted)
     cases.append(('read_refusals_of reads a missing alias alone',
                   got, {1: [], 2: [('blockedBy', None)]}))
+
+    query_one = refusals_multi_query({'o/b': [3], 'o/a': [1, 2]})
+    cases.append(('refusals_multi_query names repository and issue aliases',
+                  (query_one.startswith('query{r0:repository(owner:"o",name:"b")'),
+                   query_one.index('r0:repository(owner:"o",name:"b")')
+                   < query_one.index('r1:repository(owner:"o",name:"a")'),
+                   'r0:repository(owner:"o",name:"b"){i3:issue(number:3){...refusals}}'
+                   in query_one,
+                   'r1:repository(owner:"o",name:"a")'
+                   '{i1:issue(number:1){...refusals} i2:issue(number:2){...refusals}}'
+                   in query_one,
+                   query_one.endswith('} fragment refusals on Issue{' + REFUSALS_FIELDS + '}'),
+                   'i7:issue(number:7)' in refusals_multi_query({'o/a': ['7']}),
+                   'name:"x\\"y"' in refusals_multi_query({'o/x"y': [1]}),
+                   'query(' not in query_one),
+                  (True, True, True, True, True, True, True, True)))
+    many_data = {
+        'r0': {'i1': answer(), 'i2': answer(blockers=('OPEN',))},
+        'r1': {'i3': answer(closers=('MERGED',))}}
+    got = refusals_many_from(many_data, {'o/a': [1, 2], 'o/b': [3]}, trusted)
+    malformed_data = error_of(lambda: refusals_many_from(None, {'o/a': [1]}, trusted))
+    malformed_repo = error_of(lambda: refusals_many_from(
+        {'r0': None}, {'o/a': [1]}, trusted))
+    cases.append(('refusals_many_from maps repositories and numbers',
+                  (got, malformed_data, malformed_repo),
+                  ({'o/a': {1: [], 2: [('blockedBy', None)]},
+                    'o/b': {3: [('closedBy', None)]}},
+                   'o/a#1: the read of test 4 is malformed',
+                   'o/a#1: the read of test 4 is malformed')))
+
+    def multi_blocks(query):
+        found = list(re.finditer(
+            r'(r\d+):repository\(owner:("(?:[^"\\]|\\.)*"),'
+            r'name:("(?:[^"\\]|\\.)*")\)', query))
+        blocks = []
+        for index, match in enumerate(found):
+            end = (found[index + 1].start() if index + 1 < len(found)
+                   else query.index(' fragment refusals'))
+            blocks.append((match.group(1), json.loads(match.group(2)),
+                           json.loads(match.group(3)), query[match.end():end]))
+        return blocks
+
+    two_calls = []
+
+    def two_run(*args):
+        two_calls.append(args)
+        if any(arg.startswith('number=') for arg in args):
+            number = int(next(arg for arg in args if arg.startswith('number='))[7:])
+            owner = next(arg for arg in args if arg.startswith('owner='))[6:]
+            name = next(arg for arg in args if arg.startswith('name='))[5:]
+            repo_name = f'{owner}/{name}'
+            return json.dumps({'data': {'repository': {'issue': answer(
+                blockers=('OPEN',) if repo_name == 'o/b' else ())}}})
+        query = next(arg[6:] for arg in args if arg.startswith('query='))
+        data = {}
+        for alias, owner, name, text in multi_blocks(query):
+            repo_name = f'{owner}/{name}'
+            data[alias] = {
+                f'i{int(number)}': answer(
+                    blockers=('OPEN',) if repo_name == 'o/b' else ())
+                for _alias, number in re.findall(
+                    r'i(\d+):issue\(number:(\d+)\)\{\.\.\.refusals\}', text)}
+        return json.dumps({'data': data})
+
+    got = read_refusals_many({'o/a': [1], 'o/b': [2]}, run=two_run, trusted=trusted)
+    cases.append(('read_refusals_many reads two repositories in one query',
+                  (got, len(two_calls)),
+                  ({'o/a': {1: []}, 'o/b': {2: [('blockedBy', None)]}}, 1)))
+    halves_calls = []
+
+    def halves_run(*args):
+        halves_calls.append(args)
+        if any(arg.startswith('number=') for arg in args):
+            number = int(next(arg for arg in args if arg.startswith('number='))[7:])
+            issue = answer(blockers=('OPEN',)) if number == 1 else answer()
+            return json.dumps({'data': {'repository': {'issue': issue}}})
+        return json.dumps({'data': {'r0': {'i1': answer(), 'i2': None}}})
+
+    got = error_of(lambda: read_refusals_many(
+        {'o/a': [1, 2]}, run=halves_run, trusted=trusted))
+    cases.append(('read_refusals_many cuts a failed query in halves',
+                  (got, len(halves_calls)),
+                  ({'o/a': {1: [('blockedBy', None)], 2: []}}, 3)))
+    hundred_calls = []
+
+    def hundred_run(*args):
+        hundred_calls.append(args)
+        if any(arg.startswith('number=') for arg in args):
+            return json.dumps({'data': {'repository': {'issue': answer()}}})
+        query = next(arg[6:] for arg in args if arg.startswith('query='))
+        data = {}
+        for alias, _owner, _name, text in multi_blocks(query):
+            data[alias] = {
+                f'i{int(number)}': answer()
+                for _alias, number in re.findall(
+                    r'i(\d+):issue\(number:(\d+)\)\{\.\.\.refusals\}', text)}
+        return json.dumps({'data': data})
+
+    got = read_refusals_many({'o/a': list(range(1, 102))}, run=hundred_run,
+                             trusted=trusted)
+    multi_sizes = [
+        len(re.findall(r'i\d+:issue\(number:\d+\)\{\.\.\.refusals\}',
+                       next(arg[6:] for arg in call if arg.startswith('query='))))
+        for call in hundred_calls
+        if not any(arg.startswith('number=') for arg in call)]
+    cases.append(('read_refusals_many sends at most 100 issues to a query',
+                  (len(got.get('o/a', {})),
+                   all(pairs == [] for pairs in got.get('o/a', {}).values()),
+                   len(hundred_calls), multi_sizes),
+                  (101, True, 2, [100])))
+    empty_calls = []
+    got = read_refusals_many({}, run=lambda *args: empty_calls.append(args),
+                             trusted=trusted)
+    cases.append(('read_refusals_many with no repositories makes no call',
+                  (got, empty_calls), ({}, [])))
 
     reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               '..', '..', '..', 'script', 'gh_reads.py')

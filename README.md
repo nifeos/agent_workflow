@@ -2003,8 +2003,8 @@ itself, and the issue-state step reads them through `Round.review_trust` for
 `stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
 reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
 one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
-`not-triaged` do not settle (one request for each 20 in a repository, at least one for each
-repository that holds one, halved on failure). The step also reads the comments of assigned issues
+`not-triaged` do not settle (one request for each 100 issues across repositories, halved on
+failure). The step also reads the comments of assigned issues
 with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
 with the person-hold comments), and for each candidate its claim pull request state and body (one
 `gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
