@@ -1927,23 +1927,36 @@ repository whose `(number, updatedAt)` digest changed or whose last run stopped 
 had an unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or
 ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
 `triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
-`pass.json`. It starts one `issue-triager` for each repository whose accepted untriaged issues still
-lack a field (`triage.needs_fields`, held issues included), after writing `triage_agents` and unless
-a live row or queue entry has the repository as its lane (`triage-busy <repository>`). The agent
-fills only what the issues' own text and trusted links support, sets native dependencies and the
-security class, attaches a parent named in the text, comments `Possible duplicate of <reference>.`
-once without adding a label and still fills the fields, sets an unset Priority and never raises or
-lowers a set one, and runs `triage.py inbox` at the end. It never closes an issue, changes a status
-or project field, or edits the body of an accepted issue whose author is outside `[trust]`; for a
-public issue it reads a linked repository's `private` field first and opens and quotes nothing from
-a private or unreadable repository. A timeout keeps `triage_agents`, a failed start rests the
-repository `HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs with at
-least `TRIAGE_AGENT_HOURS` (24) between agents. A pass that ends before that step (for example for
-slots, the daily limit, a credit word, GitHub low, or a stopped word of an earlier step) triages
-nothing (`script/orchestrator_triage.py`). The triage step, the role `issue-triager` and its names
+`pass.json`. From the waiting graph's accepted open issues it also collects each repository's up to
+three oldest issues that nobody has looked at for 14 days (`triage.old_issues_from_graph`), which
+makes no GitHub read of its own. It
+starts one `issue-triager` for each repository whose accepted untriaged issues still lack a field
+(`triage.needs_fields`, held issues included) or that has revisit issues, after writing
+`triage_agents` and unless a live row or queue entry has the repository as its lane
+(`triage-busy <repository>`). The brief names missing-field issues and revisit issues separately.
+The agent fills only what the issues' own text and trusted links support, asks with an `Ask:`
+comment and `needs-owner` hold when a fact cannot be filled without inventing one, sets native
+dependencies and the security class, attaches a parent named in the text, comments `Possible
+duplicate of <reference>.` once without adding a label and still fills the fields, sets an unset
+Priority and never raises or lowers a set one, and runs `triage.py inbox` at the end. For each
+revisit issue it asks the four triage questions; it closes a stale fleet-filed issue with evidence,
+rewrites a partly applicable one, or records the wait that is open, and comments with evidence
+instead on a person's, outside, `needs-architect` or `architect-ruled` issue; an issue that still
+applies gets `Revisited: still applies, <what was checked>`. It never changes a status or project
+field, or edits the body of an accepted issue whose author is outside `[trust]`; for a public issue
+it reads a linked repository's `private` field first and opens and quotes nothing from a private or
+unreadable repository. A revisit start needs a free slot, room under the daily start limit and
+credit; when any is used up, no further revisit start runs that pass. Every `issue-triager` start
+counts against the free slots and credit passed to the seats step. A timeout keeps
+`triage_agents`, a failed start rests the repository
+`HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs with at least
+`TRIAGE_AGENT_HOURS` (24) between agents. A pass that ends before that step (for example for slots,
+the daily limit, a credit word, GitHub low, or a stopped word of an earlier step) triages nothing
+(`script/orchestrator_triage.py`). The triage step, the role `issue-triager` and its names
 `untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed`, `triage-busy`, `triage_agents`,
 `TRIAGE_AGENT_HOURS` and `triaged` are provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#1035.
+nifeos/agent_workflow#1035; the revisit list of the step is provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

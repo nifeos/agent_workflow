@@ -1183,7 +1183,7 @@ test says: close it, or file the work that is left.
 <issues>
 ```
 
-`script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) instead of seating an owner for them.
+`script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) or old issues to revisit, instead of seating an owner for them.
 
 A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
 
