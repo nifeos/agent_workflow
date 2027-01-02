@@ -11890,6 +11890,47 @@ sys.exit(1)
                (True, 'a' * 40, 1, 1))
         reset_security_files()
 
+        # 8f: dependency_security_word catches a raising security_fix
+        class RaisingVerdict:
+            def security_fix(self, target):
+                raise RuntimeError('boom')
+
+        saved_load_beside = globals()['load_beside']
+        globals()['load_beside'] = lambda *args, **kwargs: RaisingVerdict()
+        try:
+            got_word = dependency_security_word('o/r#1')
+        finally:
+            globals()['load_beside'] = saved_load_beside
+        expect('capabilities: dependency_security_word catches a raising security_fix',
+               got_word, ('cannot be read', None))
+
+        # 8g: record_security_fix creates a missing message directory and reports a failure
+        reset_outputs()
+        reset_security_files()
+        new_dir = os.path.join(tmp, 'new-msg-dir')
+        with temp_env(dict(env, AGENT_WORKFLOW_ORCHESTRATOR=os.path.join(new_dir, 'policy.toml'))):
+            record_security_fix('o/r#25', 'a' * 40, 'cannot be read')
+        made_message = os.path.join(new_dir, 'executive-message.md')
+        expect('capabilities: record_security_fix makes a missing message directory',
+               (os.path.isdir(new_dir), oct(os.stat(new_dir).st_mode & 0o777),
+                os.path.exists(made_message)),
+               (True, oct(0o700), True))
+        blocked = os.path.join(tmp, 'blocked-file')
+        write(blocked, 'x')
+        stderr_capture = io.StringIO()
+        with temp_env(dict(env, AGENT_WORKFLOW_ORCHESTRATOR=os.path.join(blocked, 'policy.toml'))), \
+                contextlib.redirect_stderr(stderr_capture):
+            record_security_fix('o/r#26', 'a' * 40, 'cannot be read')
+        expect('capabilities: record_security_fix prints and does not raise when it cannot '
+               'record',
+               stderr_capture.getvalue().startswith(
+                   'opencode_junior: could not record the security fix: '),
+               True)
+        with contextlib.suppress(OSError):
+            os.unlink(made_message)
+            os.rmdir(new_dir)
+        reset_security_files()
+
         # 9: a reviewer brief with its URL after a blank line is still security work
         reset_outputs()
         write_pr(9, labels={'totalCount': 1, 'nodes': [{'name': 'security'}]})

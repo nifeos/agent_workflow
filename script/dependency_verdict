@@ -1823,7 +1823,8 @@ def security_cases(add):
 
     def make_env(pr=None, files=('Cargo.lock',), contents=None, empty_refs=(),
                  alerts_list=(), alerts_code=0, alerts_stderr='HTTP 403', pr_code=0,
-                 compare_code=0, tags=None, releases=None, commits=None, fetch_map=None):
+                 compare_code=0, compare_text=B, tags=None, releases=None, commits=None,
+                 fetch_map=None):
         pull_request = default_pr if pr is None else pr
         texts = default_contents if contents is None else contents
         tag_map = tags or {}
@@ -1846,7 +1847,7 @@ def security_cases(add):
             if len(args) >= 2 and '/compare/' in args[1]:
                 if compare_code:
                     return said(compare_code, '', 'HTTP 502')
-                return said(0, B)
+                return said(0, compare_text)
             if len(args) >= 2 and '/contents/' in args[1]:
                 endpoint = args[1]
                 head_part, _, query = endpoint.partition('?')
@@ -2025,12 +2026,16 @@ def security_cases(add):
               '[[package]]\nname = "z"\nversion = "2.0.0"\n')
     two_contents = {('a/Cargo.lock', B): base_lock, ('a/Cargo.lock', H): head_lock,
                     ('b/Cargo.lock', B): b_base, ('b/Cargo.lock', H): b_head}
+    two_fetch = dict(default_fetch)
+    two_fetch[f'{CRATES}/z/2.0.0'] = {'version': {
+        'crate': 'z', 'num': '2.0.0', 'published_by': {'login': 'someone'},
+        'trustpub_data': None, 'created_at': '2027-01-08T12:00:00Z'}}
     add('security, two lock files keep a fix in one',
         run_security(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
                      contents=two_contents), (f'yes {t} {H}', 0))
     add('security, two lock files fix not held',
         run_age(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
-                contents=two_contents), (f'clear {t}', 0))
+                contents=two_contents, fetch_map=two_fetch), (f'clear {t}', 0))
     add('security, unread file', run_security(files=('go.sum',), contents={}, alerts_list=[]),
         (f'cannot-be-read {t} {H}', 0))
     add('security, unread file no hold',
@@ -2119,6 +2124,217 @@ def security_cases(add):
                            alerts_run=env['alerts_run'], fetch=env['fetch'])
     printed.append(line)
     add('security, main age-hold', (line, code), (f'clear {t}', 0))
+
+    # coverage: gh timeouts, malformed alerts, version parsing, file_text,
+    # action_published and publish_date failures, compare failures
+    real_subprocess_run = subprocess.run
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], GH_TIMEOUT)
+
+    subprocess.run = timeout
+    try:
+        run_timeout = run_gh(['api', 'x'])
+        login_timeout = login_gh(['api', 'x'])
+    finally:
+        subprocess.run = real_subprocess_run
+    add('security, run_gh timeout',
+        (run_timeout.returncode, run_timeout.stderr), (1, f'gh timed out after {GH_TIMEOUT} s'))
+    add('security, login_gh timeout',
+        (login_timeout.returncode, login_timeout.stderr),
+        (1, f'gh timed out after {GH_TIMEOUT} s'))
+
+    def raises_runtime(thunk):
+        try:
+            thunk()
+        except RuntimeError:
+            return True
+        return False
+
+    malformed = [
+        said(0, 'not json'),
+        said(0, '{}'),
+        said(0, '[{}]'),
+        said(0, json.dumps([[{'dependency': {'package': {'name': 'x', 'ecosystem': 'rust'}}}]])),
+        said(0, json.dumps([[{'dependency': {'package': {'name': '', 'ecosystem': 'rust'}},
+                              'security_vulnerability': {
+                                  'vulnerable_version_range': '< 1.0.0'}}]])),
+    ]
+    add('security, malformed alerts raise',
+        [raises_runtime(lambda answer=answer: alerts('o/r', lambda args: answer))
+         for answer in malformed],
+        [True] * len(malformed))
+    range_cases = [
+        ('1.2.0', '<= 1.2.0', True),
+        ('1.3.0', '<= 1.2.0', False),
+        ('1.3.0', '> 1.2.0', True),
+        ('1.2.0', '= 1.2.0', True),
+        ('1.2.0', '== 1.2.0', True),
+        ('1.2.0', '1.2.0', True),
+        ('1.2.0', '< 1.0.0 || >= 1.2.0', True),
+        ('1.2.0', '*', True),
+        ('1.2.0', '> 1.2.0-rc.1', True),
+        ('1.0.0-1', '< 1.0.0-2', True),
+        ('1.2', '= 1.2.0', True),
+        ('1.2.0+build', '= 1.2.0', True),
+        ('1.2.0', 'not a range', None),
+        ('1.2.0', '', None),
+        ('1.2.0', '<', None),
+        ('1.2.0', '< < 1.0.0', None),
+        ('1.2.0', '< nope', None),
+    ]
+    add('security, version_in_range comparators',
+        [version_in_range(version, text) for version, text, _ in range_cases],
+        [want for _, _, want in range_cases])
+    add('security, version_key unparseable',
+        [version_key(value) for value in (1, 'x.y', '1.0.0-', '1.0.0-a..b', '')],
+        [None] * 5)
+    add('security, file_text missing returns empty',
+        file_text('o', 'r', 'Cargo.lock', B,
+                  lambda args: said(1, stderr='gh: Not Found (HTTP 404)')),
+        '')
+    add('security, file_text bad base64 raises',
+        raises_runtime(lambda: file_text('o', 'r', 'Cargo.lock', B,
+                                         lambda args: said(0, 'a'))),
+        True)
+    bad_utf8 = base64.b64encode(b'\xff').decode('ascii')
+    add('security, file_text bad utf8 raises',
+        raises_runtime(lambda: file_text('o', 'r', 'Cargo.lock', B,
+                                         lambda args: said(0, bad_utf8))),
+        True)
+
+    def api_fail(args):
+        return said(1, stderr='HTTP 500')
+
+    add('security, action_published bad ref',
+        action_published('actions', 'checkout', 'abc', api_fail), None)
+    add('security, action_published tags fail',
+        action_published('actions', 'checkout', ref, api_fail), None)
+
+    def release_fail(args):
+        if '/tags?' in args[1]:
+            return said(0, json.dumps([{'name': 'v7', 'commit': {'sha': ref}}]))
+        return said(1, stderr='HTTP 500')
+
+    add('security, action_published release fail',
+        action_published('actions', 'checkout', ref, release_fail), None)
+
+    def release_bad_json(args):
+        if '/tags?' in args[1]:
+            return said(0, json.dumps([{'name': 'v7', 'commit': {'sha': ref}}]))
+        return said(0, 'not json')
+
+    add('security, action_published bad release json',
+        action_published('actions', 'checkout', ref, release_bad_json), None)
+
+    def commit_fail(args):
+        if '/tags?' in args[1]:
+            return said(0, json.dumps([{'name': 'v7', 'commit': {'sha': ref}}]))
+        if '/releases/tags/' in args[1]:
+            return said(1, stderr='gh: Not Found (HTTP 404)')
+        return said(1, stderr='HTTP 500')
+
+    add('security, action_published commit fail',
+        action_published('actions', 'checkout', ref, commit_fail), None)
+
+    def bad_fetch(url):
+        raise RuntimeError('fetch failed')
+
+    rust_change = {'ecosystem': 'rust', 'name': 'x', 'old': set(), 'new': set()}
+    npm_change = {'ecosystem': 'npm', 'name': 'y', 'old': set(), 'new': set()}
+    action_change = {'ecosystem': 'actions', 'name': 'actions/checkout',
+                     'old': set(), 'new': set()}
+    add('security, publish_date failed fetches',
+        (publish_date(rust_change, ('1.2.0', None), bad_fetch, api_fail),
+         publish_date(npm_change, ('2.1.0', None), bad_fetch, api_fail),
+         publish_date(action_change, ('7.0.2', ref), bad_fetch, api_fail)),
+        (None, None, None))
+    add('security, publish_date unknown ecosystem',
+        publish_date({'ecosystem': 'other', 'name': 'x'}, ('1.0.0', None),
+                     bad_fetch, api_fail),
+        None)
+    our_crate_fetch = {f'{CRATES}/x/1.2.0': {'version': {
+        'crate': 'x', 'num': '1.2.0', 'published_by': None,
+        'trustpub_data': {'provider': 'github', 'repository': 'nifeos/x', 'sha': 'c' * 40,
+                          'run_id': '1'},
+        'created_at': '2027-01-08T12:00:00Z'}}}
+
+    def our_fetch(url):
+        return json.dumps(our_crate_fetch[url]).encode('utf-8')
+
+    add('security, publish_date our crate',
+        publish_date(rust_change, ('1.2.0', None), our_fetch, api_fail), 'ours')
+    add('security, publish_date our action',
+        publish_date({'ecosystem': 'actions', 'name': 'nifeos/foo'}, ('1.0.1', ref),
+                     bad_fetch, api_fail),
+        'ours')
+    add('security, unreadable publish date clears',
+        run_age(alerts_list=[], fetch_map={}), (f'clear {t}', 0))
+    add('security, compare exit fails', run_security(compare_code=1),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, age compare exit fails', run_age(compare_code=1), (f'clear {t}', 0))
+    add('security, compare not sha', run_security(compare_text='not-a-sha'),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, age compare not sha', run_age(compare_text='not-a-sha'),
+        (f'clear {t}', 0))
+    add('security, version_in_range bad version',
+        version_in_range('bad', '*'), None)
+    add('security, file_text other failure raises',
+        raises_runtime(lambda: file_text('o', 'r', 'Cargo.lock', B,
+                                         lambda args: said(1, stderr='HTTP 500'))),
+        True)
+    add('security, npm_versions skips and walks',
+        npm_versions(json.dumps({
+            'packages': {'': {}, 'node_modules/bad': 'x',
+                         'node_modules/good': {'version': '1.0.0'}},
+            'dependencies': {'bad': 'x',
+                             'alias': {'version': '2.0.0', 'name': 'real'}}})),
+        {'good': {'1.0.0'}, 'real': {'2.0.0'}})
+    add('security, action_version edge cases',
+        (action_version(None), action_version('v4.1.2'), action_version('V4.1.2')),
+        (None, '4.1.2', '4.1.2'))
+    add('security, security_verdict no changes',
+        security_verdict([], None), 'cannot-be-read')
+    add('security, action_published skips other tags',
+        action_published(
+            'actions', 'checkout', ref,
+            lambda args: (said(0, json.dumps([
+                {'name': 'other', 'commit': {'sha': '0' * 40}},
+                {'name': 'v7', 'commit': {'sha': ref}}]))
+                if '/tags?' in args[1]
+                else (said(0, json.dumps({'published_at': '2027-01-02T00:00:00Z'}))
+                      if '/releases/tags/' in args[1]
+                      else said(1, stderr='HTTP 500')))),
+        moment('2027-01-02T00:00:00Z'))
+    add('security, age_hold no dates',
+        age_hold([], [{'ecosystem': 'rust', 'name': 'x',
+                       'old': {('1.0.0', None)}, 'new': {('1.0.0', None)}}],
+                 bad_fetch, api_fail, now), None)
+    add('security, security_fix default alerts reader and bad target',
+        security_fix('bad', run=make_env()['run']), ('cannot-be-read bad -', 0))
+    bad_head_pr = dict(default_pr, head={'sha': 'abc'})
+    add('security, security_fix bad head', run_security(pr=bad_head_pr),
+        (f'cannot-be-read {t} -', 0))
+    add('security, age_hold_line default alerts reader and bad target',
+        age_hold_line('bad', run=make_env()['run'], now=now), ('clear bad', 0))
+    env = make_env()
+    add('security, fake run unexpected calls',
+        (env['run']([]).returncode,
+         env['run'](['api', '--paginate', '--slurp', 'other']).returncode,
+         env['run'](['api', 'other']).returncode,
+         env['alerts_run'](['api', 'other']).returncode),
+        (1, 1, 1, 1))
+    add('security, fake fetch returns bytes',
+        make_env(fetch_map={'u': b'x'})['fetch']('u'), b'x')
+    add('security, raises_runtime false', raises_runtime(lambda: None), False)
+    add('security, missing lock content',
+        run_security(files=('missing/Cargo.lock',), contents={}, alerts_list=[]),
+        (f'cannot-be-read {t} {H}', 0))
+    missing_commit_env = make_env(
+        tags={'actions/checkout': [{'name': 'v7', 'commit': {'sha': ref}}]},
+        releases={}, commits={})
+    add('security, action_published missing commit',
+        action_published('actions', 'checkout', ref, missing_commit_env['run']), None)
     bad = [line for line in printed
            if 'alert' in line.lower() or 'ghsa-1111-2222-3333' in line.lower()
            or re.search(r'\b(critical|high|medium|low)\b', line, re.I)]
