@@ -143,6 +143,10 @@ EDITED_COMMENT = 'another account edited a comment'
 # The starts on one pull request that one host allows in START_HOURS hours.
 START_LIMIT = 10
 START_HOURS = 24
+# The heading that opens a final review, and the verdict that allows one more start on its head.
+FINAL_HEADER = '# Review of'
+VERDICT = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
+AS_IS = 'merge as is'
 QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
     '{pullRequest(number:$number){state isDraft isCrossRepository body lastEditedAt createdAt '
@@ -154,7 +158,7 @@ QUERY = (
     'comments(last:100){nodes{createdAt body author{__typename login} '
     'lastEditedAt editor{__typename login}}} '
     'reviews(last:100){nodes{submittedAt body author{__typename login} '
-    'lastEditedAt editor{__typename login}}} '
+    'lastEditedAt editor{__typename login} state commit{oid}}} '
     'timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt '
     'actor{__typename login} label{name}}}}}}}')
 # one further page of the files
@@ -196,6 +200,52 @@ def read(pull_request, run):
         node['item_end'] = functools.partial(item_end, run)
         node['pull_request'] = pull_request
     return node
+
+
+def review_commit(review):
+    """The commit OID of the review `review`, or None. Name: provisional, minted 2027-01-02 (UTC)
+    by lane/769-senior-start-limit."""
+    commit = review.get('commit') if isinstance(review, dict) else None
+    if isinstance(commit, dict):
+        commit = commit.get('oid')
+    return commit if isinstance(commit, str) else None
+
+
+def merge_as_is_head(node, trusted):
+    """The head commit OID of `node` when its newest final review that `trusted` accepts says
+    `merge as is` on that head, else None. A final review opens with `# Review of` in its first
+    three lines; one whose state is `DISMISSED` or whose commit is not the head does not count.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    if not isinstance(node, dict):
+        return None
+    head = node.get('headRefOid')
+    if not isinstance(head, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', head):
+        return None
+    found = []
+    for review in (node.get('reviews') or {}).get('nodes') or []:
+        if not isinstance(review, dict):
+            continue
+        body = review.get('body') or ''
+        if not any(line.lstrip().startswith(FINAL_HEADER)
+                   for line in body.splitlines()[:3]):
+            continue
+        try:
+            if not trusted(review.get('author')):
+                continue
+        except Exception:
+            return None
+        found.append(review)
+    if not found:
+        return None
+    newest = max(found, key=lambda one: one.get('submittedAt') or '')
+    if str(newest.get('state') or '').upper() == 'DISMISSED':
+        return None
+    if review_commit(newest) != head:
+        return None
+    verdicts = VERDICT.findall(newest.get('body') or '')
+    if len(verdicts) != 1 or verdicts[0].strip().removesuffix('.') != AS_IS:
+        return None
+    return head
 
 
 def pull_request_node(pull_request, run, query, after=None):

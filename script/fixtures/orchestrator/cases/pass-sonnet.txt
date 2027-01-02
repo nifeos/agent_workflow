@@ -15,6 +15,8 @@ sonnet first STOP
 sonnet held label keeps the entry
 sonnet junior end
 sonnet limits
+sonnet pull request start limit names the limit and its lift
+sonnet pull request start limit with an unreadable proof
 sonnet newer directories of another repository
 sonnet no event twice
 sonnet no waiter output

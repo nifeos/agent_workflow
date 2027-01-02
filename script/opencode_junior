@@ -793,8 +793,11 @@ The proof. Before admission, and again when `drain` starts a queued entry, `refu
 takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher
 holds as long as it lives; applies the test above; counts the seniors this host started on the
 pull request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at
-10; and reads the pull request, asks `private_reason` first, and otherwise applies the rules of
-`script/sonnet_fallback.py`. For a capability `senior-fallback`, `refuse_private_lane` of
+10, naming the time at which the oldest start leaves the window; and reads the pull request, asks
+`private_reason` first, and otherwise applies the rules of `script/sonnet_fallback.py`. At the
+limit, one more start is allowed for a head whose newest trusted final review says `merge as is`:
+the first start on that head claims a marker beside the session states, so a second one on the
+same head is refused. For a capability `senior-fallback`, `refuse_private_lane` of
 `args.pull_request` runs first and `refuse_fallback_start` runs the same proof, lock and count for
 whatever model the capability lists. Anything that cannot be read is a refusal. A refusal is exit
 2 and one line, `opencode_junior: <prefix> senior refused: <reason>`, where `<prefix>` is
@@ -900,7 +903,9 @@ before posting, and `drain` posts when it admits the queued start. The names
 `WaitForModel`, `WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`,
 `refuse_fallback_start` and
 the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
-lane/876-capability-launcher.
+lane/876-capability-launcher. `senior_starts_window`, `senior_limit_text`, `merge_as_is_mark`,
+`merge_as_is_owner`, `merge_as_is_used` and `merge_as_is_claim` are provisional, minted
+2027-01-02 (UTC) by lane/769-senior-start-limit.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -5277,17 +5282,20 @@ def share_issue(issue):
     return fd
 
 
-def senior_starts(lane, hours, model):
-    """The seniors on `model` this host started on `lane`, a pull request or an issue, in the last
-    `hours` hours, from the session states, leaving out those that ended `launcher error`. A state
-    whose `started` cannot be read counts. Name: provisional, minted 2026-12-23 (UTC)."""
+def senior_starts_window(lane, hours, model, now=None):
+    """`(count, lift)`: the seniors on `model` this host started on `lane`, a pull request or an
+    issue, in the last `hours` hours, from the session states, leaving out those that ended
+    `launcher error`, and the aware time at which the oldest counted start leaves the window
+    (None when no counted start has a readable time). A state whose `started` cannot be read
+    counts. Name: provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
     directory = os.path.dirname(session_path('x', '.json'))
+    current = utc_clock() if now is None else now
+    oldest = current - datetime.timedelta(hours=hours)
     try:
         names = os.listdir(directory)
     except FileNotFoundError:
-        return 0
-    oldest = utc_clock() - datetime.timedelta(hours=hours)
-    count = 0
+        return 0, None
+    count, times, unread = 0, [], False
     for name in names:
         state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
         if (state is None or state.get('model') != model
@@ -5296,11 +5304,76 @@ def senior_starts(lane, hours, model):
                 or state.get('exit') == 'launcher error'):
             continue
         try:
-            recent = parse_utc(state.get('started')) > oldest
+            at = parse_utc(state.get('started'))
+            recent = at > oldest
         except (TypeError, ValueError):
+            at = None
             recent = True
-        count += recent
-    return count
+        if recent:
+            count += 1
+            if at is None:
+                unread = True
+            else:
+                times.append(at)
+    lift = None if unread or not times else min(times) + datetime.timedelta(hours=hours)
+    return count, lift
+
+
+def senior_starts(lane, hours, model):
+    """The seniors on `model` this host started on `lane`, a pull request or an issue, in the last
+    `hours` hours, from the session states, leaving out those that ended `launcher error`. A state
+    whose `started` cannot be read counts. Name: provisional, minted 2026-12-23 (UTC)."""
+    return senior_starts_window(lane, hours, model)[0]
+
+
+def senior_limit_text(lane, name, hours, limit, lift):
+    """The refusal line for the start limit on `lane`, naming the limit and, when `lift` is given,
+    the time at which it lifts. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/769-senior-start-limit."""
+    said = f'{limit} {name} seniors started on {lane} in {hours} hours'
+    if lift is None:
+        return said
+    return f'{said}; the limit lifts at {utc_stamp(lift)}'
+
+
+def merge_as_is_mark(lane, head):
+    """The path of the marker of the one merge-as-is start on `head` of `lane`. Name: provisional,
+    minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, lane.lower()).groups()
+    return session_path(f'{owner}-{repo}-{number}', f'.merge-as-is-{head.lower()}')
+
+
+def merge_as_is_owner(lane, head):
+    """The session id that claimed the merge-as-is start on `head` of `lane`, or None. Name:
+    provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    try:
+        with open(merge_as_is_mark(lane, head), encoding='utf-8') as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def merge_as_is_used(lane, head):
+    """Whether the one merge-as-is start on `head` of `lane` has been claimed. Name: provisional,
+    minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    return merge_as_is_owner(lane, head) is not None
+
+
+def merge_as_is_claim(lane, head, session):
+    """Claim the one merge-as-is start on `head` of `lane` for `session`: False when another
+    session holds it or it cannot be written. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/769-senior-start-limit."""
+    owner = merge_as_is_owner(lane, head)
+    if owner is not None:
+        return owner == session
+    path = merge_as_is_mark(lane, head)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(session)
+    except OSError:
+        return False
+    return True
 
 
 def junior_state(session):
@@ -5546,9 +5619,24 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
             raise SeniorRefused(refused + ' '.join(str(err).split())[:200])
         if present:
             raise SeniorRefused(f'{refused}a senior already runs or waits on {lane}')
-        if senior_starts(lane, fallback_module.START_HOURS, model) >= fallback_module.START_LIMIT:
-            raise SeniorRefused(f'{refused}{fallback_module.START_LIMIT} {name} seniors started on '
-                                f'{lane} in {fallback_module.START_HOURS} hours')
+        starts, lift = senior_starts_window(lane, fallback_module.START_HOURS, model)
+        node = None
+        exempt_head = None
+        if starts >= fallback_module.START_LIMIT:
+            if not issue and (fallback or model == CLAUDE_SONNET):
+                try:
+                    stale, classes, security = proof_modules()
+                    node = fallback_module.read(lane, gh_read)
+                    head = fallback_module.merge_as_is_head(node, stale.review_author_trusted)
+                    if head is not None:
+                        owner = merge_as_is_owner(lane, head)
+                        if owner is None or owner == session:
+                            exempt_head = head
+                except Exception:
+                    exempt_head = None
+            if exempt_head is None:
+                raise SeniorRefused(refused + senior_limit_text(
+                    lane, name, fallback_module.START_HOURS, fallback_module.START_LIMIT, lift))
         lane_class = None
         try:
             if issue:
@@ -5557,7 +5645,8 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
                 reason = private_reason(lane)
                 if reason is None:
                     stale, classes, security = proof_modules()
-                    node = fallback_module.read(lane, gh_read)
+                    if node is None:
+                        node = fallback_module.read(lane, gh_read)
                     reason = fallback_module.refusal(node, lane, stale,
                                                      stale.wait_author_trusted, junior_state)
             else:
@@ -5571,6 +5660,9 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
             proved.append(lane_class)
         if reason is not None:
             raise SeniorRefused(refused + reason)
+        if exempt_head is not None and not merge_as_is_claim(lane, exempt_head, session):
+            raise SeniorRefused(refused + senior_limit_text(
+                lane, name, fallback_module.START_HOURS, fallback_module.START_LIMIT, lift))
     except BaseException:
         os.close(fd)
         raise
