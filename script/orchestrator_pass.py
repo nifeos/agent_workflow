@@ -3758,7 +3758,7 @@ class Round:
         free, allowed, stopped = self.start_alarms(free, limit, allowed)
         if stopped:
             return self.finish()
-        self.triage_step()
+        self.triage_step(free, limit, allowed)
         # a new lane goes before new seats, since one seat starts several lanes
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
@@ -5279,10 +5279,13 @@ class Round:
 
     # -- the issue starts --
 
-    def triage_step(self):
+    def triage_step(self, free=None, limit=None, allowed=None):
         """Run the mechanical triage of every repository and start one `issue-triager` for each
-        repository whose incomplete untriaged issues need fields (`script/orchestrator_triage.py`)."""
-        self.load_step('orchestrator_triage').triage(self, self.passing_names())
+        repository whose incomplete untriaged issues need fields or that has old issues to revisit
+        (`script/orchestrator_triage.py`), within the pass's `free` slots, `limit` starts and
+        `allowed` credit."""
+        self.load_step('orchestrator_triage').triage(
+            self, self.passing_names(), free, limit, allowed)
 
     def opus_issues(self, free, limit, allowed):
         """Start the ordinary engineer of the next launchable issue(s)
@@ -28670,6 +28673,52 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     expect('pass triage dry run names revisit and starts none',
                            ('would revisit nifeos/r' in r.lines,
                             len(triage_start_calls(r))), (True, 0))
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/bad', ready=[], untriaged={}, linked={
+                        1: {'title': 'bad', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': 'not-a-time'}})
+                    world.add('nifeos/good', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    failed = [part for part in r.parts if part.startswith('triage-failed ')]
+                    expect('pass triage malformed revisit issue counts and goes on',
+                           (len(failed),
+                            failed[0].startswith('triage-failed 1 (nifeos/bad ') if failed else False,
+                            len(starts), any('nifeos/good' in call for call in starts)),
+                           (1, True, 1, True))
+
+                with scratch():
+                    set_policy(slots=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/b', ready=[], untriaged={}, linked={
+                        1: {'title': 'old b', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    expect('pass triage revisit stops at the free slots',
+                           (len(starts), any('nifeos/a' in call for call in starts),
+                            'nifeos/b' in memory().get('triage_agents', {})),
+                           (1, True, False))
+
+                with scratch():
+                    set_policy(slots=4, limit=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/b', ready=[], untriaged={}, linked={
+                        1: {'title': 'old b', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    expect('pass triage revisit stops at the daily start limit',
+                           (len(starts), 'nifeos/b' in memory().get('triage_agents', {})),
+                           (1, False))
 
                 with scratch():
                     set_policy(slots=16, seat_skip=['nifeos/a', 'partsfoundry/b'])

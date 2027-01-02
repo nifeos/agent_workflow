@@ -152,3 +152,6 @@ pass triage dry run names revisit and starts none
 pass triage rests revisit for an unchanged issue
 pass triage revisit takes three oldest issues
 pass triage starts one issue-triager for only old issues
+pass triage malformed revisit issue counts and goes on
+pass triage revisit stops at the free slots
+pass triage revisit stops at the daily start limit
