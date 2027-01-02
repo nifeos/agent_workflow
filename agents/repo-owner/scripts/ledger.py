@@ -40,7 +40,8 @@ Dependencies render the active graph from `deps.py` (native and text edges, clea
 a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
 record, such as a refusal reason or the settings state, in the issue itself. An issue a
 `Not before:` line holds is listed under Blocked as `- #<N> <title>: Not before <day>` (with the
-ISO date) or `- #<N> <title>: Not before line has no valid date`, and is not in Next or in
+ISO date) or `- #<N> <title>: Not before line has no valid date`, and an issue a `Waits for:` line
+holds is listed under Blocked as `- #<N> <title>: Waits for <what>`; neither is in Next or in
 Health's `ready` count. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending and
@@ -51,7 +52,7 @@ medium and low, by `triage.priority_for`, so an issue with no level is counted i
 counts the same set as `open issues`, so an issue that trust did not accept counts too; a
 repository where most issues are `high` stands out. An issue carrying a label in `labels.closed` is
 not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it, nor
-is an issue that a `Not before:` line holds.
+is an issue that a `Not before:` line or a `Waits for:` line holds.
 `Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
 line, draft or ready, whatever owner it names. Open issues and open pull requests are read once by
 `_listed`: the issues through `triage.py`'s paginated `issues(repo, blockers=True)`, so every open
@@ -191,6 +192,11 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
                 why = ('Not before line has no valid date' if bad is not None
                        else f'Not before {day.isoformat()}')
                 blocked.append(f"- #{issue['number']} {issue['title']}: {why}")
+                continue
+            waits = triage.wait_lines(issue.get('body') or '')
+            if waits:
+                blocked.append(
+                    f"- #{issue['number']} {issue['title']}: Waits for {waits[0][0]}")
                 continue
         if request_label in found or 'Request from' in (issue.get('body') or ''):
             requests.append(f"- #{issue['number']} {issue['title']}")
@@ -802,6 +808,9 @@ def selftest():
          'assignees': [], 'body': 'Not before: 2026-12-20; next weekly run'},
         {'number': 42, 'title': 'malformed', 'labels': [{'name': 'triaged'}],
          'assignees': [], 'body': 'Not before: 2026-02-30; next weekly run'},
+        {'number': 43, 'title': 'waiting', 'labels': [{'name': 'triaged'}],
+         'assignees': [],
+         'body': 'Waits for: release o/t v1.0; calef looks again Monday'},
     ]
     saved_triage_now = triage.now
     try:
@@ -821,6 +830,9 @@ def selftest():
         ('date hold leaves a malformed issue out of Next', '#42' in date_next, False),
         ('date hold leaves the day itself in Next and counts only it ready',
          (date_next, '- ready: 1' in date_text), ('- #41 today', True)),
+        ('wait hold lists the issue under Blocked',
+         '- #43 waiting: Waits for release o/t v1.0' in date_blocked, True),
+        ('wait hold leaves the issue out of Next', '#43' in date_next, False),
     ]
 
     def stand_in(calls, all_issues, all_pulls, waiting_fail=False):

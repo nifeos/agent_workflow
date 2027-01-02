@@ -2136,11 +2136,11 @@ def probe_login_query(names, ready):
 def startable_since(node, labels, left_out, triage, current=None):
     """The time since when the issue `node` of the probe could be started, or None when it has an
     assignee, a label of `holds`, `closed` or `ignore` of `labels` or one of `left_out`, an open
-    blocker, or a `Not before:` line that `triage.not_before` holds at `current` (or `utc_clock()`
-    when None). The time is the newest of its creation, each labelling with a `ready` label, each
-    removal of a `holds` label, each unassignment, each closing of a blocker and the beginning of
-    the day a valid `Not before:` line names. A malformed node raises KeyError, TypeError or
-    ValueError."""
+    blocker, a `Not before:` line that `triage.not_before` holds at `current` (or `utc_clock()`
+    when None), or a `Waits for:` line that `triage.wait_lines` matches. The time is the newest of
+    its creation, each labelling with a `ready` label, each removal of a `holds` label, each
+    unassignment, each closing of a blocker and the beginning of the day a valid `Not before:` line
+    names. A malformed node raises KeyError, TypeError or ValueError."""
     if current is None:
         current = utc_clock()
     times = [parse_time(node['createdAt'])]
@@ -2169,6 +2169,8 @@ def startable_since(node, labels, left_out, triage, current=None):
         return None
     held, day, _bad = triage.not_before(node.get('body') or '', current)
     if held:
+        return None
+    if triage.wait_lines(node.get('body') or ''):
         return None
     if day is not None:
         times.append(datetime.datetime.combine(day, datetime.time.min, datetime.timezone.utc))
@@ -6415,8 +6417,8 @@ class Round:
         """The reference of the newest due `main-red` issue of `repository`, or None. `red` is what
         the probe gives, `state` the snapshot, `tried` the last attempt or None and `seats` the
         ended owner seats as `(ended, started or None)`. The docstring above says when an issue is
-        due, including that a `Not before:` line holds it out; the tests that cost a request come
-        last."""
+        due, including that a `Not before:` line or a `Waits for:` line holds it out; the tests that
+        cost a request come last."""
         now = self.clock()
         rest = datetime.timedelta(minutes=REST_MINUTES)
         holds = set(scripts.settings['labels']['holds'])
@@ -6443,6 +6445,8 @@ class Round:
                     continue
                 held, _day, _bad = scripts.triage.not_before(issue.get('body') or '', now)
                 if held:
+                    continue
+                if scripts.triage.wait_lines(issue.get('body') or ''):
                     continue
                 if not self.read(self.junior.github_clear, repository, issue['number'],
                                  self.gh_read, self.trust(scripts)):
@@ -8433,6 +8437,7 @@ def selftest(junior, module, chosen_part):
                     set_filed_priority=shipped.triage.set_filed_priority,
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
                     not_before=shipped.triage.not_before,
+                    wait_lines=shipped.triage.wait_lines,
                     field_text=shipped.triage.field_text,
                     untriaged_search=shipped.triage.untriaged_search,
                     missing_fields=shipped.triage.missing_fields,
@@ -10902,6 +10907,12 @@ def selftest(junior, module, chosen_part):
                            'Not before: 2026-12-01; next weekly run')],
                        [resting, resting, seated])
 
+                expect('pass main red respects a Waits for line',
+                       [red_seats(issue={'body': body}) for body in (
+                           'Waits for: release o/t v1.0; calef looks again Monday',
+                           '```\nWaits for: release o/t v1.0; calef looks again Monday\n```')],
+                       [resting, seated])
+
                 holding = shipped.settings['labels']['holds']
                 expect('pass main red held',
                        [red_seats(issue={'labels': ['main-red', label]}) for label in holding]
@@ -11997,6 +12008,13 @@ def selftest(junior, module, chosen_part):
                                   'Not before: 2026-11-30; earlier')],
                        [None, '2026-12-01T00:00:00Z', None, born, None,
                         '2026-12-01T00:00:00Z'])
+                expect('startable since Waits for',
+                       [since_of(created=born,
+                                 body='Waits for: release o/t v1.0; calef looks again Monday'),
+                        since_of(created=born,
+                                 body='```\nWaits for: release o/t v1.0; '
+                                      'calef looks again Monday\n```')],
+                       [None, born])
 
             def waits(**repos):
                 """A world of `o/<name>`, each with the issues that its value lists as `(hours
@@ -12603,6 +12621,7 @@ def selftest(junior, module, chosen_part):
                            ('lease', ('find_issue', 'parse_table', 'live')),
                            ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
                                        'severity_word', 'LEVELS', 'priority_for', 'not_before',
+                                       'wait_lines',
                                        'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                            ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
                                      'read_refusals_of', 'edges_and_withheld', 'Failure',

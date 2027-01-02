@@ -5540,10 +5540,11 @@ def refuse_issue_start(issue):
 
 def refuse_engineer_ruling(issue):
     """Raise SeniorRefused when the ordinary engineer must not start on `issue`: its `### The
-    engineer` field names another engineer or model (`security.engineer_refusal`), or a
-    `Not before:` line holds it (`triage.not_before`). Reads the issues of the repository once,
-    quotes no ruling and checks no author, so its message says only that the ruling refuses. Name:
-    provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
+    engineer` field names another engineer or model (`security.engineer_refusal`), a `Not before:`
+    line holds it (`triage.not_before`), or a `Waits for:` line holds it (`triage.wait_lines`).
+    Reads the issues of the repository once, quotes no ruling and checks no author, so its message
+    says only that the ruling refuses. Name: provisional, minted 2026-12-31 (UTC) in
+    nifeos/agent_workflow#1127."""
     try:
         repository, _, digits = issue.rpartition('#')
         number = int(digits)
@@ -5556,6 +5557,8 @@ def refuse_engineer_ruling(issue):
             reason = 'its engineer ruling does not allow the ordinary engineer'
         elif triage.not_before(found.get('body') or '', utc_clock())[0]:
             reason = f'{issue} is not ready: a Not before line holds it'
+        elif triage.wait_lines(found.get('body') or ''):
+            reason = f'{issue} is not ready: a Waits for line holds it'
         else:
             reason = None
     except Exception as err:
