@@ -1831,10 +1831,11 @@ nifeos/agent_workflow#821.
 
 A pass also runs `agents/repo-owner/scripts/deps.py migrate-pending` after the ask labeler: it
 searches both organizations for open issues whose bodies carry `Blocked-by:` or `Blocked-on:`,
-keeps the repositories with a line `migrate` would act on, and runs `migrate` on each. The line of
-the pass notes `migrate-pending <n> repositories` when any repository is migrated, and a failed or
+keeps the repositories with a valid dependency line, and runs `migrate` on each. The line of
+the pass notes `migrate-pending <n> repositories` when any repository changed, and a failed or
 timed-out run notes `migrate-pending-unread` with the exit status or timeout. A dry run runs
-nothing. In one measured dry run with one repository and two issues, the job made 12 `gh` calls:
+nothing. It counts a repository only when `migrate` changed, or in a dry run would change, an
+issue. In one measured dry run with one repository and two issues, the job made 12 `gh` calls:
 two searches, the two member-list reads and `migrate`'s reads of that repository; a real run adds
 the writes of each migrated item. The names `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`,
 `Round.migrate_deps`, the note `migrate-pending <n> repositories` and the word

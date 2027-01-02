@@ -63,10 +63,11 @@ reads it; comments are posted before the body edit; `--dry-run` prints the actio
 nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
 `migrate-pending` searches the open issues of the trusted organizations whose bodies carry
-`Blocked-by:` or `Blocked-on:`, keeps the repositories with a line `migrate` would act on, and
-runs `migrate` on each. It prints each `migrate` line and ends with
-`migrate-pending: <n> repositories`; a failed search exits 1. A dry run passes `--dry-run` to
-each `migrate`.
+`Blocked-by:` or `Blocked-on:`, keeps the repositories with a valid dependency line, and runs
+`migrate` on each. It prints each `migrate` line and ends with
+`migrate-pending: <n> repositories`, where `<n>` is the number of repositories where `migrate`
+changed, or in a dry run would change, an issue; a failed search exits 1. A dry run passes
+`--dry-run` to each `migrate`.
 
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
 for each open or merged pull request that closes it, except a merged pull request when the issue
@@ -165,7 +166,10 @@ BUGS. An item's body is read before its verdict. A review submitted, or an accep
 reapplied, between the two reads, after an edit, accepts a body this run did not read; the window
 is one run's list-to-verdict time.
 `migrate-pending` searches at most 1000 open issues per phrase and trusts the body the search
-returns; an issue edited between the search and `migrate` is left to the next pass.
+returns; an issue edited between `migrate`'s read and its write is skipped (`skipped body
+changed`) and left to the next pass. It selects a repository from any valid dependency line,
+including lines `migrate` keeps or on issues whose author is untrusted, so such a repository is
+searched and read again every pass though `migrate` changes nothing.
 An issue outside the trusted organizations is closed by accounts that are not trusted, so its edge
 stays until an owner drops it.
 `migrate` keeps only issues, but its `items` call reads outside pull requests through the same
@@ -720,7 +724,7 @@ def add_native(repo, number, target):
        f'https://github.com/{owner_repo}/issues/{target_number}')
 
 
-def migrate(repo, settings, dry_run=False):
+def migrate(repo, settings, dry_run=False, changed=None):
     """Convert dependency lines to native edges, and clear merged or completed blockers."""
     trusted = trust.load_trust(settings, run=gh)
     listed = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open', '--json',
@@ -743,6 +747,7 @@ def migrate(repo, settings, dry_run=False):
                 'comment': f'Dependency cleared: {target} ({reason})'}
 
     counts = {'native': 0, 'cleared': 0, 'kept': 0}
+    did_change = False
     for item in sorted(all_items, key=lambda each: each['number']):
         number = item['number']
         ref = item['ref']
@@ -905,6 +910,8 @@ def migrate(repo, settings, dry_run=False):
                 gone.update(record['closers'])
         comments = [record['comment'] for record in seq
                     if record['op'] == 'cleared' and record['target'] in gone]
+        if comments or new_body != item['body']:
+            did_change = True
         if dry_run:
             continue
         for text in comments:
@@ -912,6 +919,8 @@ def migrate(repo, settings, dry_run=False):
         if new_body != item['body']:
             gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
                input_text=new_body)
+    if changed is not None and did_change:
+        changed.append(repo)
     print(f'migrate: {counts["native"]} native, {counts["cleared"]} cleared, '
           f'{counts["kept"]} kept')
     return 0
@@ -1139,11 +1148,12 @@ def pending_repositories(settings):
 def migrate_pending(settings, dry_run=False):
     """Run `migrate` on every repository with a `Blocked-by:` or `Blocked-on:` line."""
     repositories = pending_repositories(settings)
+    changed = []
     for repo in repositories:
-        code = migrate(repo, settings, dry_run=dry_run)
+        code = migrate(repo, settings, dry_run=dry_run, changed=changed)
         if code != 0:
             return code
-    print(f'migrate-pending: {len(repositories)} repositories')
+    print(f'migrate-pending: {len(changed)} repositories')
     return 0
 
 
@@ -1975,7 +1985,7 @@ def selftest_body():
             return ''
         raise Failure(f'unexpected gh call: {args}')
 
-    def run_migration(dry_run=False):
+    def run_migration(dry_run=False, changed=None):
         for key in record:
             record[key].clear()
         out = io.StringIO()
@@ -1984,7 +1994,7 @@ def selftest_body():
         globals()['gh'] = migration_gh
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = migrate('o/r', settings, dry_run=dry_run)
+                code = migrate('o/r', settings, dry_run=dry_run, changed=changed)
         finally:
             globals()['gh'] = real
         return code, out.getvalue().splitlines(), err.getvalue().splitlines()
@@ -2059,7 +2069,8 @@ def selftest_body():
     ]
     cleared_comment = 'Dependency cleared: o/r#12 (merged 2026-12-21T00:31:39Z)'
     verdicts[42] = trust.Verdict(True, trust.ACCEPTED)
-    code, lines, refused_errors = run_migration()
+    migration_changed = []
+    code, lines, refused_errors = run_migration(changed=migration_changed)
     writes = list(record['writes'])
     rereads = list(record['rereads'])
     adds = list(record['adds'])
@@ -2069,6 +2080,7 @@ def selftest_body():
                           for args, _ in writes if args[:2] == ('issue', 'comment')]
     new_bodies = dict(body_edits)
     cases.append(('migrate returns 0', code, 0))
+    cases.append(('migrate reports a changed repository once', migration_changed, ['o/r']))
     cases.append(('migrate lines', lines, migration_lines))
     cases.append(('migrate native adds', adds, migration_adds))
     cases.append(('migrate body edits', body_edits, migration_edits))
@@ -2109,10 +2121,12 @@ def selftest_body():
     with contextlib.redirect_stderr(refused_error):
         refused = main(['graph', 'o/r', '--dry-run'])
     cases.append(('migrate dry run is refused elsewhere', refused, 2))
-    dry_code, dry_lines, dry_errors = run_migration(dry_run=True)
+    dry_changed = []
+    dry_code, dry_lines, dry_errors = run_migration(dry_run=True, changed=dry_changed)
     dry_writes = list(record['writes'])
     dry_rereads = list(record['rereads'])
     cases.append(('migrate dry run writes nothing', dry_writes, []))
+    cases.append(('migrate dry run reports a planned change', dry_changed, ['o/r']))
     cases.append(('migrate dry run reports nothing refused', dry_errors, []))
     cases.append(('migrate dry run lines', dry_lines, [
         'o/r#1 native o/r#2',
@@ -2936,8 +2950,10 @@ def selftest_body():
     try:
         migrated = []
 
-        def migrate_stub(repo, _settings, dry_run=False):
+        def migrate_stub(repo, _settings, dry_run=False, changed=None):
             migrated.append((repo, dry_run))
+            if repo == 'o/r' and changed is not None:
+                changed.append(repo)
             return 0
 
         globals()['migrate'] = migrate_stub
@@ -2956,6 +2972,7 @@ def selftest_body():
 
         page = [{'items': [
             search_item('o/r', 'Blocked-by: #2'),
+            search_item('k/r', 'Blocked on: #5'),
             search_item('x/y', '- #1 text: Blocked-by: #2'),
         ]}]
         found = run_main(['migrate-pending'], search_gh(page))
@@ -2971,7 +2988,7 @@ def selftest_body():
         ((0, ['migrate-pending: 1 repositories'], []),
          (0, ['migrate-pending: 1 repositories'], []),
          (0, ['migrate-pending: 0 repositories'], []),
-         [('o/r', False), ('o/r', True)])))
+         [('k/r', False), ('o/r', False), ('k/r', True), ('o/r', True)])))
     cases.append((
         'migrate-pending refuses a malformed search answer',
         malformed,

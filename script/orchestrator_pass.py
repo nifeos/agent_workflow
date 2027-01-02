@@ -606,10 +606,10 @@ timed-out run notes `rulings-unread` with the exit status or timeout. A dry run 
 
 A pass also runs `agents/repo-owner/scripts/deps.py migrate-pending` after the ask labeler: it
 searches the trusted organizations for open issues whose bodies carry `Blocked-by:` or
-`Blocked-on:`, keeps the repositories with a line `migrate` would act on, and runs `migrate` on
-each. The line of the pass notes `migrate-pending <n> repositories` when any repository is
-migrated, and a failed or timed-out run notes `migrate-pending-unread` with the exit status or
-timeout. A dry run runs nothing.
+`Blocked-on:`, keeps the repositories with a valid dependency line, and runs `migrate` on
+each. The line of the pass notes `migrate-pending <n> repositories` when any repository changed,
+and a failed or timed-out run notes `migrate-pending-unread` with the exit status or timeout. A
+dry run runs nothing.
 
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
