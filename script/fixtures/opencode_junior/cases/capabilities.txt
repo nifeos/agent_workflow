@@ -31,3 +31,8 @@ capabilities: drain refuses when the release or the queue fails
 capabilities: a reviewer silent repeat still checks its listed model
 capabilities: a continue checks its reviewer model is listed
 capabilities: a queued senior start whose read fails is put back
+capabilities: an effort entry gives opencode the model and effort
+capabilities: a Claude reviewer entry runs at its effort
+capabilities: a continue --detach reads back the recorded effort
+capabilities: a refused run at an effort uses up its entry key
+capabilities: a bad --effort is refused before admission
