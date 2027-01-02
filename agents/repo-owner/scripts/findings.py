@@ -27,19 +27,19 @@ The state is `findings.json` in the pass folder, written by `save_state` (0600) 
 `read_state`. `state_path`, `valid_state`, `read_state`, `save_state`, `due`, `record`, `pending`,
 `mark_handed` and `status_lines` keep its shape and answer what the pass and the status reader
 ask. A pass runs the check at most once a UTC day (`due`), records its findings in `findings.json`
-in the pass folder (`record`), hands each finding of a repository to the next owner seat of that
-repository in its brief (`pending`, `mark_handed`), and `script/orchestrator status` prints a
-finding still there two days after it was first seen (`status_lines`).
+in the pass folder (`record`), files an issue in each repository of each unread finding and
+marks it handed there (`pending`, `mark_handed`, `Round.hand_findings`), and
+`script/orchestrator status` prints a finding still there two days after it was first seen
+(`status_lines`).
 
 Exit 0 on a printed check, 1 on a GitHub or configuration failure with `findings.py: <message>` on
 stderr, and 2 on bad usage.
 
 BUGS: a release wait or a named wait is read from the issue body only; an accepted issue by an
 outside author, whose body is not edited, uses a native dependency, a date line, `needs-bench` or
-`needs-architect`; a finding for a repository that has no ledger seat waits in `findings.json` and
-appears in status when old; a finding is handed once to the repository's next seat, and if that
-seat fails the finding stays in the state and is printed in `script/orchestrator status` two days
-after it was first seen, and the next owner or the architect acts on it; a check that fails for a
+`needs-architect`; a finding is marked handed to a repository when the pass files its
+issue there, and a finding whose issue could not be filed stays unhanded for the next pass and is
+printed in `script/orchestrator status` two days after it was first seen; a check that fails for a
 reason other than an unreadable release target records nothing, so `due` stays true and each later
 pass tries it once (at most once per pass); the waiting graph search reads at most 1000 open
 issues; a stalled blocker finding reads only the blocker's updatedAt, so an issue filed on a
@@ -318,7 +318,7 @@ def record(folder, found, now):
 
 
 def pending(folder, repository):
-    """Sorted `(key, text)` findings of `repository` that no owner seat has read yet."""
+    """Sorted `(key, text)` findings of `repository` that no pass has handed yet."""
     status, data = read_state(folder)
     if status != 'ok':
         return []

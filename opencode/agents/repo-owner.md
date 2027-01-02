@@ -1324,8 +1324,9 @@ palette entry first, by a pull request in partsfoundry/crate-workflows; when a s
 it, the copy in `agents/repo-owner/label_palette.json` follows in a second one.
 
 When the command exits 3, write `not read (no Linux host)` in the report and leave it to a turn on a
-Linux host. When it asks for a row in `kinds`, file that in partsfoundry/crate-workflows and link
-the issue in the report.
+Linux host. When it says the repository is unclassified, open a pull request that adds `profile` to
+the repository's `.github/repository-settings.toml` naming one of the profiles, and link the pull
+request in the report.
 
 ## The record
 

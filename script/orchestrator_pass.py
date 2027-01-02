@@ -569,18 +569,21 @@ A startable issue comes first, and its seat is told of no remainder. Without one
 accepted remainders give the repository one seat, before its asks, and the brief has
 `REMAINDER_BRIEF` with a line for each, except where a due `main-red` issue is seated.
 
-The candidates are taken once, in that order, for ready issues, asks, remainders, findings and due
+The candidates are taken once, in that order, for ready issues, asks, remainders and due
 `main-red` issues. A repository with none is marked `checked` and left out as `no-work`. Just before
 a start the slots are read again. Each seat starts with the launcher of the checkout that `run_root`
 gives, in it. A start
 that does not answer with a session ends the step.
 
-A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC day
-and records its findings in `findings.json` in its folder; the line of the pass notes
-`findings <n>` when it found any and `findings-unread (<message>)` when the check failed. A
-repository with an unread finding of the check is seated even when no other work is there, and the
-seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
-starts.
+A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC
+day, after the GitHub floor check and before the slot limits, and records its findings in
+`findings.json` in its folder; the line of the pass notes `findings <n>` when it found any and
+`findings-unread (<message>)` when the check failed. Then `Round.hand_findings` files at most one
+issue for each pair of repository and finding kind that has an unhanded finding there, titled and
+bodied with only the finding's kind and repository, sets its Priority `medium`, and marks the
+finding handed to that repository; the line notes `findings-filed <n>` when it filed any, and
+counts `finding-failed <kind> <repository>` and `finding-unprioritized <repository>#<number>` when
+a write fails. A repository is not seated for a finding of this check.
 
 A pass runs the daily status check of `script/issue_status` (`Round.daily_status`) after the
 GitHub floor's early ends (`github_word`) and the red-main step, and before the issue starts, at
@@ -995,8 +998,9 @@ status` names a sweep or a watch run that a pass started after the commit of its
 (`lane=<commit>`); `agent=` and `target=` tell them apart. A hold issue that is deleted or moved
 holds the repository until its entry leaves `pass.json`. A pass that ends before the move, such as one of a paused fleet, begins the span of
 `not_moved_since` again. The query sees the newest 100 open issues,
-so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
-counted: the next one starts an hour later. An entry of `seat_skip` that names no active repository
+so an older hold issue is not found again after `pass.json` is lost. A finding issue older than
+the newest 100 open issues of its repository is not found, and the job files another. Sweeps that
+fail are not counted: the next one starts an hour later. An entry of `seat_skip` that names no active repository
 of either organization is not reported, so a misspelled one skips nothing. A `move` that is stopped
 or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
@@ -1204,7 +1208,7 @@ the keys `sent`, `woke_for`, `stop`, `program`, `unanswered`, `held` and `socket
 nifeos/agent_workflow#966;
 `chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
-lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
+lane/772-chain-steps. `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
 lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
 `Round.security_findings`, `security.json`, the notes `security`, `security-calef`,
@@ -1244,7 +1248,9 @@ words `ask-labelled`, `ask-two-way`, `ask-incomplete`, `ask-ungated`, `ask-edite
 `Round.waiting_results`, `script/orchestrator_waits.py` with its names, the words `wait`,
 `wait-held`, `wait-dropped`, `wait-failed`, `wait-timeout` and the brief
 `pass-briefs/wait--<owner>--<repo>--<N>.md` are provisional, minted 2026-12-31 (UTC) by
-lane/893-slot-record.
+lane/893-slot-record. `finding_issue_title`, `finding_issue_body`, `Round.hand_findings`, the note
+`findings-filed <n>` and the words `finding-failed` and `finding-unprioritized` are provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#1208.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
 `READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
@@ -1457,13 +1463,6 @@ REMAINDER_BRIEF = (
     'launchable\n'
     'test says: close it, or file the work that is left.\n'
     '{issues}\n')
-# and the lines that the brief of a seat has for the daily check's findings
-FINDINGS_BRIEF = (
-    'The daily check found these waits in this repository. Ask one question of each wait: is it\n'
-    'still true, and does what it waits for depend on this? Fix the wait or comment on the issue.\n'
-    'A hold is readable when the issue has a dependency, a `Not before:` date or a `Waits for:`\n'
-    'line in its body.\n'
-    '{findings}\n')
 # and the lines that the brief of a seat has for the security check's findings
 SECURITY_FINDINGS_BRIEF = (
     'The security check found these open reports in this repository. One rule holds for every '
@@ -2617,6 +2616,38 @@ def main_red_body(repository, run):
         'None.\n')
 
 
+def finding_issue_title(kind, repository):
+    """The title of the issue that a pass files for a finding of `kind` in `repository`."""
+    return f'Daily wait check finding: {kind} in {repository}'
+
+
+def finding_issue_body(kind, repository):
+    """The body of the issue that a pass files for a finding of `kind` in `repository`.
+
+    It names only the finding's kind and repository, never the finding's text, which may name a
+    private repository."""
+    scope = (
+        f'Resolve the `{kind}` finding of the daily wait check for `{repository}`: run '
+        '`agents/repo-owner/scripts/findings.py check` and fix the wait, hold or dependency it '
+        'names.\n\n')
+    if kind == 'unread':
+        scope += (
+            'The check prints it as a `release` line that ends `whose tags cannot be read`.\n\n')
+    return (
+        '### Customer\n\n'
+        f'The maintainer of `{repository}`, who needs the wait, hold or dependency that the daily '
+        'wait check found there settled.\n\n'
+        '### Driver\n\n'
+        'The daily wait check (`agents/repo-owner/scripts/findings.py`) recorded a finding of '
+        f'kind `{kind}` for `{repository}`.\n\n'
+        '### Scope\n\n'
+        + scope +
+        '### Acceptance\n\n'
+        f'- The daily wait check reports no `{kind}` finding for `{repository}`.\n\n'
+        '### Dependencies\n\n'
+        'none\n')
+
+
 # ---- the sweep ---------------------------------------------------------------------------------
 
 def previous_sweep(junior, folder):
@@ -3650,6 +3681,14 @@ class Round:
         word = self.github_word()
         if word is not None:
             return self.end(records, word, free)
+        if not self.dry:
+            try:
+                scripts = self.scripts()
+            except ReadFailed as err:
+                self.notes.append(f'findings-unread ({err})')
+            else:
+                self.daily_findings(scripts)
+                self.hand_findings(scripts)
         self.red_mains()
         self.daily_status(state)
         # the red-main step can take minutes, in which runs end and a person can pause the fleet
@@ -5764,10 +5803,6 @@ class Round:
         self.pull_levels[key] = level
         return level
 
-    def findings_for(self, repository):
-        """The daily check's findings of `repository` that no owner seat has read yet."""
-        return self.scripts().findings.pending(folder(self.module), repository)
-
     def daily_findings(self, scripts):
         """Run the daily wait check once a UTC day and record its findings."""
         if self.dry:
@@ -5784,6 +5819,65 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def hand_findings(self, scripts):
+        """File at most one issue for each pair of repository and finding kind that has an
+        unhanded finding there, naming only its kind and repository, and mark the finding handed
+        to that repository."""
+        if self.dry:
+            return
+        path = folder(self.module)
+        status, data = scripts.findings.read_state(path)
+        if status != 'ok':
+            return
+        now = self.clock()
+        pairs = {}
+        for key in sorted(data['findings']):
+            entry = data['findings'][key]
+            kind = key.partition(':')[0]
+            already = {name.lower() for name in entry.get('handed', ())}
+            for repository in entry.get('repositories', ()):
+                if repository.lower() in already:
+                    continue
+                pairs.setdefault((repository, kind), []).append(key)
+        filed = 0
+        handed = {}
+        for repository, kind in sorted(pairs):
+            keys = pairs[(repository, kind)]
+            title = finding_issue_title(kind, repository)
+
+            def existing():
+                out = self.gh_read('api', 'graphql', '-f', 'query=' + hold_query(repository))
+                nodes = json.loads(out)['data']['repository']['issues']['nodes']
+                return any(node['title'] == title and node['viewerDidAuthor'] is True
+                           for node in nodes)
+
+            try:
+                open_issue = self.read(existing)
+            except ReadFailed:
+                self.count('finding-failed', f'{kind} {repository}')
+                continue
+            if not open_issue:
+                try:
+                    number = self.read(lambda: int(self.gh_read(
+                        'api', '-X', 'POST', f'repos/{repository}/issues', '-f',
+                        f'title={title}', '-f', 'body=' + finding_issue_body(kind, repository),
+                        '--jq', '.number')))
+                except ReadFailed:
+                    self.count('finding-failed', f'{kind} {repository}')
+                    continue
+                filed += 1
+                try:
+                    self.read(lambda: scripts.triage.set_filed_priority(
+                        repository, number, 'medium', 'finding of the daily wait check',
+                        run=self.gh_read))
+                except ReadFailed:
+                    self.count('finding-unprioritized', f'{repository}#{number}')
+            handed.setdefault(repository, []).extend(keys)
+        for repository, keys in handed.items():
+            scripts.findings.mark_handed(path, repository, keys, now)
+        if filed:
+            self.notes.append(f'findings-filed {filed}')
 
     def daily_status(self, state):
         """Run the daily status check once a UTC day, correct issue statuses and note the rest."""
@@ -5999,7 +6093,6 @@ class Round:
         if word is not None:
             return word
         scripts = self.scripts()
-        self.daily_findings(scripts)
         names = self.repositories(scripts.settings)
         if not names:
             return None
@@ -6384,8 +6477,7 @@ class Round:
                 elif self.nothing_new(repository, activity):
                     self.drop(repository, 'nothing-new')
                     continue
-                elif (not any(counts) and not self.findings_for(repository)
-                      and not self.security_for(repository)):
+                elif (not any(counts) and not self.security_for(repository)):
                     self.drop(repository, 'no-work')
                     continue
             times = [at for at in (tried, seat and seat[0]) if at is not None]
@@ -6917,9 +7009,6 @@ class Round:
         security_pending = self.security_for(repository)
         if security_pending:
             return f'security {len(security_pending)}'
-        pending = self.findings_for(repository)
-        if pending:
-            return f'findings {len(pending)}'
         return None
 
     def write_brief(self, name, text):
@@ -6963,8 +7052,8 @@ class Round:
 
     def seat(self, repository, reference, skipped=False):
         """Start one repository owner; True when it started. When `skipped` is true, the brief is
-        `SKIPPED_SEAT_BRIEF` alone: it reads no seat text, findings or remainder and marks none
-        handed."""
+        `SKIPPED_SEAT_BRIEF` alone: it reads no seat text, security finding or remainder and marks
+        none handed."""
         root = None
         if not self.dry:
             root = self.run_root()
@@ -6985,7 +7074,6 @@ class Round:
         used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if skipped or repository in self.red else self.remainders.get(
             repository, [])
-        pending = [] if skipped else self.findings_for(repository)
         security_pending = [] if skipped else self.security_for(repository)
         if self.dry:
             if repository in self.wanted:
@@ -7016,9 +7104,6 @@ class Round:
             if remainders:
                 text += REMAINDER_BRIEF.format(issues='\n'.join(
                     f"{found} ({' '.join(parts)})" for found, parts in remainders))
-            if pending:
-                text += FINDINGS_BRIEF.format(
-                    findings='\n'.join(f'- {finding}' for _key, finding in pending))
             if security_pending:
                 text += SECURITY_FINDINGS_BRIEF.format(
                     findings='\n'.join(f'- {finding}' for _key, finding in security_pending))
@@ -7029,9 +7114,6 @@ class Round:
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
                              'seat', repository, root)
-        if pending and outcome in ('started', 'queued'):
-            self.scripts().findings.mark_handed(
-                folder(self.module), repository, [key for key, _text in pending], self.clock())
         if security_pending and outcome in ('started', 'queued'):
             self.scripts().security_findings.mark_handed(
                 folder(self.module), repository,
@@ -8034,6 +8116,36 @@ def selftest(junior, module, chosen_part):
         def searches(self):
             return [call for call in self.calls if call[:2] == ('search', 'issues')]
 
+    class FindingGh(Allowance):
+        """The stand-in for `gh_read` that records the issues a pass files for findings."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.posted = []
+            self.finding_post_fails = False
+            self.finding_query_fails = False
+            self.finding_issues = []
+
+        def __call__(self, *args):
+            if args[:2] == ('api', 'graphql') and 'viewerDidAuthor' in args[-1]:
+                self.calls.append(args)
+                if self.finding_query_fails:
+                    raise junior.Failure('gh: refused')
+                return json.dumps({'data': {'repository': {'issues': {'nodes': [
+                    {'number': number, 'title': title, 'viewerDidAuthor': author}
+                    for number, title, author in self.finding_issues]}}}})
+            if (len(args) >= 4 and args[:3] == ('api', '-X', 'POST')
+                    and re.fullmatch(r'repos/[^/]+/[^/]+/issues', args[3])):
+                self.calls.append(args)
+                repository = args[3][len('repos/'):-len('/issues')]
+                if self.finding_post_fails is True or (
+                        isinstance(self.finding_post_fails, (set, list, tuple))
+                        and repository in self.finding_post_fails):
+                    raise junior.Failure('gh: refused')
+                self.posted.append(args)
+                return '42\n'
+            return super().__call__(*args)
+
     class World:
         """What GitHub holds: per repository, its ready issues, their bodies, authors and further
         labels, its untriaged issues, its blocked edges and native blockers, the closing pull
@@ -8467,6 +8579,7 @@ def selftest(junior, module, chosen_part):
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
                     mark_handed=self.findings_mark_handed,
+                    read_state=shipped.findings.read_state,
                     WAIT_LINE=shipped.findings.WAIT_LINE),
                 issue_status=types.SimpleNamespace(
                     status_check_due=self.status_check_due_now,
@@ -9953,30 +10066,265 @@ def selftest(junior, module, chosen_part):
                     world.findings_due = True
                     world.findings_found = [{
                         'key': 'hold:o/r#1', 'kind': 'hold',
-                        'text': 'hold o/r#1 (needs-owner) names no readable wait',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
                         'repositories': ['o/r']}]
-                    r = once(gh=Allowance(world=world))
-                    expect('pass seats a repository for a finding',
-                           (seats_of(r), contents(brief_file('o/r')), 'findings 1' in r.parts,
-                            shipped.findings.pending(folder(module), 'o/r')),
-                           (['o/r'],
-                            SEAT_BRIEF.format(repository='o/r') + FINDINGS_BRIEF.format(
-                                findings='- hold o/r#1 (needs-owner) names no readable wait'),
-                            True, []))
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files an issue for a finding',
+                           (r.code, seats_of(r),
+                            [call for call in r.commands.calls if call[2] == 'start'],
+                            gh.posted,
+                            'findings 1' in r.parts, 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            status,
+                            data['findings']['hold:o/r#1']['handed'],
+                            ('issue', 'comment', '42', '-R', 'o/r', '--body',
+                             'Priority set to medium: finding of the daily wait check')
+                            in gh.calls,
+                            any('o/p#2' in arg for call in gh.posted for arg in call)),
+                           (0, [], [],
+                            [('api', '-X', 'POST', 'repos/o/r/issues', '-f',
+                              'title=Daily wait check finding: hold in o/r', '-f',
+                              'body=' + finding_issue_body('hold', 'o/r'), '--jq', '.number')],
+                            True, True, [], 'ok', {'o/r': stamp(now)}, True, False))
                     world.findings_due = False
-                    world.add('o/r', ready=[])
+                    gh = FindingGh(world=world)
                     at = now + datetime.timedelta(hours=3)
                     # a sweep ran just before the later pass, so it does not hold back the seat
                     before = int((now - at).total_seconds() // 60) + 10
                     ran('8', minutes=before)
                     launch_row('ses_' + 'v' * 26, before)
-                    second = once(gh=Allowance(world=world), at=at)
+                    second = once(gh=gh, at=at)
                     expect('pass leaves a handed finding alone',
                            (seats_of(second),
                             [call for call in second.commands.calls if call[2] == 'start'],
+                            gh.posted,
                             [line for line in second.lines if line.startswith('seat ')],
                             'no-work 1' in second.parts),
-                           ([], [], [], True))
+                           ([], [], [], [], True))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'batching:o/r#4', 'kind': 'batching',
+                        'text': 'batching o/r#4 has no other ready issue in o/r',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_post_fails = True
+                    r = once(gh=gh)
+                    expect('pass retries a finding issue after a failed write',
+                           (r.code, 'finding-failed 1 (batching o/r)' in r.parts,
+                            gh.posted,
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, True, [],
+                            [('batching:o/r#4',
+                              'batching o/r#4 has no other ready issue in o/r')]))
+                    gh.finding_post_fails = False
+                    world.findings_due = False
+                    at = now + datetime.timedelta(hours=3)
+                    before = int((now - at).total_seconds() // 60) + 10
+                    ran('8', minutes=before)
+                    launch_row('ses_' + 'v' * 26, before)
+                    second = once(gh=gh, at=at)
+                    expect('pass files a finding issue in a later pass',
+                           (second.code, len(gh.posted),
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, 1, []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [
+                        {'key': 'hold:o/r#1', 'kind': 'hold',
+                         'text': 'hold o/r#1 names o/p#2, which is private',
+                         'repositories': ['o/r']},
+                        {'key': 'hold:o/r#2', 'kind': 'hold',
+                         'text': 'hold o/r#2 names o/p#3, which is private',
+                         'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files one issue for two findings of a kind',
+                           (r.code, len(gh.posted),
+                            len(gh.posted) == 1 and
+                            'title=Daily wait check finding: hold in o/r' in gh.posted[0],
+                            'findings 2' in r.parts, 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed'],
+                            data['findings']['hold:o/r#2']['handed']),
+                           (0, 1, True, True, True, [],
+                            {'o/r': stamp(now)}, {'o/r': stamp(now)}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_issues = [(99, finding_issue_title('hold', 'o/r'), True)]
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass leaves an open finding issue alone',
+                           (r.code, gh.posted, 'findings 1' in r.parts,
+                            [part for part in r.parts if part.startswith('findings-filed')],
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, [], True, [], [], {'o/r': stamp(now)}))
+
+                with scratch():
+                    state_with(rows=4)
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    expect('pass files a finding issue with every slot full',
+                           (r.code, len(gh.posted), 'findings 1' in r.parts,
+                            'findings-filed 1' in r.parts, 'slots-full' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, 1, True, True, True, []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    finding = {'key': 'hold:o/r#1', 'kind': 'hold',
+                               'text': 'hold o/r#1 names o/p#2, which is private',
+                               'repositories': ['o/r']}
+                    shipped.findings.record(folder(module), [finding], now)
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh, dry=True)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass dry run files no finding issue',
+                           (r.code, gh.posted,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed'],
+                            [part for part in r.parts if part.startswith('findings-filed')]),
+                           (0, [], [('hold:o/r#1', finding['text'])], {}, []))
+
+                with scratch():
+                    world = World('o/r', 'o/s')
+                    world.add('o/r', ready=[])
+                    world.add('o/s', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r', 'o/s']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_post_fails = {'o/s'}
+                    r = once(gh=gh)
+                    expect('pass files a finding issue in each repository',
+                           (r.code, len(gh.posted),
+                            gh.posted[0][3] if gh.posted else None,
+                            'finding-failed 1 (hold o/s)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            shipped.findings.pending(folder(module), 'o/s')),
+                           (0, 1, 'repos/o/r/issues', True, [],
+                            [('hold:o/r#1',
+                              'hold o/r#1 names o/p#2, which is private')]))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    scripts = world.scripts()
+
+                    def refuse_priority(*_args, **_kwargs):
+                        raise shipped.triage.Failure('gh: refused')
+
+                    scripts.triage = types.SimpleNamespace(
+                        **{**vars(scripts.triage), 'set_filed_priority': refuse_priority})
+                    r = once(gh=gh, scripts=lambda: scripts)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files an issue when its Priority write is refused',
+                           (r.code, len(gh.posted),
+                            'finding-unprioritized 1 (o/r#42)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_query_fails = True
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass leaves a finding unhanded when the open-issue read fails',
+                           (r.code, gh.posted,
+                            'finding-failed 1 (hold o/r)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, [], True,
+                            [('hold:o/r#1',
+                              'hold o/r#1 names o/p#2, which is private')],
+                            {}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = False
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'findings.json'), 'w',
+                              encoding='utf-8') as handle:
+                        handle.write('{')
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    expect('pass leaves an unread findings state alone',
+                           (r.code, gh.posted,
+                            [part for part in r.parts
+                             if part.startswith('finding-failed')
+                             or part.startswith('findings-filed')]),
+                           (0, [], []))
+
+                with scratch():
+                    gh = FindingGh(world=World('o/r'))
+                    round_ = Round(junior, module, detached, True, lambda: now, gh, None, None,
+                                   None, gh.world.scripts)
+                    round_.hand_findings(gh.world.scripts)
+                    expect('pass dry hand_findings writes nothing',
+                           (gh.posted, gh.calls), ([], []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_issues = [(98, 'another title', True),
+                                         (99, finding_issue_title('hold', 'o/r'), False)]
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect("pass files an issue when the open issue is another's or has "
+                           "another title",
+                           (r.code, len(gh.posted), 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
 
             with scratch():
                 report = {
