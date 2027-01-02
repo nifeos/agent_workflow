@@ -4994,6 +4994,69 @@ def selftest():
                        any('--body' in call and call[1] == 'edit' for call in untrusted_calls)),
                       (None, 'o/r#6: body not edited: author is not trusted',
                        ['comment'], False))
+                crlf_calls = []
+
+                def crlf_gh(args):
+                    crlf_calls.append(list(args))
+                    return None
+
+                body = lost.LOST_WAIT_LINE + '\r\n'
+                crlf_note = lost.default_notify(
+                    junior, notify_slot, 3, 'body', gh=crlf_gh, read=fake_read,
+                    trusted=lambda login: login == 'calef')
+                check(failures, 'helper 49 a CRLF wait line is not appended again',
+                      (crlf_note, [call[1] for call in crlf_calls],
+                       any(call[:2] == ['issue', 'edit'] for call in crlf_calls)),
+                      (None, ['comment'], False))
+                notify_calls.clear()
+                body = 'Some body\n'
+                append_note = lost.default_notify(
+                    junior, notify_slot, 3, 'body', gh=fake_gh, read=fake_read,
+                    trusted=lambda login: login == 'calef')
+                check(failures, 'helper 49 the wait line is appended to a non-empty body',
+                      (append_note, notify_calls[0][-1]),
+                      (None, 'Some body\n' + lost.LOST_WAIT_LINE + '\n'))
+                notify_calls.clear()
+                body = ''
+                saved_gh_read = junior.gh_read
+                junior.gh_read = lambda *args: 'calef\n'
+                try:
+                    default_note = lost.default_notify(
+                        junior, notify_slot, 3, 'body', gh=fake_gh, read=fake_read)
+                finally:
+                    junior.gh_read = saved_gh_read
+                check(failures, 'helper 49 default_notify loads the trust lists when none are given',
+                      (default_note, [call[1] for call in notify_calls],
+                       lost.LOST_WAIT_LINE in notify_calls[0][-1]),
+                      (None, ['edit', 'comment'], True))
+
+                class Done:
+                    def __init__(self, stdout, returncode=0, stderr=''):
+                        self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+                saved_run = lost.subprocess.run
+                try:
+                    read_results = []
+                    for stdout in (
+                            json.dumps({'body': None,
+                                        'user': {'login': 'calef', 'type': 'User'}}),
+                            'not json',
+                            '[]',
+                            json.dumps({'body': 5,
+                                        'user': {'login': 'calef', 'type': 'User'}}),
+                            json.dumps({'body': '', 'user': None})):
+                        lost.subprocess.run = (
+                            lambda *args, stdout=stdout, **kwargs: Done(stdout))
+                        read_results.append(lost._read_issue_body('o/r#6'))
+                finally:
+                    lost.subprocess.run = saved_run
+                check(failures, 'helper 49 _read_issue_body takes a null body as empty',
+                      read_results,
+                      [(None, '', {'login': 'calef', 'is_bot': False}),
+                       ('the issue answer is not JSON', None, None),
+                       ('the issue answer is malformed', None, None),
+                       ('the issue answer is malformed', None, None),
+                       ('the issue answer is malformed', None, None)])
                 fallback = junior.load_sonnet_fallback()
                 ask_text = lost.notify_text(notify_slot, 3)
                 check(failures, 'helper 49 a lost pull request notify text is an Ask',

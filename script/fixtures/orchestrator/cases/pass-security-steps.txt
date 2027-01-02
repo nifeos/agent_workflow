@@ -7,7 +7,16 @@ idle loose worktree put back, no run
 idle owner cap
 issue ask names and causes
 issue ask text
+issue ask: a non-empty body gets the line appended
+issue ask: a null body is taken as empty
+issue ask: an already present CRLF line is not appended again
+issue ask: an already present line is not appended again
+issue ask: an untrusted body author is not edited
 issue ask: body edit refused
+issue ask: fresh read with answer that is not a dict
+issue ask: fresh read with body of the wrong type
+issue ask: fresh read with non-JSON answer
+issue ask: fresh read with user of the wrong type
 issue claim
 issue claim: a claim read failure settles the issue and goes on
 issue claim: another fleet's claim counts issue-claimed and starts nothing

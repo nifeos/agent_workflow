@@ -7020,6 +7020,9 @@ def selftest():
                           title='no date wait', updated='2026-12-20T00:00:00Z'),
                     issue(94, '2026-12-01T00:00:00Z', '', title='old no wait',
                           updated='2026-12-05T00:00:00Z'),
+                    issue(95, '2026-12-07T00:00:00Z',
+                          'Waits for: release o/t v1.0; calef looks again 2026-02-30',
+                          title='invalid date wait', updated='2026-12-20T00:00:00Z'),
                 ],
                 'o/tp1': [
                     issue(1, '2026-12-01T00:00:00Z', '**Priority:** high\n'),
@@ -7614,6 +7617,63 @@ def selftest():
         'release-over refuses extra arguments and reports an unread graph',
         (usage_rc, failure_rc, failure_err.getvalue().strip()),
         (2, 1, 'triage.py: graph down')))
+
+    def single_release(body, fresh_answer, labels_=('triaged',)):
+        issue = release_issue('o/x', 1, labels_, body)
+        graph = {'issues': {'o/x#1': issue}, 'edges': [], 'cycles': [], 'order': {}}
+        writes = []
+
+        def run(*args, input_text=None):
+            if args[:2] == ('issue', 'edit'):
+                writes.append(args)
+                return ''
+            if args[:2] == ('api', '--paginate') and len(args) > 2:
+                if args[2].startswith('repos/o/t/tags'):
+                    return 'v1.0\n'
+                if len(args) > 3 and args[2] == '--slurp':
+                    return json.dumps([[]])
+            if (args[:1] == ('api',) and len(args) == 2
+                    and args[1] == 'repos/o/x/issues/1'):
+                return fresh_answer
+            raise Failure(f'unexpected gh call: {args}')
+
+        out = io.StringIO()
+        saved_waiting = deps.waiting_graph
+        try:
+            deps.waiting_graph = lambda _settings, trusted=None, run=None: graph
+            with contextlib.redirect_stdout(out):
+                rc = release_over(settings, run=run, trusted=trusted, current=current)
+            return (rc, out.getvalue().splitlines(), writes)
+        except Failure as err:
+            return (1, str(err), writes)
+        finally:
+            deps.waiting_graph = saved_waiting
+
+    wait_body = 'Waits for: release o/t v1.0; calef looks again Monday'
+    trusted_author = {'login': 'calef', 'type': 'User'}
+    for name, fresh_answer, want in (
+            ('a null body is taken as empty',
+             json.dumps({'body': None, 'user': trusted_author}),
+             (0, ['release-over: 0 holds'], [])),
+            ('an untrusted author leaves the body alone',
+             json.dumps({'body': wait_body, 'user': {'login': 'stranger', 'type': 'User'}}),
+             (0, ['o/x#1: body not edited: author is not trusted', 'release-over: 0 holds'], [])),
+            ('a non-JSON answer fails',
+             'not json', (1, 'o/x#1: the issue answer is not JSON', [])),
+            ('an answer that is not a dict fails',
+             '[]', (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a body of the wrong type fails',
+             json.dumps({'body': 5, 'user': trusted_author}),
+             (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a user of the wrong type fails',
+             json.dumps({'body': wait_body, 'user': None}),
+             (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a trusted author removes the wait line',
+             json.dumps({'body': wait_body, 'user': trusted_author}),
+             (0, ['o/x#1: removed wait line', 'release-over: 1 holds'],
+              [('issue', 'edit', '1', '-R', 'o/x', '--body', '')]))):
+        cases.append((f'release-over fresh body read: {name}',
+                      single_release(wait_body, fresh_answer), want))
     def comment_run(answer):
         def run(*args, input_text=None):
             if args[:3] == ('api', '--paginate', '--slurp'):

@@ -2737,6 +2737,105 @@ def selftest():
                 'o/askwait#3 record ruling: Ask wait three.\n',
              (('api', '-X', 'DELETE', 'repos/o/askwait/issues/3/labels/needs-owner'),))))
 
+        base_gh = globals()['gh']
+
+        def with_gh(wrapper, run):
+            globals()['gh'] = wrapper
+            try:
+                return run()
+            finally:
+                globals()['gh'] = base_gh
+
+        def fresh_after_first(answer):
+            seen = [0]
+
+            def wrapped(*args):
+                if args == ('api', 'repos/o/askwait/issues/1'):
+                    seen[0] += 1
+                    if seen[0] == 2:
+                        return answer
+                return base_gh(*args)
+            return wrapped
+
+        for name, answer, want in (
+                ('the issue answer is not JSON', 'not json',
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is not JSON\n', ())),
+                ('the issue answer is not a dict', '[]',
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a body of the wrong type',
+                 json.dumps({'body': 5, 'user': {'login': 'calef', 'type': 'User'}}),
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a user of the wrong type',
+                 json.dumps({'body': ask_wait_line, 'user': None}),
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a null body',
+                 json.dumps({'body': None, 'user': {'login': 'calef', 'type': 'User'}}),
+                 (0, 'o/askwait#1 record ruling: Ask wait one.\n', '', ()))):
+            found = with_gh(fresh_after_first(answer),
+                            lambda: run_main(['apply', 'o/askwait#1']))
+            cases.append((f'apply removing the ask wait line when {name}',
+                          (found[0], found[1], found[2], found[4]), want))
+
+        def list_answer(repo, pages_text):
+            path = f'repos/{repo}/issues?state=open&per_page=100'
+
+            def wrapped(*args):
+                if args[:3] == ('api', '--paginate', '--slurp') and args[3] == path:
+                    return pages_text
+                return base_gh(*args)
+            return wrapped
+
+        null_list = json.dumps([[{'number': 1, 'body': None}]])
+        pull_list = json.dumps([[{'number': 2, 'body': 5,
+                                  'pull_request': {'url': 'https://github.com/o/x/pull/2'}}]])
+        nonumber_list = json.dumps([[{'body': ''}]])
+        badbody_list = json.dumps([[{'number': 3, 'body': 5}]])
+        for command, repo, pages_text, want in (
+                ('pending', 'o/null', null_list, (0, '', '')),
+                ('asks', 'o/null', null_list, (0, '', '')),
+                ('pending', 'o/pullskip', pull_list, (0, '', '')),
+                ('asks', 'o/pullskip', pull_list, (0, '', '')),
+                ('pending', 'o/nonumber', nonumber_list,
+                 (1, '', 'ruling.py: o/nonumber: an issue in the list has no number\n')),
+                ('asks', 'o/nonumber', nonumber_list,
+                 (1, '', 'ruling.py: o/nonumber: an issue in the list has no number\n')),
+                ('pending', 'o/badbody', badbody_list,
+                 (1, '', 'ruling.py: o/badbody#3: the issue has no body\n')),
+                ('asks', 'o/badbody', badbody_list,
+                 (1, '', 'ruling.py: o/badbody#3: the issue has no body\n'))):
+            found = with_gh(list_answer(repo, pages_text),
+                            lambda: run_main([command, repo]))
+            cases.append((f'{command} reads the open issue list: {repo} {pages_text}',
+                          found[:3], want))
+
+        def body_search(second_answer):
+            def wrapped(*args):
+                if args[:2] == ('search', 'issues'):
+                    if '--match' in args:
+                        return second_answer
+                    return '[]'
+                return base_gh(*args)
+            return wrapped
+
+        null_search = json.dumps([{
+            'number': 1, 'repository': {'nameWithOwner': 'o/askwait'},
+            'labels': [], 'body': None}])
+        found = with_gh(body_search(null_search),
+                        lambda: run_main(['apply-pending']))
+        cases.append(('apply-pending takes a null body in the ask wait search as empty',
+                      (found[0], found[1], found[2], found[4]),
+                      (0, 'rulings 0 applied\n', '', ())))
+        for name, answer, message in (
+                ('not JSON', 'not json', 'the search answer is not JSON'),
+                ('not a list', '{}', 'the search answer is not a list'),
+                ('malformed', json.dumps([{
+                    'number': 1, 'repository': {'nameWithOwner': 'o/askwait'},
+                    'labels': [], 'body': 5}]), 'the search answer is malformed')):
+            found = with_gh(body_search(answer), lambda: run_main(['apply-pending']))
+            cases.append((f'apply-pending refuses an ask wait search answer that is {name}',
+                          (found[0], found[2]),
+                          (1, f'ruling.py: {message}\n')))
+
         current_gh = globals()['gh']
         searches = []
 

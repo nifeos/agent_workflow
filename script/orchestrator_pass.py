@@ -25632,6 +25632,113 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            (first, [one[0] for one in gh.posts], issue_refs(r2)),
                            ((1, True, '', ['comment', 'body']), ['comment', 'body'], []))
 
+                class FreshAnswerBoard(Board):
+                    def __init__(self, *args, fresh=None, **kwargs):
+                        super().__init__(*args, **kwargs)
+                        self.fresh = fresh
+
+                    def __call__(self, *args):
+                        if (self.fresh is not None and args[:1] == ('api',)
+                                and len(args) == 2
+                                and args[1] == 'repos/nifeos/s/issues/1'):
+                            self.item_reads.append('nifeos/s#1')
+                            return self.fresh
+                        return super().__call__(*args)
+
+                for name, fresh, want_err in (
+                        ('non-JSON answer', 'not json', 'ask hold not set'),
+                        ('answer that is not a dict', '[]',
+                         'ask hold not set: malformed answer'),
+                        ('body of the wrong type',
+                         json.dumps({'body': 5, 'user': {'login': 'm', 'type': 'User'}}),
+                         'ask hold not set: malformed answer'),
+                        ('user of the wrong type',
+                         json.dumps({'body': '', 'user': None}),
+                         'ask hold not set: malformed answer')):
+                    with lanes(seniors=False):
+                        world = issue_world({1: {'labels': (), 'status': 'Todo'}})
+                        issue_policy(world, slots=1)
+                        remember(opus_issues={'nifeos/s#1': {
+                            'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                        gh = FreshAnswerBoard(world=world, fresh=fresh)
+                        commands = Commands({('start', detached): refuse('nope')})
+                        r = issue_pass(gh, commands=commands)
+                        expect(f'issue ask: fresh read with {name}',
+                               (r.code, want_err in r.err, [one[0] for one in gh.posts],
+                                world.repos['nifeos/s']['fields'][1].get('body') or ''),
+                               (1, True, ['comment'], ''))
+
+                with lanes(seniors=False):
+                    world = issue_world({1: {'labels': (), 'status': 'Todo'}})
+                    issue_policy(world, slots=1)
+                    remember(opus_issues={'nifeos/s#1': {
+                        'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                    gh = FreshAnswerBoard(
+                        world=world,
+                        fresh=json.dumps({'body': None,
+                                          'user': {'login': 'm', 'type': 'User'}}))
+                    commands = Commands({('start', detached): refuse('nope')})
+                    r = issue_pass(gh, commands=commands)
+                    expect('issue ask: a null body is taken as empty',
+                           (r.code, [one[0] for one in gh.posts],
+                            gh.posts[1][2] if len(gh.posts) > 1 else None,
+                            world.repos['nifeos/s']['fields'][1].get('body')),
+                           (0, ['comment', 'body'], asks.ASK_WAIT_LINE + '\n',
+                            asks.ASK_WAIT_LINE + '\n'))
+
+                with lanes(seniors=False):
+                    world = issue_world({1: {'labels': (), 'status': 'Todo',
+                                             'body': 'Some text\n'}})
+                    issue_policy(world, slots=1)
+                    remember(opus_issues={'nifeos/s#1': {
+                        'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                    gh = issue_board(world=world)
+                    commands = Commands({('start', detached): refuse('nope')})
+                    r = issue_pass(gh, commands=commands)
+                    expect('issue ask: a non-empty body gets the line appended',
+                           (r.code, [one[0] for one in gh.posts],
+                            gh.posts[1][2] if len(gh.posts) > 1 else None,
+                            world.repos['nifeos/s']['fields'][1].get('body')),
+                           (0, ['comment', 'body'],
+                            'Some text\n' + asks.ASK_WAIT_LINE + '\n',
+                            'Some text\n' + asks.ASK_WAIT_LINE + '\n'))
+
+                for name, body in (
+                        ('an already present line is not appended again',
+                         asks.ASK_WAIT_LINE),
+                        ('an already present CRLF line is not appended again',
+                         asks.ASK_WAIT_LINE + '\r\n')):
+                    with lanes(seniors=False):
+                        world = issue_world({1: {'labels': (), 'status': 'Todo'}})
+                        issue_policy(world, slots=1)
+                        remember(opus_issues={'nifeos/s#1': {
+                            'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                        gh = FreshAnswerBoard(
+                            world=world,
+                            fresh=json.dumps({'body': body,
+                                              'user': {'login': 'm', 'type': 'User'}}))
+                        commands = Commands({('start', detached): refuse('nope')})
+                        r = issue_pass(gh, commands=commands)
+                        expect(f'issue ask: {name}',
+                               (r.code, [one[0] for one in gh.posts],
+                                world.repos['nifeos/s']['fields'][1].get('body') or ''),
+                               (0, ['comment'], ''))
+
+                with lanes(seniors=False):
+                    world = issue_world({1: {'labels': (), 'status': 'Todo',
+                                             'user': {'login': 'stranger', 'type': 'User'}}})
+                    issue_policy(world, slots=1)
+                    remember(opus_issues={'nifeos/s#1': {
+                        'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                    gh = issue_board(world=world)
+                    commands = Commands({('start', detached): refuse('nope')})
+                    r = issue_pass(gh, commands=commands)
+                    expect('issue ask: an untrusted body author is not edited',
+                           (r.code, [one[0] for one in gh.posts],
+                            'nifeos/s#1: body not edited: author is not trusted' in r.lines,
+                            world.repos['nifeos/s']['fields'][1].get('body')),
+                           (0, ['comment'], True, None))
+
                 with lanes(seniors=False):
                     world = issue_world({1: {'labels': (), 'status': 'Todo',
                                              'set_at': '2026-12-01T10:00:00Z'}})
