@@ -1881,6 +1881,19 @@ the writes of each migrated item. The names `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`,
 `Round.migrate_deps`, the note `migrate-pending <n> repositories` and the word
 `migrate-pending-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 
+A pass also runs `agents/repo-owner/scripts/triage.py release-over` after the dependency migration
+job: it releases a `batching` hold on a cleanup list whose repository has no other ready issue, and
+a `needs-owner` hold whose valid `Not before:` date has begun or whose every `Waits for:` line
+names a release whose tag is cut, unless the body has another wait line or a trusted comment has a
+first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that `WAIT_LINE`
+matches. The pass line notes `holds <n> released` when any label
+was released, and a failed or timed-out run notes `holds-unread` with the exit status or timeout.
+A dry run runs nothing. In one measured dry run with 3 over holds, the job made 5 `gh` calls: two
+member-list reads, one waiting-graph search read, one tag read and one comment read for the
+candidate `needs-owner` issue; a real run adds one label edit per released hold. The names
+`RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`, `Round.release_holds`, the note `holds <n> released` and
+the word `holds-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1971,8 +1984,11 @@ GraphQL points. The ruling job makes two `gh search issues` reads for `needs-arc
 measured pass with 35 such items and two pending rulings. The dependency migration job makes two
 `gh search issues` reads for `Blocked-by:` and `Blocked-on:`, plus `deps.py migrate` on each
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
-issues. Once a UTC day, when due, a pass also runs `script/app_installations report`, about 190
-JWT requests and five `gh` reads. A red repository
+issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
+read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
+one measured dry run with 3 over holds, plus one label edit per released hold in a real run. Once
+a UTC day, when due, a pass also runs
+`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it

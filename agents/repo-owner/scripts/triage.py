@@ -9,6 +9,7 @@
     triage.py security <owner>/<repo> <N>      state that its lane is security work
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
+    triage.py release-over [--dry-run]         release holds whose wait is over
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
@@ -371,6 +372,16 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
+`release-over` scans the accepted open issues of the waiting graph and releases a hold label whose
+wait is over: `batching` on a cleanup list when its repository has no other ready issue;
+`needs-owner` on an issue whose valid `Not before:` date has begun; and `needs-owner` when every
+`Waits for:` line of the issue is a `release <owner>/<repo> <tag>` wait whose tag exists. It prints
+`<ref>: release <label>` for each release and ends with `release-over: <n> holds`; `--dry-run`
+prints `would release <ref> <label>` for each and writes nothing. A hold is left alone when the
+body has a future or malformed date, a `Waits for:` line that is not a matching wait line, a
+release tag read that fails, or a trusted comment whose first non-fenced line begins `Ask:` or
+`Needs:`, or has a line outside fenced code that `WAIT_LINE` matches.
+
 `for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
 for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
 issues included, and the pass starts one `issue-triager` for the issues its triage step read with
@@ -442,6 +453,16 @@ BUGS.
     next pass retries.
 30. A merged closing pull request that left the issue open holds the claim.
 31. A claim with no pull request names no fleet, so any fleet's pass may release it.
+32. `release-over` reads each release target's tags once; a failed tag read leaves that wait's hold
+    in place. It releases only the waits named above, so `needs-bench`, `needs-settings`,
+    `needs-architect` and other `needs-owner` holds are left alone.
+33. `release-over` acts on the labels and bodies of the waiting graph read, so a label added or
+    removed after that read is not seen, and removing a label that was already removed fails the
+    command.
+34. The waiting graph search reads at most 1000 open issues.
+35. `release-over` reads a candidate `needs-owner` issue's comments through REST, which names only
+    the comment's author and not an editor, so a comment edited by another account is trusted by
+    its author; a failed comment read leaves the hold in place.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -478,7 +499,11 @@ and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 `release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
-nifeos/agent_workflow#1136; `_load_fleet_owner` is private.
+nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over` and
+`release_over` and `WAITS_FOR_LINE` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821; `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` keep the provisional names
+minted 2026-12-28 (UTC) by lane/852-daily-waits-check, now defined here and shared with
+`findings.py`.
 """
 
 import argparse
@@ -501,6 +526,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 import config  # noqa: E402
 import order_of_work  # noqa: E402
 import palette  # noqa: E402
+import sonnet_fallback  # noqa: E402
 import trust  # noqa: E402
 
 Failure = config.Failure
@@ -538,6 +564,9 @@ CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
+WAITS_FOR_LINE = re.compile(r'^\s*Waits for:')
+WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
+RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
 AFTER_MERGE = re.compile(
     r'\b(?:after (?:the |its |this |it )?(?:merge|merges|last part lands|last part|last one|[0-9]+)'
     r'|once (?:merged|it merges|this merges|this lands)'
@@ -2304,10 +2333,152 @@ def blockers(repo, settings):
     return 0
 
 
+def wait_lines(body):
+    """A list of `(what, who)` for each `Waits for:` line of `body`."""
+    found = []
+    for line in sonnet_fallback.lines(body or ''):
+        match = WAIT_LINE.match(line)
+        if match:
+            found.append((match.group(1).strip(), match.group(2).strip()))
+    return found
+
+
+def _comment_wait(repo, number, run, trusted):
+    """Whether a trusted comment carries an `Ask:`, `Needs:` or `Waits for:` wait."""
+    out = run('api', '--paginate', '--slurp',
+              f'repos/{repo}/issues/{number}/comments?per_page=100')
+    try:
+        pages = json.loads(out or '[]')
+    except (ValueError, TypeError):
+        raise Failure('the comments answer is not JSON')
+    if not isinstance(pages, list):
+        raise Failure('the comments answer is not a list')
+    wait_trusted = trust.wait_trust(trusted)
+    for page in pages:
+        if not isinstance(page, list):
+            raise Failure('the comments answer is malformed')
+        for comment in page:
+            if not isinstance(comment, dict):
+                raise Failure('the comments answer is malformed')
+            user = comment.get('user')
+            login = user.get('login') if isinstance(user, dict) else None
+            body = comment.get('body')
+            if not isinstance(login, str) or not isinstance(body, str):
+                raise Failure('the comments answer is malformed')
+            if not trust.author_trusted(login, wait_trusted):
+                continue
+            lines = list(sonnet_fallback.lines(body))
+            first = next((line for line in lines if line), '')
+            if first.startswith('Ask:') or first.startswith('Needs:'):
+                return True
+            if any(WAIT_LINE.match(line) for line in lines):
+                return True
+    return False
+
+
+def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
+    """Release hold labels whose wait is over, and print each release."""
+    import deps  # here, since deps imports this module
+    run = run or gh
+    if current is None:
+        current = now()
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=run)
+    labels = settings['labels']
+    waiting = deps.waiting_graph(settings, trusted=trusted, run=run)
+    issues = waiting['issues']
+    accepted = sorted((issue for issue in issues.values() if issue.get('accepted')),
+                      key=lambda issue: str(issue.get('ref') or '').lower())
+    hold_labels = set(labels['holds'])
+    ignored = (set(labels['closed']) | set(labels.get('ignore', ()))
+               | {labels['ledger']})
+    groups = {}
+    for issue in accepted:
+        groups.setdefault(issue['repository'].lower(), []).append(issue)
+    ready_repositories = {repository: bool(ready(items, labels, current=current))
+                          for repository, items in groups.items()}
+    tags = {}
+    for issue in accepted:
+        if 'needs-owner' not in names(issue):
+            continue
+        for what, _who in wait_lines(issue.get('body') or ''):
+            match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
+            if not match or match.group(1) in tags:
+                continue
+            target = match.group(1)
+            try:
+                out = run('api', '--paginate', f'repos/{target}/tags?per_page=100',
+                          '--jq', '.[].name')
+            except Failure:
+                tags[target] = set()
+            else:
+                tags[target] = {line.strip() for line in out.splitlines() if line.strip()}
+    released = []
+    for issue in accepted:
+        found = names(issue)
+        holds = found & hold_labels
+        if not holds:
+            continue
+        repository = issue['repository']
+        number = issue['number']
+        ref = issue.get('ref') or f'{repository}#{number}'
+        body = issue.get('body') or ''
+        to_release = []
+        if ('batching' in found and not (found & ignored)
+                and not ready_repositories[repository.lower()]):
+            to_release.append('batching')
+        if 'needs-owner' in found:
+            _held, day, bad = not_before(body, current)
+            date_holds = bad is not None or (day is not None and day > current.date())
+            waits = wait_lines(body)
+            unmatched = sum(1 for line in sonnet_fallback.lines(body)
+                            if WAITS_FOR_LINE.match(line)) != len(waits)
+            if not date_holds and not unmatched:
+                if waits:
+                    targets = []
+                    for what, _who in waits:
+                        match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
+                        if not match:
+                            targets = None
+                            break
+                        targets.append((match.group(1), match.group(2)))
+                    if targets and all(tag in tags.get(target, set())
+                                       for target, tag in targets):
+                        to_release.append('needs-owner')
+                elif day is not None and day <= current.date():
+                    to_release.append('needs-owner')
+            if 'needs-owner' in to_release:
+                try:
+                    comment_holds = _comment_wait(repository, number, run, trusted)
+                except Failure:
+                    comment_holds = True
+                if comment_holds:
+                    to_release.remove('needs-owner')
+        for label in sorted(to_release):
+            released.append((ref, repository, number, label))
+    for ref, repository, number, label in released:
+        if dry_run:
+            print(f'would release {ref} {label}')
+            continue
+        run('issue', 'edit', str(number), '-R', repository, '--remove-label', label)
+        print(f'{ref}: release {label}')
+    print(f'release-over: {len(released)} holds')
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
     usage = __doc__.split('\n\n')[1]
+    if argv[:1] == ['release-over']:
+        if argv not in (['release-over'], ['release-over', '--dry-run']):
+            print(usage, file=sys.stderr)
+            return 2
+        try:
+            return release_over(config.load(), dry_run='--dry-run' in argv)
+        except Failure as err:
+            print(f'triage.py: {err}', file=sys.stderr)
+            return 1
     if argv[:1] in (['stale'], ['text-priority']):
         command = argv[0]
         repos = argv[1:]
@@ -7016,6 +7187,192 @@ def selftest():
             trust.acceptance = saved_acceptance
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
+    current = datetime.datetime(2026, 12, 21, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    trusted = trust.Trust(members=frozenset({'calef'}), bots=frozenset(),
+                          settings=settings['trust'])
+
+    def release_issue(repo, number, labels_, body='', accepted=True):
+        return {'ref': f'{repo}#{number}', 'repository': repo, 'number': number,
+                'title': f'issue {number}', 'labels': [{'name': name} for name in labels_],
+                'body': body, 'assignees': [], 'accepted': accepted}
+
+    release_graph = {'issues': {
+        'o/a#1': release_issue('o/a', 1, ('triaged', 'batching')),
+        'o/b#1': release_issue('o/b', 1, ('triaged', 'batching')),
+        'o/b#2': release_issue('o/b', 2, ('triaged',)),
+        'o/c#1': release_issue('o/c', 1, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#2': release_issue('o/c', 2, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-25; next weekly run'),
+        'o/c#3': release_issue('o/c', 3, ('triaged', 'needs-owner'),
+                               'Not before: 2026-02-30; next weekly run'),
+        'o/c#4': release_issue('o/c', 4, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#5': release_issue('o/c', 5, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#6': release_issue('o/c', 6, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/d#1': release_issue('o/d', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#2': release_issue('o/d', 2, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v2.0; calef looks again Monday'),
+        'o/d#3': release_issue('o/d', 3, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday\n'
+                               'Waits for: calef at the bench; calef looks again Monday'),
+        'o/d#4': release_issue('o/d', 4, ('triaged', 'needs-owner'),
+                               'Waits for: `release o/t v1.0`; calef looks again Monday'),
+        'o/d#5': release_issue('o/d', 5, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-25; later\n'
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#6': release_issue('o/d', 6, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               'Waits for: calef at the bench'),
+        'o/d#7': release_issue('o/d', 7, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday\n'
+                               'Waits for: calef at the bench'),
+        'o/d#8': release_issue('o/d', 8, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               '- Waits for: release o/t v2.0; calef looks again Monday'),
+        'o/d#9': release_issue('o/d', 9, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               '> Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#10': release_issue('o/d', 10, ('triaged', 'needs-owner'),
+                                'Not before: 2026-12-20; weekly\n'
+                                '- Waits for: calef at the bench'),
+        'o/e#1': release_issue('o/e', 1, ('triaged', 'needs-bench')),
+        'o/f#1': release_issue('o/f', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/fail v1; calef looks again Monday'),
+        'o/g#1': release_issue('o/g', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday',
+                               accepted=False),
+    }, 'edges': [], 'cycles': [], 'order': {}}
+    release_calls = []
+
+    def release_gh(*args, input_text=None):
+        release_calls.append(args)
+        if args[:2] == ('api', '--paginate') and len(args) > 3 and args[2] == '--slurp':
+            path = args[3]
+            if path.startswith('repos/o/c/issues/6/'):
+                raise Failure('comments unread')
+            if path.startswith('repos/o/c/issues/4/'):
+                return json.dumps([[{'user': {'login': 'calef'},
+                                     'body': 'Needs: calef decides X'}]])
+            if path.startswith('repos/o/c/issues/5/'):
+                return json.dumps([[{'user': {'login': 'stranger'},
+                                     'body': 'Ask: outsider'}]])
+            return json.dumps([[]])
+        if (args[:2] == ('api', '--paginate') and len(args) > 2
+                and args[2].startswith('repos/')):
+            if args[2].startswith('repos/o/fail/'):
+                raise Failure('tags unread')
+            return 'v1.0\n'
+        if args[:2] == ('issue', 'edit'):
+            return ''
+        raise Failure(f'unexpected gh call: {args}')
+
+    saved_waiting = deps.waiting_graph
+    saved_load = trust.load_trust
+    saved_now = globals()['now']
+    saved_gh = globals()['gh']
+    try:
+        deps.waiting_graph = lambda _settings, trusted=None, run=None: release_graph
+        trust.load_trust = lambda _settings, run=None: trusted
+        globals()['now'] = lambda: current
+        globals()['gh'] = release_gh
+        dry_out = io.StringIO()
+        with contextlib.redirect_stdout(dry_out):
+            dry_rc = main(['release-over', '--dry-run'])
+        dry_lines = dry_out.getvalue().splitlines()
+        dry_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
+        dry_reads = [call[3] if call[2] == '--slurp' else call[2]
+                     for call in release_calls if call[:1] == ('api',)]
+        dry_tag_reads = [path for path in dry_reads if path.endswith('/tags?per_page=100')]
+        dry_comment_reads = [path for path in dry_reads if '/comments?per_page=100' in path]
+        release_calls.clear()
+        real_out = io.StringIO()
+        with contextlib.redirect_stdout(real_out):
+            real_rc = main(['release-over'])
+        real_lines = real_out.getvalue().splitlines()
+        real_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
+        usage_err = io.StringIO()
+        with contextlib.redirect_stderr(usage_err):
+            usage_rc = main(['release-over', 'o/r'])
+        deps.waiting_graph = lambda _settings, trusted=None, run=None: (_ for _ in ()).throw(
+            Failure('graph down'))
+        failure_err = io.StringIO()
+        with contextlib.redirect_stderr(failure_err):
+            failure_rc = main(['release-over'])
+    finally:
+        deps.waiting_graph = saved_waiting
+        trust.load_trust = saved_load
+        globals()['now'] = saved_now
+        globals()['gh'] = saved_gh
+    cases.append((
+        'release-over dry run lists the over holds and writes nothing',
+        (dry_rc, dry_lines, dry_writes, dry_tag_reads, dry_comment_reads),
+        (0, ['would release o/a#1 batching',
+             'would release o/c#1 needs-owner',
+             'would release o/c#5 needs-owner',
+             'would release o/d#1 needs-owner',
+             'would release o/d#4 needs-owner',
+             'would release o/d#9 needs-owner',
+             'release-over: 6 holds'], [],
+         ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'],
+         ['repos/o/c/issues/1/comments?per_page=100',
+          'repos/o/c/issues/4/comments?per_page=100',
+          'repos/o/c/issues/5/comments?per_page=100',
+          'repos/o/c/issues/6/comments?per_page=100',
+          'repos/o/d/issues/1/comments?per_page=100',
+          'repos/o/d/issues/4/comments?per_page=100',
+          'repos/o/d/issues/9/comments?per_page=100'])))
+    cases.append((
+        'release-over releases only over holds',
+        (real_rc, real_lines, real_writes),
+        (0, ['o/a#1: release batching',
+             'o/c#1: release needs-owner',
+             'o/c#5: release needs-owner',
+             'o/d#1: release needs-owner',
+             'o/d#4: release needs-owner',
+             'o/d#9: release needs-owner',
+             'release-over: 6 holds'],
+         [('issue', 'edit', '1', '-R', 'o/a', '--remove-label', 'batching'),
+          ('issue', 'edit', '1', '-R', 'o/c', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '5', '-R', 'o/c', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '1', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '9', '-R', 'o/d', '--remove-label', 'needs-owner')])))
+    cases.append((
+        'release-over refuses extra arguments and reports an unread graph',
+        (usage_rc, failure_rc, failure_err.getvalue().strip()),
+        (2, 1, 'triage.py: graph down')))
+    def comment_run(answer):
+        def run(*args, input_text=None):
+            if args[:3] == ('api', '--paginate', '--slurp'):
+                return answer
+            raise Failure(f'unexpected gh call: {args}')
+        return run
+
+    comment_results = []
+    for answer in (
+            'not json', '{}', json.dumps([{}]), json.dumps([[1]]),
+            json.dumps([[{'user': {}, 'body': 'x'}]]),
+            json.dumps([[{'user': {'login': 'calef'}}]]),
+            json.dumps([[{'user': {'login': 'calef'},
+                          'body': '```\nAsk: fenced\n```\nplain'}]]),
+            json.dumps([[{'user': {'login': 'calef'},
+                          'body': 'text\n'
+                                  'Waits for: release o/t v1.0; calef looks again Monday'}]])):
+        try:
+            comment_results.append(_comment_wait('o/r', 1, comment_run(answer), trusted))
+        except Failure as err:
+            comment_results.append(str(err))
+    cases.append((
+        'release-over comment waits refuse malformed answers and read wait lines',
+        comment_results,
+        ['the comments answer is not JSON', 'the comments answer is not a list',
+         'the comments answer is malformed', 'the comments answer is malformed',
+         'the comments answer is malformed', 'the comments answer is malformed',
+         False, True]))
     cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
     cases.append(('selftest restores trust acceptance',
                   trust.acceptance is real_acceptance, True))

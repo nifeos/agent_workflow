@@ -17,9 +17,11 @@ A wait is readable when the issue has a dependency, a future `Not before:` date,
 
     Waits for: <what it waits for>; <who> looks again <when>
 
-and `<what>` is `release <owner>/<repo> <tag>` for a release. A line in a code block counts, as
-`deps.refs` reads one. The release target is read with its tags once for each target that a wait
-names; when that read fails, each wait on the target is a finding of its own.
+and `<what>` is `release <owner>/<repo> <tag>` for a release. A line outside fenced code counts,
+with leading list and quote marks removed, as `script/sonnet_fallback.py` reads one. The release
+target is read with its tags once for each target that a wait names; when that read fails, each
+wait on the target is a finding of its own. `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` are
+aliases of the same names in `triage.py`.
 
 The state is `findings.json` in the pass folder, written by `save_state` (0600) and read by
 `read_state`. `state_path`, `valid_state`, `read_state`, `save_state`, `due`, `record`, `pending`,
@@ -74,8 +76,8 @@ STATE_NAME = 'findings.json'
 REPORT_DAYS = 2
 WAIT_DAYS = 7
 NAMED_WAIT_LABELS = ('needs-architect', 'needs-bench')
-WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
-RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
+WAIT_LINE = triage.WAIT_LINE
+RELEASE_WAIT = triage.RELEASE_WAIT
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 USAGE = 'findings.py: usage: findings.py check | findings.py --selftest'
 
@@ -91,14 +93,7 @@ def parse_time(text):
     return triage.comment_time(text)
 
 
-def wait_lines(body):
-    """A list of `(what, who)` for each `Waits for:` line of `body`."""
-    found = []
-    for line in (body or '').split('\n'):
-        match = WAIT_LINE.match(line)
-        if match:
-            found.append((match.group(1).strip(), match.group(2).strip()))
-    return found
+wait_lines = triage.wait_lines
 
 
 def check(settings, trusted=None, run=None, now=None):
