@@ -89,12 +89,17 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 (`agents/repo-owner/config.toml`): the capability names are `plan-review`, `plan-review-again`,
 `code-review`, `security-review`, `security-plan-review-again` and `low-risk-review`, each an
 ordered list of entries with
-`model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
-`script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
-and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher asks
-the settings for a start's, continue's and drain's model too, a reviewer starts only on a model
-listed for its review capability, and effort and panels are later parts of #876, with the defaults
-unchanged.
+`model` or `route`, `non_public`, `runs` and optionally one `effort` of `low`, `medium`, `high`,
+`xhigh` and `max` (absent means the model's default effort). `script/model_capabilities` reads the
+settings and `script/review_wait` chooses the first entry that can answer; its defaults keep every
+role's model, name no effort, and keep the review models named in
+`agents/tasks/senior-engineer/specify.md` step 5. The launcher asks the settings for a start's,
+continue's and drain's model and effort too, a reviewer starts only on a model listed for its
+review capability, and an opencode model runs with `#<effort>` in its `--model` while Claude Code
+runs with `--effort <effort>`. The five levels are what the settings accept, and an opencode model
+runs only at the levels opencode lists for it (a start at another level is refused by opencode and
+uses up the entry). The launcher records the effort in its session state and reads it back on a
+continue. An entry names one model at one effort and is not a panel.
 
 ## Quota mode
 
