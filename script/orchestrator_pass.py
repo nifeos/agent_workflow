@@ -26089,10 +26089,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     dry = issue_pass(issue_board(world=world), minutes=1, dry=True)
                     skipped = [line for line in dry.lines if line.startswith('skip issue ')]
                     # The issue-state step reads test 4 once for issue #1 before the issue step reads
-                    # it, so each count is one more than before.
+                    # it, and the seat step reads it for the startable issue of the skipped
+                    # repository, so each count is two more than before.
                     expect('issue skip: an open pull request is left and rests',
                            (first[0], first[1] == {'at': stamp(now)}, first[2], second, skipped),
-                           ([], True, 2, ([], True, 3),
+                           ([], True, 3, ([], True, 4),
                             ['skip issue nifeos/s#1 it rests']))
 
                 real_private = junior.private_reason
