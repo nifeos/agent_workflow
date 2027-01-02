@@ -3,6 +3,9 @@
 // same event Claude Code does, with `"harness": "opencode"`, and refuses the call with the hook's
 // message when the hook exits 2 (README, "The rule hook").
 //
+// It also reads the token-ceiling warning marker on each context event and adds the warning user
+// message (README, "The token ceiling").
+//
 // It also gives every opencode agent its agent ID (README, "Agent IDs"). With each shell call it
 // sends the session id, the session's parent session id and the session's first message, so the
 // hook binds the row that message names with THE LINE, or mints a row under the agent its parent
@@ -19,8 +22,12 @@
 // could edit its settings. The hard limits stay the rule. The session lookups are read from
 // opencode's own API, whose shapes this file reads defensively: when one changes, the hook mints a
 // root row for a session whose parent it cannot name, and binds a child by its first message alone.
+// The token-ceiling warning reaches only the session that the launcher named, not a subagent below
+// it.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HOOK = fileURLToPath(new URL("../../../script/hooks/refuse-rule-breaks", import.meta.url));
@@ -187,6 +194,37 @@ export default {
       e.result.content = [{ type: "text", text }];
       if (e.result.output !== null && typeof e.result.output === "object") {
         e.result.output.output = text;
+      }
+    });
+
+    ctx.session.hook("context", async (event: any) => {
+      try {
+        const sessionID = event?.sessionID;
+        if (typeof sessionID !== "string" || sessionID === "") return;
+        const cache = process.env.XDG_CACHE_HOME ||
+          (process.env.HOME ? `${process.env.HOME}/.cache` : "");
+        if (cache === "") return;
+        let marker: any;
+        try {
+          marker = JSON.parse(
+            readFileSync(
+              join(cache, "agent_workflow", "opencode", "sessions", `${sessionID}.warn`),
+              "utf8",
+            ),
+          );
+        } catch {
+          return;
+        }
+        if (marker === null || typeof marker !== "object" ||
+            !Number.isInteger(marker.total) || !Number.isInteger(marker.ceiling)) {
+          return;
+        }
+        if (!Array.isArray(event.messages)) return;
+        const warning =
+          `This session has used ${marker.total} of ${marker.ceiling} weighted tokens, and the launcher ends it above that. Start no new work or gate. Commit and push now, report what is left, and end your turn, so that a fresh junior session can carry on.`;
+        event.messages.push({ role: "user", content: [{ type: "text", text: warning }] });
+      } catch {
+        return;
       }
     });
   },
