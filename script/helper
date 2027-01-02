@@ -3162,7 +3162,7 @@ def selftest():
                 world.set_reviews([{'sleep': 1.2, 'out': 'one\n', 'code': 1},
                                    {'out': 'two\n', 'code': 2}])
                 world.start_server()
-                first = world.call(call_seconds='0.5')
+                first = world.call(call_seconds='0.5', keep_caller=True)
                 world.wait_record_exit(1, 5)
                 world.set_gh(headRefOid='b' * 40)
                 second = world.call(call_seconds='2.0')
@@ -3182,7 +3182,7 @@ def selftest():
                 world.set_reviews([{'sleep': 1.2, 'out': 'one\n', 'code': 1},
                                    {'out': 'two\n', 'code': 2}])
                 world.start_server()
-                first = world.call(kind='plan', call_seconds='0.5')
+                first = world.call(kind='plan', call_seconds='0.5', keep_caller=True)
                 world.wait_record_exit(1, 5)
                 world.set_gh(body=lane_body(world.owner) + 'an edit\n')
                 second = world.call(kind='plan', call_seconds='2.0')
@@ -3199,7 +3199,7 @@ def selftest():
                 gate = os.path.join(world.home, 'review-gate')
                 world.set_reviews([{'gate': gate, 'out': 'running out\n', 'code': 3}])
                 world.start_server()
-                first = world.call(call_seconds='0.4')
+                first = world.call(call_seconds='0.4', keep_caller=True)
                 started = world.wait_reviews(1, 20)
                 world.set_gh(headRefOid='b' * 40)
                 thread, result, paths = world.call_in_thread(call_seconds='10.0')
@@ -3325,7 +3325,7 @@ def selftest():
                 world.write_state()
                 world.set_reviews([{'sleep': 2.5, 'out': 'late\n', 'code': 0}])
                 world.start_server()
-                code, _out, _err = world.call(call_seconds='0.5')
+                code, _out, _err = world.call(call_seconds='0.5', keep_caller=True)
                 world.release_lock()
                 time.sleep(1.5)
                 still = os.path.exists(world.socket)
@@ -3995,7 +3995,7 @@ def selftest():
                                    {'out': 'merged o/r#1 abc\n', 'code': 0}])
                 world.start_server()
                 first = world.call(action='watch', kind='watch', pull_request='o/r#1',
-                                   call_seconds='0.5')
+                                   call_seconds='0.5', keep_caller=True)
                 world.wait_record_exit(1, 5)
                 world.set_gh(state='MERGED')
                 second = world.call(action='watch', kind='watch', pull_request='o/r#1',
