@@ -36,3 +36,7 @@ capabilities: a Claude reviewer entry runs at its effort
 capabilities: a continue --detach reads back the recorded effort
 capabilities: a refused run at an effort uses up its entry key
 capabilities: a bad --effort is refused before admission
+capabilities: an explicit --effort wins over the entry effort
+capabilities: a start with --model and --effort passes both
+capabilities: a continue --detach --effort overrides the recorded effort
+capabilities: a queued start keeps its --effort when drain starts it
