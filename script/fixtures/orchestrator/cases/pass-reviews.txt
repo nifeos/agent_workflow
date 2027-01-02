@@ -25,7 +25,7 @@ chain then pass
 failed first board read
 idle graph timeout
 one open pull request reads one shared board and the waiting graph once
-pass Sonnet seniors go by level
+pass stronger engineers go by level
 pass dry run starts a review without a waiting text first
 pass dry run waiting reviews go by the one order and write no fields
 pass failed board read keeps stored fields

@@ -12,8 +12,8 @@ core with any one of its task files may have 28,000. The definitions split this 
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
-| `senior-engineer` | flash under opencode, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
-| `lane` | flash under opencode, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
+| `senior-engineer` | flash under opencode, or sonnet after two rejections of the same kind | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
+| `lane` | flash under opencode, or sonnet after two rejections of the same kind | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
 | `research-gatherer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
@@ -141,7 +141,7 @@ with `--request` ("Requested starts" there); a senior starts its junior through
 `pull-request-reviewer` through `script/review_wait run`.
 
 In the senior-model trial (#168), whoever launches a senior lane calls `script/senior_model <class>`
-with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback
+with `standard` or `security`; no argument is refused. The security test and the stronger engineer
 are in the script's docstring. A bug found in merged code is filed and traced as
 `skills/escaped-defects/SKILL.md` says, whoever finds it.
 

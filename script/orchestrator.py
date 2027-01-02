@@ -35,7 +35,7 @@ provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
 
 `[host]` `claude_week_limit` is a number at least 0 and is `0.90` when absent, from
 `CAP_DEFAULTS`. From that share of the Claude week on, a pass and `script/review_wait` start a
-Claude review or a Claude Sonnet senior only for urgent work, a repair of a red `main`, and
+Claude review or the stronger engineer only for urgent work, a repair of a red `main`, and
 security work whose issue is urgent or high (`script/claude_week.py`). `claude_week_reset` is the
 UTC time of the reset, of the form `2027-01-02T00:00:00Z`, or None when absent; a usage record
 read before a reset that has passed counts as old. `claude_seniors_at_limit` is an integer at

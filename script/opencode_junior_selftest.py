@@ -4209,7 +4209,8 @@ def selftest_chain(expect):
                'WAITING junior-start on o/r#3', f'WAITING plan-review {junior} on o/r#3',
                'WAITING junior-start ses_short on o/r#3', 'WAITING plan-review on o/r',
                'WAITING plan-review on o/r#03', f'{plan}.', f'{plan} and a ruling',
-               f'{plan}\nSTOP sonnet-fallback', f'{plan}\nWAITING ruling', f'I post {plan}')
+               'The event is the second rejection of its work on o/r#3',
+               f'{plan}\nWAITING ruling', f'I post {plan}')
             if step_line(ended(line)) is not None], [])
 
     ran = []
@@ -7750,7 +7751,21 @@ def selftest_steps(expect):
     senior = LANE_ROLES[0]
     node = {'repository': {'nameWithOwner': 'o/r'}, 'number': 7, 'comments': {'nodes': []},
             'labels': {'nodes': []}}
-    step = type('Step', (), {'passing': passing, 'states': []})()
+    class NoRejections:
+        def rejections(self, node, wait_trusted, review_trusted):
+            return [], []
+
+    class Trusted:
+        @staticmethod
+        def wait_author_trusted(author):
+            return True
+
+        @staticmethod
+        def review_author_trusted(author):
+            return True
+
+    step = type('Step', (), {'passing': passing, 'states': [], 'fallback': NoRejections(),
+                             'stale': Trusted()})()
 
     def claude_brief(kind, detail):
         return sonnets.Step.brief(step, node, (kind, detail))
@@ -7780,7 +7795,8 @@ def selftest_steps(expect):
             (senior, claude_brief('review', f'final-review {url}'), False,
              ('final-review', 'final-review')),
             (senior, claude_brief('wait', ['o/r#8']), False, ('pick-up', 'wait-ended')),
-            (senior, claude_brief('stop', None), False, ('plan-answer', 'sonnet-fallback')),
+            (senior, claude_brief('stop', None), False,
+             ('plan-answer', 'stronger-engineer')),
             (senior, issues.brief_text(item, passing.RETURN_MAY_ARM), True, ('specify', 'issue')),
             (senior, load_beside('canary', os.path.join(ROOT, 'script', 'canary'))
              .WAITED_BRIEF.format(pull_request=item, kind='final'), False,
@@ -7958,9 +7974,9 @@ def selftest_task_file(expect):
               'plan-answer', 'plan-review', 'answer-a-review.md')
     task_case('task-file senior final review landed', senior, f'final-review {url} o/r#7\n',
               'final-review', 'final-review', 'answer-a-review.md')
-    task_case('task-file senior sonnet fallback', senior,
-              'The event is STOP sonnet-fallback on o/r#7\n', 'plan-answer', 'sonnet-fallback',
-              'answer-a-review.md')
+    task_case('task-file senior stronger engineer', senior,
+              'The event is the second rejection of its work on o/r#7: two reviews of the same '
+              'kind rejected it.\n', 'plan-answer', 'stronger-engineer', 'answer-a-review.md')
     for word in ('check-failed', 'behind', 'dirty', 'queue-unmergeable', 'ejected',
                  'threads-open'):
         task_case(f'task-file senior watch run {word}', senior, f'{word} o/r#7\n',
@@ -11544,7 +11560,7 @@ def selftest_models(expect):
 
 def selftest_capabilities(expect):
     """The launcher's capability choices: the first entry that answers, the listed check, the
-    senior-fallback guards, queued starts, a continue, a session start, status and the defaults."""
+    stronger-engineer guards, queued starts, a continue, a session start, status and the defaults."""
     script = os.path.abspath(__file__)
     with tempfile.TemporaryDirectory() as tmp:
         tree = os.path.join(tmp, 'tree')
@@ -11682,10 +11698,35 @@ sys.exit(1)
             node.update(changes)
             write(os.path.join(tmp, f'pr-{number}.json'), json.dumps(node))
 
-        def stop_pr(number):
-            write_pr(number, comments={'nodes': [{
-                'createdAt': '2026-01-01T01:00:00Z', 'body': 'STOP sonnet-fallback',
-                'author': {'__typename': 'User', 'login': 'member'}}]})
+        member = {'__typename': 'User', 'login': 'member'}
+        reviewer = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
+
+        def plan_review(number, heading='# Plan review of'):
+            return (f'{heading} o/r#{number}\n\n'
+                    '**Verdict:** hand off after the blocking items\n')
+
+        def final_review(number, verdict='do not merge until the blocking items are fixed'):
+            return f'# Review of o/r#{number}\n\n**Verdict:** {verdict}\n'
+
+        def plan_comment(hour, number, heading='# Plan review of', author=None, url=None):
+            entry = {'createdAt': f'2026-01-01T{hour:02d}:00:00Z',
+                     'body': plan_review(number, heading), 'author': author or member}
+            if url is not None:
+                entry['url'] = url
+            return entry
+
+        def final_review_entry(hour, number, author=None, commit=None, state='COMMENTED',
+                               verdict='do not merge until the blocking items are fixed'):
+            return {'submittedAt': f'2026-01-01T{hour:02d}:00:00Z',
+                    'body': final_review(number, verdict), 'author': author or reviewer,
+                    'state': state, 'commit': {'oid': commit or '0' * 40}}
+
+        def rejected_comments(number):
+            return {'nodes': [plan_comment(1, number, '# Plan review of'),
+                              plan_comment(2, number, '# Plan re-review of')]}
+
+        def rejected_pr(number, **changes):
+            write_pr(number, comments=rejected_comments(number), **changes)
 
         write(os.path.join(tmp, 'repo-o-private.json'), '{"private": true}')
 
@@ -11789,7 +11830,9 @@ sys.exit(1)
 
         brief_agent = brief('agent.md', 'carry out the change\n')
         brief_plan = brief('plan.md', 'plan https://github.com/o/r/pull/1\n')
-        brief_stop = brief('stop.md', 'The event is STOP sonnet-fallback on o/r#1\n')
+        brief_rejected = brief('rejected.md',
+                               'The event is the second rejection of its work on o/r#1: two '
+                               'reviews of the same kind rejected it.\n')
 
         # 1: the first entry answers
         reset_outputs()
@@ -11925,66 +11968,69 @@ sys.exit(1)
                 ["opencode_junior: the model choice was not posted: bad pull request 'bad-ref'"]))
         words()
 
-        # 11: a senior on a trusted STOP selects senior-fallback
+        # 11: two rejected plans select stronger-engineer
         reset_outputs()
-        stop_pr(11)
-        r, session = start('start', tree, brief_stop, '--parent', 'none', '--agent',
+        rejected_pr(11)
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
                            'senior-engineer', '--detach', '--pull-request', 'o/r#11')
-        expect('capabilities: a senior on a trusted STOP selects senior-fallback',
+        expect('capabilities: two rejected plans select stronger-engineer',
                (r.returncode, read_session(session)['model'],
                 read_tmp('claude-runs').splitlines(),
-                f'Model choice for senior-fallback: {CLAUDE_SONNET} ran.'
+                f'Model choice for stronger-engineer: {CLAUDE_SONNET} ran.'
                 in read_tmp('comments.log')),
                (0, CLAUDE_SONNET, ['run'], True))
-        words()
+        expect('capabilities: a stronger-engineer start carries STRONGER_NOTE',
+               (STRONGER_NOTE in read_tmp('claude-stdin'),
+                ORDINARY_NOTE in read_tmp('claude-stdin')),
+               (True, False))
 
-        # 12: a failed read of the STOP refuses the start
+        # 12: a failed read of the pull request refuses the start
         reset_outputs()
         write(os.path.join(tmp, 'fail-graphql'), '')
         try:
             before_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
-            r = run('start', tree, brief_stop, '--parent', 'none', '--agent',
+            r = run('start', tree, brief_rejected, '--parent', 'none', '--agent',
                     'senior-engineer', '--detach', '--pull-request', 'o/r#11')
             after_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
         finally:
             os.unlink(os.path.join(tmp, 'fail-graphql'))
-        expect('capabilities: a failed read of the STOP refuses the start',
+        expect('capabilities: a failed read of the pull request refuses the start',
                (r.returncode,
                 r.stderr.split('\n')[0].startswith(
                     'opencode_junior: the pull request could not be read: '),
                 read_tmp('capture.args'), after_states == before_states),
                (1, True, '', True))
 
-        # 13: a senior-fallback entry gives the STOP senior its model
+        # 13: a stronger-engineer entry gives the stronger engineer its model
         reset_outputs()
-        stop_pr(12)
-        cfg = config_for('fallback.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
-        r, session = start('start', tree, brief('stop12.md',
-                                                'The event is STOP sonnet-fallback on o/r#12\n'),
+        rejected_pr(12)
+        cfg = config_for('stronger.toml', 'stronger-engineer', [(FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_rejected,
                            '--parent', 'none', '--agent', 'senior-engineer', '--detach',
                            '--pull-request', 'o/r#12', REPO_OWNER_CONFIG=cfg)
         at, _prompt, _config = words()
-        expect('capabilities: a senior-fallback entry gives the STOP senior its model',
+        expect('capabilities: a stronger-engineer entry gives the stronger engineer its model',
                (r.returncode, read_session(session)['model'], model_word(at),
                 read_tmp('claude-runs'),
-                f'Model choice for senior-fallback: {FLASH_EARLIER} ran.'
+                f'Model choice for stronger-engineer: {FLASH_EARLIER} ran.'
                 in read_tmp('comments.log')),
                (0, FLASH_EARLIER, FLASH_EARLIER, '', True))
 
-        # 13: a senior-fallback start needs detach and pull request
+        # 14: a stronger-engineer start needs detach and pull request
         reset_outputs()
-        stop_pr(13)
-        r = run('start', tree, brief('stop13.md',
-                                     'The event is STOP sonnet-fallback on o/r#13\n'),
+        rejected_pr(13)
+        r = run('start', tree, brief_rejected,
                 '--parent', 'none', '--agent', 'senior-engineer', '--pull-request', 'o/r#13')
-        expect('capabilities: a senior-fallback start needs detach and pull request',
+        expect('capabilities: a stronger-engineer start needs detach and pull request',
                (r.returncode, r.stderr.split('\n')[0]),
-               (1, 'opencode_junior: a senior-fallback senior needs --detach and --pull-request'))
+               (1, 'opencode_junior: a stronger-engineer senior needs --detach and --pull-request'))
 
-        # 14: a senior-fallback senior is refused for a pass or a seat
+        # 15: a stronger-engineer senior is refused for a pass or a seat
         reset_outputs()
-        stop_pr(14)
-        brief14 = brief('stop14.md', 'The event is STOP sonnet-fallback on o/r#14\n')
+        rejected_pr(14)
+        brief14 = brief('rejected14.md',
+                        'The event is the second rejection of its work on o/r#14: two reviews '
+                        'of the same kind rejected it.\n')
         refused_for = []
         with temp_env(env):
             for attribute in ('swept_by', 'requested_by', 'seat_session'):
@@ -11993,27 +12039,282 @@ sys.exit(1)
                 setattr(args, attribute, 'ses_' + '1' * 26)
                 err = raised(lambda args=args: run_start(args))
                 refused_for.append(str(err) if isinstance(err, SeniorRefused) else repr(err))
-        expect('capabilities: a senior-fallback senior is refused for a pass or a seat',
-               refused_for, ['senior-fallback senior refused: a pass starts it'] * 3)
+        expect('capabilities: a stronger-engineer senior is refused for a pass or a seat',
+               refused_for, ['stronger-engineer senior refused: a pass starts it'] * 3)
 
-        # 15: the senior-fallback guards run for whatever model it lists
+        # 15b: the stronger-engineer guards run for whatever model it lists
         reset_outputs()
-        stop_pr(15)
+        write_pr(15, comments={'nodes': [
+            plan_comment(1, 15, '# Plan review of'),
+            plan_comment(2, 15, '# Plan re-review of'),
+            {'createdAt': '2026-01-01T03:00:00Z',
+             'body': 'Model choice for stronger-engineer: x ran.', 'author': member}]})
         started_at = utc_now()
         for index in range(10):
             write_session(session_id(100 + index), pull_request='o/r#15',
                           model=FLASH_EARLIER, started=started_at, exit=0,
                           status='ended', agent='senior-engineer')
-        cfg = config_for('fallback-guard.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
-        r = run('start', tree, brief('stop15.md',
-                                     'The event is STOP sonnet-fallback on o/r#15\n'),
+        cfg = config_for('stronger-guard.toml', 'stronger-engineer', [(FLASH_EARLIER, True)])
+        r = run('start', tree, brief_rejected,
                 '--parent', 'none', '--agent', 'senior-engineer', '--detach',
                 '--pull-request', 'o/r#15', REPO_OWNER_CONFIG=cfg)
         lifts = utc_stamp(parse_utc(started_at) + datetime.timedelta(hours=24))
-        expect('capabilities: the senior-fallback guards run for whatever model it lists',
+        expect('capabilities: the stronger-engineer guards run for whatever model it lists',
                (r.returncode, r.stderr.split('\n')[0]),
-               (2, 'opencode_junior: senior-fallback senior refused: 10 senior-fallback seniors '
-                   f'started on o/r#15 in 24 hours; the limit lifts at {lifts}'))
+               (2, 'opencode_junior: stronger-engineer senior refused: 10 stronger-engineer '
+                   f'seniors started on o/r#15 in 24 hours; the limit lifts at {lifts}'))
+
+        # 15c: two rejected final reviews select stronger-engineer
+        reset_outputs()
+        write_pr(114, comments={'nodes': []}, reviews={'nodes': [
+            final_review_entry(1, 114), final_review_entry(2, 114)]})
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#114')
+        expect('capabilities: two rejected final reviews select stronger-engineer',
+               (r.returncode, read_session(session)['model'],
+                f'Model choice for stronger-engineer: {CLAUDE_SONNET} ran.'
+                in read_tmp('comments.log')),
+               (0, CLAUDE_SONNET, True))
+
+        # 15d: one plan and one final rejection do not select it
+        reset_outputs()
+        write_pr(115, comments={'nodes': [plan_comment(1, 115, '# Plan review of')]},
+                 reviews={'nodes': [final_review_entry(2, 115)]})
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#115')
+        expect('capabilities: one plan and one final rejection do not select stronger-engineer',
+               (r.returncode, read_session(session)['model'],
+                f'Model choice for senior-engineer: {FLASH} ran.' in read_tmp('comments.log')),
+               (0, FLASH, True))
+
+        # 15e: a repeat plan review that finds only something new counts
+        reset_outputs()
+        repeat = {'createdAt': '2026-01-01T02:00:00Z',
+                  'body': '# Plan re-review of o/r#116\n\nI found only a new thing in a part the '
+                          'last fix did not touch.\n\n**Verdict:** hand off after the blocking '
+                          'items\n',
+                  'author': member}
+        write_pr(116, comments={'nodes': [plan_comment(1, 116, '# Plan review of'), repeat]})
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#116')
+        expect('capabilities: a repeat plan review that finds only something new counts',
+               (r.returncode, read_session(session)['model']), (0, CLAUDE_SONNET))
+
+        # 15f: a dismissed rejection followed by a second rejection makes the lane due
+        reset_outputs()
+        dismissed = {'submittedAt': '2026-01-01T01:00:00Z',
+                     'body': plan_review(117, '# Plan review of'),
+                     'author': member, 'state': 'DISMISSED', 'commit': {'oid': '0' * 40}}
+        write_pr(117, comments={'nodes': [plan_comment(2, 117, '# Plan re-review of')]},
+                 reviews={'nodes': [dismissed]})
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#117')
+        expect('capabilities: a dismissed rejection followed by a second rejection makes the '
+               'lane due',
+               (r.returncode, read_session(session)['model']), (0, CLAUDE_SONNET))
+
+        # 15g: a public security lane with two rejections starts the stronger engineer
+        reset_outputs()
+        yes_body = '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\nSecurity: yes (a token)\n'
+        rejected_pr(118, body=yes_body)
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#118')
+        expect('capabilities: a public security lane with two rejections starts the stronger '
+               'engineer',
+               (r.returncode, read_session(session)['model']), (0, CLAUDE_SONNET))
+
+        # 15h: a private security lane is refused by private_reason
+        reset_outputs()
+        rejected_pr(119, body=yes_body)
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/private#119')
+        expect('capabilities: a private security lane is refused by private_reason',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (2, 'opencode_junior: senior refused: its body says Security: yes, and its '
+                   'repository is private; the principal starts the senior of a private report'))
+
+        # 15i: an ordinary fallback runs when no stronger model can answer
+        reset_outputs()
+        rejected_pr(120)
+        cfg = config_for('stronger-none.toml', 'stronger-engineer', [(CLAUDE_SONNET, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#120',
+                           REPO_OWNER_CONFIG=cfg)
+        os.unlink(usage)
+        at, prompt, _config = words()
+        waiting = ('no entry for stronger-engineer can answer: claude-code/claude-sonnet-5.6: '
+                   'the Claude subscription allowance is used up')
+        status = run('status')
+        expect('capabilities: an ordinary fallback runs when no stronger model can answer',
+               (r.returncode, read_session(session)['model'],
+                f'The stronger engineer cannot answer: {waiting}. The ordinary engineer goes '
+                f'on. Model choice for senior-engineer: {FLASH} ran.' in read_tmp('comments.log'),
+                ORDINARY_NOTE in prompt, STRONGER_NOTE in prompt,
+                f'start wait o/r#120 {waiting}' in status.stdout),
+               (0, FLASH, True, True, False, True))
+
+        # 15j: a standing Claude Code login hold makes the ordinary fallback run
+        reset_outputs()
+        rejected_pr(121)
+        login_path = os.path.join(state_home, 'claude-login.json')
+        write(login_path, json.dumps({'since': utc_now()}))
+        try:
+            r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                               'senior-engineer', '--detach', '--pull-request', 'o/r#121')
+            at, prompt, _config = words()
+            status = run('status')
+        finally:
+            os.unlink(login_path)
+        waiting = 'the Claude Code login is held'
+        expect('capabilities: a login hold makes the ordinary fallback run',
+               (r.returncode, read_session(session)['model'],
+                f'The stronger engineer cannot answer: {waiting}. The ordinary engineer goes '
+                f'on. Model choice for senior-engineer: {FLASH} ran.' in read_tmp('comments.log'),
+                ORDINARY_NOTE in prompt,
+                f'start wait o/r#121 {waiting}' in status.stdout),
+               (0, FLASH, True, True, True))
+
+        # 15k: a second ordinary fallback start on a lane where one runs is refused
+        reset_outputs()
+        rejected_pr(122)
+        cfg = config_for('stronger-none-2.toml', 'stronger-engineer', [(CLAUDE_SONNET, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        running_session = session_id(1220)
+        write_session(running_session, status='running', agent='senior-engineer',
+                      pull_request='o/r#122', model=FLASH)
+        lock_path = os.path.join(sessions, running_session + '.lock')
+        held_lock = take_lock(lock_path)
+        try:
+            r = run('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                    'senior-engineer', '--detach', '--pull-request', 'o/r#122',
+                    REPO_OWNER_CONFIG=cfg)
+        finally:
+            os.close(held_lock)
+            os.unlink(lock_path)
+            os.unlink(state_file(running_session))
+            os.unlink(usage)
+        expect('capabilities: a second ordinary fallback start is refused by the lock',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (2, 'opencode_junior: stronger-engineer senior refused: a senior already runs '
+                   'or waits on o/r#122'))
+
+        # 15l: an exhausted lane with no model is not started
+        reset_outputs()
+        def exhausted_comments(number, extra=()):
+            return {'nodes': [
+                plan_comment(1, number, '# Plan review of'),
+                plan_comment(2, number, '# Plan re-review of'),
+                {'createdAt': '2026-01-01T03:00:00Z',
+                 'body': 'Model choice for stronger-engineer: x ran.', 'author': member},
+                plan_comment(4, number, '# Plan review of'),
+                plan_comment(5, number, '# Plan re-review of'),
+                *extra]}
+        write_pr(123, comments=exhausted_comments(123))
+        cfg = config_for('stronger-none-3.toml', 'stronger-engineer', [(CLAUDE_SONNET, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/r#123', REPO_OWNER_CONFIG=cfg)
+        os.unlink(usage)
+        marks = []
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                mark = read_state(os.path.join(sessions, name))
+                if isinstance(mark, dict) and mark.get('target') == 'o/r#123':
+                    marks.append((mark.get('capability'), mark.get('target')))
+        expect('capabilities: an exhausted lane with no model waits, with no ordinary fallback',
+               (r.returncode,
+                r.stderr.split('\n')[0].startswith(
+                    'opencode_junior: no entry for stronger-engineer can answer: '),
+                read_tmp('claude-runs'), read_tmp('comments.log'), marks),
+               (2, True, '', '', [('stronger-engineer', 'o/r#123')]))
+
+        # 15m: a takeover comment and two rejections after it are refused
+        reset_outputs()
+        write_pr(124, comments=exhausted_comments(124))
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/r#124')
+        expect('capabilities: a lane with a takeover and two rejections after it is refused',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (2, 'opencode_junior: sonnet senior refused: the stronger engineer was rejected '
+                   'twice; the pull request goes to calef as an Ask'))
+
+        # 15n: a second takeover does not reset the rejections
+        reset_outputs()
+        write_pr(125, comments={'nodes': [
+            plan_comment(1, 125, '# Plan review of'),
+            plan_comment(2, 125, '# Plan re-review of'),
+            {'createdAt': '2026-01-01T03:00:00Z',
+             'body': 'Model choice for stronger-engineer: x ran.', 'author': member},
+            plan_comment(4, 125, '# Plan review of'),
+            {'createdAt': '2026-01-01T05:00:00Z',
+             'body': 'Model choice for stronger-engineer: y ran.', 'author': member},
+            plan_comment(6, 125, '# Plan re-review of')]})
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/r#125')
+        expect('capabilities: a second takeover does not reset the rejections',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (2, 'opencode_junior: sonnet senior refused: the stronger engineer was rejected '
+                   'twice; the pull request goes to calef as an Ask'))
+
+        # 15o: a lasting Waiting retries once with tried empty before any fallback
+        reset_outputs()
+        rejected_pr(126)
+        write_session(session_id(1260), pull_request='o/r#126', model=CLAUDE_SONNET,
+                      started=utc_now(), exit='launcher error', status='ended',
+                      agent='senior-engineer')
+        cfg = config('stronger-runs.toml',
+                     '[[models.capabilities.stronger-engineer]]\n'
+                     f'model = "{CLAUDE_SONNET}"\nnon_public = true\nruns = 1\n')
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#126',
+                           REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a lasting Waiting retries once with tried empty before any '
+               'fallback',
+               (r.returncode, read_session(session)['model'],
+                f'Model choice for stronger-engineer: {CLAUDE_SONNET} ran.'
+                in read_tmp('comments.log')),
+               (0, CLAUDE_SONNET, True))
+
+        # 15p: a ruling after exhaustion starts a new allowance, a provisional one does not
+        reset_outputs()
+        ruling_comment = {'createdAt': '2026-01-01T06:00:00Z', 'body': 'Ruling: go on.',
+                          'author': member}
+        write_pr(127, comments=exhausted_comments(127, [ruling_comment]))
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#127')
+        after_ruling = (r.returncode, read_session(session)['model'])
+        reset_outputs()
+        write_pr(128, comments=exhausted_comments(128, [
+            ruling_comment, plan_comment(7, 128, '# Plan review of')]))
+        r, session = start('start', tree, brief_rejected, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#128')
+        one_after = (r.returncode, read_session(session)['model'])
+        reset_outputs()
+        provisional = {'createdAt': '2026-01-01T06:00:00Z',
+                       'body': 'Ruling: go on (provisional).', 'author': member}
+        write_pr(130, comments=exhausted_comments(130, [provisional]))
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/r#130')
+        provisional_refused = (r.returncode, r.stderr.split('\n')[0])
+        reset_outputs()
+        write_pr(131, comments=exhausted_comments(131, [
+            ruling_comment, plan_comment(7, 131, '# Plan review of'),
+            plan_comment(8, 131, '# Plan re-review of')]))
+        r = run('start', tree, brief_rejected, '--parent', 'none', '--agent', 'senior-engineer',
+                '--detach', '--pull-request', 'o/r#131')
+        two_after = (r.returncode, r.stderr.split('\n')[0])
+        expect('capabilities: a ruling after exhaustion starts a new allowance and a '
+               'provisional one does not',
+               (after_ruling, one_after, provisional_refused, two_after),
+               ((0, CLAUDE_SONNET), (0, CLAUDE_SONNET),
+                (2, 'opencode_junior: sonnet senior refused: the stronger engineer was rejected '
+                    'twice; the pull request goes to calef as an Ask'),
+                (2, 'opencode_junior: sonnet senior refused: the stronger engineer was rejected '
+                    'twice; the pull request goes to calef as an Ask')))
 
         # 16: a run that ended well does not use up its entry
         reset_outputs()
@@ -12245,6 +12546,8 @@ sys.exit(1)
             defaults[role] = (entry['model'], entry['effort'])
         expect('capabilities: the shipped defaults give each role the same model',
                defaults, {role: (routes[role], None) for role in ROLES})
+        expect('capabilities: the shipped defaults give the stronger engineer its model',
+               mc.entries('stronger-engineer', env={})[0]['model'], CLAUDE_SONNET)
 
         # 25: a capability read failure refuses before admission
         reset_outputs()
@@ -12520,10 +12823,11 @@ sys.exit(1)
         # 32: a queued senior start whose read fails is put back
         reset_outputs()
         hold_slot()
-        stop_pr(32)
+        rejected_pr(32)
         r, _session = start('start', tree,
-                            brief('stop32.md',
-                                  'The event is STOP sonnet-fallback on o/r#32\n'),
+                            brief('rejected32.md',
+                                  'The event is the second rejection of its work on o/r#32: two '
+                                  'reviews of the same kind rejected it.\n'),
                             '--parent', 'none', '--agent', 'senior-engineer', '--detach',
                             '--pull-request', 'o/r#32',
                             AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
@@ -14393,14 +14697,21 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
     member = {'__typename': 'User', 'login': 'member'}
     app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
     outsider = {'__typename': 'User', 'login': 'stranger'}
-    stop = 'STOP sonnet-fallback'
+    reviewer = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
+    plan_review = ('# Plan review of o/r#2\n\n'
+                   '**Verdict:** hand off after the blocking items\n')
+    re_plan_review = ('# Plan re-review of o/r#2\n\n'
+                      '**Verdict:** hand off after the blocking items\n')
     body = '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\nSecurity: no\n'
 
     def when(hour):
         return f'2026-01-01T{hour:02d}:00:00Z'
 
-    def said(hour, text, author=member):
-        return {'createdAt': when(hour), 'body': text, 'author': author}
+    def said(hour, text, author=member, url=None):
+        entry = {'createdAt': when(hour), 'body': text, 'author': author}
+        if url is not None:
+            entry['url'] = url
+        return entry
 
     def raises_failure(thunk):
         try:
@@ -14409,8 +14720,15 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             return str(err)
         return None
 
-    def reviewed(hour, text, author=member):
-        return {'submittedAt': when(hour), 'body': text, 'author': author}
+    def reviewed(hour, text, author=member, url=None, commit=None, state='COMMENTED'):
+        entry = {'submittedAt': when(hour), 'body': text, 'author': author}
+        if url is not None:
+            entry['url'] = url
+        if commit is not None:
+            entry['commit'] = {'oid': commit}
+        if state is not None:
+            entry['state'] = state
+        return entry
 
     def listed(key, values, total=None):
         return {'totalCount': len(values) if total is None else total,
@@ -14421,7 +14739,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 'lastEditedAt': None, 'createdAt': when(0), 'author': member,
                 'labels': listed('name', []), 'files': listed('path', []),
                 'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
-                'comments': {'nodes': [said(1, stop)] if comments is None else list(comments)},
+                'comments': {'nodes': [said(1, plan_review), said(2, re_plan_review)]
+                             if comments is None else list(comments)},
                 'reviews': {'nodes': list(reviews)},
                 'timelineItems': {'nodes': []}}
         node.update(changes)
@@ -14576,7 +14895,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             def session_file(session, **fields):
                 write_state(session_path(session, '.json'), dict(fields, session=session))
 
-            none = 'no trusted STOP sonnet-fallback line'
+            none = 'no two rejections of the same kind'
             issue = {'number': 156, 'repository': {'nameWithOwner': 'nifeos/agent_workflow'},
                      'labels': listed('name', [])}
             draft = 'it is not an open draft'
@@ -14779,7 +15098,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 put_repo=put_repo, read=read, forget=forget, words_of=words_of, run=run,
                 start=start, until=until, ended=ended, rows=rows, said_by=said_by,
                 refused=refused, proof=proof, lock_free=lock_free, session_file=session_file,
-                states_dir=states_dir, member=member, app=app, outsider=outsider, stop=stop,
+                states_dir=states_dir, member=member, app=app, outsider=outsider,
+                reviewer=reviewer, plan_review=plan_review, re_plan_review=re_plan_review,
                 body=body, when=when, said=said, raises_failure=raises_failure, reviewed=reviewed,
                 listed=listed, pull=pull, issue=issue, draft=draft, ours=ours, asked=asked,
                 none=none, secure=secure, lane=lane, lane_body=lane_body, secured=secured,
@@ -14811,7 +15131,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 
 
 def selftest_sonnet_senior_1(expect):
-    """The Sonnet senior's start, exact command, identity, and plan review."""
+    """The stronger engineer's start, exact command, identity, and plan review."""
     with selftest_sonnet_senior_fixtures() as f:
         # 1: the start, and 12 and 13 from the same run
         f.put(1, f.pull())
@@ -14840,10 +15160,11 @@ def selftest_sonnet_senior_1(expect):
                 '--allowedTools', tools])
         agent = owner.group(2) if owner else None
         brief_text = f.read('brief.md')
-        expect('sonnet 12 the notes above the brief', f.read('stdin').split('\n')[1:6],
+        expect('sonnet 12 the notes above the brief', f.read('stdin').split('\n')[1:7],
                [owner_note(local_host(), agent, 'claude-code'),
                 trailer_note('Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'),
                 SENIOR_NOTE.format(name='Sonnet'),
+                STRONGER_NOTE,
                 task_note('senior-engineer', *f.ids.launch_step('senior-engineer', brief_text),
                           brief_text),
                 SCRATCH_NOTE])
@@ -14936,28 +15257,39 @@ def selftest_sonnet_senior_1(expect):
 
 
 def selftest_sonnet_senior_2(expect):
-    """The STOP line, its author, the security lane and the pull request itself."""
+    """Two rejections of the same kind, their authors, the security lane and the pull request
+    itself."""
     with selftest_sonnet_senior_fixtures() as f:
-        # 2: no STOP
+        # 2: no two rejections
         f.put(2, f.pull(comments=[]))
         f.forget('runs')
         before = len(f.ids.read_rows(f.ids.default_ledger()))
         r, session = f.start('o/r#2')
-        expect('sonnet 2 with no STOP nothing starts',
+        expect('sonnet 2 with no two rejections nothing starts',
                (f.said_by(r), f.read('runs'), f.rows(),
                 len(f.ids.read_rows(f.ids.default_ledger())) - before, session),
-               (f.refused('no trusted STOP sonnet-fallback line'), '', (0, 0), 0, None))
+               (f.refused('no two rejections of the same kind'), '', (0, 0), 0, None))
 
-        # 3: who may write the STOP, and where
-        expect('sonnet 3 the STOP line and its author',
-               [f.proof(f.pull(comments=[f.said(1, f.stop, f.app)])),
-                f.proof(f.pull(comments=[f.said(1, f.stop, f.app),
-                                     f.said(2, 'WAITING plan-review o/r#2', f.app)])),
-                f.proof(f.pull(comments=[f.said(1, f.stop, f.outsider)])),
-                f.proof(f.pull(comments=[f.said(1, f'```\n{f.stop}\n```')])),
-                f.proof(f.pull(comments=[], body=f.body + f.stop + '\n')),
-                f.proof(f.pull(comments=[f.said(1, f.stop + ' is what the shepherd writes')]))],
-               [None, 'it waits on plan-review o/r#2', f.none, f.none, f.none, f.none])
+        # 3: who may write a rejection, and where
+        good = [f.said(1, f.plan_review), f.said(2, f.re_plan_review)]
+        expect('sonnet 3 two rejections and their authors',
+               [f.proof(f.pull(comments=good)),
+                f.proof(f.pull(comments=[f.said(1, f.plan_review, f.app),
+                                          f.said(2, f.re_plan_review, f.app)])),
+                f.proof(f.pull(comments=[f.said(1, f.plan_review, f.app),
+                                          f.said(2, f.re_plan_review, f.app),
+                                          f.said(3, 'WAITING plan-review o/r#2', f.app)])),
+                f.proof(f.pull(comments=[f.said(1, f.plan_review, f.outsider),
+                                          f.said(2, f.re_plan_review, f.outsider)])),
+                f.proof(f.pull(comments=[], body=f.body + f.plan_review + f.re_plan_review)),
+                f.proof(f.pull(comments=[f.said(1, f.plan_review),
+                                          f.said(2, f.plan_review.replace(
+                                              'hand off after the blocking items',
+                                              'merge as is'))])),
+                f.proof(f.pull(comments=[f.said(1, f.plan_review),
+                                          f.said(2, f.re_plan_review.replace(
+                                              '# Plan re-review of', '# Review of'))]))],
+               [None, None, 'it waits on plan-review o/r#2', f.none, f.none, f.none, f.none])
 
         # 4: a security lane: the class picks the reviewers, not the Sonnet proof
         expect('sonnet 4 a security lane is not refused',
@@ -14973,18 +15305,23 @@ def selftest_sonnet_senior_2(expect):
                None)
 
         # 5: the state of the pull request
+        two = [f.said(1, f.plan_review), f.said(2, f.re_plan_review)]
         expect('sonnet 5 the pull request itself',
                [f.proof(f.pull(body=f.body.replace('`none`', '`claude-code@h/x`'))),
                 f.proof(f.pull(state='CLOSED')), f.proof(f.pull(isDraft=False)),
                 f.proof(f.pull(isCrossRepository=True)), f.proof(f.pull(author=f.outsider)),
                 f.proof(f.pull(labels=f.listed('name', ['needs-architect']))),
                 f.proof(f.pull(labels=f.listed('name', ['needs-owner']))),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')])),
-                f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'), f.said(2, f.stop)])),
+                f.proof(f.pull(comments=[*two, f.said(3, 'Ask: which way?')])),
                 f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'),
-                                     f.said(2, '## Ruling\n\ngo'), f.said(3, f.stop)])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')],
-                           reviews=[f.reviewed(3, '## Rulings read')]))],
+                                         f.said(2, f.plan_review),
+                                         f.said(3, f.re_plan_review)])),
+                f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'),
+                                         f.said(2, '## Ruling\n\ngo'),
+                                         f.said(3, f.plan_review),
+                                         f.said(4, f.re_plan_review)])),
+                f.proof(f.pull(comments=[*two, f.said(3, 'Ask: which way?')],
+                           reviews=[f.reviewed(4, '## Rulings read')]))],
                ['its owner line names claude-code@h/x', f.draft, f.draft, f.ours, f.ours,
                 'it waits on needs-architect', 'it waits on needs-owner', f.asked, f.asked, None,
                 f.asked])
@@ -14995,30 +15332,31 @@ def selftest_sonnet_senior_2(expect):
 
         labelers = ({'__typename': 'Bot', 'login': 'github-actions'},
                     {'__typename': 'Bot', 'login': 'nife-smelter'})
-        ruled_comments = [f.said(1, f.stop), f.said(2, 'Ask: which way?'),
-                          f.said(3, 'Ruling: go on.')]
+        ask_said = f.said(3, 'Ask: which way?')
+        ruled_comments = [f.said(1, f.plan_review), f.said(2, f.re_plan_review),
+                          ask_said, f.said(4, 'Ruling: go on.')]
 
         def labeler_pull(comments, hour, actor, labels=('needs-architect',)):
             return f.pull(labels=f.listed('name', list(labels)), comments=comments,
                           timelineItems={'nodes': [label_event(hour, actor)]})
 
         expect('sonnet 5 a labeler relabel after a ruled Ask',
-               [f.proof(labeler_pull(ruled_comments, 4, labeler)) for labeler in labelers]
+               [f.proof(labeler_pull(ruled_comments, 5, labeler)) for labeler in labelers]
                + [
-                   f.proof(labeler_pull([f.said(1, f.stop), f.said(2, 'Ask: which way?')], 3,
+                   f.proof(labeler_pull([f.said(1, f.plan_review),
+                                         f.said(2, f.re_plan_review), ask_said], 4,
                                         labelers[0])),
-                   f.proof(labeler_pull(ruled_comments, 2, labelers[0])),
-                   f.proof(labeler_pull(ruled_comments, 4, f.member)),
-                   f.proof(labeler_pull(ruled_comments, 4,
+                   f.proof(labeler_pull(ruled_comments, 3, labelers[0])),
+                   f.proof(labeler_pull(ruled_comments, 5, f.member)),
+                   f.proof(labeler_pull(ruled_comments, 5,
                                         {'__typename': 'User', 'login': 'github-actions'})),
-                   f.proof(labeler_pull(ruled_comments, 4,
+                   f.proof(labeler_pull(ruled_comments, 5,
                                         {'__typename': 'Bot', 'login': None})),
                    f.proof(labeler_pull(
-                       [f.said(1, f.stop),
-                        dict(f.said(2, 'Ask: which way?'), lastEditedAt=f.when(4),
-                             editor=f.outsider),
-                        f.said(3, 'Ruling: go on.')], 4, labelers[0])),
-                   f.proof(labeler_pull(ruled_comments, 4, labelers[0],
+                       [f.said(1, f.plan_review), f.said(2, f.re_plan_review),
+                        dict(ask_said, lastEditedAt=f.when(5), editor=f.outsider),
+                        f.said(4, 'Ruling: go on.')], 5, labelers[0])),
+                   f.proof(labeler_pull(ruled_comments, 5, labelers[0],
                                         labels=('needs-architect', 'needs-bench'))),
                ],
                [None, None,
@@ -15042,30 +15380,31 @@ def selftest_sonnet_senior_2(expect):
                                       wait_trusted)],
                [False, False, False])
 
-        # 6: what followed the STOP
+        # 6: what followed the second rejection
         gone_junior, busy_junior, no_junior = ('ses_' + c * 26 for c in 'abc')
         f.session_file(gone_junior, status='ended', exit=0)
         f.session_file(busy_junior, status='running')
         held = take_lock(session_path(busy_junior, '.lock'))
+        base = [f.said(1, f.plan_review), f.said(2, f.re_plan_review)]
         try:
             wait = 'WAITING plan-review o/r#2'
             after = [
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, wait)])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, f'WAITING junior {busy_junior}')])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, wait)],
-                           reviews=[f.reviewed(3, '# Plan review of o/r#2\n\nfine')])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, f'WAITING junior {gone_junior}')])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(
-                    2, f'WAITING junior-start {gone_junior} on o/r#2')])),
-                f.proof(f.pull(comments=[f.said(1, f.stop), f.said(
-                    2, f'WAITING junior-start {no_junior} on o/r#2')]))]
+                f.proof(f.pull(comments=[*base, f.said(3, wait)])),
+                f.proof(f.pull(comments=[*base, f.said(3, f'WAITING junior {busy_junior}')])),
+                f.proof(f.pull(comments=[*base, f.said(3, wait)],
+                           reviews=[f.reviewed(4, '# Plan review of o/r#2\n\nfine')])),
+                f.proof(f.pull(comments=[*base, f.said(3, f'WAITING junior {gone_junior}')])),
+                f.proof(f.pull(comments=[*base, f.said(
+                    3, f'WAITING junior-start {gone_junior} on o/r#2')])),
+                f.proof(f.pull(comments=[*base, f.said(
+                    3, f'WAITING junior-start {no_junior} on o/r#2')]))]
         finally:
             os.close(held)
-        expect('sonnet 6 a stale or answered STOP', after,
+        expect('sonnet 6 a stale or answered rejection', after,
                ['it waits on plan-review o/r#2', f'it waits on junior {busy_junior}', None,
                 None, None, f'it waits on junior-start {no_junior} on o/r#2'])
 
-        ruling_comment = {'user': f.member, 'created_at': '2026-01-01T03:00:00Z',
+        ruling_comment = {'user': f.member, 'created_at': '2026-01-01T04:00:00Z',
                           'body': 'Ruling: go on.', 'node_id': 'C_1'}
         ruling_edit = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
                        'author': {'__typename': 'User', 'login': 'member'}, 'editor': None}
@@ -15075,8 +15414,8 @@ def selftest_sonnet_senior_2(expect):
             json.dump([ruling_comment], stream)
         with open(edits_file, 'w') as stream:
             json.dump({'C_1': ruling_edit}, stream)
-        ruling_pull = f.pull(comments=[f.said(1, f.stop),
-                                       f.said(2, 'WAITING ruling on nifeos/r#2')])
+        ruling_pull = f.pull(comments=[*base,
+                                       f.said(3, 'WAITING ruling on nifeos/r#2')])
         ruling_after = [f.proof(ruling_pull)]
         with open(comments_file, 'w') as stream:
             json.dump([], stream)
@@ -15084,16 +15423,16 @@ def selftest_sonnet_senior_2(expect):
         with open(comments_file, 'w') as stream:
             json.dump([ruling_comment], stream)
         with open(edits_file, 'w') as stream:
-            json.dump({'C_1': dict(ruling_edit, lastEditedAt='2026-01-01T04:00:00Z',
+            json.dump({'C_1': dict(ruling_edit, lastEditedAt='2026-01-01T05:00:00Z',
                                    editor={'__typename': 'User', 'login': 'stranger'})}, stream)
         ruling_after.append(f.proof(ruling_pull))
-        ruling_after.append(f.proof(f.pull(comments=[f.said(1, f.stop),
-                                                     f.said(2, 'WAITING o/r#2')])))
+        ruling_after.append(f.proof(f.pull(comments=[*base,
+                                                     f.said(3, 'WAITING o/r#2')])))
         with open(os.path.join(f.tmp, 'repos-nifeos-r-issues-3.json'), 'w') as stream:
-            json.dump({'state': 'closed', 'closed_at': '2026-01-01T02:00:00Z',
-                       'pull_request': {'merged_at': '2026-01-01T02:00:00Z'}}, stream)
+            json.dump({'state': 'closed', 'closed_at': '2026-01-01T03:00:00Z',
+                       'pull_request': {'merged_at': '2026-01-01T03:00:00Z'}}, stream)
         ruling_after.append(f.proof(f.pull(comments=[
-            f.said(1, f.stop), f.said(2, 'WAITING o/r#2 on nifeos/r#3')])))
+            *base, f.said(3, 'WAITING o/r#2 on nifeos/r#3')])))
         f.forget('rest-2-comments?per_page=100.json', 'item-edits.json',
                  'repos-nifeos-r-issues-3.json')
         expect('sonnet 6 a ruling wait and a self wait', ruling_after,
@@ -15167,29 +15506,29 @@ def selftest_sonnet_senior_3(expect):
         expect('sonnet 8 the tenth start is allowed and the eleventh refused',
                (tenth, refused_eleventh), (None, limited('o/r#8')))
 
-        # 8b: one more start for a merge as is final review on the head
+        # 8b: one more start for a posted review on the head
         head = 'a' * 40
         review = {'submittedAt': f.when(2), 'author': f.member, 'state': 'APPROVED',
                   'commit': {'oid': head},
                   'body': f'# Review of o/r#12\n\n**Verdict:** merge as is\n'}
-        merge_pull = f.pull(headRefOid=head, reviews=[review])
+        review_pull = f.pull(headRefOid=head, reviews=[review])
         started(10, pull_request='o/r#12')
-        merge_first = f.proof(merge_pull, 'o/r#12')
-        merge_second = f.proof(merge_pull, 'o/r#12')
+        review_first = f.proof(review_pull, 'o/r#12')
+        review_second = f.proof(review_pull, 'o/r#12')
         next_head = 'b' * 40
         next_pull = f.pull(
             headRefOid=next_head,
             reviews=[dict(review, commit={'oid': next_head},
                           body=f'# Review of o/r#12\n\n**Verdict:** merge as is\n')])
-        merge_new_head = f.proof(next_pull, 'o/r#12')
-        used = (merge_as_is_used('o/r#12', head),
-                merge_as_is_used('o/r#12', next_head),
+        review_new_head = f.proof(next_pull, 'o/r#12')
+        used = (exempt_start_used('o/r#12', head),
+                exempt_start_used('o/r#12', next_head),
                 senior_starts('o/r#12', 24, CLAUDE_SONNET))
-        expect('sonnet 8b a merge as is final review allows one more start on its head',
-               (merge_first, merge_second, merge_new_head, used),
+        expect('sonnet 8b a posted review on the head allows one more start',
+               (review_first, review_second, review_new_head, used),
                (None, limited('o/r#12'), None, (True, True, 10)))
 
-        # 8c: a verdict that asks for changes is still refused
+        # 8c: a posted review whose verdict asks for changes is allowed
         changes_head = 'c' * 40
         changes_pull = f.pull(
             headRefOid=changes_head,
@@ -15197,34 +15536,46 @@ def selftest_sonnet_senior_3(expect):
                           body=f'# Review of o/r#13\n\n**Verdict:** merge after the '
                                f'should-fix items\n')])
         started(10, pull_request='o/r#13')
-        expect('sonnet 8c a verdict that asks for changes is still refused',
-               f.proof(changes_pull, 'o/r#13'), limited('o/r#13'))
+        expect('sonnet 8c a verdict that asks for changes is allowed',
+               f.proof(changes_pull, 'o/r#13'), None)
 
         # 8d: the limit line without a readable start time, and the claim
         f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
                        pull_request='o/r#14', started='not a time', status='ended', exit=0)
         window = senior_starts_window('o/r#14', 24, CLAUDE_SONNET)
         no_lift = senior_limit_text('o/r#14', 'Sonnet', 24, 10, None)
-        owner = merge_as_is_owner('o/r#12', head)
-        claims = (merge_as_is_claim('o/r#12', head, 'ses_other'),
-                  merge_as_is_claim('o/r#12', head, owner))
-        releases = (merge_as_is_release('o/r#12', head, 'ses_other'),
-                    merge_as_is_release('o/r#12', head, owner),
-                    merge_as_is_used('o/r#12', head))
+        owner = exempt_start_owner('o/r#12', head)
+        claims = (exempt_start_claim('o/r#12', head, 'ses_other'),
+                  exempt_start_claim('o/r#12', head, owner))
+        releases = (exempt_start_release('o/r#12', head, 'ses_other'),
+                    exempt_start_release('o/r#12', head, owner),
+                    exempt_start_used('o/r#12', head))
         expect('sonnet 8d the limit line without a lift time and the claim',
                (window, no_lift, claims, releases),
                ((1, None), '10 Sonnet seniors started on o/r#14 in 24 hours',
                 (False, True), (False, True, False)))
 
-        # 8e: the final review rule
+        # 8e: the posted review head rules
         fallback = load_sonnet_fallback()
-        def node_of(reviews, **changes):
+
+        def node_of(reviews, comments=(), **changes):
             return dict({'headRefOid': 'd' * 40,
+                         'comments': {'nodes': list(comments)},
                          'reviews': {'nodes': reviews}}, **changes)
+
+        def wait_trusted(author):
+            return author == f.member
+
+        def review_trusted(author):
+            return author in (f.member, f.reviewer)
+
         good = {'submittedAt': f.when(2), 'author': f.member, 'state': 'APPROVED',
                 'commit': {'oid': 'd' * 40},
                 'body': '# Review of x\n\n**Verdict:** merge as is\n'}
-        heads = [fallback.merge_as_is_head(node, lambda author: True) for node in (
+        plan_comment = f.said(2, f.plan_review)
+        takeover = f.said(3, 'Model choice for stronger-engineer: x ran.')
+        code_choice = f.said(3, 'Model choice for code-review: x ran.')
+        heads = [fallback.posted_review_head(node, wait_trusted, review_trusted) for node in (
             node_of([good]),
             node_of([None, good]),
             node_of([]),
@@ -15237,15 +15588,27 @@ def selftest_sonnet_senior_3(expect):
             node_of([dict(good, submittedAt=None, state='PENDING')]),
             node_of([dict(good, submittedAt=None)]),
             node_of([dict(good, state='PENDING')]),
+            node_of([], [plan_comment]),
+            node_of([], [plan_comment, takeover]),
+            node_of([good], [takeover]),
+            node_of([good], [code_choice]),
+            node_of([good], [f.said(3, 'Model choice for code-review: x ran.', f.outsider)]),
             None,
         )]
         def broken_trust(author):
             raise ValueError('no trust')
-        heads.append(fallback.merge_as_is_head(node_of([good]), broken_trust))
-        heads.append(fallback.merge_as_is_head(node_of([good]), lambda author: False))
-        expect('sonnet 8e merge as is head rules', heads,
-               ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40,
-                None, None, None, None, None, None])
+        try:
+            fallback.posted_review_head(node_of([good]), wait_trusted, broken_trust)
+            broken = False
+        except ValueError:
+            broken = True
+        heads.append(fallback.posted_review_head(node_of([good]), wait_trusted,
+                                                 lambda author: False))
+        expect('sonnet 8e posted review head rules',
+               (heads, broken),
+               (['d' * 40, 'd' * 40, None, None, None, 'd' * 40, None, 'd' * 40,
+                 None, None, None, 'd' * 40, None, None, 'd' * 40, 'd' * 40, None, None],
+                True))
 
         # 8f: a limit check whose proof read fails still refuses with the limit
         started(10, pull_request='o/r#16')
@@ -15262,7 +15625,7 @@ def selftest_sonnet_senior_3(expect):
             reviews=[dict(review, commit={'oid': blocked_head},
                           body='# Review of o/r#17\n\n**Verdict:** merge as is\n')])
         started(10, pull_request='o/r#17')
-        os.makedirs(merge_as_is_mark('o/r#17', blocked_head))
+        os.makedirs(exempt_start_mark('o/r#17', blocked_head))
         expect('sonnet 8g a marker that cannot be written refuses the start',
                f.proof(blocked_pull, 'o/r#17'), limited('o/r#17'))
 
@@ -15290,18 +15653,18 @@ def selftest_sonnet_senior_3(expect):
         busy_fd = f.live(busy_session, agent='senior-engineer', worktree=f.tree,
                          pull_request='o/r#88', model=FLASH)
         first, failed_session = f.start('o/r#19')
-        held_after_failure = merge_as_is_used('o/r#19', late_head)
+        held_after_failure = exempt_start_used('o/r#19', late_head)
         f.gone_live(busy_session, busy_fd)
         second, second_session = f.start('o/r#19')
         second_state = f.ended(second_session)
-        kept_after_success = merge_as_is_used('o/r#19', late_head)
+        kept_after_success = exempt_start_used('o/r#19', late_head)
         expect('sonnet 8i a start that fails after proof releases the marker',
                (first.returncode != 0, failed_session, held_after_failure,
                 second.returncode, second_session is not None,
                 second_state.get('pull_request'), kept_after_success),
                (True, None, False, 0, True, 'o/r#19', True))
 
-        # 9: a queued entry whose STOP is superseded
+        # 9: a queued entry whose owner is superseded
         f.put(9, f.pull())
         f.put(10, f.pull())
         f.forget('runs')
@@ -15425,7 +15788,7 @@ def selftest_sonnet_senior_4(expect):
 
 
 def selftest_sonnet_senior_5(expect):
-    """From inside the senior, the STOP forms, a live or queued senior, and the start form."""
+    """From inside the senior, the hand-off and withdrawal forms, a live or queued senior, and the start form."""
     with selftest_sonnet_senior_fixtures() as f:
         f.put(1, f.pull())
         r, first = f.start('o/r#1')
@@ -15485,13 +15848,20 @@ def selftest_sonnet_senior_5(expect):
                       'session that started this one')))
         os.unlink(session_path(another, HAND_OFF))
 
-        # 17a: only a comment line that the pass sees too
-        stop_forms = [f.pull(comments=[], reviews=[f.reviewed(1, f.stop)]),
-                      f.pull(comments=[f.said(1, f'> {f.stop}')]),
-                      f.pull(comments=[f.said(1, f'- {f.stop}')]),
-                      f.pull(comments=[f.said(1, f'  {f.stop}  ')])]
-        expect('sonnet 17a only a comment line that is the STOP starts',
-               [f.proof(node, 'o/r#17') for node in stop_forms], [f.none, f.none, f.none, None])
+        # 17a: only two well-formed rejections start
+        plan_forms = [
+            f.pull(comments=[f.said(1, f.plan_review), f.said(2, f.re_plan_review)]),
+            f.pull(comments=[f.said(1, '  ' + f.plan_review),
+                             f.said(2, f.re_plan_review.replace('items\n', 'items.\n'))]),
+            f.pull(comments=[f.said(1, f.plan_review),
+                             f.said(2, f.re_plan_review + '**Verdict:** merge as is\n')]),
+            f.pull(comments=[f.said(1, f.plan_review),
+                             f.said(2, '\n\n\n' + f.re_plan_review)]),
+            f.pull(comments=[f.said(1, f.plan_review)]),
+        ]
+        expect('sonnet 17a only two well-formed rejections start',
+               [f.proof(node, 'o/r#17') for node in plan_forms],
+               [None, None, f.none, f.none, f.none])
 
         # 17b: a senior that runs or waits on the pull request
         f.put(18, f.pull())
@@ -15564,21 +15934,33 @@ def selftest_sonnet_senior_5(expect):
                                         if record['handle'] == handle), None))})()
         launcher = type('Launcher', (), {
             '__getattr__': lambda self, name: globals()[name]})()
-        stub = type('Stub', (), {'junior': launcher, 'clock': staticmethod(utc_clock)})()
+        trusted_reviewers = lambda: (triage, triage.trust.load_review_trust(
+            triage.config.load(), run=gh_read))
+        stub = types.SimpleNamespace(junior=launcher, clock=utc_clock,
+                                     review_trust=trusted_reviewers)
         found = {'session': 'ses_junior', 'worktree': f.tree, 'pull_request': 'o/r#17'}
 
-        def held_by_pass(text):
-            answer = type('Answer', (), {'labels': [], 'total': 1, 'comments': [text]})()
+        def held_by_pass(comments, reviews=()):
+            answer = types.SimpleNamespace(
+                labels=[], total=1, comments=[one['body'] for one in comments],
+                node={'comments': {'nodes': list(comments)},
+                      'reviews': {'nodes': list(reviews)}})
             return passing.Round.why_held(stub, found, answer, stub_ids, records)
 
-        table = [f.stop, f'  {f.stop}\t', f'{f.stop}\r\nmore', f'said\n{f.stop}\nmore', f'> {f.stop}',
-                 f'- {f.stop}', f'```\n{f.stop}\n```', f'{f.stop} is what the shepherd writes']
+        nodes = [
+            f.pull(comments=[f.said(1, f.plan_review), f.said(2, f.re_plan_review)]),
+            f.pull(comments=[f.said(1, f.plan_review)]),
+            f.pull(comments=[f.said(1, f.plan_review), f.said(2, f.re_plan_review),
+                             f.said(3, 'WAITING plan-review o/r#17')]),
+        ]
         starts = [fallback.refusal(
-            f.pull(comments=[f.said(1, text)]), 'o/r#17', stale, stale.wait_author_trusted,
-            junior_state) is None for text in table]
+            node, 'o/r#17', stale, stale.wait_author_trusted, junior_state,
+            stale.review_author_trusted) is None for node in nodes]
         expect('sonnet 17c what starts Sonnet holds the pass',
-               (starts, [held_by_pass(text) for text, one in zip(table, starts) if one]),
-               ([True] * 4 + [False] * 4, ['sonnet fallback'] * 4))
+               (starts, [held_by_pass(node['comments']['nodes'], node['reviews']['nodes'])
+                         for node in nodes]),
+               ([True, False, False],
+                ['stronger engineer', None, 'stronger engineer']))
 
         # 18: the refusals of the parse form and of continue
         words = f.words_of('o/r#1')
@@ -16043,7 +16425,7 @@ def selftest_sonnet_senior_6(expect):
 
 
 def selftest_sonnet_senior_7(expect):
-    """The security lanes: labelled pull requests and issues, Opus refusal and a STOP."""
+    """The security lanes: labelled pull requests and issues, Opus refusal and two rejections."""
     with selftest_sonnet_senior_fixtures() as f:
         # THE SECURITY LANES (#861). The class picks the reviewers; a private repository's
         # security work is refused, and a DeepSeek review of a security lane is refused.
@@ -16100,12 +16482,12 @@ def selftest_sonnet_senior_7(expect):
                (0, 'opencode_junior: dropped the queued start of tree: opus senior refused: '
                 'no senior runs on Claude Opus', 'o/private#304', FLASH, '', (0, 0)))
 
-        # security 4: a STOP on a security lane starts the Sonnet senior
+        # security 4: two rejections on a security lane start the stronger engineer
         f.put(311, f.pull(labels=f.listed('name', ['security'])))
         f.put(312, f.pull(files=f.listed('path', ['kernel/src/revoke.rs'])))
         f.put(313, f.pull(body=f.lane_body + 'Security: yes (a token)\n'))
         f.put(314, f.pull(body=f.lane_body))
-        expect('security 4 a STOP on a security lane starts the Sonnet senior',
+        expect('security 4 two rejections on a security lane start the stronger engineer',
                [f.proof(f.pull(labels=f.listed('name', ['security'])), 'o/r#311'),
                 f.proof(f.pull(files=f.listed('path', ['kernel/src/revoke.rs'])),
                       'nifeos/nife#312'),

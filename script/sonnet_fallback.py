@@ -1,11 +1,12 @@
-"""The proof that a lane may move to a Claude Sonnet senior.
+"""The proof that a lane may move to its stronger engineer.
 
 `script/opencode_junior` imports this module through `load_sonnet_fallback()`; it is not a command.
 It loads nothing and runs nothing by itself: the caller passes `run` (its `gh_read`) and the
 functions of the other scripts.
 
-THE PROOF. A Sonnet senior starts only from what the pull request itself shows. `read` reads it
-("THE FILES"), and `refusal` returns one line that says why no senior starts, or None.
+THE PROOF. A stronger engineer starts only from what the pull request itself shows. `read` reads
+it ("THE FILES"), and `refusal` returns one line that says why no stronger engineer starts, or
+None.
 The first rule that holds decides:
 
 1. the node is null, or a field is missing: `the pull request cannot be read`;
@@ -19,14 +20,16 @@ The first rule that holds decides:
    `Ask:` and no other account edited a comment: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
-8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
-   spaces removed, exactly `STOP sonnet-fallback`: `no trusted STOP sonnet-fallback line`; a
-   review, a quoted line and a list item never count;
+8. no two trusted reviews of the same kind rejected the work (`stronger_lane`): `no two rejections
+   of the same kind`, or `the stronger engineer was rejected twice; the pull request goes to calef
+   as an Ask` when the lane is exhausted;
 9. no comment or review by an author that counts was edited last by another account that is not a
    member (`edited_comment` of `script/stale_lanes`): `another account edited a comment`;
 10. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
    `Ruling:` and every trusted heading whose first word is `Ruling`: `an Ask: waits for its ruling`;
-11. the state after the newest STOP is not one that starts: `it waits on <the line>`.
+11. the state after the event that made the lane due, after its takeover, after the ruling that
+    followed an exhaustion, or after its last exhaustion is not one that starts: `it waits on <the
+    line>`.
 
 THE FILES. `read` makes one GraphQL request, and one more for each further page of 100 files, up to
 MAXIMUM_FILES files, the most that GitHub lists for one pull request. The count is `changedFiles`,
@@ -36,8 +39,8 @@ page. A page with another head commit or another count than the first raises FIL
 that cannot be read raises what `run` raises; the callers refuse the start for both. The labels and
 the closing issues are read once, and a longer list of them is refused by rule 4.
 
-`script/stale_lanes` calls `stop_refusal`, rules 8 to 11, so that the sweep and the launcher read
-one rule.
+`script/stale_lanes` calls `stronger_refusal`, rules 8 to 11, so that the sweep and the launcher
+read one rule.
 
 THE LABELER HOLD. `ruled_labeler_hold` is true when `needs-architect` is on the pull request, the
 newest trusted `Ask:` has a trusted ruling after it (`ask_ruled`), and the newest
@@ -52,32 +55,48 @@ lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (
 `owner_refusal` (rules 6 and 7, and it takes `wait_trusted`), `event_refusal` (rules 9 to 11),
 `open_ask` (rule 10), `lines` and `_fields`; no senior runs on Claude Opus now, and that proof and
 its Opus caller go with nifeos/agent_workflow#867. `script/orchestrator_idle.py` reads `read`,
-`newest_stop`, `open_ask` and what "WHAT ENDS A WAIT" names too.
+`stronger_lane`, `open_ask` and what "WHAT ENDS A WAIT" names too.
 
-WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
-only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
-organization, or a bot in `[trust] wait_bots`. The body is never read for the line, a line inside
-fenced code never counts, and a longer line that merely begins with those words never counts.
+WHO MAY WRITE A REVIEW. These repositories are public, so anyone can comment. A review counts
+only when `wait_author_trusted` of `script/stale_lanes` accepts the author of a comment, or
+`review_author_trusted` accepts the author of a review: a member of a trusted organization, or a
+bot in `[trust] wait_bots`. A plan review is a comment or a review whose first three lines open
+`# Plan review of` or `# Plan re-review of` and whose one `**Verdict:**` line is `hand off after
+the blocking items`; a final review opens `# Review of` and says `do not merge until the blocking
+items are fixed`. A malformed review gives no verdict and does not count.
 
 ONE SENIOR, NOT TWO. `script/orchestrator pass` starts both kinds: a Flash senior after a junior's
-end that nobody took, and the Sonnet senior of a lane that is due
+end that nobody took, and the stronger engineer of a lane that is due
 (`script/orchestrator_sonnets.py`). Both want an owner of `none`, or make it. So rule 8 takes only
-what that pass holds a Flash lane for (`why_held` in `script/orchestrator_pass.py`: a comment line
-that, stripped, is the STOP, whoever wrote it, or over 100 comments), and the launcher refuses a
-start while another senior runs or waits on the pull request (`refuse_sonnet_start`).
+what that pass holds a Flash lane for (`why_held` in `script/orchestrator_pass.py`: two trusted
+rejections of the same kind, or over 100 comments), and the launcher refuses a start while another
+senior runs or waits on the pull request (`refuse_fallback_start`).
 
-A STALE OR ANSWERED STOP. Rule 11 reads the events newer than the newest STOP, with an empty body,
-through `stale_lanes.waiting_state`. With no `WAITING` line the senior starts. It starts too on an
-answered plan or final review wait, since the returning senior is due, and on `junior <session>`
-or `junior-start <session>` whose session has ended: a junior that the senior handed off leaves its
-`junior-start` line as the newest wait when it ends. It starts too on a named wait that has ended
-("WHAT ENDS A WAIT"). A hand-off that has not started has no session state, so it is unknown and
-refused, unless it was set aside because its pull request does not exist: nothing will start that
-junior, so it counts as ended. One that continues an ended junior is refused by rule 7, since the owner line names the
-junior. Everything else refuses: an unanswered review wait, a running or unknown junior, and any
-other wait. A `Plan send-back` line changes nothing. A STOP that a running Sonnet senior has
-answered is refused by rule 7 once that senior has taken the owner line, and by the launcher's lock
-from the start until then.
+TWO REJECTIONS, THE TAKEOVER AND A RULING. `stronger_lane` counts two rejections of the same kind
+apart: two plan reviews or two final reviews, in time order, including a repeat review that finds
+only something new in a part the last fix did not touch. A plan review comment has no commit; a
+final review counts when its submitted commit is the head. The lane is `due` from the second
+rejection of a kind. The takeover is the oldest trusted model-choice comment (`Model choice for
+stronger-engineer: `, or the older `senior-fallback` form) after the second rejection; while no
+second rejection of a kind follows it the lane is `taken`. Two rejections of a kind after the
+takeover make it `exhausted` at the second one, until a non-provisional trusted `Ruling:` after
+that time starts a new allowance; the lane is `taken` from the ruling while no two rejections of a
+kind follow it, and `exhausted` again at the second one after it. `posted_review_head` reads the
+newest trusted posted review: a plan review comment is always on the head, and a final review is
+on the head when its commit is the head; it is unanswered when no model-choice comment is at or
+after its time. Rule 11 reads the events newer than the time of the state that made the lane
+startable, with an empty body, through `stale_lanes.waiting_state`. With no `WAITING` line the
+stronger engineer starts. It starts too on an answered plan or final review wait, since the
+returning senior is due, and on `junior <session>` or `junior-start <session>` whose session has
+ended: a junior that the senior handed off leaves its `junior-start` line as the newest wait when
+it ends. It starts too on a named wait that has ended ("WHAT ENDS A WAIT"). A hand-off that has
+not started has no session state, so it is unknown and refused, unless it was set aside because
+its pull request does not exist: nothing will start that junior, so it counts as ended. One that
+continues an ended junior is refused by rule 7, since the owner line names the junior. Everything
+else refuses: an unanswered review wait, a running or unknown junior, and any other wait. A
+`Plan send-back` line changes nothing. A takeover that a running stronger engineer has answered
+is refused by rule 7 once that senior has taken the owner line, and by the launcher's lock from
+the start until then.
 
 WHAT ENDS A WAIT. A `WAITING` line that names items and nothing else refuses no Claude senior once
 every item it names has ended and the body holds nothing that stands. `named_items` reads the text
@@ -113,7 +132,8 @@ two pages, but neither the head commit nor the count, is not seen. A renamed fil
 new path alone, so a listed file that a pull request renames to a path that is not listed is not
 seen. A labeler event older than the last 100 labeled events is not seen, so the hold stays. A
 ruling on an item is read from its issue comments alone, not from its reviews. A wait line in the
-body takes the time of the last body edit, so an edit after the ruling keeps the lane held.
+body takes the time of the last body edit, so an edit after the ruling keeps the lane held. A
+takeover comment older than the last 100 comments is not seen, as the STOP line was not.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
@@ -131,8 +151,12 @@ nifeos/agent_workflow#964. `SELF_WAIT`, `EDITORS_QUERY`, `is_ruling_wait`, `wait
 `parse_time`, `item_ruling`, `wait_ruling_end`, `wait_time`, the `line_time` argument of
 `ended_wait` and the `ruling` argument of `item_state` and `item_end`: provisional, minted
 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in nifeos/agent_workflow#1072.
-`FINAL_HEADER`, `VERDICT`, `AS_IS`, `review_commit` and `merge_as_is_head`: provisional, minted
-2027-01-02 (UTC) by lane/769-senior-start-limit in nifeos/agent_workflow#769.
+`VERDICT`, `AS_IS` and `review_commit`: provisional, minted 2027-01-02 (UTC) by
+lane/769-senior-start-limit in nifeos/agent_workflow#769. `PLAN_HEADERS`, `FINAL_HEADERS`,
+`PLAN_REJECT`, `FINAL_REJECT`, `TAKEOVER_PREFIXES`, `ENGINEER_CHOICE_PREFIXES`, `CAPABILITY`,
+`verdict_of`, `rejections`, `newest_choice`, `takeover_time`, `newest_ruling`, `stronger_lane`,
+`stronger_refusal` and `posted_review_head`: provisional, minted 2027-01-02 (UTC) by
+lane/1164-stronger-engineer in nifeos/agent_workflow#1164.
 """
 
 import datetime
@@ -140,13 +164,24 @@ import functools
 import json
 import re
 
-STOP_LINE = 'STOP sonnet-fallback'
 EDITED_COMMENT = 'another account edited a comment'
 # The starts on one pull request that one host allows in START_HOURS hours.
 START_LIMIT = 10
 START_HOURS = 24
-# The heading that opens a final review, and the verdict that allows one more start on its head.
-FINAL_HEADER = '# Review of'
+# The headings that open a plan or final review, and their rejecting verdicts.
+PLAN_HEADERS = ('# Plan review of', '# Plan re-review of')
+FINAL_HEADERS = ('# Review of',)
+PLAN_REJECT = 'hand off after the blocking items'
+FINAL_REJECT = 'do not merge until the blocking items are fixed'
+# The comments that mark a takeover, and a senior's start on the lane.
+TAKEOVER_PREFIXES = ('Model choice for stronger-engineer: ',
+                     'Model choice for senior-fallback: ')
+ENGINEER_CHOICE_PREFIXES = ('Model choice for stronger-engineer: ',
+                            'Model choice for senior-fallback: ',
+                            'Model choice for senior-engineer: ',
+                            'Model choice for lane: ',
+                            'The stronger engineer cannot answer: ')
+CAPABILITY = 'stronger-engineer'
 VERDICT = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
 AS_IS = 'merge as is'
 QUERY = (
@@ -213,44 +248,189 @@ def review_commit(review):
     return commit if isinstance(commit, str) else None
 
 
-def merge_as_is_head(node, trusted):
-    """The head commit OID of `node` when its newest posted final review that `trusted` accepts
-    says `merge as is` on that head, else None. A final review opens with `# Review of` in its
-    first three lines; a pending or unsubmitted review, one whose state is `DISMISSED` or whose
-    commit is not the head does not count. Name: provisional, minted 2027-01-02 (UTC) by
-    lane/769-senior-start-limit."""
+def verdict_of(body, headers):
+    """The verdict of the review `body` whose first three lines open with a heading in `headers`
+    and that has exactly one `**Verdict:**` line, stripped of surrounding spaces and of one
+    trailing full stop, else None. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/1164-stronger-engineer in nifeos/agent_workflow#1164."""
+    text = body if isinstance(body, str) else ''
+    if not any(line.lstrip().startswith(headers) for line in text.splitlines()[:3]):
+        return None
+    verdicts = VERDICT.findall(text)
+    if len(verdicts) != 1:
+        return None
+    return verdicts[0].strip().removesuffix('.')
+
+
+def rejections(node, wait_trusted, review_trusted):
+    """`(plan, final)`: the trusted rejecting reviews of `node`, each a list of `(time, url)`
+    sorted by time. A comment counts when `wait_trusted` accepts its author and its `createdAt`
+    is a non-empty string; a review counts when `review_trusted` accepts its author and its
+    `submittedAt` is a non-empty string. Its state is not read, so a dismissed rejection still
+    counts. Name: provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer in
+    nifeos/agent_workflow#1164."""
+    plan, final = [], []
+
+    def add(entry, when, author, trusted):
+        if not isinstance(when, str) or not when or not trusted(author):
+            return
+        body = entry.get('body')
+        url = entry.get('url') if isinstance(entry.get('url'), str) else ''
+        if verdict_of(body, PLAN_HEADERS) == PLAN_REJECT:
+            plan.append((when, url))
+        if verdict_of(body, FINAL_HEADERS) == FINAL_REJECT:
+            final.append((when, url))
+
+    for comment in (node.get('comments') or {}).get('nodes') or []:
+        add(comment, comment['createdAt'], comment['author'], wait_trusted)
+    for review in (node.get('reviews') or {}).get('nodes') or []:
+        add(review, review['submittedAt'], review['author'], review_trusted)
+    plan.sort(key=lambda one: one[0])
+    final.sort(key=lambda one: one[0])
+    return plan, final
+
+
+def _first_line(text):
+    return next((line for line in lines(text or '') if line), '')
+
+
+def newest_choice(node, wait_trusted):
+    """The newest `createdAt` among the comments of `node` that `wait_trusted` accepts and whose
+    first non-empty line starts with a prefix in `ENGINEER_CHOICE_PREFIXES`, or `''`. Name:
+    provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer in
+    nifeos/agent_workflow#1164."""
+    found = [comment['createdAt'] or ''
+             for comment in (node.get('comments') or {}).get('nodes') or []
+             if wait_trusted(comment['author'])
+             and _first_line(comment.get('body')).startswith(ENGINEER_CHOICE_PREFIXES)]
+    return max(found) if found else ''
+
+
+def takeover_time(node, wait_trusted, due_time):
+    """The oldest `createdAt` among the comments of `node` that `wait_trusted` accepts, whose
+    first non-empty line starts with a prefix in `TAKEOVER_PREFIXES` and whose time is later than
+    `due_time`, else None. It reads `comments(last:100)` (BUGS). Name: provisional, minted
+    2027-01-02 (UTC) by lane/1164-stronger-engineer in nifeos/agent_workflow#1164."""
+    found = [comment['createdAt']
+             for comment in (node.get('comments') or {}).get('nodes') or []
+             if isinstance(comment.get('createdAt'), str) and comment['createdAt']
+             and comment['createdAt'] > due_time
+             and wait_trusted(comment['author'])
+             and _first_line(comment.get('body')).startswith(TAKEOVER_PREFIXES)]
+    return min(found) if found else None
+
+
+def newest_ruling(node, wait_trusted, after):
+    """The newest time among the trusted comments and reviews of `node` (a review only when its
+    `submittedAt` is a non-empty string) that carry a `Ruling:` line or a `RULING_HEADING` and
+    are later than `after`, else None. An entry whose ruling lines hold `(provisional)` is
+    ignored. Name: provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer in
+    nifeos/agent_workflow#1164."""
+    found = []
+    for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        for entry in (node.get(field) or {}).get('nodes') or []:
+            when = entry.get(time)
+            if not isinstance(when, str) or not when or when <= after:
+                continue
+            if field == 'reviews' and not when:
+                continue
+            if not wait_trusted(entry.get('author')):
+                continue
+            ruling = [line for line in lines(entry.get('body') or '')
+                      if line.startswith('Ruling:') or RULING_HEADING.match(line)]
+            if not ruling or any('(provisional)' in line for line in ruling):
+                continue
+            found.append(when)
+    return max(found) if found else None
+
+
+def stronger_lane(node, wait_trusted, review_trusted):
+    """`(state, since)` of the stronger engineer on `node`: `(None, '')` when no two reviews of
+    one kind rejected the work; `('due', time)` from the second rejection of a kind;
+    `('taken', time)` after a takeover (the oldest model-choice comment after that rejection)
+    while no two rejections of a kind follow it; `('exhausted', time)` at a second rejection of
+    a kind after the takeover, or after a non-provisional ruling that followed an exhaustion,
+    until another such ruling starts a new allowance. Name: provisional, minted 2027-01-02 (UTC)
+    by lane/1164-stronger-engineer in nifeos/agent_workflow#1164."""
+    plan, final = rejections(node, wait_trusted, review_trusted)
+    moments = [pairs[1][0] for pairs in (plan, final) if len(pairs) >= 2]
+    if not moments:
+        return None, ''
+    due_time = min(moments)
+    takeover = takeover_time(node, wait_trusted, due_time)
+    if takeover is None:
+        return 'due', due_time
+    after_plan = [t for t, _url in plan if t > takeover]
+    after_final = [t for t, _url in final if t > takeover]
+    later = [times[1] for times in (after_plan, after_final) if len(times) >= 2]
+    if not later:
+        return 'taken', takeover
+    exhausted_time = min(later)
+    ruling = newest_ruling(node, wait_trusted, exhausted_time)
+    if ruling is None:
+        return 'exhausted', exhausted_time
+    r_plan = [t for t, _url in plan if t > ruling]
+    r_final = [t for t, _url in final if t > ruling]
+    again = [times[1] for times in (r_plan, r_final) if len(times) >= 2]
+    if not again:
+        return 'taken', ruling
+    return 'exhausted', min(again)
+
+
+def stronger_refusal(node, stale, wait_trusted, running, review_trusted):
+    """The line of rule 8 of "THE PROOF" for `node`, or None: `no two rejections of the same
+    kind`, or the exhausted line, or `event_refusal` after the event that made the lane due.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer in
+    nifeos/agent_workflow#1164."""
+    state, since = stronger_lane(node, wait_trusted, review_trusted)
+    if state is None:
+        return 'no two rejections of the same kind'
+    if state == 'exhausted':
+        return 'the stronger engineer was rejected twice; the pull request goes to calef as an Ask'
+    return event_refusal(node, stale, wait_trusted, running, after=since)
+
+
+def posted_review_head(node, wait_trusted, review_trusted):
+    """The head commit OID of `node` when its newest trusted posted review is unanswered and on
+    the current head, else None. A plan review comment is always on the head; a final review is
+    on the head when its submitted commit is the head. A pending or dismissed review does not
+    count, and any verdict counts. A model-choice comment at or after the review answers it.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer in
+    nifeos/agent_workflow#1164."""
     if not isinstance(node, dict):
         return None
     head = node.get('headRefOid')
     if not isinstance(head, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', head):
         return None
     found = []
+    for comment in (node.get('comments') or {}).get('nodes') or []:
+        if not isinstance(comment, dict):
+            continue
+        when = comment.get('createdAt')
+        if not isinstance(when, str) or not when:
+            continue
+        if verdict_of(comment.get('body'), PLAN_HEADERS) is None:
+            continue
+        if wait_trusted(comment.get('author')):
+            found.append((when, True))
     for review in (node.get('reviews') or {}).get('nodes') or []:
         if not isinstance(review, dict):
             continue
-        if not isinstance(review.get('submittedAt'), str) or not review.get('submittedAt'):
+        when = review.get('submittedAt')
+        if not isinstance(when, str) or not when:
             continue
-        if str(review.get('state') or '').upper() == 'PENDING':
+        if str(review.get('state') or '').upper() in ('PENDING', 'DISMISSED'):
             continue
-        body = review.get('body') or ''
-        if not any(line.lstrip().startswith(FINAL_HEADER)
-                   for line in body.splitlines()[:3]):
+        if verdict_of(review.get('body'), FINAL_HEADERS) is None:
             continue
-        try:
-            if not trusted(review.get('author')):
-                continue
-        except Exception:
-            return None
-        found.append(review)
+        if review_trusted(review.get('author')):
+            found.append((when, review_commit(review) == head))
     if not found:
         return None
-    newest = max(found, key=lambda one: one.get('submittedAt') or '')
-    if str(newest.get('state') or '').upper() == 'DISMISSED':
+    newest_time, on_head = max(found, key=lambda one: one[0])
+    if not on_head:
         return None
-    if review_commit(newest) != head:
-        return None
-    verdicts = VERDICT.findall(newest.get('body') or '')
-    if len(verdicts) != 1 or verdicts[0].strip().removesuffix('.') != AS_IS:
+    if newest_time <= newest_choice(node, wait_trusted):
         return None
     return head
 
@@ -551,19 +731,6 @@ def lines(text):
             yield re.sub(r'^[\s>*-]*', '', line)
 
 
-def stops(text):
-    """Whether a line of `text` outside fenced code is STOP_LINE once its surrounding spaces are
-    removed. A line behind `>`, `-` or `*` is not. Name: provisional, minted 2026-12-23 (UTC) in
-    nifeos/agent_workflow#418."""
-    fenced = False
-    for line in text.split('\n'):
-        if line.lstrip().startswith('```'):
-            fenced = not fenced
-        elif not fenced and line.strip() == STOP_LINE:
-            return True
-    return False
-
-
 def _connection(node, field, *keys):
     """The `totalCount` and nodes of a connection, each node holding the string `keys`."""
     total, nodes = node[field]['totalCount'], node[field]['nodes']
@@ -703,33 +870,16 @@ def owner_refusal(node, stale, wait_trusted):
     return None
 
 
-def refusal(node, pull_request, stale, wait_trusted, running):
-    """One line that says why no Sonnet senior starts on `pull_request`, or None. `node` is what
-    `read` gives, `stale` is the `stale_lanes` module, `wait_trusted(author)` says whether a line
-    by a GraphQL author counts and `running(session)` returns `running`, `ended` or `unknown`."""
+def refusal(node, pull_request, stale, wait_trusted, running, review_trusted):
+    """One line that says why no stronger engineer starts on `pull_request`, or None. `node` is
+    what `read` gives, `stale` is the `stale_lanes` module, `wait_trusted(author)` says whether a
+    comment by a GraphQL author counts, `review_trusted(author)` whether a review does, and
+    `running(session)` returns `running`, `ended` or `unknown`."""
     found = open_refusal(node, wait_trusted)
     if found is not None:
         return found
     return owner_refusal(node, stale, wait_trusted) \
-        or stop_refusal(node, stale, wait_trusted, running)
-
-
-def newest_stop(node, wait_trusted):
-    """The `createdAt` of the newest comment of `node` that `stops` and whose author
-    `wait_trusted` accepts, or None. A null `createdAt` reads as `''`."""
-    stopped = [comment['createdAt'] or ''
-               for comment in (node.get('comments') or {}).get('nodes') or []
-               if stops(comment['body'] or '') and wait_trusted(comment['author'])]
-    return max(stopped) if stopped else None
-
-
-def stop_refusal(node, stale, wait_trusted, running):
-    """The line of rule 8, 9, 10 or 11 of "THE PROOF" for `node`, or None. The arguments are as
-    `refusal` takes them."""
-    newest = newest_stop(node, wait_trusted)
-    if newest is None:
-        return 'no trusted STOP sonnet-fallback line'
-    return event_refusal(node, stale, wait_trusted, running, after=newest)
+        or stronger_refusal(node, stale, wait_trusted, running, review_trusted)
 
 
 def open_ask(node, wait_trusted):

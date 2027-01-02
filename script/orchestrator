@@ -179,7 +179,7 @@ ends there when it moved it. A started pass wakes an orchestrator session that h
 (`script/orchestrator_wake.py`), before the paused return. Then it starts the waiting reviews, the
 juniors whose hand-offs wait on
 this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
-junior that ended and that nobody took, and the Claude Sonnet senior of each lane that is due
+junior that ended and that nobody took, and the stronger engineer of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due
 (`script/orchestrator_idle.py`, "THE RULE"), then writes the six-hour list of open pull
 requests to `deadline.json` and starts a decision senior for each open pull request open 24 hours
@@ -193,7 +193,7 @@ held provider, and it waits for no other run. It prints `review <pull request>` 
 starts, one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`,
 `queued <session> <lane>` or `queued foreground <lane>` for each queued start, `return <session>
 <pull request>` for each senior it returns to a lane, `sonnet <session> <pull request>` for each
-Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `decision <session>
+stronger engineer, `idle <session> <pull request>` for each senior of an idle lane, `decision <session>
 <pull request>` for each decision senior, `review-asked <pull
 request> <kind>` for each review it queues for a waiting lane, `asked <pull request or
 issue> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep that

@@ -63,7 +63,8 @@ hours old, when another account edited a trusted comment, when it is a fork, whe
 neither trusted nor `dependabot[bot]`, when its owner line names another host, when its owner line
 names an owner that no state names or that a running launcher holds, when its `**Fleet:**` field
 names another fleet, when its review is on the list, when it has a trusted
-`STOP sonnet-fallback` line, when a live run holds it, when `native_hold` holds it, or when a
+two rejections of the same kind that make it due for its stronger engineer, when a live run
+holds it, when `native_hold` holds it, or when a
 trusted decision comment is under 24 hours old. `decisions` in `pass.json` holds per pull request
 in lower case `{'window', 'at', 'started'}`: a failed start rests for `HAND_OFF_MINUTES` before a
 pass retries it, and a queued or timed-out start keeps its window as started and stops further
@@ -274,7 +275,8 @@ def decision_candidates(passing, sonnets, step, nodes, listed, now, not_before, 
             continue
         if pull_request.lower() in listed:
             continue
-        if fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+        if fallback.stronger_lane(
+                node, stale.wait_author_trusted, stale.review_author_trusted)[0] is not None:
             continue
         if live_run(passing, step, state, node, pull_request):
             continue
@@ -437,8 +439,8 @@ def taker_of(reason):
     if reason in ('it waits for a senior that a pass starts',
                   'it waits for a Claude Opus senior'):
         return 'a pass'
-    if reason == 'it waits for a Claude Sonnet senior':
-        return 'a Claude Sonnet senior'
+    if reason == 'it waits for its stronger engineer':
+        return 'the stronger engineer'
     if reason == 'it waits for too many items' or (
             reason.startswith('it waits for ') and '`' in reason[len('it waits for '):]):
         return 'its senior'

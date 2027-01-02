@@ -13,11 +13,11 @@ A pull request, draft or ready, is stalled when all five hold:
    owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
    `final-review ` wait; or whose owner is `none` and that waits for its next senior. That is one
    of two cases, neither with the label `needs-architect`, save on a draft for which
-   `ruled_labeler_hold(node, wait_author_trusted)` is true. One carries a comment by a trusted
-   author with the line `STOP sonnet-fallback` and waits for a Sonnet senior: it is a draft, not
-   from a fork, without `needs-bench`, `stop_refusal` in `script/sonnet_fallback.py` gives no line,
-   and either no trusted review is newer than the STOP or the newest review is unread. The other
-   carries no such line, has an answered review wait and an unread newest review, and no
+   `ruled_labeler_hold(node, wait_author_trusted)` is true. One has two reviews of the same kind
+   that rejected it and waits for its stronger engineer: it is a draft, not from a fork, without
+   `needs-bench`, `stronger_refusal` in `script/sonnet_fallback.py` gives no line, and either no
+   trusted review is newer than the second rejection or the newest review is unread. The other
+   carries no two such rejections, has an answered review wait and an unread newest review, and no
    `needs-bench`. A review is unread when it is newer than the body's last edit (`lastEditedAt`,
    else `createdAt`) and at least N minutes old. One with owner `none` and a comment that another
    account edited (below) is listed too, whatever its other labels are, unless it carries
@@ -162,8 +162,8 @@ Eleven routes come before or between the numbered rules:
   request`; an owned lane keeps the route of its owner's state;
 - then `junior-start` and the `new-lane` of a hand-off set aside (the next paragraph), and after
   them, one whose owner is remote and not stale is `leave`, `owner remote live`;
-- directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
-  above) is `sonnet`, `second plan send-back`; it prints no reason and no `answered`;
+- directly before rule 5, one whose owner is `none` and that waits for its stronger engineer
+  (item 2 above) is `sonnet`, `two rejections`; it prints no reason and no `answered`;
 - directly after rule 5, one whose owner is `none` and whose review wait is answered is
   `new-lane`, `review answered`.
 
@@ -322,9 +322,9 @@ read fails or names no member, the script exits 2 and lists nothing; a login tha
 the members gives a smaller list with no error, and the lines of the members it cannot see are
 ignored. A pull request by any other author is not listed, even one that a member accepted: it is
 routed by hand. An edit of the body after a review lands, by anyone and for any reason, hides an
-answered wait whose owner is `none`, and a STOP that the review followed. A STOP that 100 newer
-comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown, so
-its lane is not listed here. A fleet is idle by the activity of its open pull requests of trusted
+answered wait whose owner is `none`, and two rejections of the same kind make it due for its
+stronger engineer. A takeover that 100 newer comments follow is not read. A stronger engineer's
+junior that ran on another host reads as unknown, so its lane is not listed here. A fleet is idle by the activity of its open pull requests of trusted
 authors in public repositories only, so activity in a private repository does not keep a fleet
 active, and with `--repository` no foreign pull request is listed. The activity is the handover
 module's, so a handover's own body edit counts.
@@ -702,21 +702,23 @@ def junior_state(session):
 
 
 def waits_for_sonnet(node, events, body_time, now, minutes):
-    """`(stopped, due)` for a pull request with owner `none`: whether it carries a trusted
-    `STOP sonnet-fallback`, and whether it waits for a Sonnet senior, by item 2 of the selection.
-    The labels are the caller's to test."""
+    """`(stopped, due)` for a pull request with owner `none`: whether two reviews of one kind
+    rejected it, and whether it waits for its stronger engineer, by item 2 of the selection. The
+    labels are the caller's to test."""
     fallback = load_sonnet_fallback()
-    stop = fallback.newest_stop(node, wait_author_trusted)
-    if stop is None:
+    state, since = fallback.stronger_lane(node, wait_author_trusted, review_author_trusted)
+    if state is None:
         return (False, False)
     if node.get('isDraft') is not True or node.get('isCrossRepository') is not False:
         return (True, False)
     stale = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
-                                  waiting_state=waiting_state, edited_comment=edited_comment)
-    if fallback.stop_refusal(node, stale, wait_author_trusted, junior_state) is not None:
+                                  waiting_state=waiting_state, edited_comment=edited_comment,
+                                  review_author_trusted=review_author_trusted)
+    if state == 'exhausted' or fallback.stronger_refusal(
+            node, stale, wait_author_trusted, junior_state, review_author_trusted) is not None:
         return (True, False)
     review = newest_review_time(events)
-    if review is not None and review > stop:
+    if review is not None and review > since:
         return (True, review_unread(review, body_time, now, minutes))
     return (True, True)
 
@@ -762,7 +764,7 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     session whose hand-off waits for this owner and pull request, or None, and `set_aside` the
     session of this owner whose hand-off was set aside, or None. `remote` and
     `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
-    ready to arm; `sonnet` is true when it waits for a Sonnet senior; `fleet_idle` is true for a
+    ready to arm; `sonnet` is true when it waits for its stronger engineer; `fleet_idle` is true for a
     pull request of another fleet whose fleet is idle, which routes `release` with cause
     `fleet idle` before every other rule. `threads_open` and `threads_unread` are the result of
     the review-thread read that `collect` makes only for a ready pull request whose route would
@@ -821,7 +823,7 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     if remote:
         return ('leave', 'owner remote live')
     if owner == 'none' and sonnet:
-        return ('sonnet', 'second plan send-back')
+        return ('sonnet', 'two rejections')
     kind = review_wait(reason)
     if owner == 'none' and kind is not None and not answered:
         return ('review', f'waiting {kind}')
@@ -956,7 +958,7 @@ def assess(node, now, minutes, local_host=None, item_end=None, fleet_time=None, 
     is skipped when it has a merge-queue entry, when a check on that head is running, or when the
     newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
     only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
-    review is unread (`review_unread`), when it waits for a Sonnet senior (`waits_for_sonnet`),
+    review is unread (`review_unread`), when it waits for its stronger engineer (`waits_for_sonnet`),
     where `sonnet` is true, the reason None and `answered` False, and when its reason names itself
     (`names_itself`), where the reason is `SELF_WAIT` and `answered` False; the answered review wait
     and the Sonnet wait not with the `needs-bench` label, and with the `needs-architect` label it is
@@ -3040,11 +3042,14 @@ def selftest():
         check(64, f'live_main_red: {case}', (got, len(calls)), ('RuntimeError', 1))
 
     plan = 'plan-review on nifeos/nife#1'
-    stop = 'STOP sonnet-fallback'
+    plan_review = ('# Plan review of nifeos/nife#1\n\n'
+                   '**Verdict:** hand off after the blocking items\n')
+    re_plan_review = ('# Plan re-review of nifeos/nife#1\n\n'
+                      '**Verdict:** hand off after the blocking items\n')
     none_line = 'nifeos/nife#1 none idle 60m '
     answered_line = [f'{none_line}new-lane (review answered) answered waiting {plan}']
     review_line = [f'{none_line}review (waiting plan-review) waiting {plan}']
-    due_line = [f'{none_line}sonnet (second plan send-back)']
+    due_line = [f'{none_line}sonnet (two rejections)']
     reviewed = '# Plan review of nifeos/nife#1'
 
     def none_node(said=(), reviews=(), **kw):
@@ -3174,47 +3179,60 @@ def selftest():
         check(59, 'a ready pull request with the ruled labeler hold is not armable',
               is_armable(ready_hold), False)
 
-        stop_said = comment(stop, on('11:00'))
+        first_said = comment(plan_review, on('10:50'))
+        stop_said = comment(re_plan_review, on('11:00'))
 
         def stopped(*later, **kw):
-            return none_node([stop_said, *later], **kw)
+            return none_node([first_said, stop_said, *later], **kw)
 
         def junior_said(session):
             return comment(f'WAITING junior-start {session} on nifeos/nife#1', on('11:10'))
 
         answered_wait = [comment('WAITING ' + plan, on('11:10')), comment(reviewed, on('11:30'))]
         due = [
-            ('a STOP alone', stopped()),
+            ('two rejections alone', stopped()),
             ('after an older answered plan review wait', none_node(
                 [comment('WAITING ' + plan, on('10:00')), comment(reviewed, on('10:30')),
-                 stop_said])),
+                 first_said, stop_said])),
             ('after a later answered wait, its review unread', stopped(*answered_wait)),
             ('after a junior-start whose session ended', stopped(junior_said(over))),
             ('after a later plan send-back', stopped(
                 comment('Plan send-back 3: the split', on('11:10')))),
             ("a later review's author is not trusted", stopped(
                 comment(reviewed, on('11:30'), stranger))),
+            ('two rejections in reviews', none_node(
+                reviews=[review(plan_review, on('10:50')),
+                         review(re_plan_review, on('11:00'))])),
         ]
         for label, value in due:
             check(56, label, listed(value), due_line)
-        check(56, 'an unanswered review wait after the STOP', listed(
+        check(56, 'an unanswered review wait after the rejections', listed(
             stopped(comment('WAITING ' + plan, on('11:10')))), review_line)
 
-        # Each carries an answered, unread wait after the STOP, so it must not list as answered.
+        # Each carries an answered, unread wait after the rejections, so it must not list as
+        # answered.
         asks = [('a newer Ask: with no ruling', stopped(
             comment('Ask: which of the two?', on('11:05')), *answered_wait))]
         juniors = [('a junior that runs', stopped(junior_said(busy))),
                    ('a junior that is unknown', stopped(junior_said(lost)))]
         for label, value in [
-                ('a STOP by an author who is not trusted', none_node(
-                    [comment(stop, on('11:00'), stranger)])),
-                ('in fenced code', none_node([comment(f'```\n{stop}\n```', on('11:00'))])),
-                ('quoted', none_node([comment(f'> {stop}', on('11:00'))])),
-                ('in a review', none_node(reviews=[review(stop, on('11:00'))])),
-                ('in the body only', none_node(body=f'{none_body}\n{stop}\n')),
-                ('on a longer line', none_node(
-                    [comment(f'{stop} is what I write', on('11:00'))])),
-                ('a WAITING line', none_node([comment(f'WAITING {stop}', on('11:00'))])),
+                ('rejections by an author who is not trusted', none_node(
+                    [comment(plan_review, on('10:50'), stranger),
+                     comment(re_plan_review, on('11:00'), stranger)])),
+                ('in fenced code', none_node([
+                    comment(f'A comment.\n\n```\n{plan_review}```', on('10:50')),
+                    comment(f'A comment.\n\n```\n{re_plan_review}```', on('11:00'))])),
+                ('quoted', none_node([
+                    comment(f'> {plan_review}', on('10:50')),
+                    comment(f'> {re_plan_review}', on('11:00'))])),
+                ('in the body only', none_node(
+                    body=f'{none_body}\n{plan_review}\n{re_plan_review}\n')),
+                ('a heading not at the start of a line', none_node([
+                    comment(f'I write {plan_review}', on('10:50')),
+                    comment(f'I write {re_plan_review}', on('11:00'))])),
+                ('a WAITING line', none_node([
+                    comment(f'WAITING {plan_review}', on('10:50')),
+                    comment(f'WAITING {re_plan_review}', on('11:00'))])),
                 *asks, *juniors,
                 ('a later review that an edit follows', stopped(
                     comment(reviewed, on('11:10')), lastEditedAt=on('11:20'))),
@@ -3237,16 +3255,19 @@ def selftest():
 
         fallback = load_sonnet_fallback()
         sweep = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
-                                      waiting_state=waiting_state, edited_comment=edited_comment)
+                                      waiting_state=waiting_state, edited_comment=edited_comment,
+                                      review_author_trusted=review_author_trusted)
 
         def refused(value):
-            return fallback.stop_refusal(value, sweep, wait_author_trusted, junior_state)
+            return fallback.stronger_refusal(value, sweep, wait_author_trusted, junior_state,
+                                             review_author_trusted)
 
         for label, value in due:
             check(57, f'no refusal: {label}', refused(value), None)
         for label, value in asks + juniors:
             check(57, f'a refusal: {label}', refused(value) is not None, True)
-        check(57, 'a STOP that an app edited', refused(none_node([edited(stop_said, smelter)])),
+        check(57, 'rejections that an app edited',
+              refused(none_node([edited(first_said, smelter), edited(stop_said, smelter)])),
               'another account edited a comment')
 
     searched = []

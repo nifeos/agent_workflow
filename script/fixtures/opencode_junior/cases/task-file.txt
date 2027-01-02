@@ -15,7 +15,7 @@ task-file senior watch run threads-open
 task-file senior no task file idle-lane
 task-file senior no task file lost-session
 task-file senior no task file wait-ended
-task-file senior sonnet fallback
+task-file senior stronger engineer
 task-file lane no task file names the lane core
 task-file lane start names the senior task file
 task-file reviewer plan review

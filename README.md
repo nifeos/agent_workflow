@@ -256,7 +256,7 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 of `ROLES` (`repo-owner`, `issue-triager`, `senior-engineer`, `lane`, `pull-request-reviewer`,
 `junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`),
 `security-engineer`,
-`senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
+`stronger-engineer`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
 `security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
 ordered list of entries, each with
 `model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only),
@@ -271,11 +271,11 @@ review waits, and `script/orchestrator status` prints `review wait <pull request
 reason>` with its reason.
 `script/opencode_junior` chooses a start's, continue's, queued start's and drain's model and
 effort from
-`[models.capabilities]` too: it asks the role's own capability, or `senior-fallback` on a pull
-request with a trusted STOP, takes the first entry that can answer, posts the model choice on the
+`[models.capabilities]` too: it asks the role's own capability, or `stronger-engineer` on a pull
+request whose two reviews of one kind rejected it, takes the first entry that can answer, posts the model choice on the
 pull request, and writes a waiting mark whose reason `script/orchestrator status` prints as
 `start wait <target> <waiting>`. A reviewer starts only on a model listed for its review
-capability. The Sonnet pass asks the settings for `senior-fallback`, and the Opus issue pass starts
+capability. The stronger engineer pass asks the settings for `stronger-engineer`, and the Opus issue pass starts
 the ordinary engineer with no `--model` so the launcher chooses its role's capability (#967). The
 five effort levels are what the settings accept, and an opencode model runs only at the levels
 opencode lists for it: a start at another level is refused by opencode and uses up the entry. An
@@ -287,8 +287,8 @@ entry names one model at one effort and is not a panel.
 ### The Claude week limit
 
 From `claude_week_limit` (0.90 when absent, in `[host]` of the host's policy file) of the Claude
-week on, `script/orchestrator pass` and `script/review_wait` start a Claude review or a Claude
-Sonnet senior only for:
+week on, `script/orchestrator pass` and `script/review_wait` start a Claude review or the
+stronger engineer only for:
 
 - urgent work: the pull request's level is `urgent`, through the effective order of the waiting
   graph, so an issue that blocks an urgent issue raises it to urgent too;
@@ -308,8 +308,8 @@ The three `[host]` settings and their defaults are `claude_week_limit = 0.90`,
 before a reset that has passed counts as old) and `claude_seniors_at_limit = 1`. While the week
 limit applies, `claude_seniors_at_limit` bounds the live Claude seniors (Sonnet and Opus
 together; 0 starts none); otherwise `claude_seniors` bounds them when over 0 and 0 leaves Sonnet
-starts unbounded. A pass counts a Sonnet senior held by the week limit and a held review as
-`claude-week-wait <n> (<reason>)`; a Sonnet senior beyond the cap is counted
+starts unbounded. A pass counts a stronger engineer held by the week limit and a held review as
+`claude-week-wait <n> (<reason>)`; a stronger engineer beyond the cap is counted
 `sonnet-bound <n> (<pull request> <live> of <cap> Claude seniors run)`. It also says
 `claude-usage-unread (<missing|unreadable|invalid>)` or `claude-usage-old
 (<detail>)` when `claude-usage.json` beside the state file is unreadable or old, which counts as
@@ -1348,7 +1348,7 @@ and `ROUTES` disagree, so the definition and the routing table cannot drift apar
 specifies, the junior carries the work out, and a fresh senior judges, all three on DeepSeek V4.1
 Flash 1214; a senior with a helper server carries out the same three phases in its own session.
 
-A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
+A Flash lane's plan and final reviews, its review waits and the send-back and stronger-engineer takeover are
 in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
 `agents/tasks/senior-engineer/answer-a-review.md`, "Review wait and send-back"; the `review` route is
 in `skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
@@ -1380,10 +1380,10 @@ Some work stays on Claude:
   ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1214 juniors through `script/opencode_junior`.
-- The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code;
-  its model is the first listed entry of `senior-fallback` in `[models.capabilities]` that can
-  answer, and `script/opencode_junior` selects that capability on a `STOP sonnet-fallback` line
-  when the pull request proves it due (`skills/queue/SKILL.md`, "The Sonnet senior").
+- The stronger engineer of a lane that two reviews of one kind rejected. It runs under Claude
+  Code; its model is the first listed entry of `stronger-engineer` in `[models.capabilities]`
+  that can answer, and `script/opencode_junior` selects that capability when the pull request
+  proves it due (`skills/queue/SKILL.md`, "The stronger engineer").
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. The model comes
   from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
@@ -1712,7 +1712,7 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 owner session was lost (`script/orchestrator_lost.py`), the issues whose
 outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
-senior within five, the Claude Sonnet senior of each lane that is
+senior within five, the stronger engineer of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
@@ -1751,12 +1751,12 @@ low-risk pull request, which runs on the first entry of `low-risk-review` that c
 skips that entry and runs the next one, or waits. For
 an ended junior, a pass returns a senior only where a Flash or a Claude Opus engineer specified the
 lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It
-starts the Sonnet senior of a lane
-with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
-the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). Before it
+starts the stronger engineer of a lane
+with two rejections of one kind, after an answered review, after its junior's end and after the
+end of a named wait (`script/orchestrator_sonnets.py`, "THE STRONGER ENGINEER"). Before it
 starts one, it can put a clean worktree that is on no branch back on the branch of the lane.
 Where only a person or
-another agent can clear what stops the start of a Claude Sonnet senior, it asks on the pull
+another agent can clear what stops the start of a stronger engineer, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
 runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
 while a senior that a `subagent` call began in the last 10 minutes has no session state and does not
@@ -2056,7 +2056,7 @@ plus 2 requests for the trusted author lists in the pass, and filing one costs 5
 create (passed over when the label exists), 1 issue create, 1 GraphQL read of the native Priority
 field, 1 GraphQL mutation to set it and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
-passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
+passes the GitHub floor, including a pass at the daily limit, the stronger engineers, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
 share one read of the open pull requests, about 3 GraphQL points for each 50. The member lists cost
 2 REST requests at the
@@ -2256,7 +2256,7 @@ A second window carries the newest trusted decision comment in the brief, and a 
 comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
 is untrusted other than `dependabot[bot]`, whose owner line names another host or an owner that no
 state names, whose `**Fleet:**` field names another fleet, whose review is on
-the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
+the list, whose lane has two reviews of one kind that rejected it, with a comment another account edited, with a
 native hold, or with a live run. The native holds are a trusted `Not before:` date,
 `needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.
 
@@ -2443,11 +2443,11 @@ login GraphQL points.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
-hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
+hourly sweep; the stronger engineer of a lane after two rejections of one kind, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
 sweep, shepherd or senior asks for; and a repository owner in each
 repository that has work. It does not start: the senior that answers a review, other than the
-Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
+stronger engineer above and a senior whose lane was left with no line, which a repository owner's turn
 or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
 anything that waits on a person's ruling. It merges nothing itself: the runs it starts arm pull
 requests by their own rules.
@@ -2766,8 +2766,8 @@ line each, with the owner, the minutes idle, a route and its cause, and the last
 and exits 1 when it lists any. It also lists a pull request whose owner is on another host and has
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
-by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
+by a review that nobody has taken up, and one that two rejections of one kind hand to its stronger
+engineer. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
 orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
 on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
@@ -2796,7 +2796,7 @@ as `script/owner_state show` gives it on this machine ("Owner state"): `leave` w
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, for a junior whose hand-off was set aside because
 its pull request does not exist, or for an owner `none` whose review wait is
-answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
+answered, `sonnet` for an owner `none` whose pull request proves a stronger engineer due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `threads-open` for a ready pull request with an unresolved review
