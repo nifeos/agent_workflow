@@ -17,7 +17,7 @@ that it seats, and acts on none of it.
 TRUST. The file is trusted as the policy file beside it is: whoever can write one can write the
 other, which already decides the slots, the starts and the skipped repositories. A pass checks the
 owner and mode of neither. The only values that leave the file are repository names, which a pass
-compares with the repositories that have a ledger, and issue numbers. No prose of the file reaches
+compares with the active repositories of both organizations, and issue numbers. No prose of the file reaches
 a brief or a log. The text of the files of `seat-briefs/`, unlike that of `directions.md`, does
 reach a brief, whole: whoever can write them can write the policy file beside them. No text of
 theirs reaches a log.

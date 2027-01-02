@@ -1,22 +1,21 @@
 # The senior's page of the queue
 
-What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest, for those who run the
-queue, and points here without repeating it. A section that this page names in quotes and does not
-have is in that file, and a senior does not need to open it: where a text here says "Routing", a
-senior reads "Routing for a senior".
+What a senior looks up during a lane. `skills/queue/SKILL.md` holds the rest. A section that this
+page names in quotes and does not have is in that file, and a senior does not need to open it:
+where a text here says "Routing", a senior reads "Routing for a senior".
 
 ## The owner line
 
 The first line of every lane's pull request body is
-`` **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time> ``, the time
-written as `2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody
-owns it. Fleet is set once.
+`` **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time> ``, e.g.
+`2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody owns it.
+Fleet is set once.
 
 - `<harness>` is `claude-code`, `opencode` or `hermes`.
 - `<host>` is the machine's short hostname, lowercased (`hostname -s`).
 - `<agent>` is the id that names you: your UUID in this machine's agent ledger (README, "Agent
-  IDs"), or, where the ledger has no row for you, the handle, session id or fixed string your
-  launcher writes at the top of the brief.
+  IDs"), or, with no ledger row, the handle, session id or fixed string your launcher writes
+  atop the brief.
 
 A claim passes the owner in `NIFE_CLAIM_OWNER`, which the repository's claim command (for example
 nife's `script/claim`) checks against the harness the shell runs under. Each harness sets a
@@ -34,8 +33,8 @@ different variable, so each reaches the string its own way:
 - Under **opencode**, `: lane-owner` answers the same way when opencode runs with this
   repository's configuration (`script/opencode_junior`): the plugin sends the session's first
   message and its parent session, so the hook binds your row, or mints it under its parent, before
-  it answers. Where opencode runs without that configuration, no rule hook sees the command, and
-  the `<agent>` part is `$OPENCODE_SESSION_ID`, the `ses_...` value its shell holds.
+  it answers. Without that configuration, no rule hook sees the command, and `<agent>` is
+  `$OPENCODE_SESSION_ID`, the shell's `ses_...` value.
 - Under **Hermes**, no rule hook sees the command, and its tools run one command at a time, so
   `: lane-owner` is not available. The owner is fixed for the agent rather than for the session,
   and the launcher writes it at the top of the brief, as `hermes@<host>/<id>`. The lane passes
@@ -58,16 +57,15 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the orchestrator or the shepherd
   releases it: stop and report the line. An owner that the brief of a pass names as ended
-  (`idle-lane`, `plan-review` or `final-review`) is released: take the line from it, with `--from`
-  that owner. When the line names anyone else by then, stop and report it.
+  (`idle-lane`, `plan-review`, `final-review` or `decision`) is released: take the line from it, with `--from`
+  that owner. If the line names anyone else, stop and report it.
 - **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
   <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
   owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
   written the line since: check it again), then record it in the worktree, where git hooks can read
   it: `git config extensions.worktreeConfig true` and `git config --worktree lane.owner <owner>`.
-  Run both in the lane's own worktree, never in the main checkout: `git worktree add` copies that
-  setting from the checkout it runs in, so a value there names an ended owner in every later
-  worktree.
+  Run both in the lane's worktree, never the main checkout: `git worktree add` copies the setting,
+  so a value there names an ended owner in later worktrees.
 - **Hand off**: a lane that ends sets `none` with the time (`script/pull_request_body owner ...
   --from <the present owner> --to none`). The shepherd releases a lane the same way on a `new-lane`
   or `release` route (`agents/shepherd.md`, "Stalled lanes"), or when `continue` refuses the owner's
@@ -79,7 +77,7 @@ Rules:
   bracketed lane, whoever runs the junior waiter releases the junior's owner when the junior ends
   and `script/orchestrator take` lets it go on ("The junior waiter"), or a pass, for an end that
   nobody took in ten minutes, or whose taker started no senior within five. A pull request parked
-  for the architect or the bench has its owner set to `none`, with the time, when it is parked.
+  for the architect or bench gets owner `none`, with the time.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -89,16 +87,16 @@ Rules:
 
 ## The owner's session
 
-A senior that `script/opencode_junior` started detached with a helper server (`helpers_per_slot`
-over 0; README, "Helpers in a slot") keeps its session and its slot from the claim to the merge:
-plan, code, reviews, fixes, checks and the merge queue. It makes each step a `script/helper` call in
+A senior that `script/opencode_junior` started detached with a helper server
+(`helpers_per_slot` over 0; README, "Helpers in a slot") keeps its session and slot from the claim
+to the merge: plan, code, reviews, fixes, checks and the merge queue. It makes each step a `script/helper` call in
 that session: `review plan` and `review final` for the reviews, `junior` and `fix` for the code, and
 `watch` for the checks and the merge queue (`script/helper watch <owner>/<repo>#<N> <worktree>`),
 which runs `script/pr_wait` and prints and exits as it does: 0 merged, 2 an event, 1 a failure. It
-stays alive while a call runs and runs the same call again at exit 76. It routes each event of the
-watch itself by "Routing for a senior", with "Ready and arm" and "Review threads": on `unarmed` or
+stays alive while a call runs and runs the same call again at exit 76. It routes each watch event itself by "Routing for a senior", with "Ready and arm" and
+"Review threads": on `unarmed` or
 `auto-merge-off` it arms the pull request as "Ready and arm" says; on `threads-open` it answers and
-resolves the threads; on a `check-failed` flake it re-runs the failed jobs once; on `check-failed`,
+resolves the threads; on a flake it re-runs the failed jobs once; on `check-failed`,
 `queue-unmergeable` or `ejected` with a cause in the change, or `behind` or `dirty` with a
 mechanical cause, it makes the pull request a draft first ("A fix to a ready pull request"), then
 uses `script/helper fix` and a new final review through `script/helper review final`; on `timeout`
@@ -115,9 +113,12 @@ same line. When something in "Ready and arm" withholds the arming, it does not c
 calls it no more: it releases the owner line, names the hold in its report and ends as step 9 says,
 with no `WAITING watch` line. After an event that it handled and that left it the owner line, it
 calls `watch` again while the pull request is not merged. It does not hand off, post a `WAITING`
-line or end while it can make the next call. The hand-off, the `WAITING` lines and the chain are
-the safety net for a session without a helper server, and for one that is lost, is over the token
-ceiling or has to change its model.
+line or end while it can make the next call. The hand-off, `WAITING` lines and chain are the
+safety net for a session without a helper server, or one lost, over the token ceiling or changing
+model. A wait outside the factory (an answer from the architect, the
+bench, a date or another issue) is given up with `script/helper wait`, which frees the slot and ends
+the session; checks and the merge queue keep it. Before giving up a slot on another item,
+the owner helps it with `script/helper help`.
 
 A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
 change its model. Until then the owner line names the owner and the owner's session runs on. An
@@ -133,11 +134,13 @@ A workflow comment that says it does not arm, or that a person merges its pull r
 hold and not an architect fork: arm any ready, green pull request by this table, including one a
 bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 
-- a hold label: `needs-architect`, `needs-bench`, `blocked`, `held-by-lane` or
+- a hold label: `needs-architect`, `needs-bench`, `needs-owner`, `held-by-lane` or
   `held-for-red-trunk`;
 - a body line that opens `Do not mark this pull request ready`;
 - a body line that opens `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by` and an issue or a
-  pull request, even one inside a code block;
+  pull request, even one inside a code block; a `Blocked-by:` or `Blocked on:` line ends by itself
+  when each pull request it names has merged and each issue it names is closed as completed by a
+  trusted account;
 - an unresolved review thread, in every repository ("Routing"). `mergeStateStatus` does not name it;
 - a draft, a red check or any other unmet branch rule (`mergeStateStatus` is not CLEAN).
 
@@ -148,6 +151,7 @@ bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 | nifeos/basalt | `gh pr merge <N> --auto --merge` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
 | nifeos/fuzz-host | `gh pr merge <N> --auto --merge` |
+| nifeos/lab | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
 In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
@@ -201,13 +205,8 @@ report, and the hourly sweep routes it.
 A session may also hand off on any pull request that it or an agent under it opened with its owner
 line in backticks. A session a seat started on an issue stays in the issue's repository.
 
-A senior that finds its own brief wrong before it ends withdraws the hand-off with
+A senior that finds its brief wrong withdraws the hand-off with
 `script/opencode_junior withdraw <session>` and hands off again.
-
-On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
-and starts the final review. When that review has to wait, it releases the line as step 5 there
-says.
 
 An owner with a helper server does not hand off: it keeps its session ("The owner's session"). The
 hand-off is for a session without a helper server, or one that cannot go on.

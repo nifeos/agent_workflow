@@ -3,6 +3,8 @@ blocker chain ends: a circle
 blocker chain ends: a taken issue, a non-accepted issue and a missing issue
 blocker chain ends: letter case, two items, two blockers and no blocker
 blocker chain ends: missing parts
+issue skip: a Not before day holds the issue
+issue skip: an engineer ruling for another engineer
 judge both errors
 judge local database error
 judge local error with exit 0
@@ -32,6 +34,17 @@ pass alarm rests
 pass alarm start
 pass alarm starts one engineer and not a second
 pass alarm timeout
+pass app-installations damaged state runs
+pass app-installations dry run writes nothing
+pass app-installations failure noted without stderr
+pass app-installations mismatch without action
+pass app-installations not twice a day
+pass app-installations runs once a day
+pass app-installations runs the next day
+pass app-installations state write failure noted
+pass app-installations state write failure removes temporary
+pass app-installations timeout noted
+pass app-installations unread state runs again
 pass bad record goes on
 pass bad route file rests nothing
 pass behind queue stops
@@ -86,6 +99,10 @@ pass line names an old refusal
 pass line names no answer
 pass line names the refusal
 pass merged is withdrawn
+pass migrate-pending dry run writes nothing
+pass migrate-pending failure noted without stderr
+pass migrate-pending runs
+pass migrate-pending timeout noted
 pass not admitted stops
 pass nothing waits reads nothing
 pass oldest first
@@ -104,6 +121,14 @@ pass queue does not hold it
 pass quoted refusal is not withdrawn
 pass reads the launcher's own refusal
 pass refused start is not counted
+pass release-over dry run writes nothing
+pass release-over failure noted without stderr
+pass release-over runs
+pass release-over timeout noted
+pass rulings applies pending rulings
+pass rulings dry run writes nothing
+pass rulings failure noted without stderr
+pass rulings timeout noted
 pass scripts read fails notes issue-states-unread once and writes no state
 pass senior runs goes on
 pass senior runs goes on

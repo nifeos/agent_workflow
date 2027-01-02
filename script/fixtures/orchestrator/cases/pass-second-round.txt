@@ -1,140 +1,116 @@
-checkout changed
-checkout not moved
-checkout not moved
-checkout not moved
-checkout not moved: the lines of a hold say nothing of it
-checkout on a branch since
-pass a day raises a low to medium
-pass a day raises a medium to high
-pass a failed page of ready issues
-pass a kept place does not raise the rank
-pass a kept place moves only what its seat saw
-pass a low blocker takes the Priority of the high issue behind it
-pass a repeated cursor of ready issues
-pass a second triage seat keeps the first place
-pass a text high with a medium field orders as medium
-pass a triage seat keeps the first place
-pass an escaped defect with Severity high and no field counts as medium
-pass behind queue drains
-pass blocked and untriaged issues
-pass changed issue seats again
-pass changed lapsed claim seats again
-pass comment of an untrusted author
-pass daily limit starts no review
-pass damaged untriaged memory refuses
-pass digest without claims stays
-pass drain is never stopped
-pass dry run starts nothing
-pass dry run starts nothing
-pass failed waiting graph still seats a due main-red issue once
-pass github low starts no review
-pass hand-off before a queued start
-pass held incomplete issue
-pass held issues alone seat nobody
-pass high before an older medium
-pass issue waiting on its author
-pass kept place ends at the first ended seat after the entry at
-pass lapsed claim lines are in number order
-pass lapsed claim open lane pull does not seat
-pass lapsed claim open pull does not seat
-pass lapsed claim read fails untriaged still seats
-pass lapsed claim seats
-pass lapsed claim two seats then rests
-pass legacy entry with unread claims keeps the rest
+pass seats a repository for a security finding
+pass leaves a handed security finding alone
+pass sends a secret scanning alert to calef once
+a later pass writes no second calef line
+a pass with every slot full still sends a calef line
+a failed calef write is noted and kept for a later pass
+an unread security source is noted once
+a later pass does not note the same unread source
+a failing security check is noted
+a security check that sees a pause ends the pass before writing
+pass damaged triage_agents memory refuses
+pass triage_agents memory reads
+pass old claims memory reads
+startable since
+startable since none
+startable since Not before
 pass longest startable first
-pass longest startable first, an ask
-pass malformed claim read is counted
-pass masks a private issue in the note of a circle
-pass more issues behind break the tie before waiting time
-pass move already at
-pass move ends it on changes and failures
-pass move ends it when the checkout moved
-pass move goes on when not moved for another reason
-pass move not run when paused, on a branch or dry
-pass move on a branch
-pass move reads the state again
-pass move reports not-moved and goes on
-pass move reports not-moved and goes on with nothing waiting
-pass move restored modes
-pass move restored modes and moved
-pass move restored modes, then the time limit
-pass move time limit
-pass move warns
-pass names the wait
-pass new lapsed claim beside an unread one seats
+pass high before an older medium
+pass seats no owner before a Not before day
+pass seats an owner on a Not before day
+pass seats no owner before an engineer ruling
+pass seats an owner on an engineer ruling of any
+pass a day does not raise a medium to high
+pass a day does not raise a low
+pass days do not raise a low above high
 pass no Priority counts as medium before low
-pass no assigned issue reads no claim
-pass notes a circle once
+pass the Priority is read from the field alone
+pass a text high with a medium field orders as medium
+pass an escaped defect with Severity high and no field counts as medium
+pass the best issue gives the place, the oldest is named
+pass reads every ready issue
+pass reads every page of ready issues
+pass ready pages ask the login with the same cursor
+pass a failed page of ready issues
+pass a repeated cursor of ready issues
+pass longest startable first, an ask
 pass nothing startable comes last
-pass old legacy entry gains its lines on an unread pass
-pass one slot goes to the review
-pass only the ledger open
+pass a kept place moves only what its seat saw
+pass a kept place does not raise the rank
+pass a low blocker takes the Priority of the high issue behind it
+pass issues behind do not break the tie before age
+pass reads the waiting graph once for several repositories
+pass with nothing startable reads the waiting graph once
+pass notes a circle once
+pass masks a private issue in the note of a circle
+pass failed waiting graph still seats a due main-red issue once
+pass kept place ends at the first ended seat after the entry at
+pass triage seat keeps its place
+pass triage seat rests
+pass names the wait
 pass order
-pass queue blocked by a capped owner
+pass queued seat starts when a run ends
+pass one slot goes to the review
+pass hand-off before a queued start
+pass started work is subtracted once
+pass started work is subtracted once
+pass queued seat keeps a slot for its lane
+pass queued seat keeps a slot for its lane
+pass resting review holds no slot
+pass reviews ignore the credit word
+pass github low starts no review
+pass daily limit starts the last review and stops
+pass reviews count as starts
+pass review time limit
+pass review next failed goes on
+pass review next failed goes on
+pass review dropped is logged
+pass damaged review ref settles as dropped
+pass two queued starts
+pass queue skips a capped owner and waits on it
 pass queue failed ends the queue and not the seats
 pass queue failed ends the queue and not the seats
-pass queue index ignores a dead row
-pass queue keeps its entries without opencode
 pass queue refused by the host seats nobody
 pass queue refused by the host seats nobody
 pass queue refused by the host seats nobody
 pass queue time limit
 pass queued foreground is not waited for
 pass queued foreground refused is not counted
-pass queued seat keeps a slot for its lane
-pass queued seat keeps a slot for its lane
-pass queued seat starts when a run ends
-pass queued start is not counted
-pass reads every page of ready issues
-pass reads every ready issue
-pass reads the waiting graph once for several repositories
-pass ready work first, seat_first
-pass ready work first, slots for both
-pass ready work first, slots for one
-pass real move detaches a clean main
-pass real move goes on
-pass real move held by a session
-pass real move keeps a main with its own commit
-pass real move leaves the content
-pass real move moves
-pass real move names a changed file, and the second in a row reports it
-pass real move restores a mode and starts work
+pass queue keeps its entries without opencode
+pass behind queue drains
+pass queue index ignores a dead row
+pass drain is never stopped
+pass dry run starts nothing
+pass dry run starts nothing
 pass real scripts load
-pass resting review holds no slot
-pass review dropped is logged
-pass review next failed goes on
-pass review next failed goes on
-pass review time limit
-pass reviews count as starts
-pass reviews ignore the credit word
-pass seats again a day later
-pass seats an owner on a Not before day
-pass seats no owner before a Not before day
-pass started work is subtracted once
-pass started work is subtracted once
-pass the Priority is read from the field alone
-pass the best issue gives the place, the oldest is named
-pass the cap on at every second pass
-pass the days raise no further than high
-pass triage seat keeps its place
-pass triage seat lifts one rest
-pass triage seat rests
-pass two queued starts
-pass two seats then rests
-pass unread lapsed claim keeps the rest
-pass unread lapsed claim keeps the rest: the failed read
-pass unread lapsed claim keeps the rest: the good read
-pass unread read alone keeps the rest
-pass untriaged at the cap
-pass untriaged dry run
-pass untriaged escaped defect at the cap
-pass untriaged issues seat
-pass waiting issue once complete
-pass with nothing startable reads the waiting graph once
 policy starts_per_day default
 policy starts_per_day read
 policy starts_per_day refused
-startable since
-startable since Not before
-startable since none
-pass ready pages ask the login with the same cursor
+pass move already at
+pass move ends it when the checkout moved
+pass move on a branch
+pass move reports not-moved and goes on
+pass move reports not-moved and goes on with nothing waiting
+pass move ends it on changes and failures
+pass move goes on when not moved for another reason
+pass move warns
+pass move time limit
+pass move restored modes
+pass move restored modes and moved
+pass move restored modes, then the time limit
+checkout not moved
+checkout not moved: the lines of a hold say nothing of it
+checkout not moved
+checkout not moved
+checkout on a branch since
+checkout changed
+pass move not run when paused, on a branch or dry
+pass move reads the state again
+pass real move goes on
+pass real move moves
+pass real move detaches a clean main
+pass real move keeps a main with its own commit
+pass real move restores a mode and starts work
+pass real move names a changed file, and the second in a row reports it
+pass real move leaves the content
+pass real move held by a session

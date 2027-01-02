@@ -14,19 +14,15 @@ config key `[models.capabilities]` and entry keys
 `model`, `route`, `non_public` and `runs`; `script/model_capabilities`, its functions `settings`,
 `entries`, `first_model`, `choose`, `availability`, `provider_reason`, `listed`, `listed_models`,
 `work_non_public` and `choice_text`, and its names `Waiting`, `ADVISORY_FORK`, `CLAUDE_USAGE_HOURS`,
-`only_lasting` and the reason kinds `run-limit`, `privacy`, `snapshot` and `sonnet`; the reason kind
+`only_lasting` and the reason kinds `run-limit`, `privacy` and `snapshot`; the reason kind
 `provider`; and the words `no model can answer for`, `it may see public text only`,
 `its limit of <n> run(s) is reached`, `it is not the low-risk snapshot`,
-`it works only as the first entry of plan-review or security-plan-review-again until #876`,
 `the Claude subscription allowance is used up` and `that snapshot already ran`.
+`claude_usage_record` and its problem words `missing`, `unreadable`, `invalid` and `old`:
+provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
 
 BUGS:
 
-- A `claude-code/claude-sonnet-5.6` entry works only as the first entry of `plan-review` or of
-  `security-plan-review-again`; `script/model_capabilities` skips it everywhere else.
-- `script/opencode_junior`'s "THE CLAUDE LIMIT" does not yet say that a review also reads the
-  Claude usage record and skips a Claude entry when a record under 2 hours old says rejected or a
-  full week (#876).
 - `week` also counts a limit that one model has to itself, so a full Opus limit skips Sonnet too.
 - No log has been read that shows whether a Claude Code run refused at the limit writes a
   `rate_limit_event` with `status = "rejected"`; if it writes none, this check never sees the
@@ -49,10 +45,9 @@ PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 LAUNCHER_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 LOW_RISK_FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
-CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
 CLAUDE_USAGE_HOURS = 2
 CLAUDE_STATUSES = ('allowed', 'allowed_warning', 'rejected')
-LASTING_KINDS = ('run-limit', 'privacy', 'snapshot', 'sonnet')
+LASTING_KINDS = ('run-limit', 'privacy', 'snapshot')
 ADVISORY_FORK = re.compile(r'-ghsa(?:-[0-9a-z]{4}){3}$', re.IGNORECASE)
 UTC_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 
@@ -202,38 +197,52 @@ def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def _claude_usage_record(env=None):
-    """The valid `claude-usage.json` record beside the state file, or None."""
+def claude_usage_record(env=None, now=None):
+    """`(record, problem)` of `claude-usage.json` beside the state file: the record when it is a
+    dict with a UTC `read` (`YYYY-MM-DDTHH:MM:SSZ`), a `status` in `CLAUDE_STATUSES` and a `week`
+    that is None or a number (not bool), else None; and the problem word `missing`, `unreadable`,
+    `invalid` or `old` (`read` in the future or `now - read` at least `CLAUDE_USAGE_HOURS`), or
+    None. `now` is an aware time, the current UTC time when None. Name: provisional, minted
+    2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092."""
     env = os.environ if env is None else env
     path = os.path.join(os.path.dirname(_orchestrator().default_state_path(env)),
                         'claude-usage.json')
     try:
         with open(path, encoding='utf-8') as f:
             record = json.load(f)
+    except FileNotFoundError:
+        return None, 'missing'
     except (OSError, ValueError, RecursionError):
-        return None
+        return None, 'unreadable'
     if not isinstance(record, dict):
-        return None
+        return None, 'invalid'
     read, status, week = record.get('read'), record.get('status'), record.get('week')
     if not isinstance(read, str) or not UTC_TIME.fullmatch(read):
-        return None
+        return None, 'invalid'
     try:
         parsed = datetime.datetime.strptime(read, '%Y-%m-%dT%H:%M:%SZ').replace(
             tzinfo=datetime.timezone.utc)
     except ValueError:
-        return None
-    now = _utc_now()
-    if parsed > now or now - parsed >= datetime.timedelta(hours=CLAUDE_USAGE_HOURS):
-        return None
+        return None, 'invalid'
     if status not in CLAUDE_STATUSES:
-        return None
+        return None, 'invalid'
     if not (week is None or (isinstance(week, (int, float)) and not isinstance(week, bool))):
-        return None
-    return record
+        return None, 'invalid'
+    if now is None:
+        now = _utc_now()
+    if parsed > now or now - parsed >= datetime.timedelta(hours=CLAUDE_USAGE_HOURS):
+        return None, 'old'
+    return record, None
+
+
+def _claude_usage_record(env=None):
+    """The valid `claude-usage.json` record beside the state file, or None."""
+    return claude_usage_record(env)[0]
 
 
 def provider_reason(model, env=None, providers=None):
-    """Why `model`'s provider cannot take calls now, or None."""
+    """Why `model`'s provider cannot take calls now, or None. A `claude-code/` model, Sonnet
+    included, is refused only while `claude-usage.json` says rejected or a full week."""
     if isinstance(providers, dict):
         if model in providers:
             return providers[model]
@@ -278,12 +287,6 @@ def availability(capability, entry, *, non_public_work=False, tried=(), provider
                 continue
             if _same_trailer(key, entry['model'], st):
                 return 'that snapshot already ran', 'run-limit'
-    if entry['model'] == CLAUDE_SONNET:
-        found = entries(capability, settings=st)
-        first = found[0] if found else None
-        if capability not in ('plan-review', 'security-plan-review-again') or entry != first:
-            return ('it works only as the first entry of plan-review or security-plan-review-again '
-                    'until #876'), 'sonnet'
     if non_public_work and not entry['non_public']:
         return 'it may see public text only', 'privacy'
     if list(tried).count(entry['key']) >= entry['runs']:
@@ -422,9 +425,9 @@ def selftest():
         # Default entries and first models.
         defaults = settings(env={})
         routes = defaults['routes']
-        for role in ('repo-owner', 'senior-engineer', 'lane', 'pull-request-reviewer',
-                     'junior-engineer', 'research-gatherer', 'shepherd', 'technical-writer',
-                     'organization-steward'):
+        for role in ('repo-owner', 'issue-triager', 'senior-engineer', 'lane',
+                     'pull-request-reviewer', 'junior-engineer', 'research-gatherer', 'shepherd',
+                     'technical-writer', 'organization-steward'):
             found = entries(role, env={})
             check(f'default entry of {role}', [(e['model'], e['route_role']) for e in found],
                   [(routes[role], role)])
@@ -510,15 +513,13 @@ def selftest():
         mixed_config = write_config(
             tmp, 'mixed.toml',
             '[[models.capabilities.mixed]]\nmodel = "gateway/pub"\nnon_public = false\n'
-            '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
-            'non_public = true\n'
             '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-opus-5.5"\n'
             'non_public = true\nruns = 1\n')
         mixed_env = {**base_env, 'REPO_OWNER_CONFIG': mixed_config}
         mixed = raises_waiting('mixed', non_public_work=True,
                                tried=['claude-code/claude-opus-5.5'], env=mixed_env)
-        check('mixed privacy, sonnet and run-limit reasons are lasting',
-              (mixed is not None, mixed.only_lasting, len(mixed.reasons)), (True, True, 3))
+        check('mixed privacy and run-limit reasons are lasting',
+              (mixed is not None, mixed.only_lasting, len(mixed.reasons)), (True, True, 2))
         privacy_only = write_config(
             tmp, 'privacy-only.toml',
             '[[models.capabilities.privacy-only]]\nmodel = "gateway/pub"\nnon_public = false\n')
@@ -583,41 +584,21 @@ def selftest():
               ('claude-code/claude-opus-5.6', ['its limit of 1 run(s) is reached',
                                                'that snapshot already ran']))
 
-        # Sonnet only as the first entry of plan-review or of security-plan-review-again.
+        # Sonnet in security-review is listed and available when the provider allows, with no
+        # special rule.
         sonnet_config = write_config(
             tmp, 'sonnet.toml',
-            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-opus-5.6"\n'
-            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
-            '[[models.capabilities.security-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n')
+            '[[models.capabilities.security-review]]\n'
+            'model = "claude-code/claude-sonnet-5.6"\n')
         sonnet_env = {**base_env, 'REPO_OWNER_CONFIG': sonnet_config}
-        plan_entries = entries('plan-review', env=sonnet_env)
-        check('Sonnet second in plan-review is skipped',
-              availability('plan-review', plan_entries[1], env=sonnet_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
         security_entries = entries('security-review', env=sonnet_env)
-        check('Sonnet first in another review is skipped',
-              availability('security-review', security_entries[0], env=sonnet_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
-        again_config = write_config(
-            tmp, 'again.toml',
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-opus-5.6"\n'
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-sonnet-5.6"\n'
-            '[[models.capabilities.security-plan-review-again]]\n'
-            'model = "claude-code/claude-opus-5.5"\n')
-        again_env = {**base_env, 'REPO_OWNER_CONFIG': again_config}
-        again_entries = entries('security-plan-review-again', env=again_env)
-        check('Sonnet second in security-plan-review-again is skipped',
-              availability('security-plan-review-again', again_entries[1], env=again_env),
-              ('it works only as the first entry of plan-review or security-plan-review-again '
-               'until #876', 'sonnet'))
-        check('Sonnet skipped in security-plan-review-again falls to Opus 5.5',
-              choose('security-plan-review-again',
-                     tried=['claude-code/claude-opus-5.6'], env=again_env)['model'],
-              'claude-code/claude-opus-5.5')
+        check('Sonnet in security-review is listed',
+              listed('security-review', 'claude-code/claude-sonnet-5.6', env=sonnet_env), True)
+        check('Sonnet in security-review is available when the provider allows',
+              availability('security-review', security_entries[0], env=sonnet_env), None)
+        check('Sonnet in security-review is chosen when the provider allows',
+              choose('security-review', env=sonnet_env)['model'],
+              'claude-code/claude-sonnet-5.6')
 
         # Run-limited entry plus a held provider waits.
         held_config = write_config(
@@ -685,6 +666,43 @@ def selftest():
         check('full week Claude record', provider_reason('claude-code/claude-opus-5.6',
                                                          env=provider_env),
               'the Claude subscription allowance is used up')
+
+        # `claude_usage_record` problems and a valid record.
+        fixed = now + datetime.timedelta(seconds=0)
+        valid = {'read': fixed.strftime('%Y-%m-%dT%H:%M:%SZ'), 'status': 'allowed',
+                 'week': 0.5}
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump(valid, f)
+        check('claude_usage_record: a valid record',
+              claude_usage_record(env=provider_env, now=fixed), (valid, None))
+        check('claude_usage_record: missing', claude_usage_record(
+            env={**provider_env, 'XDG_STATE_HOME': os.path.join(tmp, 'nowhere')}, now=fixed),
+            (None, 'missing'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            f.write('{not json')
+        check('claude_usage_record: unreadable',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'unreadable'))
+        for label, record in (
+                ('not an object', []),
+                ('a bad read', {**valid, 'read': '2026-12-01'}),
+                ('no such day', {**valid, 'read': '2026-02-30T00:00:00Z'}),
+                ('a bad status', {**valid, 'status': 'maybe'}),
+                ('a bool week', {**valid, 'week': True}),
+                ('a text week', {**valid, 'week': '0.9'})):
+            with open(usage_path, 'w', encoding='utf-8') as f:
+                json.dump(record, f)
+            check(f'claude_usage_record: invalid, {label}',
+                  claude_usage_record(env=provider_env, now=fixed), (None, 'invalid'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({**valid, 'read': (fixed - datetime.timedelta(
+                hours=CLAUDE_USAGE_HOURS)).strftime('%Y-%m-%dT%H:%M:%SZ')}, f)
+        check('claude_usage_record: old by age',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'old'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({**valid, 'read': (fixed + datetime.timedelta(
+                seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')}, f)
+        check('claude_usage_record: old in the future',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'old'))
 
         bad_policy_env = {**base_env,
                           'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'missing.toml')}

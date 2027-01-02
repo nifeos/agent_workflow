@@ -57,8 +57,10 @@ organizations = ["nifeos", "partsfoundry"]
 # workflow that copies outside text (a tag name, a server's reply, an upstream path) into an issue,
 # a pull request or a comment widens what this login carries: review that copy before such a
 # workflow merges. Dependabot's pull request bodies quote upstream release notes. A comment with the
-# output of a reproduction is left out by `trust.outside_report`.
-bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfoundry-smelter[bot]"]
+# output of a reproduction is left out by `trust.outside_report`. `nifeos-agents[bot]` mints the
+# tokens of our own roles (`script/role_permissions.toml`), so an issue, a comment or a `main-red`
+# label that a role writes through it counts as a trusted author's.
+bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfoundry-smelter[bot]", "nifeos-agents[bot]"]
 # Bot logins whose plan or final review counts as a lane's review (`script/stale_lanes`,
 # `script/review_wait`), beside the members of the organizations. Such a login is trusted for
 # nothing else, and a login in `bots` posts no review, so it does not count as a reviewer.
@@ -68,8 +70,9 @@ review_bots = ["nifeos-reviewer[bot]"]
 # an author whose pull request or issue states its security class, as the account that sets the
 # label `security` on an issue (`script/security_senior.py`), as an account whose closing of an
 # issue counts (`closer_trusted`) and as an author whose pull request, in any repository, refuses an
-# issue a new lane (test 4 of `deps.py`), and is trusted for nothing else. It holds the App that
-# mints the tokens of the roles that post a wait (`script/role_permissions.toml`).
+# issue a new lane (test 4 of `deps.py`), and, unless it is also named in `bots`, is trusted for
+# nothing else. It holds the App that mints the tokens of the roles that post a wait
+# (`script/role_permissions.toml`).
 wait_bots = ["nifeos-agents[bot]"]
 # A human member applies this label to accept an outside issue. It counts only when the timeline's
 # labeled event names a human member (type User, no performed_via_github_app) and falls after
@@ -94,6 +97,7 @@ pull_request_reads_per_run = 20
 # docstring states the security test); `agents/tasks/senior-engineer/specify.md` step 5 states the reviews.
 [models.routes]
 repo-owner = "vercel/deepseek/deepseek-v4.1-flash-1214"
+issue-triager = "vercel/deepseek/deepseek-v4.1-flash-1214"
 senior-engineer = "vercel/deepseek/deepseek-v4.1-flash-1214"
 lane = "vercel/deepseek/deepseek-v4.1-flash-1214"
 pull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1214"
@@ -127,6 +131,10 @@ address = "noreply@deepseek.com"
 # `non_public = true` because every current model serves private repositories today.
 [[models.capabilities.repo-owner]]
 route = "repo-owner"
+non_public = true
+
+[[models.capabilities.issue-triager]]
+route = "issue-triager"
 non_public = true
 
 [[models.capabilities.senior-engineer]]

@@ -14,9 +14,9 @@ The first rule that holds decides:
    `its branch or its author is not ours`;
 4. a list of it is longer than the nodes read: `it has more <field> than one read shows`;
 5. (the launcher refuses private security work first);
-6. it carries `needs-bench`, which always refuses, or it carries `needs-architect` unless a labeler
-   put that on after the trusted ruling of the newest trusted `Ask:` and no other account edited a
-   comment: `it waits on <label>`;
+6. it carries `needs-bench` or `needs-owner`, which always refuse like `needs-bench`, or it carries
+   `needs-architect` unless a labeler put that on after the trusted ruling of the newest trusted
+   `Ask:` and no other account edited a comment: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
 8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
@@ -131,6 +131,8 @@ nifeos/agent_workflow#964. `SELF_WAIT`, `EDITORS_QUERY`, `is_ruling_wait`, `wait
 `parse_time`, `item_ruling`, `wait_ruling_end`, `wait_time`, the `line_time` argument of
 `ended_wait` and the `ruling` argument of `item_state` and `item_end`: provisional, minted
 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in nifeos/agent_workflow#1072.
+`FINAL_HEADER`, `VERDICT`, `AS_IS`, `review_commit` and `merge_as_is_head`: provisional, minted
+2027-01-02 (UTC) by lane/769-senior-start-limit in nifeos/agent_workflow#769.
 """
 
 import datetime
@@ -143,6 +145,10 @@ EDITED_COMMENT = 'another account edited a comment'
 # The starts on one pull request that one host allows in START_HOURS hours.
 START_LIMIT = 10
 START_HOURS = 24
+# The heading that opens a final review, and the verdict that allows one more start on its head.
+FINAL_HEADER = '# Review of'
+VERDICT = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
+AS_IS = 'merge as is'
 QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
     '{pullRequest(number:$number){state isDraft isCrossRepository body lastEditedAt createdAt '
@@ -154,7 +160,7 @@ QUERY = (
     'comments(last:100){nodes{createdAt body author{__typename login} '
     'lastEditedAt editor{__typename login}}} '
     'reviews(last:100){nodes{submittedAt body author{__typename login} '
-    'lastEditedAt editor{__typename login}}} '
+    'lastEditedAt editor{__typename login} state commit{oid}}} '
     'timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt '
     'actor{__typename login} label{name}}}}}}}')
 # one further page of the files
@@ -196,6 +202,57 @@ def read(pull_request, run):
         node['item_end'] = functools.partial(item_end, run)
         node['pull_request'] = pull_request
     return node
+
+
+def review_commit(review):
+    """The commit OID of the review `review`, or None. Name: provisional, minted 2027-01-02 (UTC)
+    by lane/769-senior-start-limit."""
+    commit = review.get('commit') if isinstance(review, dict) else None
+    if isinstance(commit, dict):
+        commit = commit.get('oid')
+    return commit if isinstance(commit, str) else None
+
+
+def merge_as_is_head(node, trusted):
+    """The head commit OID of `node` when its newest posted final review that `trusted` accepts
+    says `merge as is` on that head, else None. A final review opens with `# Review of` in its
+    first three lines; a pending or unsubmitted review, one whose state is `DISMISSED` or whose
+    commit is not the head does not count. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/769-senior-start-limit."""
+    if not isinstance(node, dict):
+        return None
+    head = node.get('headRefOid')
+    if not isinstance(head, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', head):
+        return None
+    found = []
+    for review in (node.get('reviews') or {}).get('nodes') or []:
+        if not isinstance(review, dict):
+            continue
+        if not isinstance(review.get('submittedAt'), str) or not review.get('submittedAt'):
+            continue
+        if str(review.get('state') or '').upper() == 'PENDING':
+            continue
+        body = review.get('body') or ''
+        if not any(line.lstrip().startswith(FINAL_HEADER)
+                   for line in body.splitlines()[:3]):
+            continue
+        try:
+            if not trusted(review.get('author')):
+                continue
+        except Exception:
+            return None
+        found.append(review)
+    if not found:
+        return None
+    newest = max(found, key=lambda one: one.get('submittedAt') or '')
+    if str(newest.get('state') or '').upper() == 'DISMISSED':
+        return None
+    if review_commit(newest) != head:
+        return None
+    verdicts = VERDICT.findall(newest.get('body') or '')
+    if len(verdicts) != 1 or verdicts[0].strip().removesuffix('.') != AS_IS:
+        return None
+    return head
 
 
 def pull_request_node(pull_request, run, query, after=None):
@@ -635,6 +692,8 @@ def owner_refusal(node, stale, wait_trusted):
     names = [label['name'] for label in node['labels']['nodes']]
     if 'needs-bench' in names:
         return 'it waits on needs-bench'
+    if 'needs-owner' in names:
+        return 'it waits on needs-owner'
     if 'needs-architect' in names and not (
             ruled_labeler_hold(node, wait_trusted) and not stale.edited_comment(node)):
         return 'it waits on needs-architect'

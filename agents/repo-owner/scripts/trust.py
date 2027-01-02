@@ -227,6 +227,18 @@ def author_trusted(login, trust):
     return login in trust.members or login in trust.bots
 
 
+def trusted_by(lists, trust, author_login):
+    """The function of a GraphQL author that is true when `author_trusted` accepts its login in
+    `lists` or in `wait_trust(lists)`. `author_login` is `triage.author_login`."""
+    both = (lists, wait_trust(lists))
+
+    def trusted(author):
+        login = author_login(author)
+        return any(author_trusted(login, one) for one in both)
+
+    return trusted
+
+
 def closer_trusted(login, repository, trust):
     """Whether the account that closed an issue of `repository` is trusted to have closed it, and
     whether a pull request of `repository` counts in test 4 of `deps.py`.
@@ -926,7 +938,7 @@ def main(argv, run=None, settings=None):
 
 
 BOTS = frozenset({'dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
-                  'partsfoundry-smelter[bot]'})
+                  'partsfoundry-smelter[bot]', 'nifeos-agents[bot]'})
 MEMBERS = frozenset({'calef', 'architect'})
 LABEL_TIME = '2027-01-02T00:00:00Z'
 NOT_BEFORE = '2027-01-01T00:00:00Z'
@@ -1262,7 +1274,7 @@ def selftest(load=config.load):
         (True, True))
     add('configured bot trusted',
         [author_trusted(bot, trust) for bot in settings['trust']['bots']],
-        [True, True, True, True])
+        [True] * len(settings['trust']['bots']))
     add('other bot untrusted', author_trusted('renovate[bot]', trust), False)
     add('outsider untrusted',
         (author_trusted('stranger', trust), author_trusted(None, trust),
@@ -1286,8 +1298,9 @@ def selftest(load=config.load):
         [author_trusted(login, waiters)
          for login in ('calef', 'Calef', 'nifeos-agents[bot]')],
         [True, True, True])
-    untrusted_waiters = (*settings['trust']['bots'], 'nifeos-reviewer[bot]', 'nifeos-agents',
-                         'stranger', None)
+    untrusted_waiters = (*(bot for bot in settings['trust']['bots']
+                           if bot != 'nifeos-agents[bot]'),
+                         'nifeos-reviewer[bot]', 'nifeos-agents', 'stranger', None)
     add('wait trust: no other bot and no stranger',
         [author_trusted(login, waiters) for login in untrusted_waiters],
         [False] * len(untrusted_waiters))
@@ -1297,9 +1310,9 @@ def selftest(load=config.load):
     add('closer trust: members and wait bots anywhere, other bots in our organizations',
         [closer_trusted(login, repository, trust) for login, repository in closes],
         [True, True, True, True, False, False, False, False])
-    add('the agents App is trusted for waits only',
+    add('the agents App is trusted as an author, not as a reviewer',
         (author_trusted('nifeos-agents[bot]', trust),
-         author_trusted('nifeos-agents[bot]', reviewers)), (False, False))
+         author_trusted('nifeos-agents[bot]', reviewers)), (True, False))
 
     member_calls = []
 

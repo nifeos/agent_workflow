@@ -37,6 +37,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: engineer
+    attributes:
+      label: The engineer
+      description: "Optional. The engineer or model the repository's owner rules for this work, when it is not the ordinary DeepSeek V4.1 Flash senior. Write `any` or `none` if the ordinary engineer may take it; otherwise name the engineer or model the work goes to, and the pass starts no ordinary senior. For a start date, write a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in Details."
+    validations:
+      required: false
+  - type: textarea
     id: details
     attributes:
       label: Details

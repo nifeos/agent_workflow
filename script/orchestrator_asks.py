@@ -5,8 +5,9 @@ Opus, and on an issue when it cannot start the ordinary engineer of it.
 not a command. It loads nothing: the caller passes the modules that a function reads.
 
 THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a person or another
-agent can move, gets one `Ask:` comment and the label `blocked`, so that the reason is on the pull
-request and not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
+agent can move, gets one `Ask:` comment and the label that names its reason, `needs-architect` when
+it fails the two-way test or `needs-owner` otherwise, so that the reason is on the pull request and
+not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
 `STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review,
 the end of its junior or the end of a named wait. The comment holds the lane by rule 10 of
 `script/sonnet_fallback.py`, and `ruling.py asks` finds it.
@@ -24,14 +25,15 @@ goes through the `gh` login of the host, with which a pass already writes owner 
 issues.
 
 The bounds. A pass posts at most ASKS comments, each with one label request. The label request
-carries `HOLDS[kind]` and, for an ask that fails the two-way test, `needs-architect`, and the pass
-then removes `architect-ruled`. A failed label write fails the pass: no second comment is posted,
-and a label that was not set stays missing until a person adds it. A lane gets at most one ask for
-one cause of one event, and none while an ask there has no ruling, so each further ask needs a
-ruling by a trusted author first. After an ask about a cause in SECURITY a lane gets no other ask
-about its Sonnet senior. Posting an ask never removes or repeats `needs-architect`, `blocked` or
-`needs-owner`; `Round.architect_asks` (`script/orchestrator_pass.py`, "THE ASK LABELS") can put
-`needs-architect` back.
+carries the ask's reason label, `needs-architect` when the ask fails the two-way test or
+`needs-owner` otherwise, and for an ask that fails the two-way test the pass then removes
+`architect-ruled`. A failed label write fails the pass: no second comment is posted, and a label
+that was not set stays missing until a person adds it. A lane gets at most one ask for one cause of
+one event, and none while an ask there has no ruling, so each further ask needs a ruling by a
+trusted author first. After an ask about a cause in SECURITY a lane gets no other ask about its
+Sonnet senior. Posting an ask never removes or repeats `needs-architect` or `needs-owner`;
+`Round.architect_asks` (`script/orchestrator_pass.py`, "THE ASK LABELS") can put `needs-architect`
+back.
 
 GitHub is the memory of an ask. The comment carries its cause and its event on lines of their own,
 and `asked` reads them, so that a pass that dies after the post, a lost `pass.json`, a dropped entry
@@ -56,10 +58,7 @@ and no test compares it either. The count of refused starts and the cause of an 
 the kind of senior, so a
 Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
 no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
-then pick its color, and the owner's label repair corrects that. In nifeos/agent_workflow the
-`needs-architect` gate counts an ask only from an author who can write and, for a bot, is in
-`[trust] bots`, so on a host whose `gh` login is the agents' App the gate leaves `needs-architect`
-on and comments that the item lacks both lines, although the ask has them.
+then pick its color, and the owner's label repair corrects that.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -69,8 +68,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
 `ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`. Provisional, minted 2026-12-26
-(UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`. `HOLDS` is provisional,
-minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. The issue ask's `ISSUE_ASK`, `NAMES` for
+(UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`. `HOLDS` is removed
+2026-12-30 (UTC) in nifeos/agent_workflow#1036. The issue ask's `ISSUE_ASK`, `NAMES` for
 `issue`, `ISSUE_CAUSES`, `cause_text` for `issue` and `issue_text` are provisional, minted
 2026-12-29 (UTC) in nifeos/agent_workflow#943. `FAILS` and `architect_ask` are provisional, minted
 2026-12-30 (UTC) in nifeos/agent_workflow#948.
@@ -88,9 +87,8 @@ ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot st
              'engineer?')
 ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
 NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'ordinary'}
-# a pull request keeps `blocked`; an issue is held with `needs-owner`
-HOLDS = {'sonnet': 'blocked', 'opus': 'blocked', 'issue': 'needs-owner'}
-REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
+REFUSED = ('sonnet senior refused: ', 'opus senior refused: ',
+           'senior-fallback senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
     'worktree': 'the host that runs the pass has no worktree of the lane',
@@ -298,9 +296,10 @@ def asked(node, kind, key, event, fallback, trusted):
 
 
 def post(round_, passing, pull_request, text, kind, posted):
-    """Comment `text` on `pull_request`, which may be an issue, label it with the hold of `kind`
-    and, for an ask that fails the two-way test, `needs-architect`, remove an `architect-ruled`
-    left from an earlier ruling, and call `posted` once the comment is posted."""
+    """Comment `text` on `pull_request`, which may be an issue, label it with the reason of the
+    ask, `needs-architect` when it fails the two-way test or `needs-owner` otherwise, remove an
+    `architect-ruled` left from an earlier ruling for an architect ask, and call `posted` once the
+    comment is posted."""
     repository, _, number = pull_request.partition('#')
     path = f'repos/{repository}/issues/{number}'
     try:
@@ -309,9 +308,7 @@ def post(round_, passing, pull_request, text, kind, posted):
         round_.count('ask-failed', f'{pull_request} {err}')
         return
     posted()
-    labels = [HOLDS[kind]]
-    if architect_ask(text):
-        labels.append('needs-architect')
+    labels = ['needs-architect'] if architect_ask(text) else ['needs-owner']
     args = ['api', '-X', 'POST', path + '/labels']
     for label in labels:
         args += ['-f', 'labels[]=' + label]

@@ -106,8 +106,6 @@ MAX_MODEL_KEY = 'deepseek-v4.1-flash-max'
 RUN_TIMEOUT_SECONDS = 840
 DIALS = {
     'slots': ('host', 'int', 1, 24),
-    'unfinished_limit': ('host', 'int', 16, 32),
-    'unfinished_exempt': ('host', 'list', None, None),
     'seats_max': ('pass', 'int', 0, 4),
     'starts_per_day': ('pass', 'int', 0, None),
     'seat_first': ('pass', 'list', None, None),
@@ -234,7 +232,6 @@ _ANY_HEADING = re.compile(r'^#{1,6}[ \t]')
 _HOLD_BULLET = re.compile(r'^\s*[-*+]\s+`?([A-Za-z_][A-Za-z0-9_]*)`?\s*=')
 _SECTION_HEADER = re.compile(r'^\s*\[([^\]\s]+)\]\s*(?:#.*)?$')
 _SEAT_FIRST = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
-_UNFINISHED_EXEMPT = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?$')
 
 
 def holds_keys(text):
@@ -283,13 +280,10 @@ def parse_dial(key, raw):
             raise CheckError(f'{key} must be from {low} to {high}')
         return value
     names = f'{key} must be a list of <owner>/<repo> names'
-    if key == 'unfinished_exempt':
-        names += ' or <owner>/<repo>#<N>'
     if (not isinstance(value, list)
             or not all(isinstance(entry, str) and entry for entry in value)):
         raise CheckError(names)
-    pattern = _SEAT_FIRST if key == 'seat_first' else _UNFINISHED_EXEMPT
-    if not all(pattern.fullmatch(entry) for entry in value):
+    if not all(_SEAT_FIRST.fullmatch(entry) for entry in value):
         raise CheckError(names)
     return value
 
@@ -336,8 +330,8 @@ def set_dial(key, raw, env, now=None):
     """Set dial `key` to JSON `raw` in the policy file, keeping a copy, and return the rendered
     value and the backup path."""
     if key not in DIALS:
-        raise CheckError(f'{key} is not one of the executive dials: slots, unfinished_limit, '
-                         'seats_max, starts_per_day, seat_first, unfinished_exempt')
+        raise CheckError(f'{key} is not one of the executive dials: slots, seats_max, '
+                         'starts_per_day, seat_first')
     value = parse_dial(key, raw)
     if key in held_keys(env):
         raise CheckError(f'a hold in directions.md names {key}; change the hold first')
@@ -898,8 +892,8 @@ def selftest():
             index += 1
         return words[0], uns, assignments, words[index:]
 
-    base_policy = '[host]\nslots = 20\nunfinished_limit = 16\n\n[pass]\nseats_max = 4\n'
-    hold_directions = '## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'
+    base_policy = '[host]\nslots = 20\n\n[pass]\nseats_max = 4\n'
+    hold_directions = '## Holds\n\n- `seats_max` = 4: until #861; then 2\n'
 
     def policy_scratch(home, env, policy_text=base_policy, directions_text=hold_directions):
         policy = os.path.join(home, 'orchestrator.toml')
@@ -1431,44 +1425,44 @@ def selftest():
 
     # 12. holds_keys
     expect('holds_keys names the opening dial',
-           holds_keys('## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'),
-           {'unfinished_limit'})
+           holds_keys('## Holds\n\n- `seats_max` = 4: until #861; then 2\n'),
+           {'seats_max'})
     expect('holds_keys names a plain bullet dial',
-           holds_keys('## Holds\n\n- unfinished_limit = 16: until #861; then 24\n'),
-           {'unfinished_limit'})
+           holds_keys('## Holds\n\n- seats_max = 4: until #861; then 2\n'),
+           {'seats_max'})
     expect('holds_keys names a starred bullet with backticks',
            holds_keys('## Holds\n\n* `slots` = 20: x\n'), {'slots'})
     expect('holds_keys ignores other dials in the text',
-           holds_keys('## Holds\n\n- `unfinished_limit` = 16: slots were raised last week\n'),
-           {'unfinished_limit'})
+           holds_keys('## Holds\n\n- `seats_max` = 4: slots were raised last week\n'),
+           {'seats_max'})
     expect('holds_keys ignores a key in another section',
            holds_keys('## Notes\n\n- `slots` = 20: kept\n'), set())
     expect('holds_keys stops at the next heading',
-           holds_keys('## Holds\n\n- `unfinished_limit` = 16\n\n## Notes\n\n- `slots` = 20\n'),
-           {'unfinished_limit'})
+           holds_keys('## Holds\n\n- `seats_max` = 4\n\n## Notes\n\n- `slots` = 20\n'),
+           {'seats_max'})
     expect('holds_keys without a Holds heading',
            holds_keys('## Notes\n\n- `slots` = 20\n'), set())
     expect('holds_keys collects several bullets',
-           holds_keys('## Holds\n\n- `slots` = 20\n- `unfinished_limit` = 16\n'
+           holds_keys('## Holds\n\n- `slots` = 20\n- `starts_per_day` = 200\n'
                       '- `seat_skip` = ["a/b"]\n- `seats_max` = 2\n'),
-           {'slots', 'unfinished_limit', 'seats_max'})
+           {'slots', 'starts_per_day', 'seats_max'})
 
     # 13. held_keys and set_dial
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env)
-        expect('held_keys names the held dial', held_keys(env), {'unfinished_limit'})
+        expect('held_keys names the held dial', held_keys(env), {'seats_max'})
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env, directions_text=None)
         expect('held_keys with no directions file', held_keys(env), set())
 
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env)
-        code, out, err = call(['set', 'unfinished_limit', '20'], env,
+        code, out, err = call(['set', 'seats_max', '2'], env,
                               inside_session=lambda _env: False, inside_set=lambda _env: False)
         expect('set refuses a held dial',
                (code, out, err, read_text(policy), backups(home)),
                (1, '',
-                'executive_checks: a hold in directions.md names unfinished_limit; '
+                'executive_checks: a hold in directions.md names seats_max; '
                 'change the hold first\n',
                 base_policy, []))
 
@@ -1490,23 +1484,24 @@ def selftest():
                orchestrator.load_policy(env, announce=False)['slots'], 21)
 
     with scratch() as (home, env):
-        policy_text = '[host]\nunfinished_limit = 16\n\n[pass]\nseats_max = 4\n'
+        policy_text = '[host]\nreserve_usd = 1.0\n\n[pass]\nseats_max = 4\n'
         policy, env = policy_scratch(home, env, policy_text=policy_text)
         code, out, err = call(['set', 'slots', '10'], env,
                               inside_session=lambda _env: False, inside_set=lambda _env: False)
         expect('set slots inserts into host',
                (code, err, read_text(policy)),
-               (0, '', '[host]\nunfinished_limit = 16\n\n'
+               (0, '', '[host]\nreserve_usd = 1.0\n\n'
                 'slots = 10\n[pass]\nseats_max = 4\n'))
 
     with scratch() as (home, env):
-        policy_text = '[host]\nslots = 20\nunfinished_limit = 16\n'
-        policy, env = policy_scratch(home, env, policy_text=policy_text)
+        policy_text = '[host]\nslots = 20\n'
+        policy, env = policy_scratch(home, env, policy_text=policy_text,
+                                     directions_text=None)
         code, out, err = call(['set', 'seats_max', '2'], env,
                               inside_session=lambda _env: False, inside_set=lambda _env: False)
         expect('set seats_max appends the pass section',
                (code, err, read_text(policy)),
-               (0, '', '[host]\nslots = 20\nunfinished_limit = 16\n\n'
+               (0, '', '[host]\nslots = 20\n\n'
                 '[pass]\nseats_max = 2\n'))
 
     with scratch() as (home, env):
@@ -1517,17 +1512,6 @@ def selftest():
                (code, err, out.startswith('set seat_first = ["nifeos/agent_workflow"]; copy '),
                 'seat_first = ["nifeos/agent_workflow"]\n' in read_text(policy)),
                (0, '', True, True))
-    with scratch() as (home, env):
-        policy, env = policy_scratch(home, env)
-        code, out, err = call(['set', 'unfinished_exempt',
-                               '["nifeos/agent_workflow#864"]'], env,
-                              inside_session=lambda _env: False, inside_set=lambda _env: False)
-        expect('set unfinished_exempt renders JSON',
-               (code, err,
-                out.startswith('set unfinished_exempt = ["nifeos/agent_workflow#864"]; copy '),
-                'unfinished_exempt = ["nifeos/agent_workflow#864"]\n' in read_text(policy)),
-               (0, '', True, True))
-
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env)
         when = datetime.datetime(2026, 12, 29, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -1544,8 +1528,8 @@ def selftest():
            replace_dial('[host]\nslots = 20', 'seats_max', 2),
            '[host]\nslots = 20\n\n[pass]\nseats_max = 2\n')
     expect('replace_dial inserts a dial after a line with no line end',
-           replace_dial('[host]\nslots = 20', 'unfinished_limit', 16),
-           '[host]\nslots = 20\nunfinished_limit = 16\n')
+           replace_dial('[pass]\nseats_max = 4', 'starts_per_day', 200),
+           '[pass]\nseats_max = 4\nstarts_per_day = 200\n')
 
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env)
@@ -1560,21 +1544,17 @@ def selftest():
     refusals = (
         ('slots', '0', 'slots must be from 1 to 24'),
         ('slots', '25', 'slots must be from 1 to 24'),
-        ('unfinished_limit', '15', 'unfinished_limit must be from 16 to 32'),
-        ('unfinished_limit', '33', 'unfinished_limit must be from 16 to 32'),
         ('seats_max', '5', 'seats_max must be from 0 to 4'),
         ('seats_max', '-1', 'seats_max must be from 0 to 4'),
         ('starts_per_day', '-1', 'starts_per_day must be at least 0'),
         ('seat_first', '["bad"]', 'seat_first must be a list of <owner>/<repo> names'),
         ('seat_first', '[1]', 'seat_first must be a list of <owner>/<repo> names'),
-        ('unfinished_exempt', '["a/b#0"]',
-         'unfinished_exempt must be a list of <owner>/<repo> names or <owner>/<repo>#<N>'),
         ('slots', '1.5', 'slots must be an integer'),
         ('slots', 'true', 'slots must be an integer'),
         ('slots', 'nope', 'the value of slots is not JSON'),
         ('seat_skip', '["nifeos/agent_workflow"]',
-         'seat_skip is not one of the executive dials: slots, unfinished_limit, seats_max, '
-         'starts_per_day, seat_first, unfinished_exempt'),
+         'seat_skip is not one of the executive dials: slots, seats_max, '
+         'starts_per_day, seat_first'),
     )
     for key, raw, message in refusals:
         with scratch() as (home, env):
