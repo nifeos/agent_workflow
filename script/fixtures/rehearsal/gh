@@ -649,6 +649,8 @@ def graphql(state, words, jq):
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:
         return set_type(state, values['issue'], values['type'])
+    if known == REFUSALS_MANY_QUERY:
+        return refusals_many(state, query)
     name = f'{values["owner"]}/{values["name"]}'
     if known == NATIVE_QUERY:
         return native(state, name, int(values['number']))
@@ -663,8 +665,6 @@ def graphql(state, words, jq):
         return {'data': {'repository': {
             f'i{number}': test_four(state, name, number)['data']['repository']['issue']
             for number in numbers}}}
-    if known == REFUSALS_MANY_QUERY:
-        return refusals_many(state, query)
     if known == ISSUE_STATUS_PR_QUERY:
         found = pull_request_item(state, name, int(values['number']))
         return {'data': {'repository': {
