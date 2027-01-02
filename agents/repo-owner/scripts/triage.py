@@ -378,8 +378,9 @@ wait is over: `batching` on a cleanup list when its repository has no other read
 `Waits for:` line of the issue is a `release <owner>/<repo> <tag>` wait whose tag exists. It prints
 `<ref>: release <label>` for each release and ends with `release-over: <n> holds`; `--dry-run`
 prints `would release <ref> <label>` for each and writes nothing. A hold is left alone when the
-body has a future or malformed date, a wait line of another form, or a release tag read that
-fails.
+body has a future or malformed date, a `Waits for:` line that is not a matching wait line, a
+release tag read that fails, or a trusted comment whose first non-fenced line begins `Ask:` or
+`Needs:` or has a `Waits for:` line.
 
 `for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
 for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
@@ -459,6 +460,9 @@ BUGS.
     removed after that read is not seen, and removing a label that was already removed fails the
     command.
 34. The waiting graph search reads at most 1000 open issues.
+35. `release-over` reads a candidate `needs-owner` issue's comments through REST, which names only
+    the comment's author and not an editor, so a comment edited by another account is trusted by
+    its author; a failed comment read leaves the hold in place.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -495,10 +499,10 @@ and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 `release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
-nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over`,
-`release_over` and `wait_lines` are provisional, minted 2027-01-02 (UTC) in
-nifeos/agent_workflow#821; `WAIT_LINE` and `RELEASE_WAIT` keep the provisional names minted
-2026-12-28 (UTC) by lane/852-daily-waits-check and are shared with `findings.py`.
+nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over` and
+`release_over` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `WAIT_LINE`,
+`RELEASE_WAIT` and `wait_lines` keep the provisional names minted 2026-12-28 (UTC) by
+lane/852-daily-waits-check, now defined here and shared with `findings.py`.
 """
 
 import argparse
@@ -558,6 +562,7 @@ CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
+WAITS_FOR_LINE = re.compile(r'^\s*Waits for:')
 WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
 RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
 AFTER_MERGE = re.compile(
@@ -2336,6 +2341,51 @@ def wait_lines(body):
     return found
 
 
+def _unfenced_lines(text):
+    """The lines of `text` outside fenced code, stripped of leading list or quote marks."""
+    fenced = False
+    for raw in (text or '').split('\n'):
+        line = raw[:-1] if raw.endswith('\r') else raw
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            continue
+        if not fenced:
+            yield re.sub(r'^[\s>*-]*', '', line)
+
+
+def _comment_wait(repo, number, run, trusted):
+    """Whether a trusted comment carries an `Ask:`, `Needs:` or `Waits for:` wait."""
+    out = run('api', '--paginate', '--slurp',
+              f'repos/{repo}/issues/{number}/comments?per_page=100')
+    try:
+        pages = json.loads(out or '[]')
+    except (ValueError, TypeError):
+        raise Failure('the comments answer is not JSON')
+    if not isinstance(pages, list):
+        raise Failure('the comments answer is not a list')
+    wait_trusted = trust.wait_trust(trusted)
+    for page in pages:
+        if not isinstance(page, list):
+            raise Failure('the comments answer is malformed')
+        for comment in page:
+            if not isinstance(comment, dict):
+                raise Failure('the comments answer is malformed')
+            user = comment.get('user')
+            login = user.get('login') if isinstance(user, dict) else None
+            body = comment.get('body')
+            if not isinstance(login, str) or not isinstance(body, str):
+                raise Failure('the comments answer is malformed')
+            if not trust.author_trusted(login, wait_trusted):
+                continue
+            lines = list(_unfenced_lines(body))
+            first = next((line for line in lines if line), '')
+            if first.startswith('Ask:') or first.startswith('Needs:'):
+                return True
+            if any(WAIT_LINE.match(line) for line in lines):
+                return True
+    return False
+
+
 def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
     """Release hold labels whose wait is over, and print each release."""
     import deps  # here, since deps imports this module
@@ -2390,8 +2440,10 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
         if 'needs-owner' in found:
             _held, day, bad = not_before(body, current)
             date_holds = bad is not None or (day is not None and day > current.date())
-            if not date_holds:
-                waits = wait_lines(body)
+            waits = wait_lines(body)
+            unmatched = sum(1 for line in body.split('\n')
+                            if WAITS_FOR_LINE.match(line)) != len(waits)
+            if not date_holds and not unmatched:
                 if waits:
                     targets = []
                     for what, _who in waits:
@@ -2405,6 +2457,13 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
                         to_release.append('needs-owner')
                 elif day is not None and day <= current.date():
                     to_release.append('needs-owner')
+            if 'needs-owner' in to_release:
+                try:
+                    comment_holds = _comment_wait(repository, number, run, trusted)
+                except Failure:
+                    comment_holds = True
+                if comment_holds:
+                    to_release.remove('needs-owner')
         for label in sorted(to_release):
             released.append((ref, repository, number, label))
     for ref, repository, number, label in released:
@@ -7157,6 +7216,12 @@ def selftest():
                                'Not before: 2026-12-25; next weekly run'),
         'o/c#3': release_issue('o/c', 3, ('triaged', 'needs-owner'),
                                'Not before: 2026-02-30; next weekly run'),
+        'o/c#4': release_issue('o/c', 4, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#5': release_issue('o/c', 5, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#6': release_issue('o/c', 6, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
         'o/d#1': release_issue('o/d', 1, ('triaged', 'needs-owner'),
                                'Waits for: release o/t v1.0; calef looks again Monday'),
         'o/d#2': release_issue('o/d', 2, ('triaged', 'needs-owner'),
@@ -7169,6 +7234,12 @@ def selftest():
         'o/d#5': release_issue('o/d', 5, ('triaged', 'needs-owner'),
                                'Not before: 2026-12-25; later\n'
                                'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#6': release_issue('o/d', 6, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               'Waits for: calef at the bench'),
+        'o/d#7': release_issue('o/d', 7, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday\n'
+                               'Waits for: calef at the bench'),
         'o/e#1': release_issue('o/e', 1, ('triaged', 'needs-bench')),
         'o/f#1': release_issue('o/f', 1, ('triaged', 'needs-owner'),
                                'Waits for: release o/fail v1; calef looks again Monday'),
@@ -7180,6 +7251,17 @@ def selftest():
 
     def release_gh(*args, input_text=None):
         release_calls.append(args)
+        if args[:2] == ('api', '--paginate') and len(args) > 3 and args[2] == '--slurp':
+            path = args[3]
+            if path.startswith('repos/o/c/issues/6/'):
+                raise Failure('comments unread')
+            if path.startswith('repos/o/c/issues/4/'):
+                return json.dumps([[{'user': {'login': 'calef'},
+                                     'body': 'Needs: calef decides X'}]])
+            if path.startswith('repos/o/c/issues/5/'):
+                return json.dumps([[{'user': {'login': 'stranger'},
+                                     'body': 'Ask: outsider'}]])
+            return json.dumps([[]])
         if (args[:2] == ('api', '--paginate') and len(args) > 2
                 and args[2].startswith('repos/')):
             if args[2].startswith('repos/o/fail/'):
@@ -7203,7 +7285,10 @@ def selftest():
             dry_rc = main(['release-over', '--dry-run'])
         dry_lines = dry_out.getvalue().splitlines()
         dry_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
-        dry_tag_reads = [call[2] for call in release_calls if call[:1] == ('api',)]
+        dry_reads = [call[3] if call[2] == '--slurp' else call[2]
+                     for call in release_calls if call[:1] == ('api',)]
+        dry_tag_reads = [path for path in dry_reads if path.endswith('/tags?per_page=100')]
+        dry_comment_reads = [path for path in dry_reads if '/comments?per_page=100' in path]
         release_calls.clear()
         real_out = io.StringIO()
         with contextlib.redirect_stdout(real_out):
@@ -7225,24 +7310,32 @@ def selftest():
         globals()['gh'] = saved_gh
     cases.append((
         'release-over dry run lists the over holds and writes nothing',
-        (dry_rc, dry_lines, dry_writes,
-         dry_tag_reads),
+        (dry_rc, dry_lines, dry_writes, dry_tag_reads, dry_comment_reads),
         (0, ['would release o/a#1 batching',
              'would release o/c#1 needs-owner',
+             'would release o/c#5 needs-owner',
              'would release o/d#1 needs-owner',
              'would release o/d#4 needs-owner',
-             'release-over: 4 holds'], [],
-         ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'])))
+             'release-over: 5 holds'], [],
+         ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'],
+         ['repos/o/c/issues/1/comments?per_page=100',
+          'repos/o/c/issues/4/comments?per_page=100',
+          'repos/o/c/issues/5/comments?per_page=100',
+          'repos/o/c/issues/6/comments?per_page=100',
+          'repos/o/d/issues/1/comments?per_page=100',
+          'repos/o/d/issues/4/comments?per_page=100'])))
     cases.append((
         'release-over releases only over holds',
         (real_rc, real_lines, real_writes),
         (0, ['o/a#1: release batching',
              'o/c#1: release needs-owner',
+             'o/c#5: release needs-owner',
              'o/d#1: release needs-owner',
              'o/d#4: release needs-owner',
-             'release-over: 4 holds'],
+             'release-over: 5 holds'],
          [('issue', 'edit', '1', '-R', 'o/a', '--remove-label', 'batching'),
           ('issue', 'edit', '1', '-R', 'o/c', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '5', '-R', 'o/c', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '1', '-R', 'o/d', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner')])))
     cases.append((
