@@ -11233,12 +11233,54 @@ def selftest_capabilities(expect):
         bindir = os.path.join(tmp, 'bin')
         os.mkdir(bindir)
         gh_script = r'''#!/usr/bin/env python3
-import json, os, re, sys
+import base64, json, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
 args = sys.argv[1:]
 with open(os.path.join(root, 'gh-calls'), 'a') as f:
     f.write(' '.join(args) + '\n')
+B = 'b' * 40
+H = 'a' * 40
+LOCK_BASE = '[[package]]\nname = "x"\nversion = "1.0.0"\n'
+LOCK_HEAD = '[[package]]\nname = "x"\nversion = "1.2.0"\n'
+if (args[:1] == ['api'] and len(args) == 2
+        and re.fullmatch(r'repos/[^/]+/[^/]+/pulls/[1-9][0-9]*', args[1])):
+    print(json.dumps({'state': 'open', 'user': {'login': 'dependabot[bot]'},
+                      'base': {'sha': B}, 'head': {'sha': H}}))
+    sys.exit(0)
+if (len(args) == 4 and args[0] == 'api' and args[2] == '--jq'
+        and args[3] == '.merge_base_commit.sha'
+        and re.fullmatch(r'repos/[^/]+/[^/]+/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}', args[1])):
+    print(B)
+    sys.exit(0)
+if (len(args) == 4 and args[0] == 'api' and args[2] == '--jq' and args[3] == '.content'
+        and re.fullmatch(r'repos/[^/]+/[^/]+/contents/Cargo\.lock\?ref=[0-9a-f]{40}', args[1])):
+    ref = args[1].rsplit('ref=', 1)[1]
+    text = LOCK_BASE if ref == B else LOCK_HEAD
+    print(base64.b64encode(text.encode('utf-8')).decode('ascii'))
+    sys.exit(0)
+if (args[:3] == ['api', '--paginate', '--slurp']
+        and re.fullmatch(r'repos/[^/]+/[^/]+/pulls/[1-9][0-9]*/files\?per_page=100', args[3])):
+    print(json.dumps([[{'filename': 'Cargo.lock'}]]))
+    sys.exit(0)
+if (args[:3] == ['api', '--paginate', '--slurp']
+        and re.fullmatch(r'repos/[^/]+/[^/]+/dependabot/alerts\?state=open&per_page=100', args[3])):
+    try:
+        with open(os.path.join(root, 'dep-alerts')) as f:
+            mode = f.read().strip()
+    except OSError:
+        mode = ''
+    if mode == '403':
+        print('gh: Forbidden (HTTP 403)', file=sys.stderr)
+        sys.exit(1)
+    if mode == 'alert':
+        alert = {'dependency': {'package': {'name': 'x', 'ecosystem': 'rust'}},
+                 'security_vulnerability': {'vulnerable_version_range': '< 1.1.0'},
+                 'security_advisory': {'ghsa_id': 'GHSA-1111-2222-3333', 'severity': 'high'}}
+        print(json.dumps([[alert]]))
+    else:
+        print('[[]]')
+    sys.exit(0)
 def default_node():
     return {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
             'body': '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\nSecurity: no\n',
@@ -11445,6 +11487,16 @@ sys.exit(1)
         brief_plan = brief('plan.md', 'plan https://github.com/o/r/pull/1\n')
         brief_stop = brief('stop.md', 'The event is STOP sonnet-fallback on o/r#1\n')
 
+        def reset_security_files():
+            for path in (os.path.join(state_home, 'security.json'),
+                         os.path.join(state_home, 'security.json.lock'),
+                         os.path.join(tmp, 'executive-message.md')):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+
+        def set_alerts(mode):
+            write(os.path.join(tmp, 'dep-alerts'), mode)
+
         # 1: the first entry answers
         reset_outputs()
         cfg = config_for('first.toml', 'junior-engineer', [(FLASH, True), (FLASH_EARLIER, True)])
@@ -11546,6 +11598,89 @@ sys.exit(1)
         expect('capabilities: a dependency review keeps its default model',
                (r.returncode, model_word(at), 'graphql' in read_tmp('gh-calls')),
                (0, FLASH, False))
+
+        # 8a: a dependency review whose update ends an open alert
+        reset_outputs()
+        reset_security_files()
+        set_alerts('alert')
+        r = run('start', tree, brief('dep-yes.md',
+                                     'dependency https://github.com/o/r/pull/20\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE)
+        at, prompt, _config = words()
+        with open(os.path.join(state_home, 'security.json'), encoding='utf-8') as f:
+            fixes_yes = json.load(f).get('fixes', {})
+        message_yes = read_tmp('executive-message.md')
+        expect('capabilities: a dependency review that ends an alert starts with yes and records it',
+               (r.returncode,
+                'whether this update is a security fix: yes' in prompt,
+                any(word in prompt.lower()
+                    for word in ('alert', 'ghsa-1111-2222-3333', 'high')),
+                fixes_yes.get('o/r#20', {}).get('head'),
+                f'security: o/r#20 at {"a" * 40} is a security fix' in message_yes),
+               (0, True, False, 'a' * 40, True))
+
+        # 8b: a dependency review whose update ends no alert
+        reset_outputs()
+        reset_security_files()
+        set_alerts('none')
+        r = run('start', tree, brief('dep-no.md',
+                                     'dependency https://github.com/o/r/pull/21\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE)
+        at, prompt, _config = words()
+        state_no = os.path.join(state_home, 'security.json')
+        fixes_no = {}
+        if os.path.exists(state_no):
+            with open(state_no, encoding='utf-8') as f:
+                fixes_no = json.load(f).get('fixes', {})
+        expect('capabilities: a dependency review that ends no alert starts with no and records '
+               'nothing',
+               (r.returncode,
+                'whether this update is a security fix: no' in prompt,
+                'o/r#21' in fixes_no,
+                os.path.exists(os.path.join(tmp, 'executive-message.md'))),
+               (0, True, False, False))
+
+        # 8c: a dependency review whose alerts cannot be read
+        reset_outputs()
+        reset_security_files()
+        set_alerts('403')
+        r = run('start', tree, brief('dep-fail.md',
+                                     'dependency https://github.com/o/r/pull/22\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE)
+        at, prompt, _config = words()
+        fixes_fail = {}
+        if os.path.exists(state_no):
+            with open(state_no, encoding='utf-8') as f:
+                fixes_fail = json.load(f).get('fixes', {})
+        message_fail = read_tmp('executive-message.md')
+        expect('capabilities: a dependency review whose alerts cannot be read starts with cannot '
+               'be read and records it',
+               (r.returncode,
+                'whether this update is a security fix: cannot be read' in prompt,
+                'o/r#22' in fixes_fail,
+                (f'security: o/r#22 at {"a" * 40} may be a security fix; '
+                 'the alerts could not be read') in message_fail),
+               (0, True, False, True))
+
+        # 8d: a plan brief carries no dependency note and writes neither file
+        reset_outputs()
+        reset_security_files()
+        set_alerts('alert')
+        write_pr(23)
+        cfg = config_for('plan-flash.toml', 'plan-review', [(FLASH, True)])
+        r = run('start', tree, brief('plan-dep.md',
+                                     'plan https://github.com/o/r/pull/23\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE, REPO_OWNER_CONFIG=cfg)
+        at, prompt, _config = words()
+        expect('capabilities: a plan brief carries no dependency note and writes neither file',
+               (r.returncode,
+                'whether this update is a security fix' in prompt,
+                os.path.exists(os.path.join(state_home, 'security.json')),
+                os.path.exists(os.path.join(tmp, 'executive-message.md'))),
+               (0, False, False, False))
+        reset_security_files()
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(os.path.join(tmp, 'dep-alerts'))
 
         # 9: a reviewer brief with its URL after a blank line is still security work
         reset_outputs()
