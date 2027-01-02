@@ -127,8 +127,9 @@ address = "noreply@deepseek.com"
 
 # Capabilities list, in order, the models that may answer for each capability. Each entry names
 # `model` or `route`, whether it may see text that is not public (`non_public`, absent is false),
-# and how many runs one work item may have (`runs`, absent is 1). The defaults carry
-# `non_public = true` because every current model serves private repositories today.
+# how many runs one work item may have (`runs`, absent is 1), and optionally one effort of `low`,
+# `medium`, `high`, `xhigh` or `max` (`effort`; absent means the model's default effort). The
+# defaults carry `non_public = true` because every current model serves private repositories today.
 [[models.capabilities.repo-owner]]
 route = "repo-owner"
 non_public = true

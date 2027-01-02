@@ -93,7 +93,7 @@ duplicate action or a missing owner definition is a red run.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 and checks that each refuses what its script refuses and refuses every call when the script cannot
-run.
+run. It also covers the rule hook's token-ceiling warning context hook.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
 The `coverage` workflow reports on each pull request the share of each Python script's lines that
@@ -208,12 +208,12 @@ and the stand-in knows only what is written in it, so a change in GitHub's own a
 
 ## The canary
 
-`script/canary` seats one repository owner in one repository, with the real launcher and real
-models, counts everything that seat causes, and stops it when a limit is passed: the sessions, the
-Opus sessions, the Flash tokens, the Flash dollars, the Opus tokens or the minutes. It has its own
-state and cache, so it counts only its own runs and closing its gate stops no run of the fleet. A
-run carries one seeded issue to a merge: `canary ended` means that a pull request made in the run
-was merged inside the limits.
+`script/canary` starts one issue from the list, with the real launcher and real models: triage
+first when the issue has no ready label, then the engineer. It counts everything that causes and
+stops it at a limit: the sessions, the Opus sessions, the Flash tokens, the Flash dollars, the
+Opus tokens or the minutes. It has its own state and cache, so it counts only its own runs and
+closing its gate stops no run of the fleet. A run carries one seeded issue to a merge:
+`canary ended` means that a pull request made in the run was merged inside the limits.
 
 The repository is set in `script/canary.toml`. `script/canary run` is a live run: it starts real
 models and writes to that public repository. Each one needs its own ruling by calef on
@@ -260,24 +260,30 @@ of `ROLES` (`repo-owner`, `issue-triager`, `senior-engineer`, `lane`, `pull-requ
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
 `security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
 ordered list of entries, each with
-`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
-and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
-entry that can answer: it may see the work, its runs are not used up, its provider takes calls
-(`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and `claude-code/`
-while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
-uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
-posts the model choice on the pull request; when no entry can answer the review waits, and
-`script/orchestrator status` prints `review wait <pull request> <waiting or week reason>` with its
-reason.
-`script/opencode_junior` chooses a start's, continue's, queued start's and drain's model from
+`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only),
+`runs` (default 1) and `effort` (one of `low`, `medium`, `high`, `xhigh` and `max`; absent means
+the model's default effort). `script/model_capabilities` reads the ordered list and chooses the
+first entry that can answer: it may see the work, its runs are not used up, its provider takes
+calls (`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and
+`claude-code/` while `claude-usage.json` under two hours old says rejected or a full week), and a
+low-risk review uses the low-risk snapshot. `script/review_wait` asks it for a review's capability,
+model and effort and posts the model choice on the pull request; when no entry can answer the
+review waits, and `script/orchestrator status` prints `review wait <pull request> <waiting or week
+reason>` with its reason.
+`script/opencode_junior` chooses a start's, continue's, queued start's and drain's model and
+effort from
 `[models.capabilities]` too: it asks the role's own capability, or `senior-fallback` on a pull
 request with a trusted STOP, takes the first entry that can answer, posts the model choice on the
 pull request, and writes a waiting mark whose reason `script/orchestrator status` prints as
 `start wait <target> <waiting>`. A reviewer starts only on a model listed for its review
 capability. The Sonnet pass asks the settings for `senior-fallback`, and the Opus issue pass starts
 the ordinary engineer with no `--model` so the launcher chooses its role's capability (#967). The
-defaults keep every role's model and the review models named below. The launcher asks the
-settings; effort and panels are later parts of #876.
+five effort levels are what the settings accept, and an opencode model runs only at the levels
+opencode lists for it: a start at another level is refused by opencode and uses up the entry. An
+opencode model runs with `#<effort>` in its `--model`, and Claude Code runs with `--effort
+<effort>`. The launcher records the effort in its session state and reads it back on a continue.
+The defaults keep every role's model, name no effort, and keep the review models named below. An
+entry names one model at one effort and is not a panel.
 
 ### The Claude week limit
 
@@ -810,16 +816,18 @@ you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
-id, its parent session and its first message, and a `subagent` call is an Agent call.
+id, its parent session and its first message, and a `subagent` call is an Agent call. The plugin
+also reads the token-ceiling warning marker on each context event (below, "The token ceiling").
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
-for opencode's context. The hook binds the session's row to the line its brief names, or mints it
-under its parent session, and at a `subagent` call it mints the child and puts the child's line at
-the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
-row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
-with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
-the machine's global opencode configuration does not change. The plugin refuses the command when the
-hook cannot run, as `"onFailure": "block"` does under Claude Code.
+for opencode's context. It also covers the rule hook's token-ceiling warning context hook. The hook
+binds the session's row to the line its brief names, or mints it under its parent session, and at a
+`subagent` call it mints the child and puts the child's line at the top of its prompt. An opencode
+junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints
+for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at this
+repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
+configuration does not change. The plugin refuses the command when the hook cannot run, as
+`"onFailure": "block"` does under Claude Code.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
@@ -1463,7 +1471,9 @@ script/helper help --release <owner>/<repo>#<N> <worktree>
 The review call asks the helper server beside the senior's session, which runs the review in the
 senior's slot and outside its session. The call prints what `script/review_wait run` prints and
 exits with its status. `junior` has a junior carry out the brief in the senior's worktree; `fix`
-sends the same junior a message. Each returns the junior's report, its commits and its list of
+sends the same junior a message. A junior with the marker
+(`<cache>/agent_workflow/opencode/sessions/<session>.warn`) is replaced by a fresh junior and not
+continued. Each returns the junior's report, its commits and its list of
 commands in the senior's session, prints them and exits with the junior's status. When the work
 still runs after 110 seconds, the call exits 76 and asks for the same command again; a refusal is
 `helper: <why>` on standard error, exit 3. The lane's owner line stays the senior's: the junior's
@@ -2266,6 +2276,16 @@ the next senior, as after any senior that ended on a draft with no `WAITING` or 
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
 
+Only a junior is warned: at `CEILING_WARN_PERCENT` (80) percent of the ceiling the launcher writes
+the marker `<cache>/agent_workflow/opencode/sessions/<session>.warn` with `session`, `total`,
+`ceiling` and `at`, once per run, and a run removes any earlier marker for its session at its start.
+Another opencode role writes no marker and gets no warning. A write failure is suppressed. The
+`opencode/plugins/rule_hook` context hook reads the marker on every context event and adds a user
+message on each event, with no record of warned sessions, telling the session to start no new work or
+gate, commit and push now, report what is left, and end its turn so that a fresh junior session can
+carry on; it reaches only the session the launcher named, not a subagent below it. A junior with the
+marker is replaced by a fresh junior and not continued.
+
 ### A run with no event
 
 A run, of opencode or of Claude Code, that has printed no event 15 minutes after its start is ended
@@ -2510,13 +2530,13 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
-configuration and the rule hook of the promoted commit, from that commit's own worktree. The task
-files of a definition are the exception: a session reads them from current main, so a rollback does
-not bring back an older one. A run that
-is going keeps its own commit, and so does the step that a senior's launcher starts at its end ("The
-chain"); the step after it follows `stable` again. While following is off,
-a pass uses the same folder of worktrees for
-the runs it starts, at the newest commit of main.
+configuration and the rule hook of the promoted commit, from that commit's own worktree. The
+launcher's note names the task file of a senior's or reviewer's start, or the core when the reason
+has none, in the promoted commit's own worktree. The session reads its other task files from there
+too, so a rollback brings back the task files with their core. A run that is going keeps its own
+commit, and so does the step that a senior's launcher starts at its end ("The chain"); the step
+after it follows `stable` again. While following is off, a pass uses the same folder of worktrees
+for the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and

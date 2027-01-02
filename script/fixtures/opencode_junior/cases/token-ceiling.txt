@@ -11,6 +11,11 @@ token ceiling exactly the ceiling is not stopped
 token ceiling an unrelated session is not counted
 token ceiling a cache-read-heavy session is not stopped
 token ceiling a session of the same raw length is stopped
+token ceiling at 80 percent writes the warning marker once
+token ceiling below 80 percent writes no warning marker
+token ceiling a run at 799 removes a stale marker
+token ceiling another opencode role writes no warning marker
+token ceiling a failed warning marker write changes nothing
 token ceiling no store is not stopped and says so once
 token ceiling a store without token columns is not stopped and says so once
 token ceiling a waiting run under the ceiling still ends as before
