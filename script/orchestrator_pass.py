@@ -75,7 +75,9 @@ state of the daily wait check, `status-check.json` (0600), written by `script/is
 `at`, `open`, `corrected`, `named` and `rest`, the last result of the daily status check,
 `security.json` (0600), written by `agents/repo-owner/scripts/security_findings.py`, the state of
 the hourly security check, `app-installations.json` (0600), written by this pass with `at`, `code`
-and `action`, the last daily `script/app_installations report` run, `untriaged.json` (0600),
+and `action`, the last daily `script/app_installations report` run, `settings.json` (0600),
+written by this pass with `at`, `code`, `action`, `summary` and `done` and by the settings and
+labels check with `repositories`, the state of the daily settings and labels check, `untriaged.json` (0600),
 written by
 `script/orchestrator_triage.py`, the record of the last successful untriaged search, and
 `wake.json` (0600), the wake record of
@@ -569,18 +571,21 @@ A startable issue comes first, and its seat is told of no remainder. Without one
 accepted remainders give the repository one seat, before its asks, and the brief has
 `REMAINDER_BRIEF` with a line for each, except where a due `main-red` issue is seated.
 
-The candidates are taken once, in that order, for ready issues, asks, remainders, findings and due
+The candidates are taken once, in that order, for ready issues, asks, remainders and due
 `main-red` issues. A repository with none is marked `checked` and left out as `no-work`. Just before
 a start the slots are read again. Each seat starts with the launcher of the checkout that `run_root`
 gives, in it. A start
 that does not answer with a session ends the step.
 
-A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC day
-and records its findings in `findings.json` in its folder; the line of the pass notes
-`findings <n>` when it found any and `findings-unread (<message>)` when the check failed. A
-repository with an unread finding of the check is seated even when no other work is there, and the
-seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
-starts.
+A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC
+day, after the GitHub floor check and before the slot limits, and records its findings in
+`findings.json` in its folder; the line of the pass notes `findings <n>` when it found any and
+`findings-unread (<message>)` when the check failed. Then `Round.hand_findings` files at most one
+issue for each pair of repository and finding kind that has an unhanded finding there, titled and
+bodied with only the finding's kind and repository, sets its Priority `medium`, and marks the
+finding handed to that repository; the line notes `findings-filed <n>` when it filed any, and
+counts `finding-failed <kind> <repository>` and `finding-unprioritized <repository>#<number>` when
+a write fails. A repository is not seated for a finding of this check.
 
 A pass runs the daily status check of `script/issue_status` (`Round.daily_status`) after the
 GitHub floor's early ends (`github_word`) and the red-main step, and before the issue starts, at
@@ -608,6 +613,17 @@ in `app-installations.json` in its folder. A mismatch opens or updates the repor
 match closes it; the line of the pass notes `app-installations <action>` with the action the script
 printed, or `app-installations-unread` with the timeout, exit status or state write failure. A dry
 run runs nothing.
+
+A pass also runs `agents/repo-owner/scripts/settings_check.py report` at most once a UTC day and
+records its reading in `settings.json` in its folder. When due, it writes `settings.json` with
+today's `at`, `code` 0 and `action` `started`, starts the script with `--state` and `--limit
+SETTINGS_CHECK_SECONDS` (3600) and waits 5 s; a child still running notes `settings-check started`,
+a nonzero exit notes `settings-check-unread (exit <code>)` and records that code with an empty
+action, and a state write failure notes `settings-check-unread (state write failed)`. A later pass
+notes `settings-check-unread (unfinished)` for a run that never finished, and once the run is done
+notes `settings-check <summary>`, then `settings-labels <names>` for repositories whose labels
+state starts `to repair:` and `settings-unpinned <names>` for repositories with no pin, no unread
+reading and differences at `main`. A dry run runs nothing. The job takes no lease.
 
 A pass also runs `agents/repo-owner/scripts/ruling.py apply-pending` before the ask labeler: it
 searches the trusted organizations for open items carrying `needs-architect` or `needs-owner`, one
@@ -639,7 +655,8 @@ calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`i
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
 `orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
 person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
-and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+and `not-triaged` do not settle, all repositories in one `deps.read_refusals_many` call per 100
+issue aliases. The module's docstring states the rule: every accepted issue of
 the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
@@ -997,8 +1014,9 @@ status` names a sweep or a watch run that a pass started after the commit of its
 (`lane=<commit>`); `agent=` and `target=` tell them apart. A hold issue that is deleted or moved
 holds the repository until its entry leaves `pass.json`. A pass that ends before the move, such as one of a paused fleet, begins the span of
 `not_moved_since` again. The query sees the newest 100 open issues,
-so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
-counted: the next one starts an hour later. An entry of `seat_skip` that names no active repository
+so an older hold issue is not found again after `pass.json` is lost. A finding issue older than
+the newest 100 open issues of its repository is not found, and the job files another. Sweeps that
+fail are not counted: the next one starts an hour later. An entry of `seat_skip` that names no active repository
 of either organization is not reported, so a misspelled one skips nothing. A `move` that is stopped
 or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
@@ -1206,7 +1224,7 @@ the keys `sent`, `woke_for`, `stop`, `program`, `unanswered`, `held` and `socket
 nifeos/agent_workflow#966;
 `chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
-lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
+lane/772-chain-steps. `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
 lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
 `Round.security_findings`, `security.json`, the notes `security`, `security-calef`,
@@ -1221,7 +1239,12 @@ in nifeos/agent_workflow#821; `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`, `Round.migrat
 `migrate-pending <n> repositories` and the word `migrate-pending-unread` are provisional, minted
 2027-01-02 (UTC) in nifeos/agent_workflow#821; `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`,
 `Round.release_holds`, the note `holds <n> released` and the word `holds-unread` are provisional,
-minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `SETTINGS_CHECK_SECONDS`,
+`SETTINGS_CHECK_NAME`, `SETTINGS_CHECK_PATH`, `Round.settings_due`,
+`Round.record_settings_check`, `Round.daily_settings_check`, `settings.json`, the keys `summary`
+and `done`, and the notes `settings-check`, `settings-check-unread`, `settings-labels` and
+`settings-unpinned` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#1209;
+`Round.issue_states`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
@@ -1246,7 +1269,9 @@ words `ask-labelled`, `ask-two-way`, `ask-incomplete`, `ask-ungated`, `ask-edite
 `Round.waiting_results`, `script/orchestrator_waits.py` with its names, the words `wait`,
 `wait-held`, `wait-dropped`, `wait-failed`, `wait-timeout` and the brief
 `pass-briefs/wait--<owner>--<repo>--<N>.md` are provisional, minted 2026-12-31 (UTC) by
-lane/893-slot-record.
+lane/893-slot-record. `finding_issue_title`, `finding_issue_body`, `Round.hand_findings`, the note
+`findings-filed <n>` and the words `finding-failed` and `finding-unprioritized` are provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#1208.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
 `READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
@@ -1384,6 +1409,9 @@ RULING_SECONDS = 600
 DEPS_MIGRATE_SECONDS = 600
 # how long the hold-release pass job may run
 RELEASE_HOLDS_SECONDS = 600
+# how long the daily settings and labels check may run, and the file that records its reading
+SETTINGS_CHECK_SECONDS = 3600
+SETTINGS_CHECK_NAME = 'settings.json'
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
@@ -1461,13 +1489,6 @@ REMAINDER_BRIEF = (
     'launchable\n'
     'test says: close it, or file the work that is left.\n'
     '{issues}\n')
-# and the lines that the brief of a seat has for the daily check's findings
-FINDINGS_BRIEF = (
-    'The daily check found these waits in this repository. Ask one question of each wait: is it\n'
-    'still true, and does what it waits for depend on this? Fix the wait or comment on the issue.\n'
-    'A hold is readable when the issue has a dependency, a `Not before:` date or a `Waits for:`\n'
-    'line in its body.\n'
-    '{findings}\n')
 # and the lines that the brief of a seat has for the security check's findings
 SECURITY_FINDINGS_BRIEF = (
     'The security check found these open reports in this repository. One rule holds for every '
@@ -1547,6 +1568,8 @@ DEPS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                          'agents', 'repo-owner', 'scripts', 'deps.py')
 TRIAGE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                            'agents', 'repo-owner', 'scripts', 'triage.py')
+SETTINGS_CHECK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                                   'agents', 'repo-owner', 'scripts', 'settings_check.py')
 ORDER_NAME = 'order.json'
 
 
@@ -2623,6 +2646,38 @@ def main_red_body(repository, run):
         'None.\n')
 
 
+def finding_issue_title(kind, repository):
+    """The title of the issue that a pass files for a finding of `kind` in `repository`."""
+    return f'Daily wait check finding: {kind} in {repository}'
+
+
+def finding_issue_body(kind, repository):
+    """The body of the issue that a pass files for a finding of `kind` in `repository`.
+
+    It names only the finding's kind and repository, never the finding's text, which may name a
+    private repository."""
+    scope = (
+        f'Resolve the `{kind}` finding of the daily wait check for `{repository}`: run '
+        '`agents/repo-owner/scripts/findings.py check` and fix the wait, hold or dependency it '
+        'names.\n\n')
+    if kind == 'unread':
+        scope += (
+            'The check prints it as a `release` line that ends `whose tags cannot be read`.\n\n')
+    return (
+        '### Customer\n\n'
+        f'The maintainer of `{repository}`, who needs the wait, hold or dependency that the daily '
+        'wait check found there settled.\n\n'
+        '### Driver\n\n'
+        'The daily wait check (`agents/repo-owner/scripts/findings.py`) recorded a finding of '
+        f'kind `{kind}` for `{repository}`.\n\n'
+        '### Scope\n\n'
+        + scope +
+        '### Acceptance\n\n'
+        f'- The daily wait check reports no `{kind}` finding for `{repository}`.\n\n'
+        '### Dependencies\n\n'
+        'none\n')
+
+
 # ---- the sweep ---------------------------------------------------------------------------------
 
 def previous_sweep(junior, folder):
@@ -3635,6 +3690,7 @@ class Round:
         self.architect_asks()
         self.migrate_deps()
         self.release_holds()
+        self.daily_settings_check()
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -3656,6 +3712,14 @@ class Round:
         word = self.github_word()
         if word is not None:
             return self.end(records, word, free)
+        if not self.dry:
+            try:
+                scripts = self.scripts()
+            except ReadFailed as err:
+                self.notes.append(f'findings-unread ({err})')
+            else:
+                self.daily_findings(scripts)
+                self.hand_findings(scripts)
         self.red_mains()
         self.daily_status(state)
         # the red-main step can take minutes, in which runs end and a person can pause the fleet
@@ -5771,10 +5835,6 @@ class Round:
         self.pull_levels[key] = level
         return level
 
-    def findings_for(self, repository):
-        """The daily check's findings of `repository` that no owner seat has read yet."""
-        return self.scripts().findings.pending(folder(self.module), repository)
-
     def daily_findings(self, scripts):
         """Run the daily wait check once a UTC day and record its findings."""
         if self.dry:
@@ -5791,6 +5851,65 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def hand_findings(self, scripts):
+        """File at most one issue for each pair of repository and finding kind that has an
+        unhanded finding there, naming only its kind and repository, and mark the finding handed
+        to that repository."""
+        if self.dry:
+            return
+        path = folder(self.module)
+        status, data = scripts.findings.read_state(path)
+        if status != 'ok':
+            return
+        now = self.clock()
+        pairs = {}
+        for key in sorted(data['findings']):
+            entry = data['findings'][key]
+            kind = key.partition(':')[0]
+            already = {name.lower() for name in entry.get('handed', ())}
+            for repository in entry.get('repositories', ()):
+                if repository.lower() in already:
+                    continue
+                pairs.setdefault((repository, kind), []).append(key)
+        filed = 0
+        handed = {}
+        for repository, kind in sorted(pairs):
+            keys = pairs[(repository, kind)]
+            title = finding_issue_title(kind, repository)
+
+            def existing():
+                out = self.gh_read('api', 'graphql', '-f', 'query=' + hold_query(repository))
+                nodes = json.loads(out)['data']['repository']['issues']['nodes']
+                return any(node['title'] == title and node['viewerDidAuthor'] is True
+                           for node in nodes)
+
+            try:
+                open_issue = self.read(existing)
+            except ReadFailed:
+                self.count('finding-failed', f'{kind} {repository}')
+                continue
+            if not open_issue:
+                try:
+                    number = self.read(lambda: int(self.gh_read(
+                        'api', '-X', 'POST', f'repos/{repository}/issues', '-f',
+                        f'title={title}', '-f', 'body=' + finding_issue_body(kind, repository),
+                        '--jq', '.number')))
+                except ReadFailed:
+                    self.count('finding-failed', f'{kind} {repository}')
+                    continue
+                filed += 1
+                try:
+                    self.read(lambda: scripts.triage.set_filed_priority(
+                        repository, number, 'medium', 'finding of the daily wait check',
+                        run=self.gh_read))
+                except ReadFailed:
+                    self.count('finding-unprioritized', f'{repository}#{number}')
+            handed.setdefault(repository, []).extend(keys)
+        for repository, keys in handed.items():
+            scripts.findings.mark_handed(path, repository, keys, now)
+        if filed:
+            self.notes.append(f'findings-filed {filed}')
 
     def daily_status(self, state):
         """Run the daily status check once a UTC day, correct issue statuses and note the rest."""
@@ -5910,6 +6029,158 @@ class Round:
         elif code == 1:
             self.notes.append('app-installations mismatch')
 
+    def settings_due(self):
+        """Whether `settings.json` in the pass folder is missing, damaged or due a new day."""
+        path = os.path.join(folder(self.module), SETTINGS_CHECK_NAME)
+        try:
+            with open(path, encoding='utf-8') as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return True
+        if not isinstance(data, dict):
+            return True
+        at = data.get('at')
+        parsed = parse_time(at) if isinstance(at, str) else None
+        if parsed is None:
+            return True
+        if type(data.get('code')) is not int:
+            return True
+        if not isinstance(data.get('action'), str):
+            return True
+        summary = data.get('summary')
+        if summary is not None and not isinstance(summary, str):
+            return True
+        done = data.get('done')
+        if not isinstance(done, bool):
+            return True
+        if not isinstance(data.get('repositories'), dict):
+            return True
+        if parsed.strftime('%Y-%m-%d') == self.clock().strftime('%Y-%m-%d'):
+            return False
+        if done:
+            return True
+        return (self.clock() - parsed
+                >= datetime.timedelta(seconds=SETTINGS_CHECK_SECONDS + 600))
+
+    def record_settings_check(self, code, action):
+        """Write `settings.json` in the pass folder through a temporary file."""
+        directory = folder(self.module)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        path = os.path.join(directory, SETTINGS_CHECK_NAME)
+        state = {}
+        try:
+            with open(path, encoding='utf-8') as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                state = dict(loaded)
+        except (OSError, ValueError):
+            state = {}
+        state['code'] = code
+        state['action'] = action
+        if not isinstance(state.get('repositories'), dict):
+            state['repositories'] = {}
+        if action == 'started':
+            state['at'] = stamp(self.clock())
+            state['done'] = False
+            state['summary'] = None
+        elif parse_time(state.get('at')) is None:
+            state['at'] = stamp(self.clock())
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.settings-',
+                                         suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                json.dump(state, handle)
+                handle.write('\n')
+            os.replace(temporary, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+
+    def daily_settings_check(self):
+        """Run `settings_check.py report` once a UTC day and note a finished run's reading."""
+        if self.dry or self.github_word() is not None:
+            return
+        path = os.path.join(folder(self.module), SETTINGS_CHECK_NAME)
+        state = None
+        try:
+            with open(path, encoding='utf-8') as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                state = loaded
+        except (OSError, ValueError):
+            state = None
+        if state is not None and state.get('action') == 'started':
+            code = state.get('code') if type(state.get('code')) is int else 0
+            summary = state.get('summary')
+            if state.get('done') is True and isinstance(summary, str) and summary:
+                try:
+                    self.record_settings_check(code, summary)
+                except OSError:
+                    self.notes.append('settings-check-unread (state write failed)')
+                    return
+                self.notes.append(f'settings-check {summary[:LINE_LIMIT]}')
+                repositories = (state.get('repositories')
+                                if isinstance(state.get('repositories'), dict) else {})
+                labels_names, unpinned_names = [], []
+                for name, entry in repositories.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    labels = entry.get('labels')
+                    labels_state = labels.get('state') if isinstance(labels, dict) else None
+                    if isinstance(labels_state, str) and labels_state.startswith('to repair:'):
+                        labels_names.append(name)
+                    reading = entry.get('settings')
+                    if not isinstance(reading, dict):
+                        reading = {}
+                    if (entry.get('weekly') == 'none' and reading.get('unread') is None
+                            and isinstance(reading.get('differences'), list)
+                            and reading.get('differences')):
+                        unpinned_names.append(name)
+                if labels_names:
+                    self.notes.append(
+                        f'settings-labels {", ".join(labels_names)[:LINE_LIMIT]}')
+                if unpinned_names:
+                    self.notes.append(
+                        f'settings-unpinned {", ".join(unpinned_names)[:LINE_LIMIT]}')
+            elif state.get('done') is not True:
+                parsed = parse_time(state.get('at'))
+                if (parsed is not None
+                        and self.clock() - parsed
+                        >= datetime.timedelta(seconds=SETTINGS_CHECK_SECONDS + 600)):
+                    try:
+                        self.record_settings_check(code, 'unfinished')
+                    except OSError:
+                        self.notes.append('settings-check-unread (state write failed)')
+                        return
+                    self.notes.append('settings-check-unread (unfinished)')
+        if not self.settings_due():
+            return
+        try:
+            self.record_settings_check(0, 'started')
+        except OSError:
+            self.notes.append('settings-check-unread (state write failed)')
+            return
+        log = os.path.join(folder(self.module), 'settings-check.log')
+        code, _text = self.spawn_command(
+            [sys.executable, SETTINGS_CHECK_PATH, 'report', '--state', path, '--limit',
+             str(SETTINGS_CHECK_SECONDS)], log, 5)
+        if code is None:
+            self.notes.append('settings-check started')
+        elif code != 0:
+            self.notes.append(f'settings-check-unread (exit {code})')
+            try:
+                self.record_settings_check(code, '')
+            except OSError:
+                self.notes.append('settings-check-unread (state write failed)')
+
     def security_for(self, repository):
         """The security check's findings of `repository` that are ready for its owner seat."""
         return self.scripts().security_findings.pending(
@@ -6006,7 +6277,6 @@ class Round:
         if word is not None:
             return word
         scripts = self.scripts()
-        self.daily_findings(scripts)
         names = self.repositories(scripts.settings)
         if not names:
             return None
@@ -6391,8 +6661,7 @@ class Round:
                 elif self.nothing_new(repository, activity):
                     self.drop(repository, 'nothing-new')
                     continue
-                elif (not any(counts) and not self.findings_for(repository)
-                      and not self.security_for(repository)):
+                elif (not any(counts) and not self.security_for(repository)):
                     self.drop(repository, 'no-work')
                     continue
             times = [at for at in (tried, seat and seat[0]) if at is not None]
@@ -6926,9 +7195,6 @@ class Round:
         security_pending = self.security_for(repository)
         if security_pending:
             return f'security {len(security_pending)}'
-        pending = self.findings_for(repository)
-        if pending:
-            return f'findings {len(pending)}'
         return None
 
     def write_brief(self, name, text):
@@ -6972,8 +7238,8 @@ class Round:
 
     def seat(self, repository, reference, skipped=False):
         """Start one repository owner; True when it started. When `skipped` is true, the brief is
-        `SKIPPED_SEAT_BRIEF` alone: it reads no seat text, findings or remainder and marks none
-        handed."""
+        `SKIPPED_SEAT_BRIEF` alone: it reads no seat text, security finding or remainder and marks
+        none handed."""
         root = None
         if not self.dry:
             root = self.run_root()
@@ -6994,7 +7260,6 @@ class Round:
         used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if skipped or repository in self.red else self.remainders.get(
             repository, [])
-        pending = [] if skipped else self.findings_for(repository)
         security_pending = [] if skipped else self.security_for(repository)
         if self.dry:
             if repository in self.wanted:
@@ -7025,9 +7290,6 @@ class Round:
             if remainders:
                 text += REMAINDER_BRIEF.format(issues='\n'.join(
                     f"{found} ({' '.join(parts)})" for found, parts in remainders))
-            if pending:
-                text += FINDINGS_BRIEF.format(
-                    findings='\n'.join(f'- {finding}' for _key, finding in pending))
             if security_pending:
                 text += SECURITY_FINDINGS_BRIEF.format(
                     findings='\n'.join(f'- {finding}' for _key, finding in security_pending))
@@ -7038,9 +7300,6 @@ class Round:
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
                              'seat', repository, root)
-        if pending and outcome in ('started', 'queued'):
-            self.scripts().findings.mark_handed(
-                folder(self.module), repository, [key for key, _text in pending], self.clock())
         if security_pending and outcome in ('started', 'queued'):
             self.scripts().security_findings.mark_handed(
                 folder(self.module), repository,
@@ -7534,6 +7793,7 @@ def selftest(junior, module, chosen_part):
             self.rulings = []
             self.deps_migrate = []
             self.holds_release = []
+            self.settings_check = []
 
         def __call__(self, argv, seconds, stop_seconds):
             if argv[0] == 'git':
@@ -7577,6 +7837,13 @@ def selftest(junior, module, chosen_part):
             return self.answers.get((argv[2], *argv[3:4]), default)(argv)
 
         def spawn(self, argv, log, seconds):
+            if os.path.basename(argv[1]) == 'settings_check.py':
+                self.settings_check.append(argv)
+                code, said = self.answers.get(('settings-check',),
+                                              lambda _a: (0, ''))(argv)
+                with open(log, 'w', encoding='utf-8') as f:
+                    f.write(said)
+                return code, said
             self.calls.append(argv)
             self.spawned.append((log, seconds))
             code, said = self.answers.get(('drain',), drained)(argv)
@@ -8043,6 +8310,36 @@ def selftest(junior, module, chosen_part):
         def searches(self):
             return [call for call in self.calls if call[:2] == ('search', 'issues')]
 
+    class FindingGh(Allowance):
+        """The stand-in for `gh_read` that records the issues a pass files for findings."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.posted = []
+            self.finding_post_fails = False
+            self.finding_query_fails = False
+            self.finding_issues = []
+
+        def __call__(self, *args):
+            if args[:2] == ('api', 'graphql') and 'viewerDidAuthor' in args[-1]:
+                self.calls.append(args)
+                if self.finding_query_fails:
+                    raise junior.Failure('gh: refused')
+                return json.dumps({'data': {'repository': {'issues': {'nodes': [
+                    {'number': number, 'title': title, 'viewerDidAuthor': author}
+                    for number, title, author in self.finding_issues]}}}})
+            if (len(args) >= 4 and args[:3] == ('api', '-X', 'POST')
+                    and re.fullmatch(r'repos/[^/]+/[^/]+/issues', args[3])):
+                self.calls.append(args)
+                repository = args[3][len('repos/'):-len('/issues')]
+                if self.finding_post_fails is True or (
+                        isinstance(self.finding_post_fails, (set, list, tuple))
+                        and repository in self.finding_post_fails):
+                    raise junior.Failure('gh: refused')
+                self.posted.append(args)
+                return '42\n'
+            return super().__call__(*args)
+
     class World:
         """What GitHub holds: per repository, its ready issues, their bodies, authors and further
         labels, its untriaged issues, its blocked edges and native blockers, the closing pull
@@ -8102,6 +8399,7 @@ def selftest(junior, module, chosen_part):
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
+            self.test_4_many = []
             self.edge_reads = []
             for name in names:
                 self.add(name)
@@ -8329,6 +8627,12 @@ def selftest(junior, module, chosen_part):
                 found[number] = pairs
             return found
 
+        def read_refusals_many(self, by_repo, _run, trusted=None):
+            self.test_4_many.append(
+                {name: sorted(numbers) for name, numbers in by_repo.items()})
+            return {name: self.read_refusals_of(name, list(numbers), _run, trusted)
+                    for name, numbers in by_repo.items()}
+
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
             if name in self.hooks:
@@ -8454,7 +8758,9 @@ def selftest(junior, module, chosen_part):
                 deps=types.SimpleNamespace(
                     refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
-                    read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
+                    read_refusals_of=self.read_refusals_of,
+                    read_refusals_many=self.read_refusals_many,
+                    Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
                     waiting_order=shipped.deps.waiting_order,
@@ -8477,6 +8783,7 @@ def selftest(junior, module, chosen_part):
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
                     mark_handed=self.findings_mark_handed,
+                    read_state=shipped.findings.read_state,
                     WAIT_LINE=shipped.findings.WAIT_LINE),
                 issue_status=types.SimpleNamespace(
                     status_check_due=self.status_check_due_now,
@@ -9963,30 +10270,265 @@ def selftest(junior, module, chosen_part):
                     world.findings_due = True
                     world.findings_found = [{
                         'key': 'hold:o/r#1', 'kind': 'hold',
-                        'text': 'hold o/r#1 (needs-owner) names no readable wait',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
                         'repositories': ['o/r']}]
-                    r = once(gh=Allowance(world=world))
-                    expect('pass seats a repository for a finding',
-                           (seats_of(r), contents(brief_file('o/r')), 'findings 1' in r.parts,
-                            shipped.findings.pending(folder(module), 'o/r')),
-                           (['o/r'],
-                            SEAT_BRIEF.format(repository='o/r') + FINDINGS_BRIEF.format(
-                                findings='- hold o/r#1 (needs-owner) names no readable wait'),
-                            True, []))
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files an issue for a finding',
+                           (r.code, seats_of(r),
+                            [call for call in r.commands.calls if call[2] == 'start'],
+                            gh.posted,
+                            'findings 1' in r.parts, 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            status,
+                            data['findings']['hold:o/r#1']['handed'],
+                            ('issue', 'comment', '42', '-R', 'o/r', '--body',
+                             'Priority set to medium: finding of the daily wait check')
+                            in gh.calls,
+                            any('o/p#2' in arg for call in gh.posted for arg in call)),
+                           (0, [], [],
+                            [('api', '-X', 'POST', 'repos/o/r/issues', '-f',
+                              'title=Daily wait check finding: hold in o/r', '-f',
+                              'body=' + finding_issue_body('hold', 'o/r'), '--jq', '.number')],
+                            True, True, [], 'ok', {'o/r': stamp(now)}, True, False))
                     world.findings_due = False
-                    world.add('o/r', ready=[])
+                    gh = FindingGh(world=world)
                     at = now + datetime.timedelta(hours=3)
                     # a sweep ran just before the later pass, so it does not hold back the seat
                     before = int((now - at).total_seconds() // 60) + 10
                     ran('8', minutes=before)
                     launch_row('ses_' + 'v' * 26, before)
-                    second = once(gh=Allowance(world=world), at=at)
+                    second = once(gh=gh, at=at)
                     expect('pass leaves a handed finding alone',
                            (seats_of(second),
                             [call for call in second.commands.calls if call[2] == 'start'],
+                            gh.posted,
                             [line for line in second.lines if line.startswith('seat ')],
                             'no-work 1' in second.parts),
-                           ([], [], [], True))
+                           ([], [], [], [], True))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'batching:o/r#4', 'kind': 'batching',
+                        'text': 'batching o/r#4 has no other ready issue in o/r',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_post_fails = True
+                    r = once(gh=gh)
+                    expect('pass retries a finding issue after a failed write',
+                           (r.code, 'finding-failed 1 (batching o/r)' in r.parts,
+                            gh.posted,
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, True, [],
+                            [('batching:o/r#4',
+                              'batching o/r#4 has no other ready issue in o/r')]))
+                    gh.finding_post_fails = False
+                    world.findings_due = False
+                    at = now + datetime.timedelta(hours=3)
+                    before = int((now - at).total_seconds() // 60) + 10
+                    ran('8', minutes=before)
+                    launch_row('ses_' + 'v' * 26, before)
+                    second = once(gh=gh, at=at)
+                    expect('pass files a finding issue in a later pass',
+                           (second.code, len(gh.posted),
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, 1, []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [
+                        {'key': 'hold:o/r#1', 'kind': 'hold',
+                         'text': 'hold o/r#1 names o/p#2, which is private',
+                         'repositories': ['o/r']},
+                        {'key': 'hold:o/r#2', 'kind': 'hold',
+                         'text': 'hold o/r#2 names o/p#3, which is private',
+                         'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files one issue for two findings of a kind',
+                           (r.code, len(gh.posted),
+                            len(gh.posted) == 1 and
+                            'title=Daily wait check finding: hold in o/r' in gh.posted[0],
+                            'findings 2' in r.parts, 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed'],
+                            data['findings']['hold:o/r#2']['handed']),
+                           (0, 1, True, True, True, [],
+                            {'o/r': stamp(now)}, {'o/r': stamp(now)}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_issues = [(99, finding_issue_title('hold', 'o/r'), True)]
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass leaves an open finding issue alone',
+                           (r.code, gh.posted, 'findings 1' in r.parts,
+                            [part for part in r.parts if part.startswith('findings-filed')],
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, [], True, [], [], {'o/r': stamp(now)}))
+
+                with scratch():
+                    state_with(rows=4)
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    expect('pass files a finding issue with every slot full',
+                           (r.code, len(gh.posted), 'findings 1' in r.parts,
+                            'findings-filed 1' in r.parts, 'slots-full' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r')),
+                           (0, 1, True, True, True, []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    finding = {'key': 'hold:o/r#1', 'kind': 'hold',
+                               'text': 'hold o/r#1 names o/p#2, which is private',
+                               'repositories': ['o/r']}
+                    shipped.findings.record(folder(module), [finding], now)
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh, dry=True)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass dry run files no finding issue',
+                           (r.code, gh.posted,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed'],
+                            [part for part in r.parts if part.startswith('findings-filed')]),
+                           (0, [], [('hold:o/r#1', finding['text'])], {}, []))
+
+                with scratch():
+                    world = World('o/r', 'o/s')
+                    world.add('o/r', ready=[])
+                    world.add('o/s', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r', 'o/s']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_post_fails = {'o/s'}
+                    r = once(gh=gh)
+                    expect('pass files a finding issue in each repository',
+                           (r.code, len(gh.posted),
+                            gh.posted[0][3] if gh.posted else None,
+                            'finding-failed 1 (hold o/s)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            shipped.findings.pending(folder(module), 'o/s')),
+                           (0, 1, 'repos/o/r/issues', True, [],
+                            [('hold:o/r#1',
+                              'hold o/r#1 names o/p#2, which is private')]))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    scripts = world.scripts()
+
+                    def refuse_priority(*_args, **_kwargs):
+                        raise shipped.triage.Failure('gh: refused')
+
+                    scripts.triage = types.SimpleNamespace(
+                        **{**vars(scripts.triage), 'set_filed_priority': refuse_priority})
+                    r = once(gh=gh, scripts=lambda: scripts)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files an issue when its Priority write is refused',
+                           (r.code, len(gh.posted),
+                            'finding-unprioritized 1 (o/r#42)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_query_fails = True
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass leaves a finding unhanded when the open-issue read fails',
+                           (r.code, gh.posted,
+                            'finding-failed 1 (hold o/r)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, [], True,
+                            [('hold:o/r#1',
+                              'hold o/r#1 names o/p#2, which is private')],
+                            {}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = False
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'findings.json'), 'w',
+                              encoding='utf-8') as handle:
+                        handle.write('{')
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    expect('pass leaves an unread findings state alone',
+                           (r.code, gh.posted,
+                            [part for part in r.parts
+                             if part.startswith('finding-failed')
+                             or part.startswith('findings-filed')]),
+                           (0, [], []))
+
+                with scratch():
+                    gh = FindingGh(world=World('o/r'))
+                    round_ = Round(junior, module, detached, True, lambda: now, gh, None, None,
+                                   None, gh.world.scripts)
+                    round_.hand_findings(gh.world.scripts)
+                    expect('pass dry hand_findings writes nothing',
+                           (gh.posted, gh.calls), ([], []))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_issues = [(98, 'another title', True),
+                                         (99, finding_issue_title('hold', 'o/r'), False)]
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect("pass files an issue when the open issue is another's or has "
+                           "another title",
+                           (r.code, len(gh.posted), 'findings-filed 1' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
 
             with scratch():
                 report = {
@@ -10289,6 +10831,320 @@ def selftest(junior, module, chosen_part):
                             json.dump(value, handle)
                         got.append(round_.app_installations_due())
                     expect('pass app-installations damaged state runs', got, [True] * 4)
+
+                def write_settings_state(document):
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'settings.json'), 'w',
+                              encoding='utf-8') as handle:
+                        json.dump(document, handle)
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('settings-check',): lambda _a: (None, '')})
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check runs once a day',
+                           (first.code, 'settings-check started' in first.parts,
+                            commands.settings_check, state),
+                           (0, True,
+                            [[sys.executable, SETTINGS_CHECK_PATH, 'report', '--state',
+                              os.path.join(folder(module), 'settings.json'), '--limit',
+                              str(SETTINGS_CHECK_SECONDS)]],
+                            {'at': stamp(now), 'code': 0, 'action': 'started',
+                             'done': False, 'summary': None, 'repositories': {}}))
+                    second = once(commands, Allowance(world=world), at=later(60))
+                    expect('pass settings-check not twice a day',
+                           (second.code, len(commands.settings_check),
+                            [part for part in second.parts
+                             if part.startswith('settings-check')]),
+                           (0, 1, []))
+                    finished = ('1 repositories, 0 settings differences, 0 requests opened, '
+                                '0 requests named, 0 label repairs, 0 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': finished, 'repositories': {}})
+                    third = once(commands, Allowance(world=world), at=later(24 * 60))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check runs the next day',
+                           (third.code, len(commands.settings_check),
+                            f'settings-check {finished}' in third.parts,
+                            'settings-check started' in third.parts,
+                            state.get('action'), state.get('at')),
+                           (0, 2, True, True, 'started', stamp(later(24 * 60))))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('settings-check',): lambda _a: (
+                        1, 'secret /private/key\n')})
+                    r = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check failure noted without stderr',
+                           (r.code, 'settings-check-unread (exit 1)' in r.parts,
+                            '/private/key' in r.line, state),
+                           (0, True, False,
+                            {'at': stamp(now), 'code': 1, 'action': '', 'done': False,
+                             'summary': None, 'repositories': {}}))
+
+                with scratch():
+                    summary = ('2 repositories, 1 settings differences, 0 requests opened, '
+                               '0 requests named, 0 label repairs, 1 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': summary,
+                        'repositories': {
+                            'nifeos/a': {
+                                'weekly': 'pin ' + 'b' * 40,
+                                'settings': {'unread': None, 'differences': []},
+                                'labels': {'state': 'to repair: x (created 111111)'}},
+                            'nifeos/b': {
+                                'weekly': 'none',
+                                'settings': {'unread': None, 'differences': ['diff']},
+                                'labels': {'state': 'clean'}},
+                            'nifeos/c': {
+                                'weekly': 'none',
+                                'settings': {'unread': None, 'differences': []},
+                                'labels': {'state': 'clean'}}}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check summary noted once',
+                           (first.code, f'settings-check {summary}' in first.parts,
+                            'settings-labels nifeos/a' in first.parts,
+                            'settings-unpinned nifeos/b' in first.parts,
+                            'settings-unpinned nifeos/c' in first.parts,
+                            state.get('action'), state.get('at'),
+                            commands.settings_check),
+                           (0, True, True, True, False, summary, stamp(now), []))
+                    second = once(commands, Allowance(world=world), at=later(60))
+                    third = once(commands, Allowance(world=world), at=later(120))
+                    expect('pass settings-check summary noted once: later passes note nothing',
+                           ([part for part in second.parts
+                             if part.startswith('settings-')],
+                            [part for part in third.parts
+                             if part.startswith('settings-')]),
+                           ([], []))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    r = once(commands, Allowance(world=world), dry=True)
+                    expect('pass settings-check dry run writes nothing',
+                           (r.code, len(commands.settings_check), read('settings.json'),
+                            [part for part in r.parts
+                             if part.startswith('settings-')]),
+                           (0, 0, None, []))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    path = os.path.join(folder(module), 'settings.json')
+                    got = []
+                    for value in (
+                            [],
+                            {'at': 'x', 'code': 0, 'action': '', 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': True, 'action': '', 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': [], 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': [],
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': None,
+                             'done': 'no', 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': None,
+                             'done': False, 'repositories': []}):
+                        with open(path, 'w', encoding='utf-8') as handle:
+                            json.dump(value, handle)
+                        got.append(round_.settings_due())
+                    expect('pass settings-check damaged state runs', got, [True] * 7)
+
+                with scratch():
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    r = once(commands, Allowance(world=world))
+                    expect('pass settings-check running does not start a second',
+                           (r.code, commands.settings_check,
+                            [part for part in r.parts
+                             if part.startswith('settings-check')]),
+                           (0, [], []))
+                    round_ = Round(junior, module, detached, False,
+                                   lambda: datetime.datetime(2027, 1, 2, 0, 2, 0,
+                                                             tzinfo=datetime.timezone.utc),
+                                   None, None, None, None, None)
+                    write_settings_state({
+                        'at': '2027-01-01T23:59:00Z', 'code': 0, 'action': 'started',
+                        'summary': None, 'done': False, 'repositories': {}})
+                    expect('pass settings-check running does not start a second: old at',
+                           round_.settings_due(), False)
+
+                with scratch():
+                    old_at = stamp(now - datetime.timedelta(seconds=4300))
+                    write_settings_state({
+                        'at': old_at, 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    second = once(commands, Allowance(world=world), at=later(1))
+                    state_second = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check unfinished noted once',
+                           (first.code, 'settings-check-unread (unfinished)' in first.parts,
+                            state.get('action'), state.get('at'), commands.settings_check,
+                            [part for part in second.parts
+                             if part.startswith('settings-check')],
+                            state_second.get('at')),
+                           (0, True, 'unfinished', old_at, [],
+                            [], old_at))
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_replace = os.replace
+
+                    def fail_replace(*_args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.record_settings_check(0, '')
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    expect('pass settings-check state write failure removes temporary',
+                           (raised, [name for name in os.listdir(folder(module))
+                                     if name.startswith('.settings-')]),
+                           (True, []))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_chmod = os.chmod
+
+                    def fail_chmod(path, mode):
+                        if mode == 0o700:
+                            raise OSError('no chmod')
+                        return real_chmod(path, mode)
+
+                    os.chmod = fail_chmod
+                    try:
+                        round_.record_settings_check(0, '')
+                    finally:
+                        os.chmod = real_chmod
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check folder chmod failure still writes',
+                           (state.get('code'), state.get('action'), state.get('at')),
+                           (0, '', stamp(now)))
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': 'summary', 'repositories': {}})
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check finished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    summary = ('2 repositories, 0 settings differences, 0 requests opened, '
+                               '0 requests named, 0 label repairs, 1 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': summary,
+                        'repositories': {
+                            'nifeos/a': {'weekly': 'none', 'settings': None,
+                                         'labels': {'state': 'to repair: x (created 111111)'}},
+                            'nifeos/b': 'not a dict'}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    expect('pass settings-check malformed repository entry noted',
+                           (first.code, f'settings-check {summary}' in first.parts,
+                            'settings-labels nifeos/a' in first.parts,
+                            [part for part in first.parts
+                             if part.startswith('settings-unpinned')]),
+                           (0, True, True, []))
+
+                with scratch():
+                    old_at = stamp(now - datetime.timedelta(seconds=4300))
+                    write_settings_state({
+                        'at': old_at, 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check unfinished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+                    round_.spawn_command = lambda _argv, _log, _seconds: (1, '')
+
+                    def fail_exit_record(_code, action):
+                        if action == '':
+                            raise OSError('no')
+
+                    round_.record_settings_check = fail_exit_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check exit state write failure noted',
+                           round_.notes,
+                           ['settings-check-unread (exit 1)',
+                            'settings-check-unread (state write failed)'])
 
                 with scratch():
                     world = World().add('o/r', ready=[])
@@ -12627,8 +13483,8 @@ def selftest(junior, module, chosen_part):
                                        'wait_lines',
                                        'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                            ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
-                                     'read_refusals_of', 'edges_and_withheld', 'Failure',
-                                     'waiting_graph')),
+                                     'read_refusals_of', 'read_refusals_many',
+                                     'edges_and_withheld', 'Failure', 'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
                            ('ruling', ('asks', 'LABEL', 'OWNER_HOLD')),
@@ -25019,6 +25875,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             [line for line in dry.lines if line.startswith('skip issue ')]),
                            ([], {}, ['skip issue nifeos/s#1 it is not ready: it is not triaged, '
                                      'is held, or is claimed']))
+
+                with lanes(seniors=False):
+                    world = issue_world([1]).add(
+                        'nifeos/t', ready=[1],
+                        fields={1: {'status': 'Todo',
+                                    'createdAt': '2026-11-30T00:00:00Z'}})
+                    issue_policy(world)
+                    r = issue_pass(issue_board(world=world))
+                    expect('issue start: test 4 of two repositories is one read',
+                           (issue_refs(r), world.test_4_many,
+                            all(set(entry) == {'nifeos/s', 'nifeos/t'}
+                                for entry in world.test_4_many),
+                            len(world.test_4_many)),
+                           (['nifeos/s#1', 'nifeos/t#1'],
+                            [{'nifeos/s': [1], 'nifeos/t': [1]}] * 2, True, 2))
 
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'

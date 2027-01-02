@@ -39,10 +39,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 
 ## Tasks
 
-The task files are under `agents/tasks/senior-engineer/` of nifeos/agent_workflow. Read them from a
-checkout of it at current `main`, never from a lane's worktree. Open the one your brief names, or
-the file its task is; when a text names a step or section not in a file you have read, open the
-file this list names for it:
+The task files are under `agents/tasks/senior-engineer/` of nifeos/agent_workflow. Read them from
+the folder of the task file that the launcher's note names, or from
+`agents/tasks/senior-engineer/` beside the core that it names. When no note names one, or its path
+is in a lane's worktree, read them from a checkout of it at current `main`. Open the one your brief
+names, or the file its task is; when a text names a step or section not in a file you have read,
+open the file this list names for it:
 
 - `specify.md`: a new lane; "Work" steps 1 to 5, and "Lasting design lives in the tree".
 - `hand-off.md`: "Work" step 6.

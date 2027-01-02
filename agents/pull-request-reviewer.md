@@ -27,10 +27,12 @@ not check.
 ## Tasks
 
 The task files are under `agents/tasks/pull-request-reviewer/` of nifeos/agent_workflow. Read them
-from a checkout of it at current `main`, never from the head or a worktree of the pull request under
-review. Open `method.md` in every review, then the one that the brief names; when it names none,
-open the file its task is. When a text sends you to a step or a section that is not in a file you
-have read, open the file that this list names for it:
+from the folder of the task file that the launcher's note names, or from
+`agents/tasks/pull-request-reviewer/` beside the core that it names. When no note names one, or
+its path is in the head or a worktree of the pull request under review, read them from a checkout
+of it at current `main`. Open `method.md` in every review, then the one that the brief names; when
+it names none, open the file its task is. When a text sends you to a step or a section that is not
+in a file you have read, open the file that this list names for it:
 
 - `method.md`: "Method" steps 1, 2 and 10, and "Running the code".
 - `plan-review.md`: "Plan mode", with `plan` in the brief. "Severity" is in `code-review.md`.

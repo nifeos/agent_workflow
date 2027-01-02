@@ -3,8 +3,9 @@
 
     script/opencode_junior mint --parent <uuid|none>
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
-                                 [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS] [--line] [--slot SESSION] [--resume UUID]
+                                 [--agent ROLE] [--model PROVIDER/MODEL] [--effort LEVEL]
+                                 [--title TITLE] [--timeout SECONDS] [--line] [--slot SESSION]
+                                 [--resume UUID]
                                  [--pull-request OWNER/REPO#N | --issue OWNER/REPO#N]
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
@@ -12,18 +13,18 @@
                                  [--recover OWNER/REPO#N [--replacesession SESSION]]
                                  [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
-                                 --detach [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS]
+                                 --detach [--model PROVIDER/MODEL] [--effort LEVEL]
+                                 [--title TITLE] [--timeout SECONDS]
     script/opencode_junior start <worktree> <brief-file> --agent senior-engineer|lane
                                  --parent <uuid> --detach --request
                                  (--issue OWNER/REPO#N | --pull-request OWNER/REPO#N)
-                                 [--title TITLE] [--timeout SECONDS]
+                                 [--title TITLE] [--timeout SECONDS] [--effort LEVEL]
     script/opencode_junior start <worktree> <brief-file> --agent senior-engineer|lane
                                  --parent <uuid|none> --model claude-code/claude-sonnet-5.6
                                  --detach --pull-request OWNER/REPO#N [--title TITLE]
-                                 [--timeout SECONDS]
+                                 [--timeout SECONDS] [--effort LEVEL]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
-                                 [--timeout SECONDS] [--line] [--detach]
+                                 [--effort LEVEL] [--timeout SECONDS] [--line] [--detach]
                                  [--slot SESSION --pull-request OWNER/REPO#N]
                                  [--waiting OWNER/REPO#N] [--recover OWNER/REPO#N]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
@@ -119,10 +120,13 @@ THE LINE, `Agent: <agent uuid> · Parent: <parent uuid or none>`, then the owner
 `owner_note`), and the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
 the row of `TRAILERS` for the model it runs (`--model`, else the role's route in `ROUTES`).
-A read-only role, one whose generated definition denies `edit` and `shell`, gets one note in its
-place that says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since
-its last message is its report. A Claude Code reviewer gets the trailer note alone, since it takes
-no lane and so has no owner string. Then a blank line and
+A senior, lane or reviewer start also gets the task note (`task_note`), which names the task file
+of its step and reason in this launcher's own checkout, or the core and its `## Tasks` list when
+the reason has none; a short final review's note names `repeat-review.md`. A read-only role, one
+whose generated definition denies `edit` and `shell`, gets one note in place of all of these that
+says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since its last
+message is its report. A Claude Code reviewer gets the trailer note and the task note,
+since it takes no lane and so has no owner string. Then a blank line and
 the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1214`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
@@ -166,6 +170,16 @@ the session's lock and before opencode starts. A blank line and the message
 follow; a model with no row, or one whose trailer cannot name the snapshot that runs, is refused
 before anything runs. The role is the one the session's ledger row records, so a session a launcher
 started as another agent resumes as that agent; a session with no row resumes as `junior-engineer`.
+
+`--effort` takes one of the five levels of `EFFORTS` in `agents/repo-owner/scripts/config.py`:
+`low`, `medium`, `high`, `xhigh` and `max`. With no effort the model runs at its default effort. A
+capability entry's `effort` applies when `--effort` is not given, and an explicit `--effort` wins
+over it. opencode receives `--model <model>#<effort>` when an effort is set, and Claude Code
+receives `--effort <effort>`. The state records `effort` beside `model`, and a `continue` that
+keeps the recorded model reads it back; a foreground start writes no session state, so a
+`continue` of it runs at the model's default effort unless `--effort` is given. The five levels
+are what the settings accept; an opencode model runs only at the levels opencode lists for it, and
+a start at another level is refused by opencode and uses up the entry.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The log
@@ -863,15 +877,18 @@ stale.wait_author_trusted)` selecting not None gives `('senior-fallback', None)`
 select it, and a read that raises is `Failure(f'the pull request could not be read:
 {collapse(err)}')` before admission. Every other role
 returns `(role, None)`. `choose_start(role, args, brief, silent=None)`
-returns `(capability, choice)`: a silent repeat keeps `silent['model']` when it is in `TRAILERS`,
-asks no capability and posts nothing; an explicit `args.model` is kept, with the listed check for
-a reviewer; otherwise it asks `start_capability`, computes `non_public_work` (for a reviewer
+returns `(capability, choice)`: every choice dict carries `effort`; a silent repeat keeps
+`silent['model']` when it is in `TRAILERS`, asks no capability and posts nothing; an explicit
+`args.model` is kept, with the listed check for a reviewer; otherwise it asks `start_capability`,
+computes `non_public_work` (for a reviewer
 `review_wait.work_private` of the whole brief; for another role `args.pull_request`, `args.issue`
 or `args.repository`, else the `<owner>/<repo>` of the worktree's `origin` remote, else True; a
 continue uses its state's pull request, issue or repository and then the same origin rule) and
 `tried = capability_tried(args)`, which scans this host's session states whose `pull_request` or
 `issue` equals the lane (case-insensitive), whose `model` is an entry key, whose `started` is
 within `START_HOURS` of now, and whose `exit` is `launcher error` or `refused_start` is not None.
+An entry key in `tried` is `model#effort` when the state's `effort` is a level in `efforts()`, else
+`model`, and an entry's `effort` applies when `--effort` is not given.
 It calls `model_capabilities.choose`; on `Waiting` with `only_lasting` true and `tried` non-empty
 it calls `choose` once more with `tried=()`; when it still raises `Waiting`, it raises
 `WaitForModel` carrying the `Waiting` and its message. `run_continue` builds the arguments of a
@@ -1148,9 +1165,16 @@ ceiling are refused with one line that says what it has used and to mint a fresh
 is left; the stop and refusal lines say `weighted tokens`. `probe` has no ceiling, and neither do
 Claude Code runs, since opencode's store does not hold their tokens. `status` ends its `policy`
 line with `session_tokens=<n>`, and `script/session_tokens.py` reads the store (`tree_total`).
+Only a junior run (`agent == AGENT`) is warned: at `CEILING_WARN_PERCENT` (80) percent of the
+ceiling it writes the marker `session_path(named, CEILING_WARN)`, holding `session`, `total`,
+`ceiling` and `at`, once per run. A write failure is suppressed, and a run removes any earlier
+marker for its session at its start. `opencode/plugins/rule_hook` reads the marker on every context
+event and adds a user message telling the session to start no new work or gate, commit and push now,
+report what is left, and end its turn, so that a fresh junior session can carry on.
 Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`, `SESSION_TOKENS_PATH`,
 `load_session_tokens` and `selftest_token_ceiling` are provisional, minted 2026-12-26 (UTC) by
-lane/375-spend-limits.
+lane/375-spend-limits. Names `CEILING_WARN` and `CEILING_WARN_PERCENT` are provisional, minted
+2026-12-30 (UTC) in nifeos/agent_workflow#1021.
 
 The launcher also ends a run, of opencode or of Claude Code, that has printed no event
 `FIRST_EVENT_SECONDS` after its start: its log holds no line that is a JSON object. It looks every
@@ -1328,7 +1352,9 @@ while it waits and the ones that are not, another host, a gateway role and a rec
 It also runs the token ceiling over `fake_opencode` and a store that each case writes: the stopped
 foreground start and its child and gateway route, the runs that are not stopped, a run that waits
 at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
-of `continue` and `hand-off`, the policy key and the `policy` line.
+of `continue` and `hand-off`, the policy key and the `policy` line, and the warning marker: at 80
+percent once, none below it, a stale marker removed, another role writing none, and a failed write
+changing nothing.
 
 It also runs a run that prints no event over `fake_opencode` and a stand-in `claude`: its end, one
 whose first event is late, the hand-off that starts it once more, each refusal of that record, the
@@ -1357,8 +1383,15 @@ the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12
 lane/876-capability-launcher.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
 `load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
+The names `efforts()`, `base_model`, the `--effort` option and the state field `effort` are
+provisional, minted 2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
+Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief: `TASK_ROLES`,
+`TASK_FILES`, `TASK_NOTE`, `REPEAT_NOTE`, `NO_TASK_NOTE`, `task_file`, `task_note` and the `task`
+argument of `launcher_notes`.
 
-BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
+BUGS. A senior session that goes on with `continue` after a rollback keeps the task note of its
+first start, so its task files can be of another commit than its core. A clone that a run makes in
+its scratch folder goes with the run, with any commit that was not
 pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
 started. While a queued start
 with its own `--model vercel/…` waits, a hold on the host of `flash_host`
@@ -1366,7 +1399,11 @@ stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
 have no ceiling since their tokens are not in opencode's store. The ceiling weighs every model and
-host by the Token Pass ratios, so its dollar cost holds for the Token Pass only.
+host by the Token Pass ratios, so its dollar cost holds for the Token Pass only. The token-ceiling
+warning marker is written once per run when the write succeeds, and a write that fails is silent, so
+a session goes unwarned; the warning is added by the rule hook plugin on opencode context events, so
+a session that opencode gives no context event gets none; only a junior is warned, so another
+opencode role writes no marker and gets no warning.
 A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
 nobody, each run ends so, and a pass reads nothing of the provider from it. For up to
 `EVIDENCE_HOURS` after the last answered run the credit word stays `answers`, so an outage can take
@@ -1582,7 +1619,8 @@ final review (`agents/senior-engineer.md`, step 5). Nothing mechanical checks wh
 a review when a pull request is armed, as for every lane today. A start with `--session` whose
 capability choice is not the route's model has a ledger row that names the route's model, while its
 session state and trailer line hold the model that ran. A start's state written before this change
-has no capability choice recorded.
+has no capability choice recorded. A refused start given `--effort` without `--model` does not use
+up the entry it chose unless that entry names the same effort.
 """
 
 import concurrent.futures
@@ -1771,6 +1809,42 @@ HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner str
                      'called this helper; the lane line names it. Commit under it: the rule hook '
                      'lets a junior commit under an owner that is among its ancestors in the agent '
                      'ledger. Do not rewrite the lane line and do not take the lane.')
+# The task files of a role, by role and by the folder under `agents/tasks/`. Names: provisional,
+# minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_ROLES = {
+    'senior-engineer': 'senior-engineer',
+    'lane': 'senior-engineer',
+    'pull-request-reviewer': 'pull-request-reviewer',
+}
+# The task file of each step and reason, by definition and `(step, reason)`. Name: provisional,
+# minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_FILES = {
+    ('senior-engineer', 'specify', 'issue'): 'specify.md',
+    ('senior-engineer', 'pick-up', 'new-lane'): 'specify.md',
+    ('senior-engineer', 'final-review', 'junior-done'): 'judge.md',
+    ('senior-engineer', 'repair', 'junior-stopped'): 'answer-a-stop.md',
+    ('senior-engineer', 'repair', 'junior-failed'): 'answer-a-stop.md',
+    ('senior-engineer', 'repair', 'junior-refused'): 'answer-a-stop.md',
+    ('senior-engineer', 'plan-answer', 'plan-review'): 'answer-a-review.md',
+    ('senior-engineer', 'plan-answer', 'sonnet-fallback'): 'answer-a-review.md',
+    ('senior-engineer', 'final-review', 'final-review'): 'answer-a-review.md',
+    ('senior-engineer', 'repair', 'check-failed'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'behind'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'dirty'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'queue-unmergeable'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'ejected'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'threads-open'): 'ready-and-arm.md',
+    ('pull-request-reviewer', 'plan-review', 'plan'): 'plan-review.md',
+    ('pull-request-reviewer', 'code-review', 'final'): 'code-review.md',
+    ('pull-request-reviewer', 'dependency-review', 'dependency'): 'dependency-review.md',
+}
+# Names: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_NOTE = ('Launcher note (script/opencode_junior): the task file of this start is `{path}`; '
+             'open it.')
+REPEAT_NOTE = ('Launcher note (script/opencode_junior): the task file of this start is `{path}`; '
+               'open it after `code-review.md`.')
+NO_TASK_NOTE = ('Launcher note (script/opencode_junior): the reason `{reason}` of this start has '
+                'no task file; the list of task files is in the core `{core}` under `## Tasks`.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), the default entry
 # of the `senior-fallback` capability, where a lane role runs on it from the proof of
 # `refuse_claude_start`, and a declined senior has no fallback. A reviewer runs on it too when
@@ -1882,6 +1956,10 @@ PROBE_MESSAGE = 'Answer with the one word ok. Use no tool.'
 # The exit a run records when its session has passed the policy's token ceiling.
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 TOKEN_CEILING = 'stopped: token ceiling'
+# The suffix of the token-ceiling warning marker and the share of the ceiling at which a junior
+# run writes it. Names: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1021.
+CEILING_WARN = '.warn'
+CEILING_WARN_PERCENT = 80
 # The exit of a run that printed no event for `FIRST_EVENT_SECONDS` after its start. Of 7,700 runs
 # on the fleet's host up to 2026-12-28 the slowest printed its first event after 214 seconds, and
 # opencode may wait up to 10 minutes for the next try at the five-hour limit
@@ -2294,6 +2372,7 @@ def capability_tried(args):
     except OSError:
         return []
     oldest = utc_clock() - datetime.timedelta(hours=fallback.START_HOURS)
+    levels = efforts()
     tried = []
     for name in names:
         if not name.endswith('.json'):
@@ -2312,7 +2391,8 @@ def capability_tried(args):
         except (TypeError, ValueError):
             recent = False
         if recent and (state.get('exit') == 'launcher error' or refused_start(state) is not None):
-            tried.append(model)
+            effort = state.get('effort')
+            tried.append(f'{model}#{effort}' if effort in levels else model)
     return tried
 
 
@@ -2337,7 +2417,8 @@ def choose_start(role, args, brief, silent=None):
     """`(capability, choice)` of the model for a start or a continue. Name: provisional, minted
     2026-12-30 (UTC) by lane/876-capability-launcher."""
     if silent is not None and silent.get('model') in TRAILERS:
-        return None, {'model': silent['model'], 'entry': None, 'capability': None, 'skipped': []}
+        return None, {'model': silent['model'], 'entry': None, 'capability': None,
+                      'effort': silent.get('effort'), 'skipped': []}
     mc = load_model_capabilities()
     if getattr(args, 'model', None) is not None:
         model = args.model
@@ -2346,7 +2427,7 @@ def choose_start(role, args, brief, silent=None):
             capability, _why = start_capability(role, args, brief)
             check_review_listed(capability, model, start_non_public(role, args, brief), brief)
         return capability, {'model': model, 'entry': None, 'capability': capability,
-                            'skipped': []}
+                            'effort': getattr(args, 'effort', None), 'skipped': []}
     capability, why = start_capability(role, args, brief)
     non_public = start_non_public(role, args, brief)
     tried = capability_tried(args)
@@ -2362,6 +2443,7 @@ def choose_start(role, args, brief, silent=None):
             raise WaitForModel(waiting, str(waiting))
     except mc.Failure as err:
         raise Failure(str(err))
+    choice['effort'] = getattr(args, 'effort', None) or choice.get('effort')
     choice['why'] = why
     return capability, choice
 
@@ -4175,7 +4257,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
     route, paths, copy = check_route_file(), None, None
-    model = args[args.index('--model') + 1] if '--model' in args else None
+    model = base_model(args[args.index('--model') + 1]) if '--model' in args else None
     calls_folder = None
     if seconds > 0 and model is not None and is_flash(model):
         paths = log_paths()
@@ -4205,6 +4287,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
         hold = load_provider_hold()
         tokens = load_session_tokens() if ceiling is not None else None
         warned = []
+        warned_ceiling = []
 
         def watch():
             if host is not None:
@@ -4221,10 +4304,24 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
                         print(f'opencode_junior: the tokens of {named} cannot be read; no token '
                               f'ceiling holds', file=sys.stderr)
                     return False
+                if (agent == AGENT and total * 100 >= ceiling * CEILING_WARN_PERCENT
+                        and not warned_ceiling):
+                    try:
+                        write_state(session_path(named, CEILING_WARN),
+                                    {'session': named, 'total': total, 'ceiling': ceiling,
+                                     'at': utc_now()})
+                    except Exception:
+                        pass
+                    else:
+                        warned_ceiling.append(True)
                 if total > ceiling:
                     over.append(total)
                     return True
             return False
+
+    if named is not None and ceiling is not None:
+        with contextlib.suppress(OSError):
+            os.unlink(session_path(named, CEILING_WARN))
 
     with run_scratch(named) as scratch:
         if scratch is not None:
@@ -4474,7 +4571,8 @@ def claude_declined(obj):
             and obj.get('stop_reason') == 'refusal')
 
 
-def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None):
+def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None,
+               effort=None):
     """Run one Claude Code session, a reviewer or a Claude senior, and return what `run_junior`
     returns: `(text, exit code, code)`.
 
@@ -4501,6 +4599,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     command = [binary, '-p', '--agent', role, *session_words,
                '--agents', json.dumps(agents),
                '--model', CLAUDE_CODE_MODELS[model],
+               *(['--effort', effort] if effort is not None else []),
                '--output-format', 'stream-json', '--verbose',
                '--settings', json.dumps(CLAUDE_SETTINGS),
                # the user's settings alone, and no MCP server but the built-in ones
@@ -4835,8 +4934,16 @@ def launch(path, state, work, writer, again=None, helper=False):
             orchestrator.release(state['session'])
 
 
-def model_args(model):
-    return ['--model', model] if model else []
+def model_args(model, effort=None):
+    if not model:
+        return []
+    return ['--model', f'{model}#{effort}' if effort else model]
+
+
+def base_model(value):
+    """The model id of `value`, without a `#<effort>` suffix. Name: provisional, minted
+    2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011."""
+    return value.split('#', 1)[0]
 
 
 def read_text(path, what):
@@ -4930,28 +5037,61 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
-def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None):
+def task_file(role, step, reason, brief):
+    """The task file of `role`'s start, relative to `agents/tasks/<definition>/`, or None.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief."""
+    definition = TASK_ROLES.get(role)
+    if definition is None:
+        return None
+    name = TASK_FILES.get((definition, step, reason))
+    if name is None:
+        return None
+    if (role == REVIEW_ROLE and (step, reason) == ('code-review', 'final')
+            and any(line.startswith('Review kind: short:') for line in brief.splitlines())):
+        return 'repeat-review.md'
+    return name
+
+
+def task_note(role, step, reason, brief):
+    """The launcher note that names the task file of `role`'s start in this checkout, or the core
+    when the reason has none; None for a role with no task files.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief."""
+    if role not in TASK_ROLES:
+        return None
+    definition = TASK_ROLES[role]
+    name = task_file(role, step, reason, brief)
+    if name is not None:
+        path = os.path.join(ROOT, 'agents', 'tasks', definition, name)
+        return (REPEAT_NOTE if name == 'repeat-review.md' else TASK_NOTE).format(path=path)
+    core = os.path.join(ROOT, 'agents', role + '.md')
+    return NO_TASK_NOTE.format(reason=reason, core=core)
+
+
+def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None, task=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
     on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
-    and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`; with `helper`, the
-    opencode senior and lane and the Claude Sonnet senior get HELPER_NOTE right before it. With
-    `owner`, a helper junior's first note is HELPER_OWNER_NOTE instead of owner_note."""
+    and SENIOR_NOTE. With `task`, a writing role gets it after its owner, trailer and role notes
+    and before HELPER_NOTE and SCRATCH_NOTE. Every role with a shell gets SCRATCH_NOTE last at
+    `start`; with `helper`, the opencode senior and lane and the Claude Sonnet senior get
+    HELPER_NOTE right before it. With `owner`, a helper junior's first note is HELPER_OWNER_NOTE
+    instead of owner_note."""
     extra = [HELPER_NOTE.format(helper=HELPER_PATH)] if helper else []
+    noted = [task] if task is not None else []
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
-                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *extra, SCRATCH_NOTE]
+                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *noted, *extra, SCRATCH_NOTE]
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        return [trailer_note(line), SONNET_REVIEW_NOTE, *extra, SCRATCH_NOTE]
+        return [trailer_note(line), SONNET_REVIEW_NOTE, *noted, *extra, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
-        return [trailer_note(line), *extra, SCRATCH_NOTE]
+        return [trailer_note(line), *noted, *extra, SCRATCH_NOTE]
     first = (HELPER_OWNER_NOTE.format(host=host, agent=agent, owner=owner)
              if owner is not None else owner_note(host, agent))
     return [first, trailer_note(line, replaces=host_route(role, model)),
-            *extra, SCRATCH_NOTE]
+            *noted, *extra, SCRATCH_NOTE]
 
 
 def continue_message(model, message, role=AGENT):
@@ -5101,6 +5241,13 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
     finally:
         sys.dont_write_bytecode = saved
     return module
+
+
+def efforts():
+    """The five effort levels the settings accept (`EFFORTS` in
+    `agents/repo-owner/scripts/config.py`). Name: provisional, minted 2027-01-02 (UTC) by
+    lane/1011-effort in nifeos/agent_workflow#1011."""
+    return load_repo_config().EFFORTS
 
 
 def load_issue_status():
@@ -6056,6 +6203,7 @@ def start_run(args, admitted, held):
         keep_waiting(session, role, start_target(args), err.waiting)
         raise
     model = choice['model']
+    effort = choice.get('effort')
     if capability == 'senior-fallback' and (not args.detach or args.pull_request is None):
         raise Failure('a senior-fallback senior needs --detach and --pull-request')
     if capability == 'senior-fallback' and (swept_by is not None or requested_by is not None
@@ -6095,6 +6243,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
     fields = start_fields(ids, args, role, brief, admitted)
+    task = task_note(role, fields[0], fields[2], brief)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES
                    and recover_issue is None)
@@ -6139,7 +6288,8 @@ def start_run(args, admitted, held):
                                   f'{policy["reserve_usd"]:.2f} USD')
             request = {'worktree': os.path.abspath(named),
                        'brief': os.path.abspath(args.brief),
-                       'model': args.model, 'title': args.title, 'timeout': args.timeout,
+                       'model': args.model, 'effort': getattr(args, 'effort', None),
+                       'title': args.title, 'timeout': args.timeout,
                        'session': session, 'detach': args.detach,
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository,
@@ -6248,8 +6398,8 @@ def start_run(args, admitted, held):
     helper_junior = slot is not None and role == AGENT
     message = '\n'.join([ids.brief_line(agent, parent),
                          *launcher_notes(role, host, agent, line, model, helper=helper,
-                                         owner=owner if helper_junior else None)])
-    run_args = ['--session', session, '--title', title, *model_args(model),
+                                         owner=owner if helper_junior else None, task=task)])
+    run_args = ['--session', session, '--title', title, *model_args(model, effort),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
     if (getattr(args, 'model', None) is None and choice.get('entry') is not None
@@ -6263,7 +6413,8 @@ def start_run(args, admitted, held):
                     if model in CLAUDE_CODE_MODELS:
                         text, exit_code, code = run_claude(binary, args.worktree, session, model,
                                                            role, prompt, args.timeout,
-                                                           memory=memory, resume=resume)
+                                                           memory=memory, resume=resume,
+                                                           effort=effort)
                     else:
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
@@ -6308,7 +6459,7 @@ def start_run(args, admitted, held):
              'repository': repository,
              'issue': state_issue, 'seat_session': seat_session,
              'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
-             'model': model, 'host': flash,
+             'model': model, 'effort': effort, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
@@ -6321,7 +6472,7 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
-                              memory=memory, resume=resume)
+                              memory=memory, resume=resume, effort=effort)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
                           host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
                           resets_timeout=helper)
@@ -6346,6 +6497,7 @@ def queued_start(entry):
     args.worktree = stored.get('worktree')
     args.brief = stored.get('brief')
     args.model = stored.get('model')
+    args.effort = stored.get('effort')
     args.title = stored.get('title')
     args.timeout = stored.get('timeout', DEFAULT_TIMEOUT)
     args.detach = bool(stored.get('detach'))
@@ -7235,10 +7387,14 @@ def run_continue(args):
         if worked_on != args.pull_request:
             raise Failure(f"--slot's junior worked on {worked_on or 'none'}, not "
                           f'{args.pull_request}')
+    stored = state or {}
     recorded = row_model if state is None else state.get('model')
     kept = recorded if recorded in TRAILERS else None
+    recorded_effort = stored.get('effort')
+    if recorded_effort not in efforts():
+        recorded_effort = None
     given = None
-    stored = state or {}
+    choice = None
     if args.model is None and kept is not None:
         model = kept
     elif args.model is not None:
@@ -7257,6 +7413,15 @@ def run_continue(args):
             keep_waiting(args.session, role, target, err.waiting)
             raise
         model = choice['model']
+    given_effort = getattr(args, 'effort', None)
+    if given_effort is not None:
+        effort = given_effort
+    elif args.model is None and kept is not None:
+        effort = recorded_effort
+    elif args.model is not None:
+        effort = None
+    else:
+        effort = choice.get('effort') if choice is not None else None
     if args.model is None and not args.detach:
         # a session that ran a Claude model is refused for that, whatever its role may start
         refuse_continue_claude(recorded)
@@ -7346,7 +7511,7 @@ def run_continue(args):
     if args.model is None and recorded and not kept:
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
-    run_args = ['--session', args.session, *model_args(model), '--', message]
+    run_args = ['--session', args.session, *model_args(model, effort), '--', message]
     step, reason = ids.launch_step(role, given, continued=True)
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')
@@ -7385,7 +7550,7 @@ def run_continue(args):
             if agent is not None:
                 write_run(ids, agent, (step, subject, reason))
             runs = (state.get('runs', 1) if recover_issue is not None else state['runs']) + 1
-            state.update(runs=runs, status='running', agent=role, model=model,
+            state.update(runs=runs, status='running', agent=role, model=model, effort=effort,
                          host=host, started=utc_now(), ended=None, exit=None, summary=None,
                          launcher_pid=None, step=step, subject=subject, reason=reason)
             state.pop('helper_of', None)
@@ -7422,8 +7587,8 @@ def run_continue(args):
             if agent is not None:
                 write_run(ids, agent, (step, subject, reason))
             state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
-                         host=host, started=utc_now(), ended=None, exit=None, summary=None,
-                         launcher_pid=None, step=step, subject=subject, reason=reason,
+                         effort=effort, host=host, started=utc_now(), ended=None, exit=None,
+                         summary=None, launcher_pid=None, step=step, subject=subject, reason=reason,
                          helper_of=slot, owner=senior_owner)
             return detach(session_path(args.session, '.json'), state,
                           lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
@@ -7446,7 +7611,7 @@ def run_continue(args):
             path = session_path(args.session, '.json')
             stored = read_state(path)
             if stored is not None:
-                write_state(path, dict(stored, model=model))
+                write_state(path, dict(stored, model=model, effort=effort))
             text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout, role,
                                                override=override, host=host, ceiling=ceiling,
                                                memory=memory, seconds=seconds)
@@ -7466,9 +7631,9 @@ def run_continue(args):
     if state.get('helper_of') is not None:
         harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
         owner_changes['owner'] = f'{harness}@{local_host()}/{agent}'
-    state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
-                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
-                 step=step, subject=subject, reason=reason, **owner_changes)
+    state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, effort=effort,
+                 host=host, started=utc_now(), ended=None, exit=None, summary=None,
+                 launcher_pid=None, step=step, subject=subject, reason=reason, **owner_changes)
     state.pop('helper_of', None)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
@@ -8694,6 +8859,7 @@ def parse(argv):
     """`(command, namespace)`; raises Failure on bad usage."""
     class Namespace:
         model = None
+        effort = None
         title = None
         timeout = None
         session = None
@@ -8729,11 +8895,11 @@ def parse(argv):
                   'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
-    flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
+    flags = {'start': ('--model', '--effort', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--chosen',
                        '--issue', '--slot', '--line', '--request', '--waited', '--step',
                        '--reason', '--resume', '--waiting', '--recover', '--replacesession'),
-             'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
+             'continue': ('--model', '--effort', '--timeout', '--detach', '--line', '--slot',
                           '--pull-request', '--waiting', '--recover'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
@@ -8778,6 +8944,11 @@ def parse(argv):
                     raise Failure(f'bad --timeout {value!r}')
             elif arg == '--pull-request':
                 ns.pull_request = value
+            elif arg == '--effort':
+                levels = efforts()
+                if value not in levels:
+                    raise Failure(f'bad --effort {value}; one of {", ".join(levels)}')
+                ns.effort = value
             else:
                 setattr(ns, arg[2:], value)
         else:
