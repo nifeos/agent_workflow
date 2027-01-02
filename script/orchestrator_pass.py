@@ -5490,7 +5490,7 @@ class Round:
                                        scripts.deps, self.issue_status())
             if not security and level == 'high' and not red and isinstance(pr, str):
                 try:
-                    full = fallback.read(pr, self.gh_read)
+                    full = self.read(fallback.read, pr, self.gh_read)
                 except Exception:
                     pass
                 else:
