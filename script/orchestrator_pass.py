@@ -670,15 +670,19 @@ for untriaged issues of unarchived repositories, records `untriaged.json`, runs 
 `untrusted intake` or ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo>
 <line>`, notes one `triaged <total>` when it labelled any issue, counts `triage-unread <message>` on
 a failed search and `triage-failed <repository> <message>` on a failed `inbox`, and keeps
-`triage_seen` per repository in `pass.json`. For each repository whose accepted untriaged issues
-still lack a field (`triage.needs_fields`, held issues included), it starts one `issue-triager`
-with `--agent issue-triager --repository <repository>` unless a live row or queue entry has the
-repository as its lane (`triage-busy <repository>`). It writes `triage_agents` before the start; a
-timeout keeps it, a failed start rests the repository `HAND_OFF_MINUTES`, and an issue rests until
-its `updatedAt` differs from the one its last agent started with, with at least
+`triage_seen` per repository in `pass.json`. From the waiting graph's accepted open issues it
+also collects each repository's up to three oldest issues that nobody has looked at for 14 days
+(`triage.old_issues_from_graph`). For each repository whose accepted untriaged issues still lack a
+field (`triage.needs_fields`, held issues included) or that has revisit issues, it starts one
+`issue-triager` with `--agent issue-triager --repository <repository>` unless a live row or queue
+entry has the repository as its lane (`triage-busy <repository>`). The brief names the
+missing-field issues and the revisit issues separately. It writes `triage_agents` before the
+start; a timeout keeps it, a failed start rests the repository `HAND_OFF_MINUTES`, and an issue
+rests until its `updatedAt` differs from the one its last agent started with, with at least
 `TRIAGE_AGENT_HOURS` between agents. A dry run makes the search and prints `would triage
-<repository>` or `skip triage <repository> unchanged`, and runs no `inbox`, starts no agent and
-writes no file of the pass. The module's docstring states the step, the record and its status lines.
+<repository>`, `would revisit <repository>` or `skip triage <repository> unchanged`, and runs no
+`inbox`, starts no agent and writes no file of the pass. The module's docstring states the step,
+the record and its status lines.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -3754,7 +3758,7 @@ class Round:
         free, allowed, stopped = self.start_alarms(free, limit, allowed)
         if stopped:
             return self.finish()
-        self.triage_step()
+        free, allowed = self.triage_step(free, limit, allowed)
         # a new lane goes before new seats, since one seat starts several lanes
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
@@ -5275,10 +5279,16 @@ class Round:
 
     # -- the issue starts --
 
-    def triage_step(self):
+    def triage_step(self, free=None, limit=None, allowed=None):
         """Run the mechanical triage of every repository and start one `issue-triager` for each
-        repository whose incomplete untriaged issues need fields (`script/orchestrator_triage.py`)."""
-        self.load_step('orchestrator_triage').triage(self, self.passing_names())
+        repository whose incomplete untriaged issues need fields or that has old issues to revisit
+        (`script/orchestrator_triage.py`), within the pass's `free` slots, `limit` starts and
+        `allowed` credit; returns the remaining `free` and `allowed`."""
+        result = self.load_step('orchestrator_triage').triage(
+            self, self.passing_names(), free, limit, allowed)
+        if isinstance(result, tuple):
+            return result
+        return free, allowed
 
     def opus_issues(self, free, limit, allowed):
         """Start the ordinary engineer of the next launchable issue(s)
@@ -8171,6 +8181,7 @@ def selftest(junior, module, chosen_part):
                     'number': number, 'accepted': number not in self.repos[name]['untrusted'],
                     'title': fields.get('title') or '', 'body': fields.get('body') or '',
                     'createdAt': fields.get('createdAt', '2026-11-30T00:00:00Z'),
+                    'updatedAt': fields.get('updatedAt', '2026-11-30T00:00:00Z'),
                     'status': fields.get('status', 'Backlog'),
                     'open_sub_issues': fields.get('open_sub_issues', 0),
                     'labels': [{'name': label} for label in labels],
@@ -8427,6 +8438,9 @@ def selftest(junior, module, chosen_part):
                     missing_fields=shipped.triage.missing_fields,
                     has_triage_comment=shipped.triage.has_triage_comment,
                     issue_accepted=shipped.triage.issue_accepted,
+                    old_issues_from_graph=shipped.triage.old_issues_from_graph,
+                    REVISIT_LIMIT=shipped.triage.REVISIT_LIMIT,
+                    Failure=shipped.triage.Failure,
                     inbox=self.inbox,
                     _issue_from_node=shipped.triage._issue_from_node),
                 deps=types.SimpleNamespace(
@@ -17645,6 +17659,51 @@ def selftest(junior, module, chosen_part):
                     (0, True, []), (1, True, [f'sonnet {seat_session} {sonnet_pr}']),
                     (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
+
+                got = []
+                limit = f'10 Sonnet seniors started on {sonnet_pr} in 24 hours; the limit ' \
+                        'lifts at 2026-12-02T11:30:00Z'
+                for occupied, merge in ((False, False), (True, False),
+                                        (False, True), (True, True)):
+                    with lanes(claude_seniors=1 if occupied else None):
+                        for letter in 'abcdefghij':
+                            senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                        node = lane()
+                        if merge:
+                            head = 'a' * 40
+                            node['headRefOid'] = head
+                            node['reviews'] = {'nodes': [{
+                                'submittedAt': ago(minutes=5), 'author': member,
+                                'state': 'APPROVED', 'commit': {'oid': head},
+                                'body': ('# Review of nifeos/r#3\n\n'
+                                         '**Verdict:** merge as is\n')}]}
+                        busy = (running('k', model=junior.CLAUDE_SONNET,
+                                        pull_request='nifeos/r#4',
+                                        agent='senior-engineer', started=ago(minutes=1),
+                                        worktree=other_tree)
+                                if occupied else contextlib.nullcontext())
+                        with busy:
+                            r = passing(Board(node))
+                        got.append((len(sonnet_starts_in(r)), sonnet_parts(r)))
+                bound = f'sonnet-bound 1 ({sonnet_pr} {limit})'
+                capped = (f'sonnet-bound 1 ({sonnet_pr} 1 of 1 Claude seniors run; {limit})')
+                expect('sonnet pull request start limit names the limit and its lift',
+                       got, [(0, [bound]), (0, [bound]),
+                             (1, [f'sonnet {seat_session} {sonnet_pr}']), (0, [capped])])
+
+                class FailProof(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + proof_query in args:
+                            raise junior.Failure('gh: no')
+                        return super().sonnet_read(args)
+
+                with lanes():
+                    for letter in 'abcdefghij':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    r = passing(FailProof(lane()))
+                expect('sonnet pull request start limit with an unreadable proof',
+                       (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                       (0, [f'sonnet-bound 1 ({sonnet_pr} {limit})']))
 
                 with lanes(answered=False, swept=None):
                     r = passing(Board(lane()))
@@ -28606,6 +28665,145 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             .get('labels', ()),
                             'triage nifeos/r #5 untrusted intake' in first.lines),
                            (True, 2, True, True))
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/r', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    brief = contents(starts[0][4]) if starts else ''
+                    expect('pass triage starts one issue-triager for only old issues',
+                           (len(starts), 'Revisit: nifeos/r#1' in brief,
+                            'Missing fields: none' in brief,
+                            memory().get('triage_agents', {}).get('nifeos/r', {}).get('issues')),
+                           (1, True, True, {'1': '2026-11-01T00:00:00Z'}))
+                    again = once(gh=Allowance(world=world))
+                    expect('pass triage rests revisit for an unchanged issue',
+                           len(triage_start_calls(again)), 0)
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/r', ready=[], untriaged={}, linked={
+                        i: {'title': f'old {i}', 'createdAt': f'2026-10-0{i}T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}
+                        for i in (1, 2, 3, 4)})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    brief = contents(starts[0][4]) if starts else ''
+                    expect('pass triage revisit takes three oldest issues',
+                           (len(starts), 'nifeos/r#1' in brief, 'nifeos/r#2' in brief,
+                            'nifeos/r#3' in brief, 'nifeos/r#4' in brief),
+                           (1, True, True, True, False))
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    brief = contents(starts[0][4]) if starts else ''
+                    expect('pass triage combines missing fields and revisit in one brief',
+                           (len(starts), 'Missing fields: nifeos/r#5' in brief,
+                            'Revisit: nifeos/r#1' in brief),
+                           (1, True, True))
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/r', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world), dry=True)
+                    expect('pass triage dry run names revisit and starts none',
+                           ('would revisit nifeos/r' in r.lines,
+                            len(triage_start_calls(r))), (True, 0))
+
+                with scratch():
+                    set_policy(slots=16)
+                    world = World().add('nifeos/bad', ready=[], untriaged={}, linked={
+                        1: {'title': 'bad', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': 'not-a-time'}})
+                    world.add('nifeos/good', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    failed = [part for part in r.parts if part.startswith('triage-failed ')]
+                    expect('pass triage malformed revisit issue counts and goes on',
+                           (len(failed),
+                            failed[0].startswith('triage-failed 1 (nifeos/bad ') if failed else False,
+                            len(starts), any('nifeos/good' in call for call in starts)),
+                           (1, True, 1, True))
+
+                with scratch():
+                    set_policy(slots=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/b', ready=[], untriaged={}, linked={
+                        1: {'title': 'old b', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    expect('pass triage revisit stops at the free slots',
+                           (len(starts), any('nifeos/a' in call for call in starts),
+                            'nifeos/b' in memory().get('triage_agents', {})),
+                           (1, True, False))
+
+                with scratch():
+                    set_policy(slots=4, limit=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/b', ready=[], untriaged={}, linked={
+                        1: {'title': 'old b', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    r = once(gh=Allowance(world=world))
+                    starts = triage_start_calls(r)
+                    expect('pass triage revisit stops at the daily start limit',
+                           (len(starts), 'nifeos/b' in memory().get('triage_agents', {})),
+                           (1, False))
+
+                with scratch():
+                    set_policy(slots=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={
+                        5: {'title': 'incomplete a', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete r', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}}, linked={
+                        1: {'title': 'old r', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    first = once(gh=Allowance(world=world))
+                    first_starts = triage_start_calls(first)
+                    first_more = ((memory().get('triage_seen', {}).get('nifeos/r') or {})
+                                  .get('more'))
+                    set_policy(slots=4)
+                    second = once(gh=Allowance(world=world))
+                    second_starts = triage_start_calls(second)
+                    brief = contents(second_starts[0][4]) if second_starts else ''
+                    expect('pass triage budget skip keeps missing fields for the next pass',
+                           (len(first_starts), first_more, len(second_starts),
+                            'Missing fields: nifeos/r#5' in brief,
+                            'Revisit: nifeos/r#1' in brief),
+                           (1, True, 1, True, True))
+
+                with scratch(answered=False):
+                    set_policy(slots=4)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/r', ready=[1], fields={
+                        1: {'title': 'seat work'}})
+                    r = once(gh=Allowance(world=world))
+                    expect('pass unproven credit counts a revisit start against seats',
+                           (len(triage_start_calls(r)), len(seated_in(r))), (1, 0))
 
                 with scratch():
                     set_policy(slots=16, seat_skip=['nifeos/a', 'partsfoundry/b'])

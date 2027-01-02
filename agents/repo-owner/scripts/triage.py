@@ -500,10 +500,10 @@ nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 `release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
 nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over` and
-`release_over` and `WAITS_FOR_LINE` are provisional, minted 2027-01-02 (UTC) in
-nifeos/agent_workflow#821; `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` keep the provisional names
-minted 2026-12-28 (UTC) by lane/852-daily-waits-check, now defined here and shared with
-`findings.py`.
+`release_over`, `WAITS_FOR_LINE` and `old_issues_from_graph` are provisional, minted 2027-01-02
+(UTC) in nifeos/agent_workflow#821; `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` keep the
+provisional names minted 2026-12-28 (UTC) by lane/852-daily-waits-check, now defined here and
+shared with `findings.py`.
 """
 
 import argparse
@@ -1680,25 +1680,35 @@ def oldest_untriaged(repo, items, labels, trusted, settings, current=None):
     return min(kept, key=lambda issue: (created_at(issue), issue['number']))
 
 
+def _is_old_issue(issue, labels, current):
+    ignored = set(labels.get('ignore', ()))
+    found = names(issue)
+    if found & ignored:
+        return False
+    state = classify(issue, labels)
+    if state['ledger'] or state['closed']:
+        return False
+    cutoff = current - datetime.timedelta(days=REVISIT_DAYS)
+    return updated_at(issue) < cutoff
+
+
 def old_issues(repo, items, labels, trusted, current):
     """The accepted issues of `items` that nobody has looked at for REVISIT_DAYS, oldest creation
     first, held and claimed ones included."""
-    ignored = set(labels.get('ignore', ()))
-    cutoff = current - datetime.timedelta(days=REVISIT_DAYS)
     kept = []
     for issue in items:
         if not issue_accepted(repo, issue, trusted):
             continue
-        found = names(issue)
-        if found & ignored:
-            continue
-        state = classify(issue, labels)
-        if state['ledger'] or state['closed']:
-            continue
-        if updated_at(issue) >= cutoff:
-            continue
-        kept.append(issue)
+        if _is_old_issue(issue, labels, current):
+            kept.append(issue)
     return sorted(kept, key=lambda issue: (created_at(issue), issue['number']))
+
+
+def old_issues_from_graph(items, labels, current, limit=REVISIT_LIMIT):
+    """Up to `limit` old accepted issues of a waiting graph, oldest creation first."""
+    kept = [issue for issue in items
+            if issue.get('accepted') and _is_old_issue(issue, labels, current)]
+    return sorted(kept, key=lambda issue: (created_at(issue), issue['number']))[:limit]
 
 
 def now():
@@ -7016,6 +7026,22 @@ def selftest():
                 rc, out, _ = run_main(['revisit', 'o/revisit-none'], fake_stale)
                 cases.append(
                     ('revisit: none old prints nothing', (rc, out), (0, '')))
+                graph_items = [
+                    dict(by_repo['o/revisit'][0], accepted=True),
+                    dict(by_repo['o/revisit'][1], accepted=True),
+                    dict(by_repo['o/revisit-excluded'][0], accepted=True),
+                    dict(by_repo['o/revisit-excluded'][1], accepted=True),
+                    dict(by_repo['o/revisit-excluded'][2], accepted=True),
+                    dict(by_repo['o/revisit-excluded'][3], accepted=False),
+                    dict(by_repo['o/revisit-four'][3], accepted=True),
+                    dict(by_repo['o/revisit-four'][0], accepted=True),
+                    dict(by_repo['o/revisit-four'][2], accepted=True),
+                    dict(by_repo['o/revisit-four'][1], accepted=False),
+                ]
+                graph_old = old_issues_from_graph(graph_items, labels, fake_now())
+                cases.append((
+                    'old_issues_from_graph filters accepted old issues and stops at three',
+                    [issue['number'] for issue in graph_old], [71, 23, 21]))
                 revisit_usage_got = []
                 for argv in (['revisit'], ['revisit', 'o/r', '4'],
                              ['revisit', 'o/r', '--label', 'blocked'],

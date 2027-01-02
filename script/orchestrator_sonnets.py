@@ -113,7 +113,10 @@ is made: the step counts `claude-week-wait` with the reason and prints
 a red `main` repair, or high security). The most live Claude seniors is `claude_seniors_at_limit`
 while limited (0 starts none), `claude_seniors` when over 0 and not limited, and no cap at a
 `claude_seniors` of 0; a Sonnet senior beyond the cap is counted `sonnet-bound` with
-`<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. The refusal rest of
+`<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. A Sonnet senior at
+the ten-start limit of its pull request (`script/sonnet_fallback.py`, `START_LIMIT`) is counted
+`sonnet-bound` with the limit and the time at which it lifts, whether or not a place is free; one
+head with a `merge as is` final review may use its one start. The refusal rest of
 `Step.refused` applies when `claude_seniors` is over 0 or while the week limit applies.
 
 A REFUSAL BY THE SUBSCRIPTION. Over a `claude_seniors` of 0, while a run of a Claude senior on
@@ -848,10 +851,34 @@ def candidates(round_, passing, free, limit, allowed):
                         del memory[key]
                     skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
                     return 'settled'
+                limit_text = None
+                if kind == 'sonnet':
+                    limit_count, limit_lift = junior.senior_starts_window(
+                        pull_request, fallback.START_HOURS, junior.CLAUDE_SONNET,
+                        now=round_.clock())
+                    if limit_count >= fallback.START_LIMIT:
+                        exempt = False
+                        try:
+                            fresh = fallback.read(pull_request, round_.gh_read)
+                            head = fallback.merge_as_is_head(fresh,
+                                                             stale.review_author_trusted)
+                            exempt = (head is not None
+                                      and not junior.merge_as_is_used(pull_request, head))
+                        except Exception:
+                            exempt = False
+                        limit_text = junior.senior_limit_text(
+                            pull_request, 'Sonnet', fallback.START_HOURS,
+                            fallback.START_LIMIT, limit_lift)
+                        if not exempt:
+                            round_.count(f'{kind}-bound', f'{pull_request} {limit_text}')
+                            if new:
+                                del memory[key]
+                            return 'settled'
                 if kind == 'sonnet' and cap is not None and counters['live'] >= cap:
-                    round_.count(
-                        'sonnet-bound',
-                        f'{pull_request} {counters["live"]} of {cap} Claude seniors run')
+                    detail = f'{pull_request} {counters["live"]} of {cap} Claude seniors run'
+                    if limit_text is not None:
+                        detail += '; ' + limit_text
+                    round_.count(f'{kind}-bound', detail)
                     if new:
                         del memory[key]
                     return 'settled'
