@@ -75,6 +75,11 @@
     "owner": "repo-owner",
     "description": "Repair the labels of the owner's repository with the shared labels-only repair."
   },
+  "settings_check": {
+    "script": "agents/repo-owner/scripts/settings_check.py",
+    "owner": "repo-owner",
+    "description": "Check the active repositories' settings and labels against the template, file or name Settings request: issues, and record the reading on the host."
+  },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
     "owner": "intake",

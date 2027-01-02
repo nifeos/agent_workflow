@@ -111,11 +111,26 @@ def now_stamp():
 
 if args[:2] == ['api', 'graphql']:
     if 'fragment refusals on Issue' in query:
-        repository = {f'i{n}': {'blockedBy': {'nodes': []},
-                                'closedByPullRequestsReferences': {'nodes': []},
-                                'timelineItems': {'nodes': []}}
-                      for n in range(1, 30) if f'i{n}:issue' in query}
-        print(json.dumps({'data': {'repository': repository}}))
+        empty = {'blockedBy': {'nodes': []},
+                 'closedByPullRequestsReferences': {'nodes': []},
+                 'timelineItems': {'nodes': []}}
+        matches = list(re.finditer(r'(r\\d+):repository\\(', query))
+        if matches:
+            data = {}
+            for index, match in enumerate(matches):
+                alias = match.group(1)
+                end = matches[index + 1].start() if index + 1 < len(matches) else len(query)
+                text = query[match.end():end]
+                data[alias] = {f'i{n}': dict(empty)
+                               for n in re.findall(
+                                   r'i(\\d+):issue\\(number:\\d+\\)', text)}
+            print(json.dumps({'data': data}))
+        else:
+            repository = {f'i{n}': {'blockedBy': {'nodes': []},
+                                    'closedByPullRequestsReferences': {'nodes': []},
+                                    'timelineItems': {'nodes': []}}
+                          for n in range(1, 30) if f'i{n}:issue' in query}
+            print(json.dumps({'data': {'repository': repository}}))
     elif 'issues(first: 100' in query:
         write_state()
         nodes = [{'number': number, 'title': 't',

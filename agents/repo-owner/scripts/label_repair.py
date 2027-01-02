@@ -2,13 +2,15 @@
 """Repair the labels of the owner's repository with the shared labels-only repair.
 
     label_repair.py <owner>/<repo> --owner <owner string> [--dry-run]
+    label_repair.py <owner>/<repo> --no-lease [--dry-run] [--checkout DIR]
     label_repair.py --selftest
 
-It refuses a repository whose live lease `--owner` does not hold, clones `main` of
-partsfoundry/crate-workflows, and runs its `script/apply-settings <owner>/<repo> --labels-only`,
-first with `--dry-run` and then, when the plan has an entry and `--dry-run` was not given, without
-it. It holds no color and computes no plan of its own. The last line names each label that the dry
-run planned to change.
+With `--owner`, it refuses a repository whose live lease `--owner` does not hold. `--no-lease`
+takes no lease and, without `--dry-run`, can repair any repository's labels. It clones `main` of
+partsfoundry/crate-workflows, or uses the checkout `--checkout DIR` names, and runs its
+`script/apply-settings <owner>/<repo> --labels-only`, first with `--dry-run` and then, when the
+plan has an entry and `--dry-run` was not given, without it. It holds no color and computes no
+plan of its own. The last line names each label that the dry run planned to change.
 
 It calls `gh` with the login that the session already has in its environment and passes that
 environment to `apply-settings` unchanged. It reads, prints and stores no token, and the clone is
@@ -21,7 +23,9 @@ when that is not 0.
 Name: provisional
 
 BUGS. The lease row and `--owner` stop a mistake, not a determined caller: an owner could first
-take a free lease on another repository, which the public table shows. It runs what is on `main`
+take a free lease on another repository, which the public table shows. `--no-lease` takes no lease
+and, without `--dry-run`, can repair any repository's labels, so the lease row and `--owner` stop
+a mistake only when `--owner` is given. It runs what is on `main`
 of crate-workflows, which requires checks but no approving review. The shared repair reads the
 first 100 labels only. The last line is the plan of the dry run, so a label that another writer
 changes between the two runs is not in it. A real run that fails partway has changed the labels
@@ -95,19 +99,40 @@ def read_plan(output, found):
     return entries
 
 
-def repair(repo, owner, dry_run, run):
+def checkout_at(directory, run):
+    """`directory` and the commit its HEAD names; `directory` must be a directory."""
+    if not os.path.isdir(directory):
+        raise Failure(f'{directory}: not a directory')
+    try:
+        rev = run(['git', '-C', directory, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                  timeout=60)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'git -C {directory} rev-parse HEAD timed out after 60 s') from None
+    if rev.returncode != 0:
+        detail = (rev.stderr or rev.stdout or 'no output').strip()
+        raise Failure(f'git -C {directory} rev-parse HEAD failed: {detail}')
+    return directory, rev.stdout.strip()
+
+
+def repair(repo, owner, no_lease, dry_run, checkout, run):
     """Steps 3 to 9 of the repair; the exit code."""
-    settings = config.load()['lease']
-    _number, body = lease.find_issue(settings)
-    row = lease.parse_table(body).get(repo)
-    if (row is None or not lease.live(row, lease.now(), settings['ttl_minutes'])
-            or row['owner'] != owner):
-        print(f'{repo}: no live lease held by {owner}; an owner repairs only its own repository')
-        return 1
+    if not no_lease:
+        settings = config.load()['lease']
+        _number, body = lease.find_issue(settings)
+        row = lease.parse_table(body).get(repo)
+        if (row is None or not lease.live(row, lease.now(), settings['ttl_minutes'])
+                or row['owner'] != owner):
+            print(f'{repo}: no live lease held by {owner}; an owner repairs only its own '
+                  'repository')
+            return 1
     labels = json.loads(lease.gh('api', f'repos/{repo}/labels?per_page=100'))
     found = {label['name']: label['color'] for label in labels}
-    with tempfile.TemporaryDirectory() as tmp:
-        clone, commit = palette.clone(tmp, run=run)
+    with contextlib.ExitStack() as stack:
+        if checkout is not None:
+            clone, commit = checkout_at(checkout, run)
+        else:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            clone, commit = palette.clone(tmp, run=run)
         print(f'crate-workflows {commit}', flush=True)
         command = [os.path.join(clone, 'script', 'apply-settings'), repo, '--labels-only']
         code, output = apply_settings(command + ['--dry-run'], run)
@@ -137,8 +162,10 @@ def main(argv, run=subprocess.run, platform=sys.platform):
         return selftest()
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('repo')
-    parser.add_argument('--owner', required=True)
+    parser.add_argument('--owner')
+    parser.add_argument('--no-lease', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--checkout')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -147,11 +174,17 @@ def main(argv, run=subprocess.run, platform=sys.platform):
     if not REPOSITORY.fullmatch(args.repo):
         print(USAGE, file=sys.stderr)
         return 2
+    if (args.owner is not None) == args.no_lease:
+        print(USAGE, file=sys.stderr)
+        return 2
+    if args.checkout is not None and not args.no_lease:
+        print(USAGE, file=sys.stderr)
+        return 2
     if not platform.startswith('linux'):
         print('labels not read: the repair needs a Linux host')
         return 3
     try:
-        return repair(args.repo, args.owner, args.dry_run, run)
+        return repair(args.repo, args.owner, args.no_lease, args.dry_run, args.checkout, run)
     except (Failure, OSError, ValueError) as err:
         print(f'label_repair.py: {err}', file=sys.stderr)
         return 1
@@ -191,7 +224,7 @@ def selftest():
     real = f'profile: p\n{APPLIED}\n'
 
     def case(argv=('o/r', '--owner', 'me'), body=None, dry=(0, clean), wet=(0, real),
-             platform='linux', issue=True, labels=None, said='', errors=None):
+             platform='linux', issue=True, labels=None, said='', errors=None, rev=None):
         """Run `main` with fakes: `(exit code, output, requests, runs, clone still there)`."""
         requests, runs, clones = [], [], []
 
@@ -212,6 +245,10 @@ def selftest():
                 clones.append(command[-1])
                 return subprocess.CompletedProcess(command, 0, '', '')
             if 'rev-parse' in command:
+                if isinstance(rev, BaseException):
+                    raise rev
+                if rev is not None:
+                    return subprocess.CompletedProcess(command, rev[0], rev[1], rev[2])
                 return subprocess.CompletedProcess(command, 0, sha + '\n', '')
             result = dry if '--dry-run' in command else wet
             if isinstance(result, OSError):
@@ -229,9 +266,11 @@ def selftest():
                     code = f'traceback: {type(err).__name__}'
         applies = [(command, limit) for command, limit in runs if command[0] != 'git']
         for command, limit in applies:
+            base = (argv[argv.index('--checkout') + 1] if '--checkout' in argv
+                    else clones[-1])
             expect('apply-settings command and limit',
                    (command[:3], limit),
-                   ([os.path.join(clones[-1], 'script', 'apply-settings'), 'o/r',
+                   ([os.path.join(base, 'script', 'apply-settings'), 'o/r',
                      '--labels-only'], RUN_SECONDS))
         return (code, out.getvalue(), requests, runs,
                 any(os.path.exists(path) for path in clones))
@@ -245,6 +284,12 @@ def selftest():
         ('one side ..', {'argv': ('o/..', '--owner', 'me')}, 2),
         ('leading -', {'argv': ('o/-r', '--owner', 'me')}, 2),
         ('no --owner', {'argv': ('o/r',)}, 2),
+        ('unknown option', {'argv': ('o/r', '--owner', 'me', '--bogus')}, 2),
+        ('--owner with --no-lease',
+         {'argv': ('o/r', '--owner', 'me', '--no-lease')}, 2),
+        ('--checkout without --no-lease',
+         {'argv': ('o/r', '--owner', 'me', '--checkout', '/tmp')}, 2),
+        ('--checkout with neither mode', {'argv': ('o/r', '--checkout', '/tmp')}, 2),
         ('not Linux', {'platform': 'win32'}, 3),
         ('no lease issue', {'issue': False}, 1),
         ('no row', {'body': table(repo='o/other')}, 1),
@@ -289,6 +334,63 @@ def selftest():
         code, output, _requests, runs, there = case(**arguments)
         expect(label, (code, dry_runs(runs), there, 'labels repaired' in output),
                (want, made_runs, False, False))
+
+    for label, arguments, result, want_runs in [
+            ('--no-lease --dry-run with a full plan',
+             {'argv': ('o/r', '--no-lease', '--dry-run'), 'dry': (0, plan)},
+             f'labels to repair {at}: {entries}', [True]),
+            ('--no-lease full repair',
+             {'argv': ('o/r', '--no-lease'), 'dry': (0, plan)},
+             f'labels repaired {at}: {entries}', [True, False])]:
+        code, output, requests, runs, there = case(**arguments)
+        expect(label, (code, last_line(output), dry_runs(runs), there,
+                       f'crate-workflows {sha}\n' in output),
+               (0, result, want_runs, False, True))
+        expect(f'{label}: no lease issue read',
+               [request for request in requests if '/issues?' in request[1]], [])
+
+    with tempfile.TemporaryDirectory() as checkout_dir:
+        code, output, requests, runs, _there = case(
+            argv=('o/r', '--no-lease', '--checkout', checkout_dir, '--dry-run'),
+            dry=(0, plan))
+        applies = [command for command, _limit in runs if command[0] != 'git']
+        expect('--no-lease --checkout --dry-run',
+               (code, last_line(output),
+                any('clone' in command for command, _limit in runs),
+                applies,
+                f'crate-workflows {sha}\n' in output,
+                os.path.isdir(checkout_dir),
+                [request for request in requests if '/issues?' in request[1]]),
+               (0, f'labels to repair {at}: {entries}', False,
+                [[os.path.join(checkout_dir, 'script', 'apply-settings'), 'o/r',
+                  '--labels-only', '--dry-run']],
+                True, True, []))
+        expect('--checkout rev-parse limit',
+               [limit for command, limit in runs if 'rev-parse' in command], [60])
+
+        missing = os.path.join(checkout_dir, 'missing')
+        code, output, requests, runs, _there = case(
+            argv=('o/r', '--no-lease', '--checkout', missing, '--dry-run'),
+            dry=(0, plan))
+        expect('--checkout that is not a directory',
+               (code, [command for command, _limit in runs if command[0] != 'git'],
+                'not a directory' in output,
+                [request for request in requests if '/issues?' in request[1]]),
+               (1, [], True, []))
+
+        for label, value, wanted in [
+                ('--checkout rev-parse failure', (128, '', 'fatal: not a repository\n'),
+                 'rev-parse HEAD failed: fatal: not a repository'),
+                ('--checkout rev-parse timeout', subprocess.TimeoutExpired(['git'], 60),
+                 'rev-parse HEAD timed out after 60 s')]:
+            code, output, requests, runs, _there = case(
+                argv=('o/r', '--no-lease', '--checkout', checkout_dir, '--dry-run'),
+                dry=(0, plan), rev=value)
+            expect(label,
+                   (code, [command for command, _limit in runs if command[0] != 'git'],
+                    wanted in output,
+                    [request for request in requests if '/issues?' in request[1]]),
+                   (1, [], True, []))
 
     absent = f'profile: p\n{line(f"absent (PATCH color {new})")}{DRY_COMPLETE}\n'
     code, output, *_rest = case(argv=dry_argv, dry=(0, absent))

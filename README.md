@@ -1910,6 +1910,32 @@ candidate `needs-owner` issue; a real run adds one label edit per released hold.
 `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`, `Round.release_holds`, the note `holds <n> released` and
 the word `holds-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 
+Once a UTC day, when due, a pass writes `settings.json` in its folder with today's `at`, `code` 0
+and `action` `started`, starts `agents/repo-owner/scripts/settings_check.py report --state <pass
+folder>/settings.json --limit 3600` without waiting for it, and notes `settings-check started`; a
+child that ends within the 5 s wait with a nonzero exit notes `settings-check-unread (exit
+<code>)`, and a state write failure notes `settings-check-unread (state write failed)`. A later
+pass notes `settings-check-unread (unfinished)` for a run that never finished, and
+`settings-check <summary>` once the run is done, then `settings-labels <repo>, ...` and
+`settings-unpinned <repo>, ...` when those lists are not empty. The job reads the active
+repositories of both organizations, each repository's `weekly.yml` pin and root `Cargo.toml`, runs
+`check-settings` from partsfoundry/crate-workflows at the pin and, when the pin reports a
+difference, at `main`, files a `Settings request:` issue held `needs-settings` with medium
+priority or comments on an open trusted one for drift that both readings report and is not a label
+and not an unreadable line, runs `label_repair.py <repo> --no-lease --checkout <main clone>
+--dry-run` and repairs the difference with the same command without `--dry-run`, unless a label
+was repaired to the same color before, which it only names, and records the reading in
+`settings.json` after each repository, keeping only the active repositories in the last write. A
+labels reading whose repository `is unclassified` is `not judged: unclassified`. It takes no
+lease. A dry run runs nothing. The names `settings_check.py`, its subcommand `report` and
+options `--state` and `--limit`, the state file `settings.json` and its keys `summary` and `done`,
+`label_repair.py`'s options `--no-lease` and `--checkout`, `SETTINGS_CHECK_SECONDS`,
+`SETTINGS_CHECK_NAME`, `SETTINGS_CHECK_PATH`, `Round.settings_due`,
+`Round.record_settings_check`, `Round.daily_settings_check`, the notes `settings-check`,
+`settings-check-unread`, `settings-labels` and `settings-unpinned`, and the state's
+`labels.repairs` and its keys `color` and `at` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#1209.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -2016,14 +2042,19 @@ repository with such a line: 12 `gh` calls in one measured dry run with one repo
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
 read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
 one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
-finding job makes one GraphQL read of a repository's open issues for each unhanded pair of
-repository and kind, and filing one issue costs 4 requests: 1 issue create, 1 GraphQL read of the
-native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once a UTC day, when due,
-a pass also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A
-red repository costs one more REST request for its open `main-red` issues, plus 2 requests for the
-trusted author lists in the pass, and filing one costs 5 requests: 1 label create (passed over when
-the label exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation
-to set it and 1 issue comment. A pass with a free slot also reads
+settings and labels check makes the active repository list (two REST requests), one `weekly.yml`
+read and one `Cargo.toml` read per active repository, one `check-settings` run per active
+repository (its own reads), one `main` run more for each repository whose pin reports a
+difference, the organization member lists once (two requests), and one labels read per active
+repository through the shared `main` clone. In one measured dry run with 61 active repositories,
+it took 1520 s. The finding job makes one GraphQL read of a repository's open issues for each
+unhanded pair of repository and kind, and filing one issue costs 4 requests: 1 issue create, 1
+GraphQL read of the native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once
+a UTC day, when due, a pass also runs `script/app_installations report`, about 190 JWT requests
+and five `gh` reads. A red repository costs one more REST request for its open `main-red` issues,
+plus 2 requests for the trusted author lists in the pass, and filing one costs 5 requests: 1 label
+create (passed over when the label exists), 1 issue create, 1 GraphQL read of the native Priority
+field, 1 GraphQL mutation to set it and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
@@ -2034,15 +2065,14 @@ itself, and the issue-state step reads them through `Round.review_trust` for
 `stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
 reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
 one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
-`not-triaged` do not settle (one request for each 20 in a repository, at least one for each
-repository that holds one, halved on failure). The step also reads the comments of assigned issues
+`not-triaged` do not settle (one request for each 100 issues across repositories, halved on
+failure). The step also reads the comments of assigned issues
 with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
 with the person-hold comments), and for each candidate its claim pull request state and body (one
 `gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
-comment and the unassignment for each settled claim. At the measured snapshot that is 27 calls of
-`gh` for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up
-to 4 more for the board (1), the open issues (1 paginated call) and the member lists (2) when
-nothing else read them. That measured call count predates the settlement reads. When a waiting
+comment and the unassignment for each settled claim. A pass that reaches the step makes up to 4 more
+calls of `gh` for the board (1), the open issues (1 paginated call) and the member lists (2) when
+nothing else read them. When a waiting
 review or a queued request names an issue or a pull request, a pass reads
 the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
 open board when no other step has, to store its order fields; the issue-state step has normally
