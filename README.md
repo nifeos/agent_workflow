@@ -2008,10 +2008,9 @@ failure). The step also reads the comments of assigned issues
 with no live lane or open pull request (one GraphQL request for each 20 in a repository, together
 with the person-hold comments), and for each candidate its claim pull request state and body (one
 `gh pr view` per candidate pull request) and test 4, and writes the ready label, the release
-comment and the unassignment for each settled claim. At the measured snapshot that is 27 calls of
-`gh` for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up
-to 4 more for the board (1), the open issues (1 paginated call) and the member lists (2) when
-nothing else read them. That measured call count predates the settlement reads. When a waiting
+comment and the unassignment for each settled claim. A pass that reaches the step makes up to 4 more
+calls of `gh` for the board (1), the open issues (1 paginated call) and the member lists (2) when
+nothing else read them. When a waiting
 review or a queued request names an issue or a pull request, a pass reads
 the waiting graph, one request for each 100 open issues plus 2 organization member reads, and the
 open board when no other step has, to store its order fields; the issue-state step has normally
