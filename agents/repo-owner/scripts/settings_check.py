@@ -989,6 +989,9 @@ def selftest():
 
     pin = 'b' * 40
     main_sha = 'a' * 40
+    white, white_upper, gray = 'f' * 6, 'F' * 6, 'd' * 6
+    keep_a, keep_b = '1' * 6, '2' * 6
+    recorded_color = '12' * 3
     weekly_pin = (f'uses: partsfoundry/crate-workflows/.github/workflows/'
                   f'weekly.yml@{pin}\n')
     match_out = 'profile: published-crate\n==> check-settings: match\n'
@@ -1230,8 +1233,8 @@ def selftest():
                 'label repair nifeos/r:' in result['out'],
                 result['last']),
                (0, f'repaired: {label_fixed.split(": ", 1)[1]}', 0,
-                {'help wanted': {'color': 'ffffff', 'at': '2027-01-02'},
-                 'blocked (by)': {'color': 'dddddd', 'at': '2027-01-02'}},
+                {'help wanted': {'color': white, 'at': '2027-01-02'},
+                 'blocked (by)': {'color': gray, 'at': '2027-01-02'}},
                 2,
                 [[sys.executable, LABEL_REPAIR, 'nifeos/r', '--no-lease', '--checkout',
                   main_dir, '--dry-run'],
@@ -1250,7 +1253,7 @@ def selftest():
             'done': False, 'repositories': {'nifeos/r': {
                 'weekly': 'none', 'settings': {'request': None, 'pinned_digest': None},
                 'labels': {'code': 0, 'state': 'clean',
-                           'repairs': {'help wanted': {'color': 'FFFFFF',
+                           'repairs': {'help wanted': {'color': white_upper,
                                                        'at': '2027-01-01'}}}}}})
         result = run_world(world, state_path)
         state = read_state(state_path)
@@ -1262,7 +1265,7 @@ def selftest():
                 'blocked (by) (created dddddd), triaged (description)' in result['out'],
                 result['last']),
                (1, f'to repair: {label_plan.split(": ", 1)[1]}',
-                {'color': 'FFFFFF', 'at': '2027-01-01'}, True,
+                {'color': white_upper, 'at': '2027-01-01'}, True,
                 '1 repositories, 0 settings differences, 0 requests opened, 0 requests named, '
                 '0 label repairs, 1 labels to repair, 0 unread'))
 
@@ -1277,14 +1280,15 @@ def selftest():
             'done': False, 'repositories': {'nifeos/r': {
                 'weekly': 'none', 'settings': {'request': None, 'pinned_digest': None},
                 'labels': {'code': 0, 'state': 'clean',
-                           'repairs': {'triaged': {'color': '123456', 'at': '2027-01-01'}}}}}})
+                           'repairs': {'triaged': {'color': recorded_color,
+                                                   'at': '2027-01-01'}}}}}})
         result = run_world(world, state_path)
         state = read_state(state_path)
         labels = state['repositories']['nifeos/r']['labels']
         expect('a description-only plan repairs despite the record',
                (len(world.label_calls), labels['state'], labels['repairs']),
                (2, 'repaired: triaged (description)',
-                {'triaged': {'color': '123456', 'at': '2027-01-01'}}))
+                {'triaged': {'color': recorded_color, 'at': '2027-01-01'}}))
 
         # a failed repair is unread and changes no repairs
         world = World()
@@ -1296,14 +1300,14 @@ def selftest():
             'done': False, 'repositories': {'nifeos/r': {
                 'weekly': 'none', 'settings': {'request': None, 'pinned_digest': None},
                 'labels': {'code': 0, 'state': 'clean',
-                           'repairs': {'old': {'color': '222222', 'at': '2027-01-01'}}}}}})
+                           'repairs': {'old': {'color': keep_b, 'at': '2027-01-01'}}}}}})
         result = run_world(world, state_path)
         state = read_state(state_path)
         labels = state['repositories']['nifeos/r']['labels']
         expect('a failed repair is unread and changes no repairs',
                (labels['state'], labels['code'], labels['repairs']),
                ('unread (repair: 1)', 1,
-                {'old': {'color': '222222', 'at': '2027-01-01'}}))
+                {'old': {'color': keep_b, 'at': '2027-01-01'}}))
 
         # 8. workspace members and a glob
         world = World()
@@ -1499,13 +1503,13 @@ def selftest():
                              'settings': {'request': 'named nifeos/a#1',
                                           'pinned_digest': 'old-a'},
                              'labels': {'code': 0, 'state': 'clean',
-                                        'repairs': {'keep': {'color': '111111',
+                                        'repairs': {'keep': {'color': keep_a,
                                                              'at': '2027-01-01'}}}},
                 'nifeos/b': {'weekly': 'none',
                              'settings': {'request': 'named nifeos/b#2',
                                           'pinned_digest': 'old-b'},
                              'labels': {'code': 0, 'state': 'clean',
-                                        'repairs': {'keepb': {'color': '222222',
+                                        'repairs': {'keepb': {'color': keep_b,
                                                               'at': '2027-01-01'}}}}}})
         mid = []
 
@@ -1532,10 +1536,10 @@ def selftest():
                 .get('labels', {}).get('repairs'),
                 result['last'] == state.get('summary')),
                (False, '2027-01-02T10:00:00Z',
-                {'keep': {'color': '111111', 'at': '2027-01-01'}},
+                {'keep': {'color': keep_a, 'at': '2027-01-01'}},
                 'named nifeos/b#2', True, '2027-01-02T10:00:00Z',
-                {'keep': {'color': '111111', 'at': '2027-01-01'}},
-                {'keepb': {'color': '222222', 'at': '2027-01-01'}}, True))
+                {'keep': {'color': keep_a, 'at': '2027-01-01'}},
+                {'keepb': {'color': keep_b, 'at': '2027-01-01'}}, True))
 
         # a failed clone is not retried in the same run
         world = World()
