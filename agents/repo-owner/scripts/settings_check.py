@@ -1747,6 +1747,23 @@ def selftest():
                 [call[1] for call in world.check_calls]),
                (0, 'member jobs without --member', [], None, [], [pin]))
 
+        # the live line beside a no-jobs required check line without --member is unread
+        live_no_jobs_line = ("required check 'check / fmt': no job in the most recent run of "
+                             "workflow 'ci.yml' reports it; that run reports no jobs")
+        live_no_jobs_out = (f'profile: published-crate\ncheck-settings: 2 difference(s):\n'
+                            f'  - {live_line}\n  - {live_no_jobs_line}\n')
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.checks[('nifeos/r', pin)] = (1, live_no_jobs_out, '')
+        state_path = os.path.join(tmp, 'member-jobs-live-no-jobs.json')
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('the live required checks differ line with a no-jobs line is unread',
+               (result['code'], settings['unread'], settings['differences'],
+                settings['request'], world.writes,
+                [call[1] for call in world.check_calls]),
+               (0, 'member jobs without --member', [], None, [], [pin]))
+
         # a report with no jobs is an ordinary difference
         no_jobs_line = ("required check 'check / fmt': no job in the most recent run of "
                         "workflow 'ci.yml' reports it; that run reports no jobs")
