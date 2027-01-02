@@ -6236,7 +6236,9 @@ def selftest_provider_5(expect):
 def selftest_token_ceiling(expect):
     """The token ceiling (#375): a stopped run and its child and gateway route, the runs that are
     not stopped, a waiting run, a signal, a detached run, the refusals of `continue` and
-    `hand-off`, the policy key and the `policy` line. No model, no network."""
+    `hand-off`, the policy key and the `policy` line. It also checks the warning marker: at 80
+    percent once, none below it, a stale marker removed, another role writing none, and a failed
+    write changing nothing. No model, no network."""
     window = 'Your Vercel Token Pass 5-hour limit is used up. Try again later.'
     saved = dict(os.environ)
     names = ('WATCH_SECONDS', 'WAIT_SLICE')
@@ -6494,6 +6496,84 @@ def selftest_token_ceiling(expect):
                        (1, True, True, True, ''))
             finally:
                 set_policy()
+
+            real_write_state = globals()['write_state']
+            marker_calls = []
+
+            def recording_write_state(path, state):
+                if path.endswith(CEILING_WARN):
+                    marker_calls.append((path, state))
+                return real_write_state(path, state)
+
+            globals()['write_state'] = recording_write_state
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 800})], seconds=0.8)
+            finally:
+                globals()['write_state'] = real_write_state
+            marker = read_state(session_path(session, CEILING_WARN))
+            at = marker.get('at') if isinstance(marker, dict) else None
+            expect('token ceiling at 80 percent writes the warning marker once',
+                   (code, 'exit timeout' in out.split('\n'), len(marker_calls),
+                    isinstance(marker, dict)
+                    and set(marker) == {'session', 'total', 'ceiling', 'at'}
+                    and marker.get('session') == session and marker.get('total') == 800
+                    and marker.get('ceiling') == 1000
+                    and isinstance(at, str)
+                    and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z',
+                                     at) is not None),
+                   (1, True, 1, True))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {'input': 799})], seconds=0.8)
+            expect('token ceiling below 80 percent writes no warning marker',
+                   (code, 'exit timeout' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            session = 'ses_' + f'{next(counts[0]):026x}'
+            mint(session)
+            clear_pid()
+            clear_record()
+            build_store([(session, None, {'input': 799})])
+            write_state(session_path(session, CEILING_WARN),
+                        {'session': session, 'total': 800, 'ceiling': 1000, 'at': utc_now()})
+            args = parse(['start', tmp, brief, '--session', session, '--timeout', '0.8',
+                          '--chosen'])[1]
+            code, out, err = capture(lambda: run_start(args))
+            expect('token ceiling a run at 799 removes a stale marker',
+                   (code, 'exit timeout' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            session = 'ses_' + f'{next(counts[0]):026x}'
+            mint(session)
+            clear_pid()
+            clear_record()
+            build_store([(session, None, {'input': 800})])
+            text, exit_code, run_code = run_junior(
+                STAND_IN, tmp, ['--session', session], 0.8, agent='senior-engineer', ceiling=1000)
+            expect('token ceiling another opencode role writes no warning marker',
+                   (exit_code, 'exit timeout' in text.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            def failing_write_state(path, state):
+                if path.endswith(CEILING_WARN):
+                    raise OSError('no marker')
+                return real_write_state(path, state)
+
+            globals()['write_state'] = failing_write_state
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 800})], seconds=0.8)
+            finally:
+                globals()['write_state'] = real_write_state
+            expect('token ceiling a failed warning marker write changes nothing',
+                   (code, 'exit timeout' in out.split('\n'),
+                    'exit stopped: token ceiling' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False, False))
 
             code, out, err, free, _taken, session = foreground(
                 lambda s: [], no_store=True, seconds=0.8)

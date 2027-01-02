@@ -93,7 +93,7 @@ duplicate action or a missing owner definition is a red run.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 and checks that each refuses what its script refuses and refuses every call when the script cannot
-run.
+run. It also covers the rule hook's token-ceiling warning context hook.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
 The `coverage` workflow reports on each pull request the share of each Python script's lines that
@@ -810,10 +810,11 @@ you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
-id, its parent session and its first message, and a `subagent` call is an Agent call.
+id, its parent session and its first message, and a `subagent` call is an Agent call. The plugin
+also reads the token-ceiling warning marker on each context event (above, "The token ceiling").
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
-for opencode's context. The hook binds the session's row to the line its brief names, or mints it
+for opencode's context. It also covers the rule hook's token-ceiling warning context hook. The hook binds the session's row to the line its brief names, or mints it
 under its parent session, and at a `subagent` call it mints the child and puts the child's line at
 the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
 row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
@@ -1463,7 +1464,9 @@ script/helper help --release <owner>/<repo>#<N> <worktree>
 The review call asks the helper server beside the senior's session, which runs the review in the
 senior's slot and outside its session. The call prints what `script/review_wait run` prints and
 exits with its status. `junior` has a junior carry out the brief in the senior's worktree; `fix`
-sends the same junior a message. Each returns the junior's report, its commits and its list of
+sends the same junior a message. A junior with the marker
+(`<cache>/agent_workflow/opencode/sessions/<session>.warn`) is replaced by a fresh junior and not
+continued. Each returns the junior's report, its commits and its list of
 commands in the senior's session, prints them and exits with the junior's status. When the work
 still runs after 110 seconds, the call exits 76 and asks for the same command again; a refusal is
 `helper: <why>` on standard error, exit 3. The lane's owner line stays the senior's: the junior's
@@ -2265,6 +2268,16 @@ the next senior, as after any senior that ended on a draft with no `WAITING` or 
 (`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
+
+Only a junior is warned: at `CEILING_WARN_PERCENT` (80) percent of the ceiling the launcher writes
+the marker `<cache>/agent_workflow/opencode/sessions/<session>.warn` with `session`, `total`,
+`ceiling` and `at`, once per run, and a run removes any earlier marker for its session at its start.
+Another opencode role writes no marker and gets no warning. A write failure is suppressed. The
+`opencode/plugins/rule_hook` context hook reads the marker on every context event and adds a user
+message on each event, with no record of warned sessions, telling the session to start no new work or
+gate, commit and push now, report what is left, and end its turn so that a fresh junior session can
+carry on; it reaches only the session the launcher named, not a subagent below it. A junior with the
+marker is replaced by a fresh junior and not continued.
 
 ### A run with no event
 
