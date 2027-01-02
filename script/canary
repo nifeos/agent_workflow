@@ -107,8 +107,8 @@ BUGS.
 - That the sessions use only the checkout under test is an instruction in their briefs and is not
   enforced.
 - `record` reads only the newest run, so a later run hides an earlier one.
-- The canary starts one issue, the first in the order of work, and leaves the others; only the
-  hand-offs of the others are started, one after another, and only the last session is followed.
+- The canary starts one issue, the first in the order of work, and leaves the other open issues
+  alone.
 - A review that ended without posting is not run again; the run then ends as
   `no pull request merged`.
 - A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
