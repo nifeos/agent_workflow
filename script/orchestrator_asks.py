@@ -129,7 +129,8 @@ REASONS = (
 # `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
                    r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)|label [0-9TZ:-]+'
-                   r'|wait (?:[a-z0-9-]+/[a-z0-9._-]+#[0-9]+ ){1,10}[0-9TZ:-]+')
+                   r'|wait (?:[a-z0-9-]+/[a-z0-9._-]+(?:#[0-9]+|:[0-9]{6,}) ){1,10}'
+                   r'[0-9TZ:-]+')
 
 # the `Standing rulings:` line of each ask
 STANDING_LINE = ('Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do '

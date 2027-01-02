@@ -17020,6 +17020,14 @@ def selftest(junior, module, chosen_part):
                         if name not in self.items:
                             raise junior.Failure(f'gh: no item {name}')
                         return json.dumps(self.items[name])
+                    run = re.fullmatch(
+                        r'repos/([^/]+/[^/]+)/actions/runs/([0-9]+)', args[-1])
+                    if args[:1] == ('api',) and len(args) == 2 and run:
+                        name = f'{run[1]}:{run[2]}'
+                        self.item_reads.append(name)
+                        if name not in self.items:
+                            raise junior.Failure('gh: no run')
+                        return json.dumps(self.items[name])
                     said = self.sonnet_read(args)
                     return super().__call__(*args) if said is None else said
 
@@ -18117,15 +18125,18 @@ def selftest(junior, module, chosen_part):
                     f'{owner} --to <your owner>`).\n\n')
                 waited = ''
                 if ruling:
-                    waited = (f". It waited for a ruling on {', '.join(watched)}, and each has a "
-                              'newer trusted ruling.')
+                    ruling_text = ('a newer trusted ruling'
+                                   if all('#' in item for item in watched)
+                                   else 'a newer trusted ruling or is a CI run that has ended')
+                    waited = (f". It waited for a ruling on {', '.join(watched)}, and each has "
+                              f'{ruling_text}.')
                     if held:
                         waited += f" Its body waited for {', '.join(held)}, and each has ended."
                 if ended is None:
                     left = (waited if ruling else
                             ', and it has no open WAITING, STOP or Ask: line.'
                             if items is None else
-                            f'. It waited for {items}, and each has merged or closed.')
+                            f'. It waited for {items}, and each has ended.')
                     head = (f'The event is idle-lane on {pull_request}: no run of it is known on '
                             f'this host, no edit, comment or review on it since {at}{left} '
                             'No other session works on it on this host.\n\n')
@@ -18133,7 +18144,7 @@ def selftest(junior, module, chosen_part):
                     left = (waited if ruling else
                             ' and left no open WAITING line, no STOP line and no open Ask:.'
                             if items is None else
-                            f'. It waited for {items}, and each has merged or closed.')
+                            f'. It waited for {items}, and each has ended.')
                     head = (f'The event is idle-lane on {pull_request}: its last {who}, '
                             f'{sid(name)}, ended at {ended}{left} No other session works on it on '
                             'this host.\n\n')
@@ -18430,9 +18441,17 @@ def selftest(junior, module, chosen_part):
                 two = {**one, 'nifeos/s#4': closed()}
                 aged = {'minutes': 25 * 60, 'began': 27 * 60}
                 link = 'https://github.com/nifeos/r/pull/2'
+                completed_run = {'status': 'completed',
+                                 'updated_at': '2026-12-01T11:00:00Z'}
+                open_run = {'status': 'in_progress', 'updated_at': '2026-12-01T11:00:00Z'}
+                run_item = 'nifeos/r:51882739607'
                 got = {
                     'on merging': idle_wait(one, 'nifeos/r#2 on merging into main'),
-                    'run id': idle_wait(one, 'nifeos/r:51882739607 on the merge of nifeos/r#2'),
+                    'run id': idle_wait({**one, run_item: completed_run},
+                                        f'{run_item} on the merge of nifeos/r#2'),
+                    'run only': idle_wait({run_item: completed_run}, f'{run_item} on coverage'),
+                    'bare run': idle_wait({run_item: completed_run},
+                                          '51882739607 on coverage'),
                     'blocked-by': idle_wait(one, body='\nBlocked-by: nifeos/r#2\n'),
                     'bare number': idle_wait(one, body='\nBlocked-by: #2\n'),
                     'link': idle_wait(one, body=f'\n**Blocked on:** {link}\n'),
@@ -18445,6 +18464,18 @@ def selftest(junior, module, chosen_part):
                 }
                 expect('idle wait is over', {row: found[0] for row, found in got.items()},
                        dict.fromkeys(got, 1))
+                expect('idle run wait still holds',
+                       (idle_wait({run_item: open_run}, f'{run_item} on coverage'),
+                        idle_wait({**one, run_item: open_run},
+                                  f'{run_item} on the merge of nifeos/r#2'),
+                        idle_wait({'nifeos/r#2': open_item, run_item: completed_run},
+                                  f'{run_item} on the merge of nifeos/r#2')),
+                       ((0, 1), (0, 2), (0, 2)))
+                asks_events = junior.load_beside('orchestrator_asks', os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
+                expect('asks.event_of names a wait on a CI run',
+                       asks_events.event_of(f'wait {run_item} 2026-12-01T11:00:00Z'),
+                       f'wait {run_item} 2026-12-01T11:00:00Z')
 
                 eleven = [f'nifeos/r#{number}' for number in range(11, 22)]
                 unread = {
@@ -18711,7 +18742,7 @@ def selftest(junior, module, chosen_part):
                     r = passing(gh)
                     return (idle_starts_in(r), contents(idle_brief()), idle_argv(agent),
                             f'{kind} https://github.com/nifeos/r/pull/3#r9 {sonnet_pr}\n\n'
-                            'It waited for nifeos/r#2, and each has merged or closed.\n\n'
+                            'It waited for nifeos/r#2, and each has ended.\n\n'
                             'Take each `Blocked on:` or `Blocked-by:` line that names only these '
                             f'out of the body.\n\n{may_arm}\n')
 
@@ -23794,11 +23825,12 @@ def selftest(junior, module, chosen_part):
                      'newer trusted ruling. Its body waited for nifeos/s#4, and each has '
                      'ended.', True)])
 
-            def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2'):
+            def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2', runs=None):
                 '''`(the answer of the Opus proof, of the Sonnet one, the reads of items)` on the
                 node that `read` gives over a stand-in `run`, without its reader if not
                 `reader`. `comments` is the answer to the comments read, `edits` the edit record
-                of each node ID, and `line` the wait line.'''
+                of each node ID, and `line` the wait line. `runs` is the answer of each CI run
+                read.'''
                 proof = junior.load_sonnet_fallback()
                 sweep = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
                 sweep.wait_author_trusted = sweep.review_author_trusted = (
@@ -23824,6 +23856,12 @@ def selftest(junior, module, chosen_part):
                             return json.dumps([(edits or {})[one_id] for one_id in ids])
                         if args[:2] == ('api', 'graphql'):
                             return json.dumps({'data': {'repository': {'pullRequest': one}}})
+                        if args[:1] == ('api',) and len(args) == 2 and re.fullmatch(
+                                r'repos/[\w.-]+/[\w.-]+/actions/runs/[0-9]+', args[-1]):
+                            reads.append(args[-1])
+                            if runs is not None and args[-1] in runs:
+                                return json.dumps(runs[args[-1]])
+                            raise junior.Failure('gh: no run')
                         reads.append(args[-1])
                         if item is None:
                             raise junior.Failure('gh: no item')
@@ -23882,6 +23920,55 @@ def selftest(junior, module, chosen_part):
                        [proofs(merged()), proofs(open_item), proofs(None), proofs(merged(), False)],
                        [(None, None, asked_for), (stands, stands, asked_for),
                         ('gh: no item', 'gh: no item', asked_for), (stands, stands, [])])
+
+                run_url = 'repos/nifeos/r/actions/runs/51882739607'
+                run_item = 'nifeos/r:51882739607'
+                completed_run = {'status': 'completed', 'updated_at': '2026-12-01T11:00:00Z'}
+                open_run = {'status': 'in_progress', 'updated_at': '2026-12-01T11:00:00Z'}
+                run_only = f'{run_item} on coverage'
+                two_runs = {
+                    'repos/nifeos/s/actions/runs/51882739607': completed_run,
+                    'repos/nifeos/s/actions/runs/51882739608': completed_run}
+                two_urls = ['repos/nifeos/s/actions/runs/51882739607',
+                            'repos/nifeos/s/actions/runs/51882739608']
+                run_and_item = f'{run_item} on the merge of nifeos/r#2'
+                run_item_reads = ['repos/nifeos/r/issues/2', run_url,
+                                  'repos/nifeos/r/issues/2', run_url]
+                expect('launcher proofs of a wait naming a CI run',
+                       [proofs(None, line=run_only, runs={run_url: completed_run}),
+                        proofs(None, line=run_only, runs={run_url: open_run}),
+                        proofs(None, line=run_only, runs=None),
+                        proofs(None, line='51882739607 on coverage',
+                               runs={run_url: completed_run}),
+                        proofs(None, line='https://github.com/nifeos/r/actions/runs/'
+                                          '51882739607 on coverage',
+                               runs={run_url: completed_run}),
+                        proofs(merged(), line=run_and_item, runs={run_url: open_run}),
+                        proofs(merged(), line=run_and_item, runs={run_url: completed_run}),
+                        proofs(None, line='nifeos/s:51882739607 51882739608 on coverage',
+                               runs=two_runs),
+                        proofs(None, line="the architect's ruling on run 51882739607",
+                               runs={run_url: completed_run}),
+                        proofs(None, line='ruling on 51882739607',
+                               runs={run_url: completed_run}),
+                        proofs(None, line='nifeos/r#2 and the bench, then run 51882739607',
+                               runs={run_url: completed_run})],
+                       [(None, None, [run_url, run_url]),
+                        (f'it waits on {run_only}', f'it waits on {run_only}',
+                         [run_url, run_url]),
+                        ('gh: no run', 'gh: no run', [run_url, run_url]),
+                        (None, None, [run_url, run_url]),
+                        (None, None, [run_url, run_url]),
+                        (f'it waits on {run_and_item}', f'it waits on {run_and_item}',
+                         run_item_reads),
+                        (None, None, run_item_reads),
+                        (None, None, [*two_urls, *two_urls]),
+                        ("it waits on the architect's ruling on run 51882739607",
+                         "it waits on the architect's ruling on run 51882739607", []),
+                        ('it waits on ruling on 51882739607',
+                         'it waits on ruling on 51882739607', []),
+                        ('it waits on nifeos/r#2 and the bench, then run 51882739607',
+                         'it waits on nifeos/r#2 and the bench, then run 51882739607', [])])
 
                 expect('launcher proofs without a reader',
                        [proof_without_reader('nifeos/r#2'),

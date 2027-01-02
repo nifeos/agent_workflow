@@ -67,7 +67,8 @@ A NAMED WAIT. `wait_state(items, step, open_now)` gives `('open', <the open item
 other is read with `step.round.item_state(item, stale.wait_author_trusted)`: not closed is open, and
 so is one whose read raises `passing.ReadFailed`; closed with the end None is dead; else its wait
 is over. The items are those of `fallback.body_items(body, repository, key, stale)`, for drafts and
-ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. A
+ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. The
+items include CI runs, as `named_items` gives them and `item_state` reads them. A
 body for which `body_items` gives None, or over `fallback.WAIT_ITEMS` items, names no item. A reason
 names the first three open items and then `and <n> more`. A ruling wait names its items with
 `ruling_reason`: `it waits for a ruling on <items>`, held, while `ruling_landed` is false

@@ -14803,6 +14803,31 @@ def selftest_sonnet_senior_2(expect):
                 'it waits on ruling on nifeos/r#2',
                 'a WAITING line waits on its own pull request', None])
 
+        f.put_repo('nifeos/r')
+        run_file = os.path.join(f.tmp, 'repos-nifeos-r-actions-runs-51882739607.json')
+        with open(run_file, 'w') as stream:
+            json.dump({'status': 'completed', 'updated_at': '2026-01-01T05:00:00Z'}, stream)
+        run_after = [
+            f.proof(f.pull(comments=[f.said(1, f.stop),
+                                     f.said(2, 'WAITING nifeos/r:51882739607 on coverage')]),
+                    'nifeos/r#2'),
+            f.proof(f.pull(comments=[f.said(1, f.stop),
+                                     f.said(2, 'WAITING 51882739607 on coverage')]),
+                    'nifeos/r#2'),
+            f.proof(f.pull(comments=[
+                f.said(1, f.stop),
+                f.said(2, 'WAITING https://github.com/nifeos/r/actions/runs/51882739607 on '
+                          'coverage')]), 'nifeos/r#2')]
+        with open(run_file, 'w') as stream:
+            json.dump({'status': 'in_progress', 'updated_at': '2026-01-01T05:00:00Z'}, stream)
+        run_after.append(f.proof(f.pull(comments=[
+            f.said(1, f.stop),
+            f.said(2, 'WAITING nifeos/r:51882739607 on coverage')]), 'nifeos/r#2'))
+        f.forget('repos-nifeos-r-actions-runs-51882739607.json', 'repos-nifeos-r.json')
+        expect('sonnet 6 a wait naming a CI run',
+               run_after, [None, None, None,
+                           'it waits on nifeos/r:51882739607 on coverage'])
+
 
 def selftest_sonnet_senior_3(expect):
     """A second start, the start limit, a queued entry, and what cannot be read."""

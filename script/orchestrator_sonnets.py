@@ -76,7 +76,7 @@ lock, second-senior test and 10-start count). The pass reads `senior-fallback` w
 first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
-end of a named wait, says that the items have merged or closed, to take the blocker lines that name
+end of a named wait, says that the items have ended, to take the blocker lines that name
 only them out of the body, and to go on with the lane. No other text of GitHub goes into a brief,
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
 counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried. The step tries
@@ -564,8 +564,10 @@ class Step:
             lines = [f'{detail} {pull_request}']
         elif kind == 'ruling':
             watched, held = detail
+            ruling_text = ('a newer trusted ruling' if all('#' in item for item in watched)
+                           else 'a newer trusted ruling or is a CI run that has ended')
             first = (f'The event is the end of a wait on {pull_request}: each of '
-                     f"{', '.join(watched)} has a newer trusted ruling.")
+                     f"{', '.join(watched)} has {ruling_text}.")
             if held:
                 first += f" Its body waited for {', '.join(held)}, and each has ended."
             lines = [first, '']
@@ -579,7 +581,7 @@ class Step:
                 'waits on.']
         elif kind == 'wait':
             lines = [f'The event is the end of a wait on {pull_request}: each of '
-                     f"{', '.join(detail)} has merged or closed.",
+                     f"{', '.join(detail)} has ended.",
                      '',
                      'Take each `Blocked on:` or `Blocked-by:` line that names only these out of '
                      'the body.',
