@@ -1940,7 +1940,8 @@ applies gets `Revisited: still applies, <what was checked>`. It never changes a 
 field, or edits the body of an accepted issue whose author is outside `[trust]`; for a public issue
 it reads a linked repository's `private` field first and opens and quotes nothing from a private or
 unreadable repository. A revisit start needs a free slot, room under the daily start limit and
-credit; when any is used up, no further revisit start runs that pass. A timeout keeps
+credit; when any is used up, no further revisit start runs that pass. Every `issue-triager` start
+counts against the free slots and credit passed to the seats step. A timeout keeps
 `triage_agents`, a failed start rests the repository
 `HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs with at least
 `TRIAGE_AGENT_HOURS` (24) between agents. A pass that ends before that step (for example for slots,

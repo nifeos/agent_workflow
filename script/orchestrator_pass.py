@@ -3758,7 +3758,7 @@ class Round:
         free, allowed, stopped = self.start_alarms(free, limit, allowed)
         if stopped:
             return self.finish()
-        self.triage_step(free, limit, allowed)
+        free, allowed = self.triage_step(free, limit, allowed)
         # a new lane goes before new seats, since one seat starts several lanes
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
@@ -5283,9 +5283,12 @@ class Round:
         """Run the mechanical triage of every repository and start one `issue-triager` for each
         repository whose incomplete untriaged issues need fields or that has old issues to revisit
         (`script/orchestrator_triage.py`), within the pass's `free` slots, `limit` starts and
-        `allowed` credit."""
-        self.load_step('orchestrator_triage').triage(
+        `allowed` credit; returns the remaining `free` and `allowed`."""
+        result = self.load_step('orchestrator_triage').triage(
             self, self.passing_names(), free, limit, allowed)
+        if isinstance(result, tuple):
+            return result
+        return free, allowed
 
     def opus_issues(self, free, limit, allowed):
         """Start the ordinary engineer of the next launchable issue(s)
@@ -28719,6 +28722,43 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     expect('pass triage revisit stops at the daily start limit',
                            (len(starts), 'nifeos/b' in memory().get('triage_agents', {})),
                            (1, False))
+
+                with scratch():
+                    set_policy(slots=1)
+                    world = World().add('nifeos/a', ready=[], untriaged={
+                        5: {'title': 'incomplete a', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}}, linked={
+                        1: {'title': 'old a', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/r', ready=[], untriaged={
+                        5: {'title': 'incomplete r', 'body': incomplete_body,
+                            'updatedAt': '2026-12-01T00:00:00Z'}}, linked={
+                        1: {'title': 'old r', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    first = once(gh=Allowance(world=world))
+                    first_starts = triage_start_calls(first)
+                    first_more = ((memory().get('triage_seen', {}).get('nifeos/r') or {})
+                                  .get('more'))
+                    set_policy(slots=4)
+                    second = once(gh=Allowance(world=world))
+                    second_starts = triage_start_calls(second)
+                    brief = contents(second_starts[0][4]) if second_starts else ''
+                    expect('pass triage budget skip keeps missing fields for the next pass',
+                           (len(first_starts), first_more, len(second_starts),
+                            'Missing fields: nifeos/r#5' in brief,
+                            'Revisit: nifeos/r#1' in brief),
+                           (1, True, 1, True, True))
+
+                with scratch(answered=False):
+                    set_policy(slots=4)
+                    world = World().add('nifeos/a', ready=[], untriaged={}, linked={
+                        1: {'title': 'old', 'createdAt': '2026-10-01T00:00:00Z',
+                            'updatedAt': '2026-11-01T00:00:00Z', 'labels': ['triaged']}})
+                    world.add('nifeos/r', ready=[1], fields={
+                        1: {'title': 'seat work'}})
+                    r = once(gh=Allowance(world=world))
+                    expect('pass unproven credit counts a revisit start against seats',
+                           (len(triage_start_calls(r)), len(seated_in(r))), (1, 0))
 
                 with scratch():
                     set_policy(slots=16, seat_skip=['nifeos/a', 'partsfoundry/b'])

@@ -155,3 +155,5 @@ pass triage starts one issue-triager for only old issues
 pass triage malformed revisit issue counts and goes on
 pass triage revisit stops at the free slots
 pass triage revisit stops at the daily start limit
+pass triage budget skip keeps missing fields for the next pass
+pass unproven credit counts a revisit start against seats
