@@ -68,21 +68,27 @@ lane/767-repeat-review-session.
 Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fleet`, minted
 2026-12-30 (UTC) by lane/919-fleet-scope.
 
+Name: provisional, the queue field `effort`, `keep_effort`, `_key` and `set_choice_args`, minted
+2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
    Arguments that name no `--model` get `--model` and the model that `review_choice` chooses from
-   `[models.capabilities]` for the brief's capability (THE MODEL), before the review may be
-   queued, and it prints `review_wait: <model>`, with `: <why>` and each earlier entry's
-   `label: reason` joined by `; ` when there are any, on stderr. A named model is kept when the
-   capability lists it for the pull request's work (or for public work when the brief names no
-   pull request), and refused with exit 1 when it is not: `review_wait: <named> is not listed for
-   <capability>`, or `review_wait: <named> may see public text only for <capability>` when it is
-   listed for public work only. A reviewer's `start` is refused with exit 1 when an option stands
-   before the worktree or the brief, when an option stands where the value of another belongs, or
-   when it names a model twice: the launcher would then run it on a model that this script did not
-   see.
+   `[models.capabilities]` for the brief's capability (THE MODEL), and the choice's effort as
+   `--effort <level>`, before the review may be queued, and it prints `review_wait: <model>`,
+   with `: <why>` and each earlier entry's `label: reason` joined by `; ` when there are any, on
+   stderr. A named model is kept when the capability lists it for the pull request's work (or for
+   public work when the brief names no pull request), and refused with exit 1 when it is not:
+   `review_wait: <named> is not listed for <capability>`, or `review_wait: <named> may see public
+   text only for <capability>` when it is listed for public work only. A named `--effort` is
+   kept, goes with `--model`, and one outside the five levels is refused with exit 1; a start may
+   name `--model` with no `--effort`. A reviewer's `start` is refused with exit 1 when an option
+   stands before the worktree or the brief, when an option stands where the value of another
+   belongs, when it names a model twice, when `--effort` is given more than once, when `--effort`
+   has no `--model`, or when `--effort` is not one of the five levels: the launcher would then
+   run it on a model that this script did not see.
 
    When the first word of the brief is `final`, the launcher gets a copy of it that ends, after a
    blank line, with `Review kind: <line>`: the line that `kind` gives (THE KIND OF A FINAL REVIEW)
@@ -185,7 +191,8 @@ A review asks for a capability (`plan-review`, `plan-review-again`, `code-review
 `security-review`, `security-plan-review-again`, `low-risk-review`) and `[models.capabilities]` in
 the repo-owner configuration lists the models that have it, in order (`script/model_capabilities`).
 Each entry is a `model` or a `route` (a role of `[models.routes]`), `non_public` (default false:
-public work only) and `runs` (default 1). `review_capability(brief, run=None, pr=None)` gives
+public work only), `runs` (default 1) and `effort` (one of the five levels; absent means the
+model's default effort). `review_capability(brief, run=None, pr=None)` gives
 `(capability, why)`: the security test (`security_shown`) is asked first, on the pull request waited
 on and on the one that the brief names, for every brief form; a read that fails gives
 `security-review`, `the security test cannot be read: <error>`. A reason on a plan brief reads the
@@ -200,17 +207,18 @@ form, the review history and the class looked at: a brief that is not one plan/f
 with `<url> reviewed it already` when `earlier_review` finds a final review, else `plan-review`. A
 read that fails is `code-review` with the reason. A `run` of None is `trust.gh`.
 
-`review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=None)` gives the
-`choose` dict of `script/model_capabilities` with `why` and the `tried` list it used. It calls
-`review_capability` on every call, so a pull request that left the low-risk class during a run
-gets `code-review` for the next one, and it asks `work_private` for the work: private when there
-is no reference, or when the pull request or any one that the brief names is not public, or cannot
-be read. When `tried` and `keep` are both None and `pr` is given, it takes them from an accepted
-waiting entry of `pr` in the review queue with the same brief. `keep` wins over the list order when
-it is listed for the work and the
-first entry of the capability with that model can answer with `tried`: that entry is the choice,
-with empty `skipped` and `why` `a review with this brief waits on <keep>`. So a queued review does
-not move between models. A `Waiting` propagates.
+`review_choice(brief, run=None, pr=None, tried=None, keep=None, keep_effort=None,
+providers=None)` gives the `choose` dict of `script/model_capabilities` with `why` and the `tried`
+list it used. It calls `review_capability` on every call, so a pull request that left the low-risk
+class during a run gets `code-review` for the next one, and it asks `work_private` for the work:
+private when there is no reference, or when the pull request or any one that the brief names is
+not public, or cannot be read. When `tried` and `keep` are both None and `pr` is given, it takes
+them and `keep_effort` from an accepted waiting entry of `pr` in the review queue with the same
+brief. `keep` wins over the list order when it is listed for the work and the first entry of the
+capability with that model, matched with `keep_effort`, can answer with `tried`: that entry is the
+choice, with empty `skipped`, `why` `a review with this brief waits on <keep>` and `effort`
+`keep_effort`. So a queued review does not move between models. A `Waiting` propagates. A choice
+carries `effort`, and `choice_text` names it as `<model>#<effort>`.
 
 `choose` takes the first entry that `availability` says can answer: its trailer is the low-risk
 snapshot for a `low-risk-review` entry whose route is `pull-request-reviewer`; no other tried key
@@ -225,8 +233,9 @@ reason is lasting; that is `review-missing` and drops the entry, otherwise the r
 `with_model` returns `(launcher_args, choice)`: a named model that is not listed for the
 capability and work is refused (exit 1, no launcher run); a listed named model is kept; an
 unnamed one is chosen by `review_choice`, and a `Waiting` leaves the arguments alone and returns
-a waiting choice. A brief that cannot be read is `code-review`, `the brief cannot be read`, and
-keeps a named Claude model, replacing any other with the first listed model.
+a waiting choice. `with_model` adds the choice's effort as `--effort <level>`, and a named
+`--effort` is kept. A brief that cannot be read is `code-review`, `the brief cannot be read`, and
+keeps a named Claude model, replacing any other with the first listed model and its effort.
 `low_risk_entry_models` is the non-`claude-code/` models of `low-risk-review`; a low-risk run is
 a run whose capability is `low-risk-review` and whose model is in that set.
 
@@ -288,18 +297,22 @@ its role. It is no barrier against a process of the same user, which can write t
 
 A refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept, and
 a refused helper (`helper not admitted`) is not kept either: it exits 3 and leaves no entry.
-`review_request` accepts the four options of `START_OPTIONS`, each required, and one `--slot
-<session>` more, whose value it checks against `SESSION_FORM` and leaves out of the entry. A start
+`review_request` accepts the five options of `START_OPTIONS` (the four required and `--effort`
+optional), and one `--slot <session>` more, whose value it checks against `SESSION_FORM` and
+leaves out of the entry. A start
 with `--slot` is held in the list while it runs, and any other start of that review answers
 `review-queued running`; an entry that goes on the queue later starts without `--slot`, in a slot
 of its own. The
 entry holds the brief's text, so its file may be deleted, and fixed fields, never a command line.
+Its fields include `effort` (one of the five levels; absent means the model's default effort).
 The start is rebuilt from them, always as `start <worktree> <brief copy> --agent
-pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeout>`. A run whose
+pull-request-reviewer --parent <parent> --model <model> [--effort <effort>] --line --timeout
+<timeout>`. A run whose
 arguments are not of that form is not kept: it exits 3 when refused. An entry a process of the same
 user wrote is checked field by field before use: `model` must be a listed model or a Claude Code
 or Flash model, or null with a non-empty `capability` and `waiting`; `tried` when present is a
-list of strings.
+list of strings; `check_entry` refuses a bad `effort`. `store_review` copies `effort` and removes
+it when the entry's new model has none.
 
 An entry may carry the stored order fields `level`, `status`, `created`, `red` and `started`,
 written by a pass before `next`. `add` writes none of them, and `return_review` keeps a stored
@@ -430,8 +443,8 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
   (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm").
 - A lane that becomes security work after a plan review on Sonnet counts as reviewed, so its next
   plan review is a repeat and runs on Sonnet; its final review runs on Opus.
-- The agent ledger still has no effort and no panel (#876): `effort` is null and a capability
-  entry names one model.
+- The agent ledger still has no effort field and no panel: the launcher records the effort in its
+  session state and not in the ledger row, and a capability entry names one model.
 - A listed model needs a `[models.trailers]` row and an opencode definition, or the launcher
   refuses it.
 - The model-choice comment is posted once for each model run, and a failed post does not lose the
@@ -520,7 +533,7 @@ FINAL_BRIEF = re.compile(PLAN_BRIEF.pattern.replace('plan', 'final', 1))
 NOT_ADMITTED = re.compile(r'^opencode_junior: not admitted \((.*)\); ')
 PAUSED_TEXT = 'the fleet is paused since'
 # The options `review_request` accepts, each with a value, and the least and most `--timeout`.
-START_OPTIONS = ('--agent', '--parent', '--model', '--timeout')
+START_OPTIONS = ('--agent', '--parent', '--model', '--timeout', '--effort')
 TIMEOUTS = (60, 7200)
 # The options of the launcher's `start` that take no value.
 BARE_OPTIONS = ('--detach', '--line', '--request')
@@ -542,7 +555,7 @@ PARKED_MISSING = 'parked: sweep (review missing)'
 PARKED_HOURS = 24
 USAGE = (
     'usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>] -- '
-    'start <dir> <brief> --agent pull-request-reviewer [--model <model>] ...\n'
+    'start <dir> <brief> --agent pull-request-reviewer [--model <model>] [--effort <level>] ...\n'
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
     '       script/review_wait next [<owner>/<repo>#<N>]\n'
     '       script/review_wait kind <owner>/<repo>#<N>\n'
@@ -1127,10 +1140,12 @@ def waiting_copy(waiting):
     return {'model': None, 'capability': waiting.capability, 'waiting': str(waiting)}
 
 
-def review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=None):
+def review_choice(brief, run=None, pr=None, tried=None, keep=None, keep_effort=None,
+                  providers=None):
     """The choice of model for `brief`, with its `why` and the `tried` list it used."""
     mc = load_model_capabilities()
     if tried is None and keep is None and pr is not None:
+        keep_effort = None
         orchestrator = load_orchestrator()
         try:
             snapshot = orchestrator.snapshot()
@@ -1143,6 +1158,7 @@ def review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=Non
                     and waits.removesuffix('\n') == brief.removesuffix('\n'):
                 tried = other.get('tried', [])
                 keep = other.get('model')
+                keep_effort = other.get('effort')
                 break
     tried_list = list(tried) if tried is not None else []
     capability, why = review_capability(brief, run=run, pr=pr)
@@ -1153,14 +1169,13 @@ def review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=Non
         except mc.Failure as error:
             raise Failure(str(error))
         if is_listed:
-            entries = mc.entries(capability)
-            first = next((entry for entry in entries if entry['model'] == keep), None)
+            first = _entry_with_model(capability, keep, keep_effort)
             if first is not None:
                 result = mc.availability(capability, first, non_public_work=non_public_work,
                                          tried=tried_list, providers=providers)
                 if result is None:
                     return {'capability': capability, 'entry': first, 'model': keep,
-                            'skipped': [],
+                            'effort': keep_effort, 'skipped': [],
                             'why': f'a review with this brief waits on {keep}',
                             'tried': tried_list}
     try:
@@ -1186,15 +1201,52 @@ def refuse_odd_start(args):
             raise Failure(f'review_wait: {option} has {value} where its value belongs')
     if args.count('--model') > 1:
         raise Failure('review_wait: --model is given more than once')
+    if args.count('--effort') > 1:
+        raise Failure('review_wait: --effort is given more than once')
+    if '--effort' in args and '--model' not in args:
+        raise Failure('review_wait: --effort needs --model')
+    if '--effort' in args:
+        launcher = load_launcher()
+        levels = launcher.efforts()
+        effort = option_value(args, '--effort')
+        if effort not in levels:
+            raise Failure(f'review_wait: --effort {effort} is not one of {", ".join(levels)}')
 
 
-def _entry_with_model(capability, model):
-    """The first entry of `capability` with `model`, or None."""
+def _entry_with_model(capability, model, effort=None):
+    """The entry of `capability` with `model` and `effort`, else the first with `model`."""
     mc = load_model_capabilities()
-    for entry in mc.entries(capability):
+    entries = mc.entries(capability)
+    for entry in entries:
+        if entry['model'] == model and entry['effort'] == effort:
+            return entry
+    for entry in entries:
+        if entry['model'] == model and entry['effort'] is None:
+            return entry
+    for entry in entries:
         if entry['model'] == model:
             return entry
     return None
+
+
+def _key(model, effort):
+    """The entry key of `model` at `effort`. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/1011-effort in nifeos/agent_workflow#1011."""
+    return f'{model}#{effort}' if effort else model
+
+
+def set_choice_args(args, model, effort):
+    """Set `--model` and `--effort` of `args` in place. Name: provisional, minted 2027-01-02 (UTC)
+    by lane/1011-effort in nifeos/agent_workflow#1011."""
+    if '--model' in args:
+        args[args.index('--model') + 1] = model
+    else:
+        args += ['--model', model]
+    while '--effort' in args:
+        at = args.index('--effort')
+        del args[at:at + 2]
+    if effort is not None:
+        args += ['--effort', effort]
 
 
 def with_model(pr, launcher_args):
@@ -1206,6 +1258,7 @@ def with_model(pr, launcher_args):
     launcher = load_launcher()
     mc = load_model_capabilities()
     named = option_value(launcher_args, '--model')
+    effort = option_value(launcher_args, '--effort')
     claude = named is not None and named in launcher.CLAUDE_CODE_MODELS
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
@@ -1218,21 +1271,26 @@ def with_model(pr, launcher_args):
             first_model = mc.first_model(capability, non_public_work=True)
         except mc.Failure as error:
             raise Failure(str(error))
+        first = next(entry for entry in mc.entries(capability)
+                     if entry['model'] == first_model and entry['non_public'])
         if claude:
             model = named
             args = launcher_args
-            entry = _entry_with_model(capability, model)
+            entry = _entry_with_model(capability, model, effort)
+            choice_effort = effort
         else:
             model = first_model
-            entry = _entry_with_model(capability, model)
+            entry = first
+            choice_effort = first['effort']
             if named is None:
                 args = [*launcher_args, '--model', model]
+                if choice_effort is not None:
+                    args += ['--effort', choice_effort]
             else:
-                args = list(launcher_args)
-                args[args.index('--model') + 1] = model
+                args = set_choice_args(list(launcher_args), model, choice_effort)
             print(f'review_wait: {model}: {why}', file=sys.stderr)
-        return args, {'capability': capability, 'entry': entry, 'model': model, 'skipped': [],
-                      'why': why, 'tried': []}
+        return args, {'capability': capability, 'entry': entry, 'model': model,
+                      'effort': choice_effort, 'skipped': [], 'why': why, 'tried': []}
     if named is not None:
         try:
             capability, why = review_capability(brief, pr=pr)
@@ -1248,9 +1306,10 @@ def with_model(pr, launcher_args):
             if public_only:
                 raise Failure(f'review_wait: {named} may see public text only for {capability}')
             raise Failure(f'review_wait: {named} is not listed for {capability}')
-        return launcher_args, {'capability': capability, 'entry': _entry_with_model(
-            capability, named), 'model': named, 'skipped': [], 'named': True, 'why': why,
-            'tried': []}
+        return launcher_args, {'capability': capability,
+                               'entry': _entry_with_model(capability, named, effort),
+                               'model': named, 'effort': effort, 'skipped': [], 'named': True,
+                               'why': why, 'tried': []}
     try:
         choice = review_choice(brief, pr=pr)
     except mc.Waiting as waiting:
@@ -1263,7 +1322,10 @@ def with_model(pr, launcher_args):
     reason = '; '.join(parts)
     print(f'review_wait: {choice["model"]}' + (f': {reason}' if reason else ''),
           file=sys.stderr)
-    return [*launcher_args, '--model', choice['model']], choice
+    args = [*launcher_args, '--model', choice['model']]
+    if choice.get('effort') is not None:
+        args += ['--effort', choice['effort']]
+    return args, choice
 
 
 def review_kind(repository, reviews, left, security, status):
@@ -1648,6 +1710,10 @@ def check_entry(entry):
         tried = entry.get('tried')
         if not isinstance(tried, list) or not all(isinstance(key, str) for key in tried):
             return 'bad tried'
+    if 'effort' in entry:
+        effort = entry.get('effort')
+        if not isinstance(effort, str) or effort not in launcher.efforts():
+            return 'bad effort'
     if 'week_reason' in entry:
         week = entry.get('week_reason')
         if not isinstance(week, str) or not week:
@@ -1681,7 +1747,7 @@ def review_request(pr, launcher_args):
             slot, rest = rest[1], rest[2:]
         else:
             return None
-    if not line or len(options) != len(START_OPTIONS) \
+    if not line or any(option not in options for option in START_OPTIONS[:4]) \
             or options['--agent'] != 'pull-request-reviewer':
         return None
     if slot is not None and not re.fullmatch(load_launcher().SESSION_FORM, slot):
@@ -1694,17 +1760,19 @@ def review_request(pr, launcher_args):
     except (OSError, ValueError):
         return None
     return review_entry(pr, launcher_args[1], options['--parent'], options['--model'], timeout,
-                        brief)
+                        brief, effort=options.get('--effort'))
 
 
 def review_entry(pr, worktree, parent, model, timeout, brief, capability=None, waiting=None,
-                 tried=None):
+                 tried=None, effort=None):
     """The queue entry for a review, or None when it cannot be queued."""
     now = load_orchestrator().utc_now()
     entry = {'pull_request': pr, 'worktree': os.path.abspath(worktree),
              'parent': parent, 'owner': None, 'model': model,
              'timeout': timeout, 'brief': brief, 'requested': now, 'queued': now,
              'accepted': False, 'pid': None, 'held': None, 'failures': 0}
+    if effort is not None:
+        entry['effort'] = effort
     if capability is not None:
         entry['capability'] = capability
     if waiting is not None:
@@ -1740,14 +1808,15 @@ def _choice_for_run(pr, launcher_args, choice, entry):
     if choice is not None:
         return choice
     model = option_value(launcher_args, '--model')
+    effort = option_value(launcher_args, '--effort')
     brief = _brief_text(launcher_args)
     if not brief:
         capability, why = 'code-review', 'the brief cannot be read'
     else:
         capability, why = review_capability(brief, pr=pr)
-    return {'capability': capability, 'entry': _entry_with_model(capability, model)
-            if model is not None else None, 'model': model, 'skipped': [], 'why': why,
-            'tried': list(entry.get('tried', [])) if entry is not None else []}
+    return {'capability': capability, 'entry': _entry_with_model(capability, model, effort)
+            if model is not None else None, 'model': model, 'effort': effort, 'skipped': [],
+            'why': why, 'tried': list(entry.get('tried', [])) if entry is not None else []}
 
 
 def _is_first_entry(capability, choice):
@@ -1791,6 +1860,7 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
     review_type = brief_kind(brief)
     transition_note, transition_said = None, None
     current_model = current_choice.get('model') or option_value(original_args, '--model')
+    current_effort = current_choice.get('effort')
     current_timeout = None
     landed_said = []
     url, data, lines = None, None, []
@@ -1840,10 +1910,7 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
             said_lines.append(LOW_RISK_LINE.format(name=name))
         args = list(original_args)
         if model is not None:
-            if '--model' in args:
-                args[args.index('--model') + 1] = model
-            else:
-                args += ['--model', model]
+            set_choice_args(args, model, current_effort)
         if current_timeout is not None and '--timeout' in args:
             args[args.index('--timeout') + 1] = str(current_timeout)
         resume, earlier_url = None, None
@@ -1887,7 +1954,8 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
                     model = option_value(args, '--model') or model
                     post_choice(pr, mc.choice_text(current_choice))
                     entry_data = current_choice.get('entry')
-                    key = entry_data['key'] if isinstance(entry_data, dict) else model
+                    key = entry_data['key'] if isinstance(entry_data, dict) \
+                        else _key(model, current_effort)
                     for index in range(len(tried) - 1, -1, -1):
                         if tried[index] == key:
                             del tried[index]
@@ -1919,7 +1987,8 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
         post_choice(pr, mc.choice_text(current_choice))
         model = option_value(args, '--model') or model
         entry_data = current_choice.get('entry')
-        key = entry_data['key'] if isinstance(entry_data, dict) else model
+        key = entry_data['key'] if isinstance(entry_data, dict) \
+            else _key(model, current_effort)
         tried.append(key)
         if entry is not None:
             entry['tried'] = list(tried)
@@ -1994,6 +2063,7 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
                     break
                 if entry is not None:
                     entry.update(waiting_copy(waiting))
+                    entry.pop('effort', None)
                     entry['tried'] = list(getattr(waiting, 'tried', tried))
                     entry['rest_until'] = waiting_rest()
                     later = f'no model can answer for {waiting.capability}: {waiting}'
@@ -2015,9 +2085,14 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
             log_decision(NEW_LOG.format(pr=pr, why=why_text))
             current_choice = next_choice
             current_model = next_model
+            current_effort = next_choice.get('effort')
             current_timeout = left
             if entry is not None:
                 entry['model'] = next_model
+                if current_effort is not None:
+                    entry['effort'] = current_effort
+                else:
+                    entry.pop('effort', None)
                 entry['capability'] = next_choice['capability']
                 entry['tried'] = list(tried)
             if '--resume' in args:
@@ -2333,12 +2408,15 @@ def add(pr, kind, worktree, parent):
                 orchestrator.drop_review(pr, pid)
             return 2, f'event {pr} review-missing {one_line(str(waiting))}'
         entry.update(waiting_copy(waiting))
+        entry.pop('effort', None)
         entry['tried'] = list(getattr(waiting, 'tried', []))
         rest_until = waiting_rest()
     except mc.Failure as error:
         raise Failure(str(error))
     else:
         entry['model'] = choice['model']
+        if choice.get('effort') is not None:
+            entry['effort'] = choice['effort']
         entry['capability'] = choice['capability']
         entry['tried'] = list(choice.get('tried', []))
         gate = week_gate(pr, choice['model'])
@@ -2446,7 +2524,7 @@ def carry(pr):
             orchestrator.store_review(pr, pid, entry)
         try:
             choice = review_choice(entry['brief'], pr=pr, tried=entry.get('tried', []),
-                                   keep=entry['model'])
+                                   keep=entry['model'], keep_effort=entry.get('effort'))
         except mc.Waiting as waiting:
             if waiting.only_lasting:
                 orchestrator.drop_review(pr, pid)
@@ -2456,6 +2534,7 @@ def carry(pr):
                 return 2
             log_line(f'review_wait: {pr} waits: {waiting}')
             entry.update(waiting_copy(waiting))
+            entry.pop('effort', None)
             entry['tried'] = list(getattr(waiting, 'tried', entry.get('tried', [])))
             orchestrator.return_review(pr, pid, entry=entry, rest_until=waiting_rest())
             return 0
@@ -2465,6 +2544,10 @@ def carry(pr):
         if choice['model'] != entry.get('model') or was_waiting:
             log_line(f'review_wait: {pr} runs on {choice["model"]}: {choice.get("why")}')
         entry['model'] = choice['model']
+        if choice.get('effort') is not None:
+            entry['effort'] = choice['effort']
+        else:
+            entry.pop('effort', None)
         entry['capability'] = choice['capability']
         entry['tried'] = list(choice.get('tried', entry.get('tried', [])))
         entry.pop('waiting', None)
@@ -2475,8 +2558,9 @@ def carry(pr):
             brief = f.name
             f.write(entry['brief'])
         start = ['start', entry['worktree'], brief, '--agent', 'pull-request-reviewer',
-                 '--parent', entry['parent'], '--model', entry['model'], '--line', '--timeout',
-                 str(entry['timeout'])]
+                 '--parent', entry['parent'], '--model', entry['model'],
+                 *(['--effort', entry['effort']] if entry.get('effort') else []),
+                 '--line', '--timeout', str(entry['timeout'])]
         code, line = review(pr, start, wake, carried=entry, choice=choice)
         log_line(line)
         return code
@@ -2716,26 +2800,30 @@ def selftest_queue(check, home):
         value[index].update(fields)
         save(reviews=value)
 
-    def entry(name=pr, who=0, **fields):
+    def entry(name=pr, who=0, effort=None, **fields):
         value = {'pull_request': name, 'worktree': worktree, 'parent': parents[who],
                  'owner': owners[who], 'model': model, 'timeout': 3000, 'brief': 'review it\n',
                  'requested': old, 'queued': old, 'accepted': True, 'pid': None, 'held': None,
                  'failures': 0}
         value.update(fields)
+        if effort is not None:
+            value['effort'] = effort
         return value
 
     def row(owner, pid=None):
         return {'session': session, 'owner': owner, 'lane': 'l', 'started': old,
                 'heartbeat': old, 'pid': os.getpid() if pid is None else pid}
 
-    def arguments(who=0, text='review it\n', tree=None, **changed):
+    def arguments(who=0, text='review it\n', tree=None, effort=None, **changed):
         with open(brief_path, 'w', encoding='utf-8') as f:
             f.write(text)
         values = {'parent': parents[who], 'model': model, 'timeout': '3000'}
         values.update(changed)
-        return ['start', tree or worktree, brief_path, '--agent', 'pull-request-reviewer',
-                '--parent', values['parent'], '--model', values['model'], '--line',
-                '--timeout', values['timeout']]
+        args = ['start', tree or worktree, brief_path, '--agent', 'pull-request-reviewer',
+                '--parent', values['parent'], '--model', values['model']]
+        if effort is not None:
+            args += ['--effort', effort]
+        return args + ['--line', '--timeout', values['timeout']]
 
     def call(*argv):
         out, err = io.StringIO(), io.StringIO()
@@ -4312,6 +4400,96 @@ def selftest_choice(check, queue):
     check('default code review starts on Opus',
           (code, models(), 'it changes src/lib.rs, which is no document, form or pin' in err),
           (0, [opus], True))
+
+    # An entry's effort reaches the launcher and the choice comment.
+    with config('[[models.capabilities.plan-review]]\n'
+                f'model = "{sonnet}"\nnon_public = true\neffort = "high"\n'):
+        fresh()
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        code, _out, _err = run(unnamed(plan))
+        sent = ran[-1][0] if ran else []
+        check('plan-review entry effort: unnamed start passes --effort high',
+              (code, sent[sent.index('--effort') + 1] if '--effort' in sent else None,
+               posted_choices[-1][1] if posted_choices else ''),
+              (0, 'high', f'Model choice for plan-review: {sonnet}#high ran.'))
+    fresh()
+    replies.append(done)
+    states_of_review.extend([{}, reviewed])
+    code, _out, _err = run(arguments(model=sonnet, effort='low', text=plan))
+    sent = ran[-1][0] if ran else []
+    check('named model keeps its --effort',
+          (code, sent[sent.index('--effort') + 1] if '--effort' in sent else None),
+          (0, 'low'))
+    fresh()
+    code, _out, err = run(arguments(model=sonnet, effort='extreme', text=plan))
+    check('named --effort extreme is refused',
+          (code, ran, 'review_wait: --effort extreme is not one of low, medium, high, xhigh, max'
+           in err), (1, [], True))
+    fresh()
+    no_model = arguments(text=plan, effort='low')
+    at = no_model.index('--model')
+    del no_model[at:at + 2]
+    code, _out, err = run(no_model)
+    check('--effort without --model is refused',
+          (code, ran, 'review_wait: --effort needs --model' in err), (1, [], True))
+
+    # A fallback from an effort entry to one with no effort removes --effort.
+    with config('[[models.capabilities.plan-review]]\n'
+                f'model = "{sonnet}"\nnon_public = true\neffort = "high"\n'
+                '[[models.capabilities.plan-review]]\n'
+                f'model = "{opus}"\nnon_public = true\n'):
+        fresh()
+        replies.extend([done, done])
+        states_of_review.extend([{}, {}, {}, reviewed])
+        code, _out, _err = run(unnamed(plan))
+        second = ran[1][0] if len(ran) > 1 else []
+        check('a fallback from an effort entry removes --effort',
+              (code, models(), '--effort' in second,
+               posted_choices[-1][1] if posted_choices else ''),
+              (0, [sonnet, opus], False,
+               f'Model choice for plan-review: {opus} ran. Earlier entries did not answer: '
+               f'{sonnet}#high: its limit of 1 run(s) is reached'))
+
+    made = review_request(pr, arguments(text=plan, effort='high'))
+    plain = review_request(pr, arguments(text=plan))
+    check('review_request stores effort and accepts no effort',
+          (made is not None and made.get('effort'),
+           plain is not None and 'effort' not in plain),
+          ('high', True))
+    check('check_entry refuses a bad effort', check_entry(entry(effort='extreme')), 'bad effort')
+
+    # carry starts a queued entry at its effort and keeps no effort when none is named.
+    with config('[[models.capabilities.code-review]]\n'
+                f'model = "{opus}"\nnon_public = true\neffort = "high"\n'):
+        fresh()
+        queue_one(model=opus, effort='high', brief='review it\n')
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        code, _out, _err = call('carry', pr)
+        sent = ran[-1][0] if ran else []
+        check('carry starts a queued entry at its effort',
+              (code, sent[sent.index('--effort') + 1] if '--effort' in sent else None),
+              (0, 'high'))
+    fresh()
+    queue_one(model=opus, effort='low', brief='review it\n')
+    replies.append(done)
+    states_of_review.extend([{}, reviewed])
+    code, _out, _err = call('carry', pr)
+    sent = ran[-1][0] if ran else []
+    check('a queued entry at an unnamed effort is carried at it',
+          (code, sent[sent.index('--effort') + 1] if '--effort' in sent else None),
+          (0, 'low'))
+    with config('[[models.capabilities.code-review]]\n'
+                f'model = "{opus}"\nnon_public = true\neffort = "high"\n'):
+        fresh()
+        queue_one(model=opus, brief='review it\n')
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        code, _out, _err = call('carry', pr)
+        sent = ran[-1][0] if ran else []
+        check('a queued entry with no effort stays without --effort',
+              (code, '--effort' in sent), (0, False))
 
     # Named unlisted models are refused with no launcher run.
     fresh()

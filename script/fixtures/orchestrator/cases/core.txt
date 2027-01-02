@@ -271,6 +271,8 @@ stop inside a session: a launched environment
 stop inside a session: a launcher
 stop usage
 stopped_reason
+store_review copies effort
+store_review removes effort when the model has none
 store_review sets and removes week_reason
 take runs inside a launched session
 take usage
