@@ -2,6 +2,7 @@
 """Find trusted Ruling: lines on items labelled needs-architect, and print the ruling to record.
 
     ruling.py pending <owner>/<repo>
+    ruling.py apply-pending [--dry-run]
     ruling.py apply <owner>/<repo>#<N> [--dry-run]
     ruling.py release <owner>/<repo>#<N> [--dry-run]
     ruling.py asks <owner>/<repo>
@@ -20,6 +21,12 @@ newest ask.
 `<owner>/<repo>#<N> <ruling text>`, for each item whose newest trusted `Ruling:` line answers it:
 newer than its newest `needs-architect` label event, or, for a `needs-owner` item, newer than its
 newest trusted `Ask:` and its newest `needs-owner` label event. It changes nothing.
+
+`apply-pending` finds the open items carrying `needs-architect` or `needs-owner` across the
+trusted organizations with one `gh search issues` for each label, and for each repository that has
+one applies each item with a trusted ruling, printing the lines of `apply` and a last line
+`rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`). A failed search or read
+exits 1 and leaves the item's label as it was.
 
 `apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect or
 needs-owner` and returns 0 when the item carries neither label; it prints
@@ -104,7 +111,9 @@ Exit 0 on success, 1 when GitHub or the configuration fails or a release is refu
 usage.
 
 BUGS. `pending` and `asks` read the first 100 open items for each label; past that limit, rulings
-and asks are missed. Under its own App token the owner cannot comment on a pull request (#336), so
+and asks are missed. `apply-pending` searches at most 200 open items per label across the trusted
+organizations; past that limit, pending rulings are missed. Under its own App token the owner cannot
+comment on a pull request (#336), so
 until that is settled (#158) an owner run posts its ruling under a person's login. A ruling posted
 by an App is not a human member's, so an item it rules stays listed until #158 settles agents'
 identities. An ask posted by an App that is not in `[trust] bots` is not read: `asks` does not list
@@ -134,7 +143,9 @@ release, the label that it puts back is a person's, so a later release refuses i
 asked.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
-`lacks`, `earlier_ruling` and the form `Standing rulings:`. Provisional, minted 2026-12-25 (UTC) by
+`lacks`, `earlier_ruling` and the form `Standing rulings:`. `apply-pending`, `pending_items` and
+`apply_pending` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+Provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provisional, minted
 2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`,
 `RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
@@ -352,20 +363,14 @@ def labelled(repo, label):
     return listed
 
 
-def pending(repo, settings):
-    """Print the trusted ruling of each labelled item, and change nothing.
-
-    Reads the open items carrying `needs-architect` or `needs-owner`. For one carrying
-    `needs-architect`, a non-provisional trusted ruling newer than its newest `needs-architect`
-    label event is printed. For one carrying only `needs-owner`, it needs a newest trusted, not
-    withdrawn `Ask:` whose body does not fail the two-way test, and a trusted ruling, provisional
-    or not, newer than that ask and its newest `needs-owner` label event. An item whose trusted
-    comment another account edited is left out."""
+def pending_items(repo, settings):
+    """The `(reference, ruling)` pairs of `repo` whose labelled item has a trusted ruling."""
     trusted = trust.load_trust(settings, run=gh)
     items = {}
     for label in (LABEL, OWNER_HOLD):
         for found in labelled(repo, label):
             items.setdefault(found['number'], found)
+    found_items = []
     for number in sorted(items):
         found = items[number]
         labels = item_names(found, f'{repo}#{number}')
@@ -385,7 +390,14 @@ def pending(repo, settings):
                 since = label_since
             ruling = find_ruling(comments, trusted, since, provisional=True)
         if ruling is not None:
-            print(f'{repo}#{number} {ruling[1]}')
+            found_items.append((f'{repo}#{number}', ruling[1]))
+    return found_items
+
+
+def pending(repo, settings):
+    """Print the trusted ruling of each labelled item, and change nothing."""
+    for reference, text in pending_items(repo, settings):
+        print(f'{reference} {text}')
     return 0
 
 
@@ -906,6 +918,30 @@ def named_ruling(url, pull, reference, settings, trusted):
         refuse(f'{url} holds no ruling that is not provisional')
 
 
+def apply_pending(settings, dry_run=False):
+    """Apply every trusted ruling pending on an open item of the trusted organizations."""
+    owners = []
+    for organization in sorted(settings['trust']['organizations']):
+        owners += ['--owner', organization]
+    repos = set()
+    for label in (LABEL, OWNER_HOLD):
+        out = gh('search', 'issues', *owners, '--label', label, '--state', 'open',
+                 '--limit', '200', '--json', 'repository', '--jq',
+                 '.[].repository.nameWithOwner')
+        for line in out.splitlines():
+            name = line.strip()
+            if REPOSITORY.fullmatch(name):
+                repos.add(name)
+    pending = []
+    for repo in sorted(repos):
+        pending.extend(pending_items(repo, settings))
+    for reference, _text in pending:
+        apply(reference, settings, dry_run)
+    word = 'would apply' if dry_run else 'applied'
+    print(f'rulings {len(pending)} {word}')
+    return 0
+
+
 def release(target, settings, dry_run):
     """Remove a labeler's `needs-architect` when a final review at the head names a ruling of the
     architect for each change. `architect-ruled` is never added."""
@@ -991,6 +1027,12 @@ def main(argv):
     if len(words) == 2 and words[0] == 'pending' and REPOSITORY.fullmatch(words[1]):
         try:
             return pending(words[1], config.load())
+        except config.Failure as err:
+            print(f'ruling.py: {err}', file=sys.stderr)
+            return 1
+    if words == ['apply-pending']:
+        try:
+            return apply_pending(config.load(), dry_run)
         except config.Failure as err:
             print(f'ruling.py: {err}', file=sys.stderr)
             return 1
@@ -1466,6 +1508,11 @@ def selftest():
 
     def fake(*args):
         calls.append(args)
+        if args[:2] == ('search', 'issues'):
+            label = args[args.index('--label') + 1] if '--label' in args else ''
+            repos = sorted({repo for (repo, name), numbers in label_lists.items()
+                            if name == label and numbers})
+            return ''.join(repo + '\n' for repo in repos)
         if args[:2] == ('api', 'graphql'):
             return edits({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
         if args[:3] == ('api', '--paginate', '--slurp'):
@@ -2442,6 +2489,26 @@ def selftest():
             'an owner-held item with an edited comment is unchanged',
             (rc, out, made_writes),
             (0, 'o/owner#12 unchanged: another account edited a comment\n', ())))
+
+        saved_pending, saved_apply = pending_items, apply
+        try:
+            seen = []
+            globals()['pending_items'] = lambda repo, _settings: (
+                [('o/r#7', 'Use option B.')] if repo == 'o/r' else [])
+            globals()['apply'] = lambda target, _settings, dry: seen.append((target, dry))
+            applied_out, dry_out = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(applied_out):
+                applied_code = apply_pending(settings)
+            with contextlib.redirect_stdout(dry_out):
+                dry_code = apply_pending(settings, dry_run=True)
+        finally:
+            globals()['pending_items'] = saved_pending
+            globals()['apply'] = saved_apply
+        cases.append((
+            'apply-pending applies each pending ruling',
+            (applied_code, dry_code, seen, applied_out.getvalue(), dry_out.getvalue()),
+            (0, 0, [('o/r#7', False), ('o/r#7', True)],
+             'rulings 1 applied\n', 'rulings 1 would apply\n')))
 
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])

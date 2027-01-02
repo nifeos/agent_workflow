@@ -597,6 +597,13 @@ match closes it; the line of the pass notes `app-installations <action>` with th
 printed, or `app-installations-unread` with the timeout, exit status or state write failure. A dry
 run runs nothing.
 
+A pass also runs `agents/repo-owner/scripts/ruling.py apply-pending` before the ask labeler: it
+searches the trusted organizations for open items carrying `needs-architect` or `needs-owner`, one
+search for each label, and applies each trusted ruling on the repositories that have one. The item
+loses `needs-architect` and gains `architect-ruled`, or loses the `needs-owner` hold that its
+ruling answers; the line of the pass notes `rulings <n> applied` when any changed, and a failed or
+timed-out run notes `rulings-unread` with the exit status or timeout. A dry run runs nothing.
+
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
@@ -1167,7 +1174,9 @@ lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
 `APP_INSTALLATIONS_NAME`, `APP_INSTALLATIONS_PATH`, `Round.app_installations_due`,
 `Round.record_app_installations`, `Round.daily_app_installations`, `app-installations.json` and
 the notes `app-installations` and `app-installations-unread` are provisional, minted 2027-01-01
-(UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
+(UTC) in nifeos/agent_workflow#821; `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the
+note `rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC)
+in nifeos/agent_workflow#821; `Round.issue_states`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
@@ -1324,6 +1333,8 @@ READ_SECONDS = 120
 # how long the daily App installations report may run, and the file that records its last run
 APP_INSTALLATIONS_SECONDS = 600
 APP_INSTALLATIONS_NAME = 'app-installations.json'
+# how long the pending-rulings pass job may run
+RULING_SECONDS = 600
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
@@ -1481,6 +1492,8 @@ REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 ORDER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'order_of_work.py')
 APP_INSTALLATIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                       'app_installations')
+RULING_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                           'agents', 'repo-owner', 'scripts', 'ruling.py')
 ORDER_NAME = 'order.json'
 
 
@@ -3552,6 +3565,7 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        self.apply_rulings()
         self.architect_asks()
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
@@ -4056,6 +4070,24 @@ class Round:
             return self.github_answer
         self.github_answer = 'github-low' if low else None
         return self.github_answer
+
+    def apply_rulings(self):
+        """Apply trusted rulings pending on `needs-architect` or `needs-owner` items."""
+        if self.dry:
+            return
+        code, out, _err, timed_out = self.command(
+            [sys.executable, RULING_PATH, 'apply-pending'], RULING_SECONDS, STOP_SECONDS)
+        if timed_out:
+            self.notes.append('rulings-unread (timeout)')
+            return
+        if code != 0:
+            self.notes.append(f'rulings-unread (exit {code})')
+            return
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        if lines:
+            match = re.fullmatch(r'rulings ([0-9]+) applied', lines[-1])
+            if match and int(match[1]) > 0:
+                self.notes.append(lines[-1])
 
     def architect_asks(self):
         """Label open items whose newest trusted `Ask:` is a whole one-way ask and lacks
@@ -7263,6 +7295,7 @@ def selftest(junior, module, chosen_part):
             self.moves = []
             self.makes = []
             self.app_installations = []
+            self.rulings = []
 
         def __call__(self, argv, seconds, stop_seconds):
             if argv[0] == 'git':
@@ -7276,6 +7309,11 @@ def selftest(junior, module, chosen_part):
                 return self.answers.get(
                     ('app_installations',),
                     lambda _a: (0, '', '', False))(argv)
+            if os.path.basename(argv[1]) == 'ruling.py':
+                self.rulings.append(argv)
+                return self.answers.get(
+                    ('rulings',),
+                    lambda _a: (0, 'rulings 0 applied\n', '', False))(argv)
             if os.path.basename(argv[1]) == 'stable_worktree':
                 if argv[2] == 'make':
                     self.makes.append(argv)
@@ -9987,6 +10025,46 @@ def selftest(junior, module, chosen_part):
                             json.dump(value, handle)
                         got.append(round_.app_installations_due())
                     expect('pass app-installations damaged state runs', got, [True] * 4)
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('rulings',): lambda _a: (
+                        0, 'o/r#7 removed needs-architect\no/r#7 added architect-ruled\n'
+                           'o/r#7 record ruling: Use option B.\nrulings 1 applied\n',
+                        '', False)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass rulings applies pending rulings',
+                           (r.code, 'rulings 1 applied' in r.parts, commands.rulings),
+                           (0, True,
+                            [[sys.executable, RULING_PATH, 'apply-pending']]))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('rulings',): lambda _a: (
+                        1, '', 'ruling.py: secret /private/key\n', False)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass rulings failure noted without stderr',
+                           (r.code, 'rulings-unread (exit 1)' in r.parts,
+                            '/private/key' in r.line,
+                            commands.rulings[0][-1] == 'apply-pending'),
+                           (0, True, False, True))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('rulings',): lambda _a: (1, '', '', True)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass rulings timeout noted',
+                           (r.code, 'rulings-unread (timeout)' in r.parts,
+                            commands.rulings[0][-1] == 'apply-pending'),
+                           (0, True, True))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('rulings',): lambda _a: (
+                        0, 'rulings 1 applied\n', '', False)})
+                    r = once(commands, Allowance(world=world), dry=True)
+                    expect('pass rulings dry run writes nothing',
+                           (r.code, len(commands.rulings)), (0, 0))
 
             if chosen_part == 'seats':
                 with scratch():
