@@ -62,7 +62,7 @@ FAILED_READ_MARKS = ('unreadable', 'could not read', 'could not be judged', 'can
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 USAGE = __doc__.split('\n\n')[1]
 
-settings = config.load()
+settings = None
 run = subprocess.run
 
 
@@ -529,6 +529,9 @@ def make_cloner(directory):
 
 
 def report(state_file=None, dry_run=False, limit=3600):
+    global settings
+    if settings is None:
+        settings = config.load()
     try:
         repositories = active_repositories()
     except Failure as err:
@@ -781,7 +784,9 @@ def main(argv):
 
 def selftest():
     ok = True
-    worlds = []
+    violations = []
+    saved_settings = globals()['settings']
+    globals()['settings'] = {'trust': dict(config.DEFAULTS['trust'])}
 
     def expect(label, got, want):
         nonlocal ok
@@ -819,7 +824,6 @@ def selftest():
             self.hook = None
             self.clock = datetime.datetime(2027, 1, 2, 12, 0, 0,
                                            tzinfo=datetime.timezone.utc)
-            worlds.append(self)
 
         def now(self):
             return self.clock
@@ -976,6 +980,7 @@ def selftest():
         finally:
             globals()['run'] = saved_run
             globals()['now'] = saved_now
+        violations.extend(world.violations)
         return {'code': code, 'out': out.getvalue(), 'err': err.getvalue(),
                 'last': last_line(out.getvalue()), 'world': world}
 
@@ -1563,8 +1568,8 @@ def selftest():
         result = run_world(world, os.path.join(tmp, 'missing', 'settings.json'))
         expect('a failed state write returns 1', result['code'], 1)
 
-    expect('every case read no lease and used no --owner',
-           [world.violations for world in worlds if world.violations], [])
+    expect('every case read no lease and used no --owner', violations, [])
+    globals()['settings'] = saved_settings
     if not ok:
         return 1
     print('settings_check.py selftest: cases pass')
