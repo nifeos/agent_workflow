@@ -147,3 +147,8 @@ wake real module wakes a live orchestrator session
 pass triage needs_fields failure counts and retries
 pass triage unchanged issue rests while another waits its day
 pass triage starts no agent without a checkout
+pass triage combines missing fields and revisit in one brief
+pass triage dry run names revisit and starts none
+pass triage rests revisit for an unchanged issue
+pass triage revisit takes three oldest issues
+pass triage starts one issue-triager for only old issues

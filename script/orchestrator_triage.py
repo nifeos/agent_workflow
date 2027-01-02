@@ -35,19 +35,27 @@ return, and saves. A dry run reads no issues, calls no `inbox`, starts no agent 
 it prints `would triage <repository>` or `skip triage <repository> unchanged`, and does not write
 the record.
 
+THE REVISIT LIST. From the waiting graph's accepted open issues, the pass also collects each
+repository's `triage.old_issues` up to `triage.REVISIT_LIMIT` (three), oldest creation first, and
+passes them to the same `issue-triager` start as the missing-field issues of that repository, or
+starts one for a repository with only old issues. A repository whose issues are unchanged rests
+as for a missing-field issue. The brief names the missing-field issues and the revisit issues
+separately.
+
 THE ISSUE-TRIAGER START. After a successful `inbox` for a repository, `start_triage_agent` reads
 `triage.needs_fields(repository, result['issues'], labels, trusted)`: the accepted untriaged
-issues that lack a field, held issues included and issues waiting on their author included. When
-there are none it does nothing. When a live row or a queue entry has the repository as its `lane`,
-it counts `triage-busy <repository>`, keeps `triage_seen[repository]['more'] = True` and starts
-none. Otherwise it reads `triage_agents[repository]`: an entry with `failed` less than
-`HAND_OFF_MINUTES` old rests the repository and keeps `more` true; an issue whose number has
-`updatedAt` equal to the stored one rests, and no issue starts less than `TRIAGE_AGENT_HOURS`
-after the last start. For the issues that are eligible, it writes `triage_agents[repository]` with
-`at` and their `updatedAt` values, saves, writes the brief `triage--<owner>--<repo>.md`, counts one
-start and starts `script/opencode_junior start ... --agent issue-triager --repository <repository>
---parent none --detach`. A timeout keeps the entry, so the next pass starts none; a failed start
-sets `failed` to the time, clears `issues`, sets `more` true and saves, resting the repository for
+issues that lack a field, held issues included and issues waiting on their author included, and
+adds the repository's revisit issues. When there are none it does nothing. When a live row or a
+queue entry has the repository as its `lane`, it counts `triage-busy <repository>`, keeps
+`triage_seen[repository]['more'] = True` and starts none. Otherwise it reads
+`triage_agents[repository]`: an entry with `failed` less than `HAND_OFF_MINUTES` old rests the
+repository and keeps `more` true; an issue whose number has `updatedAt` equal to the stored one
+rests, and no issue starts less than `TRIAGE_AGENT_HOURS` after the last start. For the issues
+that are eligible, it writes `triage_agents[repository]` with `at` and their `updatedAt` values,
+saves, writes the brief `triage--<owner>--<repo>.md`, counts one start and starts
+`script/opencode_junior start ... --agent issue-triager --repository <repository> --parent none
+--detach`. A timeout keeps the entry, so the next pass starts none; a failed start sets `failed`
+to the time, clears `issues`, sets `more` true and saves, resting the repository for
 `HAND_OFF_MINUTES`. The step starts at most one agent for a repository, after trying every issue
 that `inbox` read.
 
@@ -73,7 +81,9 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035: this m
 `UNTRIAGED_FILE`, `write_record`, `read_record`, `status_lines` and `triage`.
 `AGENT_ROLE`, `AGENT_KIND`, `TRIAGE_BRIEF`, `_triage_busy`, `start_triage_agent`, the key
 `triage_agents` of `pass.json` and the words `triage-busy` and `triage-timeout` are provisional,
-minted 2026-12-30 (UTC) in nifeos/agent_workflow#1043.
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1043. The revisit list of `triage` and the
+`revisit` argument of `start_triage_agent` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821.
 """
 
 import contextlib
@@ -91,14 +101,15 @@ TRIAGED_LINE = re.compile(r'^#[0-9]+ triaged: ')
 AGENT_ROLE = 'issue-triager'
 AGENT_KIND = 'triage'
 TRIAGE_BRIEF = (
-    'Triage the untriaged issues of {repository} that lack a field.\n\n'
+    'Triage the issues of {repository} named in this brief.\n\n'
     'Repository: https://github.com/{repository}\n'
-    'Issues: {references}\n\n'
+    'Missing fields: {references}\n'
+    'Revisit: {revisit}\n\n'
     'Read each issue with `agents/repo-owner/scripts/inbox.py item <owner>/<repo>#<N>` and follow '
     '`agents/issue-triager.md`. Fill missing fields only from the issue\'s own text and its '
-    'trusted links, and run `triage.py inbox {repository}` at the end. Never close an issue, '
-    'change a status or project field, or edit the body of an accepted issue whose author is '
-    'outside [trust].\n')
+    'trusted links, ask and hold when a fact is missing, and revisit each old issue as that '
+    'definition says. Run `triage.py inbox {repository}` at the end. Never change a status or '
+    'project field, or edit the body of an accepted issue whose author is outside [trust].\n')
 
 
 def _parse_time(text):
@@ -199,6 +210,24 @@ def triage(round_, passing):
     trusted = None
     triaged_total = 0
     labels = scripts.settings['labels']
+    graph = round_.waiting_graph(scripts)
+    graph_issues = graph.get('issues') if isinstance(graph, dict) else None
+    graph_issues = graph_issues if isinstance(graph_issues, dict) else {}
+    grouped = {}
+    for issue in graph_issues.values():
+        if issue.get('accepted'):
+            grouped.setdefault(issue['repository'], []).append(issue)
+    revisit = {}
+    current = round_.clock()
+    for repository in sorted(grouped):
+        try:
+            old = scripts.triage.old_issues_from_graph(
+                grouped[repository], labels, current, scripts.triage.REVISIT_LIMIT)
+        except scripts.triage.Failure as err:
+            round_.count('triage-failed', f'{repository} {err}')
+            continue
+        if old:
+            revisit[repository] = old
     for repository in sorted(by_repository):
         issues_for = by_repository[repository]
         digest = hashlib.sha256(json.dumps(
@@ -243,7 +272,20 @@ def triage(round_, passing):
             'digest': digest,
             'more': bool(result.get('stopped') or result.get('unread'))}
         round_.save()
-        start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen)
+        start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen,
+                           revisit.pop(repository, ()))
+    for repository in sorted(revisit):
+        if dry:
+            print(f'would revisit {repository}')
+            continue
+        if trusted is None:
+            try:
+                trusted = round_.trust(scripts)
+            except passing.ReadFailed as err:
+                round_.count('triage-failed', f'trust {err}')
+                return
+        start_triage_agent(round_, passing, scripts, repository, {'issues': []}, trusted,
+                           labels, {}, revisit=revisit[repository])
     if triaged_total > 0:
         round_.notes.append(f'triaged {triaged_total}')
 
@@ -267,11 +309,13 @@ def _triage_busy(round_, repository):
     return False
 
 
-def start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen):
+def start_triage_agent(round_, passing, scripts, repository, result, trusted, labels, seen,
+                       revisit=()):
     """Start one `issue-triager` for the accepted untriaged issues `inbox` read that still lack a
-    field. `triage_agents` is written before the start; a timeout keeps it, a failed start rests
-    the repository `HAND_OFF_MINUTES`, and an unchanged issue rests until its `updatedAt` differs
-    from the one its last agent started with, with at least `TRIAGE_AGENT_HOURS` between agents."""
+    field and the repository's revisit issues. `triage_agents` is written before the start; a
+    timeout keeps it, a failed start rests the repository `HAND_OFF_MINUTES`, and an unchanged
+    issue rests until its `updatedAt` differs from the one its last agent started with, with at
+    least `TRIAGE_AGENT_HOURS` between agents."""
     try:
         needed = round_.read(scripts.triage.needs_fields, repository,
                              result.get('issues') or [], labels, trusted)
@@ -280,7 +324,11 @@ def start_triage_agent(round_, passing, scripts, repository, result, trusted, la
         seen['more'] = True
         round_.save()
         return
-    if not needed:
+    field_numbers = {str(issue['number']) for issue in needed}
+    candidates = [(issue, 'field') for issue in needed]
+    candidates += [(issue, 'revisit') for issue in revisit
+                   if str(issue['number']) not in field_numbers]
+    if not candidates:
         return
     if _triage_busy(round_, repository):
         round_.count('triage-busy', repository)
@@ -302,7 +350,7 @@ def start_triage_agent(round_, passing, scripts, repository, result, trusted, la
     started = _parse_time(entry.get('at')) if last and isinstance(entry, dict) else None
     eligible = []
     rested = False
-    for issue in needed:
+    for issue, kind in candidates:
         number = str(issue['number'])
         updated = issue.get('updatedAt')
         if number in last and last[number] == updated:
@@ -311,7 +359,7 @@ def start_triage_agent(round_, passing, scripts, repository, result, trusted, la
                 hours=passing.TRIAGE_AGENT_HOURS):
             rested = True
             continue
-        eligible.append(issue)
+        eligible.append((issue, kind))
     if not eligible:
         if rested:
             seen['more'] = True
@@ -321,14 +369,18 @@ def start_triage_agent(round_, passing, scripts, repository, result, trusted, la
     if root is None:
         return
     issues = {key: value for key, value in last.items()
-              if key in {str(issue['number']) for issue in needed}}
-    for issue in eligible:
+              if key in {str(issue['number']) for issue, _kind in candidates}}
+    for issue, _kind in eligible:
         issues[str(issue['number'])] = issue.get('updatedAt')
     written = {'at': _stamp(now), 'issues': issues}
     memory[repository] = written
     round_.save()
-    references = ' '.join(f"{repository}#{issue['number']}" for issue in eligible)
-    text = TRIAGE_BRIEF.format(repository=repository, references=references)
+    references = ' '.join(f"{repository}#{issue['number']}"
+                          for issue, kind in eligible if kind == 'field') or 'none'
+    revisit_refs = ' '.join(f"{repository}#{issue['number']}"
+                            for issue, kind in eligible if kind == 'revisit') or 'none'
+    text = TRIAGE_BRIEF.format(repository=repository, references=references,
+                               revisit=revisit_refs)
     brief = round_.write_brief(
         'triage--' + repository.replace('/', '--') + '.md', text)
     at = round_.count_start()
