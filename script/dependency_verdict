@@ -205,6 +205,8 @@ BUGS, all of which fail safe:
 - An action pin without a three-part version comment cannot be judged against an alert and answers
   `cannot-be-read`.
 - An action whose release cannot be found falls back to the commit's committer date.
+- A file of another kind, such as a composite `action.yml`, is not read, so an update changing
+  only it answers `cannot-be-read` and an update changing it beside a workflow file ignores it.
 - A `fixes` entry is kept for 30 days in `security_findings.py`.
 
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
@@ -562,6 +564,8 @@ def npm_versions(text):
         if not isinstance(entry, dict) or not isinstance(entry.get('version'), str):
             continue
         name = key.rsplit('node_modules/', 1)[1]
+        if isinstance(entry.get('name'), str) and entry['name']:
+            name = entry['name']
         versions.setdefault(name, set()).add(entry['version'])
 
     def walk(dependencies):
@@ -570,8 +574,11 @@ def npm_versions(text):
         for name, info in dependencies.items():
             if not isinstance(info, dict):
                 continue
+            package = name
+            if isinstance(info.get('name'), str) and info['name']:
+                package = info['name']
             if isinstance(info.get('version'), str):
-                versions.setdefault(name, set()).add(info['version'])
+                versions.setdefault(package, set()).add(info['version'])
             walk(info.get('dependencies'))
 
     walk(data.get('dependencies'))
@@ -593,7 +600,7 @@ def action_version(text):
 
 def action_versions(text):
     pattern = re.compile(
-        r'uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[^@\s]+)?@([^\s#]+)'
+        r'uses:\s*[\'"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[^@\s]+)?@([^\s#\'"]+)[\'"]?'
         r'(?:\s*#\s*v?([0-9][0-9A-Za-z.+-]*))?')
     found = {}
     for line in text.split('\n'):
@@ -618,8 +625,7 @@ def changed_dependencies(owner, repo, base, head, files, run):
             kinds.append((path, 'actions'))
     if not kinds:
         return None
-    old_sets = {}
-    new_sets = {}
+    changes = []
     for path, ecosystem in kinds:
         old_text = file_text(owner, repo, path, base, run)
         new_text = file_text(owner, repo, path, head, run)
@@ -636,18 +642,12 @@ def changed_dependencies(owner, repo, base, head, files, run):
         else:
             old_versions = action_versions(old_text)
             new_versions = action_versions(new_text)
-        for name in set(old_versions) | set(new_versions):
-            key = (ecosystem, name)
-            old_sets.setdefault(key, set()).update(old_versions.get(name, set()))
-            new_sets.setdefault(key, set()).update(new_versions.get(name, set()))
-    changes = []
-    for key in sorted(old_sets.keys() | new_sets.keys()):
-        ecosystem, name = key
-        old = old_sets.get(key, set())
-        new = new_sets.get(key, set())
-        if old != new:
-            changes.append({'ecosystem': ecosystem, 'name': name,
-                            'old': set(old), 'new': set(new)})
+        for name in sorted(set(old_versions) | set(new_versions)):
+            old = old_versions.get(name, set())
+            new = new_versions.get(name, set())
+            if old != new:
+                changes.append({'ecosystem': ecosystem, 'name': name,
+                                'old': set(old), 'new': set(new)})
     return changes
 
 
@@ -1956,6 +1956,30 @@ def security_cases(add):
     add('security, npm age hold',
         run_age(files=('package-lock.json',), contents=npm_contents, alerts_list=[],
                 fetch_map=npm_fetch), (f'hold {t} 2027-01-15 review', 0))
+    npm_alias_base = json.dumps({'packages': {
+        'node_modules/gray-matter': {'version': '1.0.0', 'name': '@11ty/gray-matter'}}})
+    npm_alias_head = json.dumps({'packages': {
+        'node_modules/gray-matter': {'version': '1.1.0', 'name': '@11ty/gray-matter'}}})
+    alias_contents = {('package-lock.json', B): npm_alias_base,
+                      ('package-lock.json', H): npm_alias_head}
+    alias_alert = {'dependency': {'package': {'name': '@11ty/gray-matter',
+                                              'ecosystem': 'npm'}},
+                   'security_vulnerability': {'vulnerable_version_range': '< 1.1.0'}}
+    alias_fetch = {
+        f'{NPM_REGISTRY}/{urllib.parse.quote("@11ty/gray-matter", safe="@")}':
+            {'time': {'1.1.0': '2027-01-08T12:00:00Z'}}}
+    add('security, npm alias ends alert',
+        run_security(files=('package-lock.json',), contents=alias_contents,
+                     alerts_list=[alias_alert], fetch_map=alias_fetch),
+        (f'yes {t} {H}', 0))
+    add('security, npm alias age hold',
+        run_age(files=('package-lock.json',), contents=alias_contents,
+                alerts_list=[], fetch_map=alias_fetch),
+        (f'hold {t} 2027-01-15 review', 0))
+    add('security, npm dependency alias',
+        npm_versions(json.dumps({'dependencies': {
+            'gray-matter': {'version': '1.1.0', 'name': '@11ty/gray-matter'}}})),
+        {'@11ty/gray-matter': {'1.1.0'}})
     old_fetch = {f'{CRATES}/x/1.2.0': {'version': {
         'crate': 'x', 'num': '1.2.0', 'published_by': {'login': 'someone'},
         'trustpub_data': None, 'created_at': '2027-01-01T12:00:00Z'}}}
@@ -1995,6 +2019,18 @@ def security_cases(add):
         run_security(files=(sub_path,), alerts_list=[alert_x],
                      contents={(sub_path, B): base_lock, (sub_path, H): head_lock}),
         (f'yes {t} {H}', 0))
+    b_base = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+              '[[package]]\nname = "z"\nversion = "1.0.0"\n')
+    b_head = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+              '[[package]]\nname = "z"\nversion = "2.0.0"\n')
+    two_contents = {('a/Cargo.lock', B): base_lock, ('a/Cargo.lock', H): head_lock,
+                    ('b/Cargo.lock', B): b_base, ('b/Cargo.lock', H): b_head}
+    add('security, two lock files keep a fix in one',
+        run_security(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
+                     contents=two_contents), (f'yes {t} {H}', 0))
+    add('security, two lock files fix not held',
+        run_age(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
+                contents=two_contents), (f'clear {t}', 0))
     add('security, unread file', run_security(files=('go.sum',), contents={}, alerts_list=[]),
         (f'cannot-be-read {t} {H}', 0))
     add('security, unread file no hold',
@@ -2015,6 +2051,10 @@ def security_cases(add):
     add('security, action version comment',
         action_versions(f'      - uses: github/codeql-action/init@{old_action_sha} # v4.1.2\n'),
         {'github/codeql-action': {('4.1.2', old_action_sha)}})
+    quoted_sha = '0' * 40
+    add('security, quoted action pin',
+        action_versions(f'      - uses: "actions/checkout@{quoted_sha}" # v7.0.0\n'),
+        {'actions/checkout': {('7.0.0', quoted_sha)}})
     base_wf7 = f'      - uses: actions/checkout@{"3" * 40} # v7\n'
     head_wf7 = f'      - uses: actions/checkout@{"4" * 40} # v7\n'
     checkout_alert = {'dependency': {'package': {'name': 'actions/checkout',

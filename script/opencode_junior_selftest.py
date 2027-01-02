@@ -11871,6 +11871,25 @@ sys.exit(1)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(os.path.join(tmp, 'dep-alerts'))
 
+        # 8e: record_security_fix keeps a yes after cannot be read at the same head
+        reset_outputs()
+        reset_security_files()
+        with temp_env(env):
+            record_security_fix('o/r#24', 'a' * 40, 'cannot be read')
+            record_security_fix('o/r#24', 'a' * 40, 'yes')
+            record_security_fix('o/r#24', 'a' * 40, 'yes')
+        with open(os.path.join(state_home, 'security.json'), encoding='utf-8') as f:
+            fixes_after = json.load(f).get('fixes', {})
+        lines_after = read_tmp('executive-message.md').splitlines()
+        expect('capabilities: record_security_fix keeps a yes after cannot be read at the same '
+               'head',
+               ('o/r#24' in fixes_after,
+                fixes_after.get('o/r#24', {}).get('head'),
+                sum('may be a security fix' in line for line in lines_after),
+                sum('is a security fix' in line for line in lines_after)),
+               (True, 'a' * 40, 1, 1))
+        reset_security_files()
+
         # 9: a reviewer brief with its URL after a blank line is still security work
         reset_outputs()
         write_pr(9, labels={'totalCount': 1, 'nodes': [{'name': 'security'}]})

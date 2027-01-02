@@ -5036,14 +5036,16 @@ def record_security_fix(target, head, word):
             security_findings = load_repo_script('security_findings')
             security_findings.record_fix(folder, target, head, now)
             line = f'{at} security: {target} at {head} is a security fix'
+            marker = f'{target} at {head} is a security fix'
         else:
             line = (f'{at} security: {target} at {head} may be a security fix; '
                     'the alerts could not be read')
+            marker = f'{target} at {head} may be a security fix'
         existing = ''
         if os.path.exists(message_path):
             with open(message_path, encoding='utf-8') as handle:
                 existing = handle.read()
-        if not any(f'{target} at {head}' in item for item in existing.splitlines()):
+        if not any(marker in item for item in existing.splitlines()):
             directory = os.path.dirname(message_path)
             if directory and not os.path.isdir(directory):
                 os.makedirs(directory, mode=0o700, exist_ok=True)
