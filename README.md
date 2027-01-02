@@ -1341,6 +1341,8 @@ launches a fresh senior with the waiter's output: the returning senior on `done`
 senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the
 specification, runs the code review, and finishes the lane
 (`agents/tasks/senior-engineer/judge.md`, `agents/tasks/senior-engineer/ready-and-arm.md`).
+A junior that ended at `exit stopped: token ceiling` is taken by the next pass at once, without the
+ten minutes.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -1712,7 +1714,8 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 owner session was lost (`script/orchestrator_lost.py`), the issues whose
 outside wait is over (`script/orchestrator_waits.py`, ahead of every not-started non-urgent issue), a
 senior for each junior that ended and that nobody took in ten minutes, or whose taker started no
-senior within five, the Claude Sonnet senior of each lane that is
+senior within five (a junior that ended at `exit stopped: token ceiling` is taken at once, without
+the ten minutes), the Claude Sonnet senior of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
@@ -2306,13 +2309,21 @@ nothing and says so once on stderr; `probe` has no ceiling, and neither do Claud
 opencode's store does not hold their tokens. Set `session_tokens` under `[budget]` in the host's
 policy file to change it; it is an integer at least 1. `script/opencode_junior status` ends its
 `policy` line with `session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a
-session over the ceiling, with one line that says how many weighted tokens it has used and to mint
-a fresh session for what is left; the stop and refusal lines say `weighted tokens`. After a
+session whose state has `exit stopped: token ceiling` with `session <session> ended at the token
+ceiling; mint a fresh session for what is left`, whatever its weighted total and whether or not a
+ceiling is set; it refuses `continue` and `hand-off` of a session over the ceiling with one line
+that says how many weighted tokens it has used and to mint a fresh session for what is left; the
+stop line and the over-ceiling refusal say `weighted tokens`. `start --session` of a session that
+already has a state file is refused with `session <session> already has a state file`. After a
 junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass starts
 the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
-(`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
-ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
-<session>` and hand off what is left to a fresh junior.
+(`script/orchestrator_idle.py`). The next pass takes a junior's end at `exit stopped: token
+ceiling` at once, without the ten minutes, and starts a returning senior whose brief tells it not
+to continue the junior's session and to mint a fresh junior session with `script/opencode_junior
+mint` and hand what is left to it, with a brief that says what the branch already holds. A
+`continue` hand-off that already waits for a session over the ceiling is refused at each
+`junior-start`: remove it with `script/opencode_junior withdraw <session>` and hand off what is
+left to a fresh junior.
 
 Only a junior is warned: at `CEILING_WARN_PERCENT` (80) percent of the ceiling the launcher writes
 the marker `<cache>/agent_workflow/opencode/sessions/<session>.warn` with `session`, `total`,

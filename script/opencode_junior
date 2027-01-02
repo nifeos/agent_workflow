@@ -1160,9 +1160,15 @@ all its runs, weighed at the Token Pass list-price ratios (input and cache write
 reasoning 4, cache read 0.02). The default 150000000 is about $22.50 at the Token Pass list price.
 The run ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling:
 <total> weighted tokens, over [budget] session_tokens = <ceiling>`, and a detached run records
-`stopped: token ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the
-ceiling are refused with one line that says what it has used and to mint a fresh session for what
-is left; the stop and refusal lines say `weighted tokens`. `probe` has no ceiling, and neither do
+`stopped: token ceiling` with outcome `failed`. `continue` and `hand-off` of a session whose state
+has `exit stopped: token ceiling` are refused with `session <session> ended at the token ceiling;
+mint a fresh session for what is left`, whatever its weighted total and whether or not a ceiling
+is set; one over the ceiling is refused with the line that says what it has used and to mint a
+fresh session for what is left. The stop line and the over-ceiling refusal say `weighted tokens`.
+`return_brief` gives a returning senior `CEILING_INSTRUCTION` instead of `INSTRUCTIONS[word]` when
+the junior ended at the token ceiling, telling it not to continue the session and to mint a fresh
+junior session with `script/opencode_junior mint` and hand what is left to it, with a brief that
+says what the branch already holds. `probe` has no ceiling, and neither do
 Claude Code runs, since opencode's store does not hold their tokens. `status` ends its `policy`
 line with `session_tokens=<n>`, and `script/session_tokens.py` reads the store (`tree_total`).
 Only a junior run (`agent == AGENT`) is warned: at `CEILING_WARN_PERCENT` (80) percent of the
@@ -1174,7 +1180,8 @@ report what is left, and end its turn, so that a fresh junior session can carry 
 Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`, `SESSION_TOKENS_PATH`,
 `load_session_tokens` and `selftest_token_ceiling` are provisional, minted 2026-12-26 (UTC) by
 lane/375-spend-limits. Names `CEILING_WARN` and `CEILING_WARN_PERCENT` are provisional, minted
-2026-12-30 (UTC) in nifeos/agent_workflow#1021.
+2026-12-30 (UTC) in nifeos/agent_workflow#1021. Name `CEILING_INSTRUCTION` is provisional, minted
+2026-12-30 (UTC) in nifeos/agent_workflow#1022.
 
 The launcher also ends a run, of opencode or of Claude Code, that has printed no event
 `FIRST_EVENT_SECONDS` after its start: its log holds no line that is a JSON object. It looks every
@@ -1352,9 +1359,10 @@ while it waits and the ones that are not, another host, a gateway role and a rec
 It also runs the token ceiling over `fake_opencode` and a store that each case writes: the stopped
 foreground start and its child and gateway route, the runs that are not stopped, a run that waits
 at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
-of `continue` and `hand-off`, the policy key and the `policy` line, and the warning marker: at 80
-percent once, none below it, a stale marker removed, another role writing none, and a failed write
-changing nothing.
+of `continue` and `hand-off`, the refusals of a session that ended at the token ceiling, the
+`start --session` refusal of its state file, `return_brief`'s `CEILING_INSTRUCTION`, the policy key
+and the `policy` line, and the warning marker: at 80 percent once, none below it, a stale marker
+removed, another role writing none, and a failed write changing nothing.
 
 It also runs a run that prints no event over `fake_opencode` and a stand-in `claude`: its end, one
 whose first event is late, the hand-off that starts it once more, each refusal of that record, the
@@ -3279,8 +3287,13 @@ def note_claude_login(message, session):
 
 
 def refuse_over_ceiling(session, ceiling):
-    """Raise Failure when the tokens of `session` are over `ceiling`; None refuses nothing.
+    """Raise Failure when the state of `session` has `exit stopped: token ceiling` or when the
+    tokens of `session` are over `ceiling`; None refuses no session over the ceiling.
     Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
+    state = read_state(session_path(session, '.json'))
+    if state is not None and state.get('exit') == TOKEN_CEILING:
+        raise Failure(f'session {session} ended at the token ceiling; '
+                      f'mint a fresh session for what is left')
     if ceiling is None:
         return
     total = load_session_tokens().tree_total(load_provider_hold().store_path(os.environ), session)
@@ -8317,6 +8330,14 @@ INSTRUCTIONS = {
                'junior\'s log or session.',
 }
 
+# Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1022.
+CEILING_INSTRUCTION = (
+    'You are a senior engineer: the junior ended at the token ceiling. Never continue its '
+    'session, which the launcher refuses. Follow "Answer a stop" in agents/senior-engineer.md of '
+    'nifeos/agent_workflow: mint a fresh junior session with script/opencode_junior mint and hand '
+    'what is left to it, with a brief that says what the branch already holds. Do not read the '
+    'junior\'s log or session.')
+
 
 ROLE_INSTRUCTION = ('This {role} session is not a junior: no stop waits for an answer, and this is '
                     'no brief for a senior. Route its end by the row for a session started with '
@@ -8486,8 +8507,11 @@ def return_brief(state, head):
         first = f"{'junior' if junior else role} {state['session']} {word} {state['pull_request']}"
         target = f'Pull request: https://github.com/{owner}/{repo}/pull/{number}'
         if junior:
-            instruction = INSTRUCTIONS[word].format(
-                worktree=state['worktree'], base=show(state['base']), head=show(head))
+            if state.get('exit') == TOKEN_CEILING:
+                instruction = CEILING_INSTRUCTION
+            else:
+                instruction = INSTRUCTIONS[word].format(
+                    worktree=state['worktree'], base=show(state['base']), head=show(head))
         elif state.get('seat_session'):
             instruction = PULL_REQUEST_LANE_INSTRUCTION.format(
                 seat=state['seat_session'], pull_request=state['pull_request'],

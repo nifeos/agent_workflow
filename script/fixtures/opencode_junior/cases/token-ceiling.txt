@@ -27,6 +27,10 @@ token ceiling a continued run is stopped
 token ceiling a detached continued run is stopped
 token ceiling hand-off over the ceiling is refused
 token ceiling hand-off at the ceiling passes
+token ceiling continue of a ceiling end is refused
+token ceiling hand-off of a ceiling end is refused
+token ceiling start of a ceiling end is refused
+token ceiling return brief of a ceiling end
 token ceiling policy defaults to 150000000
 token ceiling policy reads the value
 token ceiling policy refuses zero

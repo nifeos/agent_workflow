@@ -261,7 +261,7 @@ without a read, a body of this fleet removes the key, and a handover back starts
 A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
 it start, after the queued starts and before the sweep; it calls no model and waits for nothing. It
 takes, highest level first, then oldest end, each session of a `junior-engineer` that ended
-between `RETURN_MINUTES` and
+between `RETURN_MINUTES` and `RETURN_HOURS` ago, or at `exit stopped: token ceiling` less than
 `RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark done,
 and that nothing else on this host moves: no live session, the junior's own included, and no queue
 entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
@@ -1317,7 +1317,7 @@ START_SECONDS = 300
 # `stable_worktree` gets as long
 STOP_SECONDS = 30
 # how old an ended junior must be for a pass to take it: the ten minutes leave the end to whoever
-# runs the waiter
+# runs the waiter; a junior that ended at the token ceiling is taken at once, without the ten minutes
 RETURN_MINUTES = 10
 # how old an ended junior may be for a pass to take it, and how old a released end may get before
 # the pass gives the owner back
@@ -3083,7 +3083,8 @@ def ended_juniors(junior, module, state, memory, now):
         entry = return_entry(memory, each)
         age = age_of(ended)
         followed = entry is not None and entry['step'] in FOLLOWED
-        if age < datetime.timedelta(minutes=RETURN_MINUTES):
+        if (each.get('exit') != junior.TOKEN_CEILING
+                and age < datetime.timedelta(minutes=RETURN_MINUTES)):
             continue
         # a released lane is followed until somebody writes its line, however old the end gets
         if not followed and age > datetime.timedelta(hours=RETURN_HOURS):
@@ -15555,6 +15556,16 @@ def selftest(junior, module, chosen_part):
                 expect('return brief may arm', got, want)
 
                 with scratch():
+                    state = ended(minutes=1, exit=junior.TOKEN_CEILING)
+                    r = passed(returning(), Pulls(state))
+                    brief = contents(returns_brief())
+                    expect('return brief of a ceiling end',
+                           (brief, 'script/opencode_junior mint' in brief,
+                            'Never continue its session' in brief, len(seniors(r))),
+                           (junior.return_brief(state, 'def') + '\n' + may_arm + '\n',
+                            True, True, 1))
+
+                with scratch():
                     state = ended()
                     gh = Pulls().open(state, body=body_of(state['owner'], fleet='elsewhere'))
                     r = passed(returning(), gh)
@@ -15599,6 +15610,11 @@ def selftest(junior, module, chosen_part):
                 expect('return waits ten minutes',
                        [ends(minutes=9), ends(minutes=10), ends(minutes=24 * 60),
                         ends(minutes=25 * 60)], [(0, 0), (1, 1), (1, 1), (0, 0)])
+
+                expect('return takes a ceiling end at once',
+                       [ends(minutes=1, exit=junior.TOKEN_CEILING), ends(minutes=1, exit=1),
+                        ends(minutes=25 * 60, exit=junior.TOKEN_CEILING)],
+                       [(1, 1), (0, 0), (0, 0)])
 
                 expect('return which ends',
                        [ends(agent='senior-engineer'), ends(status='stale'),

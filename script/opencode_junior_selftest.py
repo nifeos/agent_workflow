@@ -6308,7 +6308,9 @@ def selftest_provider_5(expect):
 def selftest_token_ceiling(expect):
     """The token ceiling (#375): a stopped run and its child and gateway route, the runs that are
     not stopped, a waiting run, a signal, a detached run, the refusals of `continue` and
-    `hand-off`, the policy key and the `policy` line. It also checks the warning marker: at 80
+    `hand-off`, the refusals of a session that ended at the token ceiling, the `start --session`
+    refusal of its state file, `return_brief`'s `CEILING_INSTRUCTION`, the policy key and the
+    `policy` line. It also checks the warning marker: at 80
     percent once, none below it, a stale marker removed, another role writing none, and a failed
     write changing nothing. No model, no network."""
     window = 'Your Vercel Token Pass 5-hour limit is used up. Try again later.'
@@ -6761,6 +6763,27 @@ def selftest_token_ceiling(expect):
                 os.environ.pop('FAKE_OPENCODE_SAY', None)
             expect('token ceiling continue at the ceiling passes', (failure, code), (None, 0))
 
+            ceiling_session = 'ses_' + f'{next(counts[0]):026x}'
+            write_state(session_path(ceiling_session, '.json'),
+                        {'session': ceiling_session, 'model': FLASH, 'status': 'ended',
+                         'exit': TOKEN_CEILING})
+            with open(session_path(ceiling_session, '.json'), 'rb') as f:
+                ceiling_state = f.read()
+            build_store([(ceiling_session, None, {'input': 500})])
+            orchestrator_before = (open(state_file, 'rb').read()
+                                   if os.path.exists(state_file) else None)
+            failure, code = failure_of(lambda: run_continue(continue_args(ceiling_session)))
+            orchestrator_after = (open(state_file, 'rb').read()
+                                  if os.path.exists(state_file) else None)
+            ceiling_message = (f'session {ceiling_session} ended at the token ceiling; '
+                               f'mint a fresh session for what is left')
+            none_failure, _ = failure_of(lambda: refuse_over_ceiling(ceiling_session, None))
+            expect('token ceiling continue of a ceiling end is refused',
+                   (failure, code, open(session_path(ceiling_session, '.json'), 'rb').read()
+                    == ceiling_state, orchestrator_after == orchestrator_before,
+                    os.path.exists(session_path(ceiling_session, HAND_OFF)), none_failure),
+                   (ceiling_message, None, True, True, False, ceiling_message))
+
             def passes_the_ceiling(*extra):
                 """Continue a session that is under the ceiling at the start and over it at the
                 first look of the watch, with the words `extra`: what `capture` returns."""
@@ -6799,7 +6822,7 @@ def selftest_token_ceiling(expect):
                    (code, (state or {}).get('status'), (state or {}).get('exit')),
                    (0, 'ended', TOKEN_CEILING))
 
-            def hand_off_case(total):
+            def hand_off_case(total, exit=None):
                 caller = 'ses_' + f'{next(counts[0]):026x}'
                 senior_agent = ids.mint(ledger, None, 'opencode', handle=caller, model=FLASH,
                                         agent_type='senior-engineer')
@@ -6812,9 +6835,11 @@ def selftest_token_ceiling(expect):
                         'session': caller, 'owner': 'none', 'lane': 'lane-x',
                         'started': utc_now(), 'heartbeat': utc_now(), 'pid': 20}],
                         'queue': [], 'last_prune': None})
-                    write_state(session_path(junior, '.json'),
-                                {'session': junior, 'status': 'ended',
-                                 'pull_request': 'o/r#1', 'worktree': tree, 'model': FLASH})
+                    junior_state = {'session': junior, 'status': 'ended',
+                                    'pull_request': 'o/r#1', 'worktree': tree, 'model': FLASH}
+                    if exit is not None:
+                        junior_state['exit'] = exit
+                    write_state(session_path(junior, '.json'), junior_state)
                     build_store([(junior, None, {'input': total})])
                     table = {1: (0, ['/sbin/init']),
                              20: (1, ['python3', 'script/opencode_junior', 'start', '/w', '/b']),
@@ -6862,6 +6887,37 @@ def selftest_token_ceiling(expect):
             expect('token ceiling hand-off at the ceiling passes',
                    (failure, code, out.strip(), exists),
                    (None, 0, f'WAITING junior-start {junior} on o/r#1', True))
+
+            failure, code, out, exists, unchanged, same, junior = hand_off_case(
+                500, exit=TOKEN_CEILING)
+            message = (f'session {junior} ended at the token ceiling; '
+                       f'mint a fresh session for what is left')
+            expect('token ceiling hand-off of a ceiling end is refused',
+                   (failure, code, out, exists, unchanged, same),
+                   (message, None, '', False, True, True))
+
+            start_session = 'ses_' + f'{next(counts[0]):026x}'
+            write_state(session_path(start_session, '.json'),
+                        {'session': start_session, 'model': FLASH, 'status': 'ended',
+                         'exit': TOKEN_CEILING})
+            args = parse(['start', tmp, brief, '--session', start_session, '--timeout', '60'])[1]
+            failure, code = failure_of(lambda: run_start(args))
+            expect('token ceiling start of a ceiling end is refused',
+                   (failure, code),
+                   (f'session {start_session} already has a state file', None))
+
+            brief_session = 'ses_' + f'{next(counts[0]):026x}'
+            brief_state = {'session': brief_session, 'agent': AGENT, 'status': 'ended',
+                           'exit': TOKEN_CEILING, 'summary': '', 'owner': 'opencode@h/x',
+                           'pull_request': 'o/r#1', 'worktree': tree, 'branch': 'lane/x',
+                           'base': 'abc', 'runs': 1, 'model': FLASH}
+            text = return_brief(brief_state, 'head')
+            expect('token ceiling return brief of a ceiling end',
+                   (CEILING_INSTRUCTION in text, 'Never continue its session' in text,
+                    'script/opencode_junior mint' in text,
+                    text.split('\n', 1)[0], outcome(brief_state)),
+                   (True, True, True,
+                    f'junior {brief_session} failed o/r#1', 'failed'))
 
             def error_of(thunk):
                 try:
