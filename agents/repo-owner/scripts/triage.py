@@ -436,12 +436,12 @@ BUGS.
 27. `result['issues']` is the list before `inbox` labelled any of it.
 28. An acceptance read that keeps failing makes its repository be read at every pass, since
     `result['unread']` keeps its `triage_seen` entry `more` true.
-30. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
+29. A settlement whose release comment lands and whose `--remove-assignee` then fails leaves the
     issue assigned with no standing claim; nothing retries it, so it raises the `claimed` alarm and
     that alarm's engineer unassigns it. Any other failed write leaves the claim standing and the
     next pass retries.
-31. A merged closing pull request that left the issue open holds the claim.
-32. A claim with no pull request names no fleet, so any fleet's pass may release it.
+30. A merged closing pull request that left the issue open holds the claim.
+31. A claim with no pull request names no fleet, so any fleet's pass may release it.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
