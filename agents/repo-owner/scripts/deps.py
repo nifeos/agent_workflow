@@ -104,11 +104,10 @@ are all that refuses the issue and each is in a repository of a trusted organiza
 An open blocker, not prose, drops an old issue that stays open. `read_refusals_of` gives the same
 pairs for a list of numbers as a dict from each number to its pairs, 20 in one call; a call that
 raises `Failure` is cut in halves down to single reads, and a failed read raises, so no number is
-missing from the dict.
-`read_refusals_many` reads a mapping of repository to numbers in one query per 100 issue aliases
-(`refusals_multi_query`) and returns `{repo: {number: pairs}}`, cutting a failed query in halves
-(`refusals_many_from`).
-A group of 20 whose every call fails costs five calls, one after the other, before it raises.
+missing from the dict. A group of 20 whose every call fails costs five calls, one after the other,
+before it raises. `read_refusals_many` does the same for a mapping of repository to numbers, as
+`{repo: {number: pairs}}`: one query (`refusals_multi_query`, read back by `refusals_many_from`)
+per 100 issue aliases across repositories, cut in halves when it fails.
 Name: `migrate-pending`, `migrate_pending`, `pending_repositories` and `REPOSITORY` are provisional,
 minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 Name: `refusals_multi_query`, `refusals_many_from`, `read_refusals_many`,
@@ -2737,6 +2736,52 @@ def selftest_body():
                              trusted=trusted)
     cases.append(('read_refusals_many with no repositories makes no call',
                   (got, empty_calls), ({}, [])))
+    trust_calls = []
+    loaded_calls = []
+    saved_load_trust = trust.load_trust
+
+    def loaded_load_trust(*args, **kwargs):
+        trust_calls.append(args)
+        return trusted
+
+    def loaded_run(*args):
+        loaded_calls.append(args)
+        if any(arg.startswith('number=') for arg in args):
+            return json.dumps({'data': {'repository': {'issue': answer()}}})
+        query = next(arg[6:] for arg in args if arg.startswith('query='))
+        data = {}
+        for alias, _owner, _name, text in multi_blocks(query):
+            data[alias] = {
+                f'i{int(number)}': answer()
+                for _alias, number in re.findall(
+                    r'i(\d+):issue\(number:(\d+)\)\{\.\.\.refusals\}', text)}
+        return json.dumps({'data': data})
+
+    try:
+        trust.load_trust = loaded_load_trust
+        loaded_many = read_refusals_many({'o/a': [1, 2]}, run=loaded_run)
+        loaded_slice = read_refusals_many_slice([('o/a', 1)], loaded_run)
+    finally:
+        trust.load_trust = saved_load_trust
+    cases.append((
+        'read_refusals_many loads the trust lists when none are given',
+        (loaded_many, loaded_slice, len(trust_calls), len(loaded_calls)),
+        (read_refusals_many({'o/a': [1, 2]}, run=loaded_run, trusted=trusted),
+         read_refusals_many_slice([('o/a', 1)], loaded_run, trusted=trusted),
+         2, 2)))
+    not_json_calls = []
+
+    def not_json_run(*args):
+        not_json_calls.append(args)
+        if any(arg.startswith('number=') for arg in args):
+            return json.dumps({'data': {'repository': {'issue': answer()}}})
+        return 'not json'
+
+    got = error_of(lambda: read_refusals_many(
+        {'o/a': [1, 2]}, run=not_json_run, trusted=trusted))
+    cases.append(('read_refusals_many reads singly after an answer that is not JSON',
+                  (got, len(not_json_calls)),
+                  ({'o/a': {1: [], 2: []}}, 3)))
 
     reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               '..', '..', '..', 'script', 'gh_reads.py')
