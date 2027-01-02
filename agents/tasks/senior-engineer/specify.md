@@ -80,7 +80,7 @@
    Claude models run under Claude Code. Any other reviewer on
    Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
-   nifeos/agent_workflow, with a 3600000 ms tool timeout, run
+   nifeos/agent_workflow, in one foreground shell call with a 3600000 ms tool timeout, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
    pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
    with a waiter on the reviewer's exit. In a Flash session a call that exits 76 has not finished:
