@@ -96,8 +96,9 @@ seats_max = 4
 # key refuses the file ("unknown key").
 # start_blockers_in_seat_skip = false
 
-# The most weighted input-equivalent tokens that one opencode session and the sessions below it
-# may use before the launcher ends the run and refuses to continue it; 150000000 when absent.
+# The most weighted input-equivalent tokens that one opencode session with the sessions below it,
+# or one Claude Code session, may use; the launcher ends either run over it and refuses continue
+# and hand-off for an opencode session only; 150000000 when absent.
 # The weights are input and cache write 1, output and reasoning 4, cache read 0.02; 150000000 is
 # about $22.50 at the Token Pass list price. A checkout older than this
 # section refuses the whole file ("unknown section"), so add it only once every checkout on the

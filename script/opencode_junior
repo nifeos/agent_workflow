@@ -1139,21 +1139,26 @@ also prints, after the `provider` line, `scratch <folder> size=<n>M running=<n> 
 the scratch root and its size on disk and its running, kept and dead folders. `status --line` does
 not change.
 
-The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
-weighted input-equivalent tokens, 150000000 when the policy does not set it: the input, output,
-reasoning, cache read and cache write tokens of the session and of every session below it, over
-all its runs, weighed at the Token Pass list-price ratios (input and cache write 1, output and
-reasoning 4, cache read 0.02). The default 150000000 is about $22.50 at the Token Pass list price.
+The launcher also ends an opencode run or a Claude Code run whose session has used more than
+`[budget] session_tokens` weighted input-equivalent tokens, 150000000 when the policy does not set
+it: the input, output, reasoning, cache read and cache write tokens of the session and of every
+session below it, over all its runs, weighed at the Token Pass list-price ratios (input and cache
+write 1, output and reasoning 4, cache read 0.02). For an opencode run it reads opencode's store;
+for a Claude Code run it reads the session transcript `~/.claude/projects/<project>/<uuid>.jsonl`,
+counting each distinct assistant `message.id` once (a transcript writes one record per content
+block, and all records of a message carry the same final usage) and weighing the four counts by
+the same ratios. The default 150000000 is about $22.50 at the Token Pass list price.
 The run ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling:
 <total> weighted tokens, over [budget] session_tokens = <ceiling>`, and a detached run records
 `stopped: token ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the
 ceiling are refused with one line that says what it has used and to mint a fresh session for what
-is left; the stop and refusal lines say `weighted tokens`. `probe` has no ceiling, and neither do
-Claude Code runs, since opencode's store does not hold their tokens. `status` ends its `policy`
-line with `session_tokens=<n>`, and `script/session_tokens.py` reads the store (`tree_total`).
-Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`, `SESSION_TOKENS_PATH`,
-`load_session_tokens` and `selftest_token_ceiling` are provisional, minted 2026-12-26 (UTC) by
-lane/375-spend-limits.
+is left; the stop and refusal lines say `weighted tokens`. A store or transcript that cannot be
+read stops nothing and prints one line on stderr. `probe` has no ceiling. `status` ends its
+`policy` line with `session_tokens=<n>`, and `script/session_tokens.py` reads the store
+(`tree_total`). Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`,
+`SESSION_TOKENS_PATH`, `load_session_tokens` and `selftest_token_ceiling` are provisional, minted
+2026-12-26 (UTC) by lane/375-spend-limits. `claude_transcript_path` and `claude_token_total` are
+provisional, minted 2027-01-02 (UTC) by lane/1124-claude-run-token-ceiling.
 
 The launcher also ends a run, of opencode or of Claude Code, that has printed no event
 `FIRST_EVENT_SECONDS` after its start: its log holds no line that is a JSON object. It looks every
@@ -1331,7 +1336,9 @@ while it waits and the ones that are not, another host, a gateway role and a rec
 It also runs the token ceiling over `fake_opencode` and a store that each case writes: the stopped
 foreground start and its child and gateway route, the runs that are not stopped, a run that waits
 at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
-of `continue` and `hand-off`, the policy key and the `policy` line.
+of `continue` and `hand-off`, the policy key and the `policy` line. It also checks a Claude
+transcript counts each message once and one that is absent, and runs a Claude Code senior stopped
+over the ceiling and one that finishes under it.
 
 It also runs a run that prints no event over `fake_opencode` and a stand-in `claude`: its end, one
 whose first event is late, the hand-off that starts it once more, each refusal of that record, the
@@ -1372,9 +1379,13 @@ started. While a queued start
 with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
-time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
-have no ceiling since their tokens are not in opencode's store. The ceiling weighs every model and
-host by the Token Pass ratios, so its dollar cost holds for the Token Pass only.
+time; a store that cannot be read stops nothing and prints one line on stderr. The Claude Code
+ceiling is read from the session transcript every `WATCH_SECONDS`, so a run can pass it by what it
+uses in that time, and a transcript that cannot be read stops nothing and prints one line on
+stderr. At the default `session_tokens` the ceiling is a distant bound for a Claude Code run; the
+largest of 1,274 Claude senior sessions up to 2027-01-02 used under 1 percent of it, so a helper
+Claude senior that loops and keeps printing can hold its slot for days. The ceiling weighs every
+model and host by the Token Pass ratios, so its dollar cost holds for the Token Pass only.
 A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
 nobody, each run ends so, and a pass reads nothing of the provider from it. For up to
 `EVIDENCE_HOURS` after the last answered run the credit word stays `answers`, so an outage can take
@@ -3614,14 +3625,66 @@ def claude_project_name(worktree):
     return [re.sub(r'[^A-Za-z0-9]', '-', path) for path in paths]
 
 
+def claude_transcript_path(uuid_value, worktree):
+    """The path `~/.claude/projects/<project>/<uuid>.jsonl` for the first project folder name of
+    `worktree` where it is a regular file, else None. Name: provisional, minted 2027-01-02 (UTC)
+    by lane/1124-claude-run-token-ceiling."""
+    projects = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
+    for name in claude_project_name(worktree):
+        path = os.path.join(projects, name, uuid_value + '.jsonl')
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def claude_transcript(uuid_value, worktree):
     """Whether `~/.claude/projects/<project>/<uuid>.jsonl` is a regular file for a project folder
     name of `worktree`. Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
-    projects = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
-    for name in claude_project_name(worktree):
-        if os.path.isfile(os.path.join(projects, name, uuid_value + '.jsonl')):
-            return True
-    return False
+    return claude_transcript_path(uuid_value, worktree) is not None
+
+
+def claude_token_total(path):
+    """The weighted input-equivalent tokens of a Claude Code transcript at `path`, or None when
+    `path` is None or cannot be read. Each distinct assistant `message.id` counts once, since a
+    transcript writes one record per content block and all records of a message carry the same
+    final usage; a record without a string `message.id` counts once. Name: provisional, minted
+    2027-01-02 (UTC) by lane/1124-claude-run-token-ceiling."""
+    if path is None:
+        return None
+    seen = set()
+    sums = {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0}
+    fields = (('input', 'input_tokens'), ('output', 'output_tokens'),
+              ('cache_read', 'cache_read_input_tokens'),
+              ('cache_write', 'cache_creation_input_tokens'))
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except (TypeError, ValueError, RecursionError):
+                    continue
+                if not isinstance(record, dict) or record.get('type') != 'assistant':
+                    continue
+                message = record.get('message')
+                if not isinstance(message, dict):
+                    continue
+                usage = message.get('usage')
+                if not isinstance(usage, dict):
+                    continue
+                message_id = message.get('id')
+                if isinstance(message_id, str) and message_id:
+                    if message_id in seen:
+                        continue
+                    seen.add(message_id)
+                for key, field in fields:
+                    value = usage.get(field)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        sums[key] += value
+    except OSError:
+        return None
+    return load_session_tokens().weighted_total(input=sums['input'], output=sums['output'],
+                                                cache_read=sums['cache_read'],
+                                                cache_write=sums['cache_write'])
 
 
 def refuse_resume(ids, resume, worktree, model):
@@ -4518,7 +4581,8 @@ def claude_declined(obj):
             and obj.get('stop_reason') == 'refusal')
 
 
-def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None):
+def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None,
+               ceiling=None):
     """Run one Claude Code session, a reviewer or a Claude senior, and return what `run_junior`
     returns: `(text, exit code, code)`.
 
@@ -4527,7 +4591,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     built-in ones, and is given the `project_instructions` of the folder in a file, since with those
     settings it reads none itself. The prompt goes to an unnamed temporary file on standard input,
     so it is in no argument list. A senior and a reviewer both use `claude_session_id(session)` as
-    their `--session-id`, and `--resume` continues that UUID; `claude_tools` gives the tools. A run
+    their `--session-id`, and `--resume` continues that UUID; `claude_tools` gives the tools. With
+    `ceiling`, the run is ended when the session's transcript passes it. A run
     Claude Code ended before its first turn is a refused start, since it wrote no review:
     `script/review_wait` then prints `review-refused` and the wait stands. An exit 0 whose output
     has no standing result object (`claude_log`) is a run without a review, not a refused start. A
@@ -4562,6 +4627,24 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
                               for path in files))
         command += ['--append-system-prompt-file', given]
     silent = []
+    over_ceiling = []
+    watch = None
+    if ceiling is not None:
+        warned = []
+
+        def watch():
+            path = claude_transcript_path(claude_id, worktree)
+            total = None if path is None else claude_token_total(path)
+            if total is None:
+                if not warned:
+                    warned.append(True)
+                    print(f'opencode_junior: the tokens of {session} cannot be read; no token '
+                          f'ceiling holds', file=sys.stderr)
+                return False
+            if total > ceiling:
+                over_ceiling.append(total)
+                return True
+            return False
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
         stdin.write(prompt)
         stdin.seek(0)
@@ -4570,8 +4653,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         with run_scratch(session) as scratch:
             env = dict(claude_env(worktree), TMPDIR=scratch.path, CLAUDE_CODE_TMPDIR=scratch.path)
             code, interrupted, log, err = run_child([*scope, *command], worktree, env, timeout,
-                                                    stdin=stdin, paths=paths, silent=silent)
+                                                    stdin=stdin, paths=paths, silent=silent,
+                                                    watch=watch)
     over = interrupted is None and ended_by_memory(unit, code)
+    over_tokens = interrupted is None and bool(over_ceiling)
     obj, limit = claude_log(log)
     # before any refusal, so that a refused run records too
     keep_claude_reading(limit, started)
@@ -4586,7 +4671,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         signum = -code
     else:
         signum = None
-    if obj is None and code != 0 and not timed_out and signum is None and not over:
+    if obj is None and code != 0 and not timed_out and signum is None and not over \
+            and not over_tokens:
         detail = collapse(last_line(err) or f'exit {code}')
         message = (f'cannot resume Claude Code session {claude_id}: {detail}'
                    if resume is not None else f'{NOT_STARTED}{who}: {detail}')
@@ -4595,7 +4681,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         if any(event.get('type') in ('assistant', 'user') for event in read_events(log)):
             failure.worked = True
         raise failure
-    if not declined and not claude_started(obj):
+    if not declined and not claude_started(obj) and not over_tokens:
         detail = collapse(obj.get('result') or last_line(err) or f'exit {code}')
         message = (f'cannot resume Claude Code session {claude_id}: {detail}'
                    if resume is not None else f'{NOT_STARTED}{who}: {detail}')
@@ -4605,14 +4691,20 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
                                       for event in read_events(log)):
             failure.worked = True
         raise failure
-    if signum is not None:
+    if over_tokens:
+        exit_code = 1
+    elif signum is not None:
         exit_code = 128 + signum
     elif obj is None or timed_out or obj.get('is_error'):
         exit_code = 1
     else:
         exit_code = code
-    header = [f'session {session}', f'exit {exit_code}', f'log {log}', claude_models(obj),
+    exit_line = TOKEN_CEILING if over_tokens else exit_code
+    header = [f'session {session}', f'exit {exit_line}', f'log {log}', claude_models(obj),
               claude_usage(obj)]
+    if over_tokens:
+        header.append(f'error token-ceiling: {over_ceiling[0]} weighted tokens, over [budget] '
+                      f'session_tokens = {ceiling}')
     if over:
         header.append(f'error memory-limit: {memory_story(memory)}')
     elif declined:
@@ -4630,7 +4722,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
             said += f'; fallback {fallback}'
     own = result if isinstance(result, str) else ''
     text = '\n'.join(header) + '\n\n' + (said + '\n\n' + own if declined else own)
-    return text, exit_code, exit_code
+    return text, exit_code, TOKEN_CEILING if over_tokens else exit_code
 
 
 def step_line(state):
@@ -6152,11 +6244,11 @@ def start_run(args, admitted, held):
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
     if model in CLAUDE_CODE_MODELS:
-        flash, override, ceiling, seconds = None, None, None, 0
+        flash, override, seconds = None, None, 0
     else:
         flash, override = flash_override(orchestrator, model)
-        ceiling = token_ceiling(orchestrator)
         seconds = call_seconds(orchestrator)
+    ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
     if admitted is None and flash is not None:
         refuse_held(orchestrator, flash)
@@ -6338,7 +6430,8 @@ def start_run(args, admitted, held):
                     if model in CLAUDE_CODE_MODELS:
                         text, exit_code, code = run_claude(binary, args.worktree, session, model,
                                                            role, prompt, args.timeout,
-                                                           memory=memory, resume=resume)
+                                                           memory=memory, resume=resume,
+                                                           ceiling=ceiling)
                     else:
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
@@ -6396,7 +6489,7 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
-                              memory=memory, resume=resume)
+                              memory=memory, resume=resume, ceiling=ceiling)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
                           host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
                           resets_timeout=helper)
