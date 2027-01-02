@@ -280,7 +280,9 @@ runs it and since when, both null while it waits), `detached` (true while a shor
 review goes on, with `pid` the launcher of the session that waits for it), `resume` (the session id
 the first call continues), `why` (the reason of the first call's model decision), `kind_line` (the
 `Review kind:` line of a final brief's first call), `said` (the fallback line that the delivered
-review must hold), `failures`, `failed_at` (when it failed),
+review must hold), `added` (true when the first call created the entry and the review has not moved
+model or tried, so a refusal drops it), `began` (a UTC time string: the start of the first short
+run, from which the timeout and review search count), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
 the capability, a non-empty string while the review waits for a model; `model` is null then),
 `tried` (the list of entry keys already run for this review), `rest_until` (a UTC time string
@@ -328,9 +330,9 @@ minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 
 lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
 (UTC) by lane/858-capability-models; `week_reason`, `set_week_reasons` and `clear_week_reasons`,
 minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
-Name: provisional, `detached`, `resume`, `why`, `kind_line` and `said`, the `adopt` parameter of
-`hold_review` and the `holder` parameter of `return_review`, minted 2027-01-02 (UTC) by
-lane/835-review-wait-short-wait in nifeos/agent_workflow#835.
+Name: provisional, `detached`, `resume`, `why`, `kind_line`, `said`, `added` and `began`, the
+`adopt` parameter of `hold_review` and the `holder` parameter of `return_review`, minted
+2027-01-02 (UTC) by lane/835-review-wait-short-wait in nifeos/agent_workflow#835.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
