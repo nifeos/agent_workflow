@@ -9,9 +9,11 @@ shell and subagent call, the executive guard before every tool call of the execu
 check that each refuses what its script refuses, and that a plugin which cannot run refuses the
 call. It also checks the time-limit warning context hook: a marker under the scratch cache, the
 warning appended on each context event, and an absent, malformed, wrong-session or wrong-type
-marker adding nothing. It runs the plugins through script/fixtures/rule_hook/driver.mjs, on this
-checkout's plugins and scripts, and on a copy of each plugin beside a stand-in script. The commands
-a case names are only text: nothing runs them.
+marker adding nothing. It also checks the token-ceiling warning context hook: a marker under the
+scratch cache, the warning appended on each context event, and an absent, malformed or
+other-session marker adding nothing. It runs the plugins through script/fixtures/rule_hook/driver.mjs,
+on this checkout's plugins and scripts, and on a copy of each plugin beside a stand-in script. The
+commands a case names are only text: nothing runs them.
 
 The plugin is TypeScript and the test adds no dependency. It takes the first of these that runs a
 small TypeScript file it writes itself: `node` on PATH (22.18 or later strips the types by itself),
@@ -153,8 +155,8 @@ def ledger_parent_line(result, folder):
 
 
 def runs(tmp):
-    """Each driver run: its folder, the plugin, the pairs, the context events (or None), and its
-    cases. A case is a label, what it wants, and a check of the run's results."""
+    """Each driver run: its folder, the plugin, the pairs, the contexts and its cases. A case is a
+    label, what it wants, and a check of the run's results."""
     real = ROOT / PLUGIN
     yield (tmp / 'status', real, [STATUS], None, [
         ('git status goes through', 'it allowed, its input unchanged',
@@ -283,13 +285,56 @@ def runs(tmp):
         exec_folder = tmp / f'executive-{folder}'
         exec_plugin = stand_in(exec_folder, script, mode, plugin=EXECUTIVE_PLUGIN,
                                program=Path('script', 'executive_guard'))
-        yield (exec_folder, exec_plugin, [['shell', {'command': 'git status'}, 'executive']], None, [
-            (f'executive {label}', f'refused with a message that begins {EXECUTIVE_NOT_RUN!r}',
-             lambda r, _: all(refused(x, EXECUTIVE_NOT_RUN) for x in r))])
+        yield (exec_folder, exec_plugin, [['shell', {'command': 'git status'}, 'executive']], None,
+               [
+                   (f'executive {label}', f'refused with a message that begins {EXECUTIVE_NOT_RUN!r}',
+                    lambda r, _: all(refused(x, EXECUTIVE_NOT_RUN) for x in r))])
     folder = tmp / 'exit-2'
     yield (folder, stand_in(folder, 'echo why >&2\nexit 2'), [STATUS, SUBAGENT], None, [
         ('a hook that exits 2', "both refused with exactly 'why'",
          lambda r, _: all(x['ok'] is False and x.get('message') == 'why' for x in r))])
+    folder = tmp / 'context'
+    sessions = folder / 'cache' / 'agent_workflow' / 'opencode' / 'sessions'
+    sessions.mkdir(parents=True)
+    (sessions / 'ses_valid.warn').write_text(
+        '{"session": "ses_valid", "total": 800, "ceiling": 1000, '
+        '"at": "2027-01-02T00:00:00Z"}', encoding='utf-8')
+    (sessions / 'ses_bad.warn').write_text('not json', encoding='utf-8')
+    (sessions / 'ses_types.warn').write_text(
+        '{"total": "800", "ceiling": 1000}', encoding='utf-8')
+    (sessions / 'ses_other.warn').write_text(
+        '{"session": "ses_other", "total": 800, "ceiling": 1000, '
+        '"at": "2027-01-02T00:00:00Z"}', encoding='utf-8')
+    base = [{'role': 'user', 'content': [{'type': 'text', 'text': 'hello'}]}]
+    base2 = [{'role': 'user', 'content': [{'type': 'text', 'text': 'hello again'}]}]
+    warning = ('This session has used 800 of 1000 weighted tokens, and the launcher ends it above '
+               'that. Start no new work or gate. Commit and push now, report what is left, and end '
+               'your turn, so that a fresh junior session can carry on.')
+    warned = {'role': 'user', 'content': [{'type': 'text', 'text': warning}]}
+    contexts = [
+        {'sessionID': 'ses_none', 'messages': base},
+        {'sessionID': 'ses_valid', 'messages': base},
+        {'sessionID': 'ses_valid', 'messages': base2},
+        {'sessionID': 'ses_bad', 'messages': base},
+        {'sessionID': 'ses_types', 'messages': base},
+        {'sessionID': 'ses_missing', 'messages': base},
+    ]
+
+    def context_case(index, session, messages):
+        return (f'context {session} {index}', 'the context hook result',
+                lambda r, _: r[index].get('context') is True
+                and r[index].get('sessionID') == session
+                and r[index].get('messages') == messages
+                and 'error' not in r[index])
+
+    yield (folder, real, [], contexts, [
+        context_case(0, 'ses_none', base),
+        context_case(1, 'ses_valid', base + [warned]),
+        context_case(2, 'ses_valid', base2 + [warned]),
+        context_case(3, 'ses_bad', base),
+        context_case(4, 'ses_types', base),
+        context_case(5, 'ses_missing', base),
+    ])
 
 
 def main():

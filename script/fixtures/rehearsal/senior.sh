@@ -1,13 +1,10 @@
 #!/bin/sh
-# One senior-engineer lane, <owner>/<repo> <N> [<N>...], as a model would run it, up to the merge,
-# or up to a refused final review when REHEARSAL_REVIEW is set. The first <N> names the lane; the
-# others are the rest of its bundle.
+# One senior-engineer lane, <owner>/<repo> <N>, as a model would run it, up to the merge,
+# or up to a refused final review when REHEARSAL_REVIEW is set.
 set -eu
 
 REPO=$1
-shift
-N=$1
-ISSUES=$*
+N=$2
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 # rehearsal: the directory the session started in, as a model reads it
 ROOT=$(pwd)
@@ -34,10 +31,8 @@ BODY="$OUT/senior-$N.body"
 {
     printf '**Lane:** `%s` · **Fleet:** `%s` · **Owner:** `%s` since %s\n\n' \
         "$BRANCH" "$HOST" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"
-    # from agents/repo-owner.md: Its pull request has one `Closes #<N>` line for each
-    for ISSUE in $ISSUES; do
-        printf 'Closes #%s\n' "$ISSUE"
-    done
+    # from skills/writing/one-piece.md: `Closes #N`
+    printf 'Closes #%s\n' "$N"
 } > "$BODY"
 
 # rehearsal: the lane opens its pull request as a draft, as its definition does
@@ -46,7 +41,7 @@ gh pr create -R "$REPO" --draft --head "$BRANCH" \
     > "$OUT/pr-create-$N" 2>&1
 PR=$(sed -n 's#.*/pull/##p' "$OUT/pr-create-$N" | head -1)
 
-# rehearsal: the lane stays in flight until the seat or the scenario lets it go on
+# rehearsal: the lane stays in flight until the scenario lets it go on
 end=$(($(date +%s) + 120))
 while [ ! -e "$REHEARSAL_DIR/go/all" ] && [ ! -e "$REHEARSAL_DIR/go/${REPO#*/}-$N" ]; do
     [ "$(date +%s)" -lt "$end" ] || exit 1

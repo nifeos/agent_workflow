@@ -2,7 +2,7 @@
 // context opencode gives it. It holds no rule of its own: it prints what the plugin did.
 //
 //     driver.mjs <plugin path> <directory> <JSON list of [tool, input] pairs>
-//                [<JSON list of context events {sessionID, messages}>]
+//                [<JSON list of {sessionID, messages} context events>]
 //
 // A pair may have a third field, the agent that makes the call; without it the agent is `lane`.
 //
