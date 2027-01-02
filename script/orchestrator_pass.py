@@ -75,7 +75,9 @@ state of the daily wait check, `status-check.json` (0600), written by `script/is
 `at`, `open`, `corrected`, `named` and `rest`, the last result of the daily status check,
 `security.json` (0600), written by `agents/repo-owner/scripts/security_findings.py`, the state of
 the hourly security check, `app-installations.json` (0600), written by this pass with `at`, `code`
-and `action`, the last daily `script/app_installations report` run, `untriaged.json` (0600),
+and `action`, the last daily `script/app_installations report` run, `settings.json` (0600),
+written by this pass with `at`, `code`, `action`, `summary` and `done` and by the settings and
+labels check with `repositories`, the state of the daily settings and labels check, `untriaged.json` (0600),
 written by
 `script/orchestrator_triage.py`, the record of the last successful untriaged search, and
 `wake.json` (0600), the wake record of
@@ -612,6 +614,17 @@ match closes it; the line of the pass notes `app-installations <action>` with th
 printed, or `app-installations-unread` with the timeout, exit status or state write failure. A dry
 run runs nothing.
 
+A pass also runs `agents/repo-owner/scripts/settings_check.py report` at most once a UTC day and
+records its reading in `settings.json` in its folder. When due, it writes `settings.json` with
+today's `at`, `code` 0 and `action` `started`, starts the script with `--state` and `--limit
+SETTINGS_CHECK_SECONDS` (3600) and waits 5 s; a child still running notes `settings-check started`,
+a nonzero exit notes `settings-check-unread (exit <code>)` and records that code with an empty
+action, and a state write failure notes `settings-check-unread (state write failed)`. A later pass
+notes `settings-check-unread (unfinished)` for a run that never finished, and once the run is done
+notes `settings-check <summary>`, then `settings-labels <names>` for repositories whose labels
+state starts `to repair:` and `settings-unpinned <names>` for repositories with no pin, no unread
+reading and differences at `main`. A dry run runs nothing. The job takes no lease.
+
 A pass also runs `agents/repo-owner/scripts/ruling.py apply-pending` before the ask labeler: it
 searches the trusted organizations for open items carrying `needs-architect` or `needs-owner`, one
 search for each label, and applies each trusted ruling on the repositories that have one. The item
@@ -640,7 +653,8 @@ calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`i
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
 `orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
 person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
-and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+and `not-triaged` do not settle, all repositories in one `deps.read_refusals_many` call per 100
+issue aliases. The module's docstring states the rule: every accepted issue of
 the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
@@ -1223,7 +1237,12 @@ in nifeos/agent_workflow#821; `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`, `Round.migrat
 `migrate-pending <n> repositories` and the word `migrate-pending-unread` are provisional, minted
 2027-01-02 (UTC) in nifeos/agent_workflow#821; `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`,
 `Round.release_holds`, the note `holds <n> released` and the word `holds-unread` are provisional,
-minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `SETTINGS_CHECK_SECONDS`,
+`SETTINGS_CHECK_NAME`, `SETTINGS_CHECK_PATH`, `Round.settings_due`,
+`Round.record_settings_check`, `Round.daily_settings_check`, `settings.json`, the keys `summary`
+and `done`, and the notes `settings-check`, `settings-check-unread`, `settings-labels` and
+`settings-unpinned` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#1209;
+`Round.issue_states`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
@@ -1388,6 +1407,9 @@ RULING_SECONDS = 600
 DEPS_MIGRATE_SECONDS = 600
 # how long the hold-release pass job may run
 RELEASE_HOLDS_SECONDS = 600
+# how long the daily settings and labels check may run, and the file that records its reading
+SETTINGS_CHECK_SECONDS = 3600
+SETTINGS_CHECK_NAME = 'settings.json'
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
@@ -1544,6 +1566,8 @@ DEPS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                          'agents', 'repo-owner', 'scripts', 'deps.py')
 TRIAGE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                            'agents', 'repo-owner', 'scripts', 'triage.py')
+SETTINGS_CHECK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                                   'agents', 'repo-owner', 'scripts', 'settings_check.py')
 ORDER_NAME = 'order.json'
 
 
@@ -3662,6 +3686,7 @@ class Round:
         self.architect_asks()
         self.migrate_deps()
         self.release_holds()
+        self.daily_settings_check()
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -5999,6 +6024,158 @@ class Round:
         elif code == 1:
             self.notes.append('app-installations mismatch')
 
+    def settings_due(self):
+        """Whether `settings.json` in the pass folder is missing, damaged or due a new day."""
+        path = os.path.join(folder(self.module), SETTINGS_CHECK_NAME)
+        try:
+            with open(path, encoding='utf-8') as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return True
+        if not isinstance(data, dict):
+            return True
+        at = data.get('at')
+        parsed = parse_time(at) if isinstance(at, str) else None
+        if parsed is None:
+            return True
+        if type(data.get('code')) is not int:
+            return True
+        if not isinstance(data.get('action'), str):
+            return True
+        summary = data.get('summary')
+        if summary is not None and not isinstance(summary, str):
+            return True
+        done = data.get('done')
+        if not isinstance(done, bool):
+            return True
+        if not isinstance(data.get('repositories'), dict):
+            return True
+        if parsed.strftime('%Y-%m-%d') == self.clock().strftime('%Y-%m-%d'):
+            return False
+        if done:
+            return True
+        return (self.clock() - parsed
+                >= datetime.timedelta(seconds=SETTINGS_CHECK_SECONDS + 600))
+
+    def record_settings_check(self, code, action):
+        """Write `settings.json` in the pass folder through a temporary file."""
+        directory = folder(self.module)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        path = os.path.join(directory, SETTINGS_CHECK_NAME)
+        state = {}
+        try:
+            with open(path, encoding='utf-8') as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                state = dict(loaded)
+        except (OSError, ValueError):
+            state = {}
+        state['code'] = code
+        state['action'] = action
+        if not isinstance(state.get('repositories'), dict):
+            state['repositories'] = {}
+        if action == 'started':
+            state['at'] = stamp(self.clock())
+            state['done'] = False
+            state['summary'] = None
+        elif parse_time(state.get('at')) is None:
+            state['at'] = stamp(self.clock())
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.settings-',
+                                         suffix='.tmp')
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                json.dump(state, handle)
+                handle.write('\n')
+            os.replace(temporary, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+
+    def daily_settings_check(self):
+        """Run `settings_check.py report` once a UTC day and note a finished run's reading."""
+        if self.dry or self.github_word() is not None:
+            return
+        path = os.path.join(folder(self.module), SETTINGS_CHECK_NAME)
+        state = None
+        try:
+            with open(path, encoding='utf-8') as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                state = loaded
+        except (OSError, ValueError):
+            state = None
+        if state is not None and state.get('action') == 'started':
+            code = state.get('code') if type(state.get('code')) is int else 0
+            summary = state.get('summary')
+            if state.get('done') is True and isinstance(summary, str) and summary:
+                try:
+                    self.record_settings_check(code, summary)
+                except OSError:
+                    self.notes.append('settings-check-unread (state write failed)')
+                    return
+                self.notes.append(f'settings-check {summary[:LINE_LIMIT]}')
+                repositories = (state.get('repositories')
+                                if isinstance(state.get('repositories'), dict) else {})
+                labels_names, unpinned_names = [], []
+                for name, entry in repositories.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    labels = entry.get('labels')
+                    labels_state = labels.get('state') if isinstance(labels, dict) else None
+                    if isinstance(labels_state, str) and labels_state.startswith('to repair:'):
+                        labels_names.append(name)
+                    reading = entry.get('settings')
+                    if not isinstance(reading, dict):
+                        reading = {}
+                    if (entry.get('weekly') == 'none' and reading.get('unread') is None
+                            and isinstance(reading.get('differences'), list)
+                            and reading.get('differences')):
+                        unpinned_names.append(name)
+                if labels_names:
+                    self.notes.append(
+                        f'settings-labels {", ".join(labels_names)[:LINE_LIMIT]}')
+                if unpinned_names:
+                    self.notes.append(
+                        f'settings-unpinned {", ".join(unpinned_names)[:LINE_LIMIT]}')
+            elif state.get('done') is not True:
+                parsed = parse_time(state.get('at'))
+                if (parsed is not None
+                        and self.clock() - parsed
+                        >= datetime.timedelta(seconds=SETTINGS_CHECK_SECONDS + 600)):
+                    try:
+                        self.record_settings_check(code, 'unfinished')
+                    except OSError:
+                        self.notes.append('settings-check-unread (state write failed)')
+                        return
+                    self.notes.append('settings-check-unread (unfinished)')
+        if not self.settings_due():
+            return
+        try:
+            self.record_settings_check(0, 'started')
+        except OSError:
+            self.notes.append('settings-check-unread (state write failed)')
+            return
+        log = os.path.join(folder(self.module), 'settings-check.log')
+        code, _text = self.spawn_command(
+            [sys.executable, SETTINGS_CHECK_PATH, 'report', '--state', path, '--limit',
+             str(SETTINGS_CHECK_SECONDS)], log, 5)
+        if code is None:
+            self.notes.append('settings-check started')
+        elif code != 0:
+            self.notes.append(f'settings-check-unread (exit {code})')
+            try:
+                self.record_settings_check(code, '')
+            except OSError:
+                self.notes.append('settings-check-unread (state write failed)')
+
     def security_for(self, repository):
         """The security check's findings of `repository` that are ready for its owner seat."""
         return self.scripts().security_findings.pending(
@@ -7609,6 +7786,7 @@ def selftest(junior, module, chosen_part):
             self.rulings = []
             self.deps_migrate = []
             self.holds_release = []
+            self.settings_check = []
 
         def __call__(self, argv, seconds, stop_seconds):
             if argv[0] == 'git':
@@ -7652,6 +7830,13 @@ def selftest(junior, module, chosen_part):
             return self.answers.get((argv[2], *argv[3:4]), default)(argv)
 
         def spawn(self, argv, log, seconds):
+            if os.path.basename(argv[1]) == 'settings_check.py':
+                self.settings_check.append(argv)
+                code, said = self.answers.get(('settings-check',),
+                                              lambda _a: (0, ''))(argv)
+                with open(log, 'w', encoding='utf-8') as f:
+                    f.write(said)
+                return code, said
             self.calls.append(argv)
             self.spawned.append((log, seconds))
             code, said = self.answers.get(('drain',), drained)(argv)
@@ -8207,6 +8392,7 @@ def selftest(junior, module, chosen_part):
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
+            self.test_4_many = []
             self.edge_reads = []
             for name in names:
                 self.add(name)
@@ -8434,6 +8620,12 @@ def selftest(junior, module, chosen_part):
                 found[number] = pairs
             return found
 
+        def read_refusals_many(self, by_repo, _run, trusted=None):
+            self.test_4_many.append(
+                {name: sorted(numbers) for name, numbers in by_repo.items()})
+            return {name: self.read_refusals_of(name, list(numbers), _run, trusted)
+                    for name, numbers in by_repo.items()}
+
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
             if name in self.hooks:
@@ -8558,7 +8750,9 @@ def selftest(junior, module, chosen_part):
                 deps=types.SimpleNamespace(
                     refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
-                    read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
+                    read_refusals_of=self.read_refusals_of,
+                    read_refusals_many=self.read_refusals_many,
+                    Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
                     waiting_order=shipped.deps.waiting_order,
@@ -10629,6 +10823,320 @@ def selftest(junior, module, chosen_part):
                             json.dump(value, handle)
                         got.append(round_.app_installations_due())
                     expect('pass app-installations damaged state runs', got, [True] * 4)
+
+                def write_settings_state(document):
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'settings.json'), 'w',
+                              encoding='utf-8') as handle:
+                        json.dump(document, handle)
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('settings-check',): lambda _a: (None, '')})
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check runs once a day',
+                           (first.code, 'settings-check started' in first.parts,
+                            commands.settings_check, state),
+                           (0, True,
+                            [[sys.executable, SETTINGS_CHECK_PATH, 'report', '--state',
+                              os.path.join(folder(module), 'settings.json'), '--limit',
+                              str(SETTINGS_CHECK_SECONDS)]],
+                            {'at': stamp(now), 'code': 0, 'action': 'started',
+                             'done': False, 'summary': None, 'repositories': {}}))
+                    second = once(commands, Allowance(world=world), at=later(60))
+                    expect('pass settings-check not twice a day',
+                           (second.code, len(commands.settings_check),
+                            [part for part in second.parts
+                             if part.startswith('settings-check')]),
+                           (0, 1, []))
+                    finished = ('1 repositories, 0 settings differences, 0 requests opened, '
+                                '0 requests named, 0 label repairs, 0 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': finished, 'repositories': {}})
+                    third = once(commands, Allowance(world=world), at=later(24 * 60))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check runs the next day',
+                           (third.code, len(commands.settings_check),
+                            f'settings-check {finished}' in third.parts,
+                            'settings-check started' in third.parts,
+                            state.get('action'), state.get('at')),
+                           (0, 2, True, True, 'started', stamp(later(24 * 60))))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('settings-check',): lambda _a: (
+                        1, 'secret /private/key\n')})
+                    r = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check failure noted without stderr',
+                           (r.code, 'settings-check-unread (exit 1)' in r.parts,
+                            '/private/key' in r.line, state),
+                           (0, True, False,
+                            {'at': stamp(now), 'code': 1, 'action': '', 'done': False,
+                             'summary': None, 'repositories': {}}))
+
+                with scratch():
+                    summary = ('2 repositories, 1 settings differences, 0 requests opened, '
+                               '0 requests named, 0 label repairs, 1 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': summary,
+                        'repositories': {
+                            'nifeos/a': {
+                                'weekly': 'pin ' + 'b' * 40,
+                                'settings': {'unread': None, 'differences': []},
+                                'labels': {'state': 'to repair: x (created 111111)'}},
+                            'nifeos/b': {
+                                'weekly': 'none',
+                                'settings': {'unread': None, 'differences': ['diff']},
+                                'labels': {'state': 'clean'}},
+                            'nifeos/c': {
+                                'weekly': 'none',
+                                'settings': {'unread': None, 'differences': []},
+                                'labels': {'state': 'clean'}}}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check summary noted once',
+                           (first.code, f'settings-check {summary}' in first.parts,
+                            'settings-labels nifeos/a' in first.parts,
+                            'settings-unpinned nifeos/b' in first.parts,
+                            'settings-unpinned nifeos/c' in first.parts,
+                            state.get('action'), state.get('at'),
+                            commands.settings_check),
+                           (0, True, True, True, False, summary, stamp(now), []))
+                    second = once(commands, Allowance(world=world), at=later(60))
+                    third = once(commands, Allowance(world=world), at=later(120))
+                    expect('pass settings-check summary noted once: later passes note nothing',
+                           ([part for part in second.parts
+                             if part.startswith('settings-')],
+                            [part for part in third.parts
+                             if part.startswith('settings-')]),
+                           ([], []))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    r = once(commands, Allowance(world=world), dry=True)
+                    expect('pass settings-check dry run writes nothing',
+                           (r.code, len(commands.settings_check), read('settings.json'),
+                            [part for part in r.parts
+                             if part.startswith('settings-')]),
+                           (0, 0, None, []))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    path = os.path.join(folder(module), 'settings.json')
+                    got = []
+                    for value in (
+                            [],
+                            {'at': 'x', 'code': 0, 'action': '', 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': True, 'action': '', 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': [], 'summary': None,
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': [],
+                             'done': False, 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': None,
+                             'done': 'no', 'repositories': {}},
+                            {'at': stamp(now), 'code': 0, 'action': '', 'summary': None,
+                             'done': False, 'repositories': []}):
+                        with open(path, 'w', encoding='utf-8') as handle:
+                            json.dump(value, handle)
+                        got.append(round_.settings_due())
+                    expect('pass settings-check damaged state runs', got, [True] * 7)
+
+                with scratch():
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    r = once(commands, Allowance(world=world))
+                    expect('pass settings-check running does not start a second',
+                           (r.code, commands.settings_check,
+                            [part for part in r.parts
+                             if part.startswith('settings-check')]),
+                           (0, [], []))
+                    round_ = Round(junior, module, detached, False,
+                                   lambda: datetime.datetime(2027, 1, 2, 0, 2, 0,
+                                                             tzinfo=datetime.timezone.utc),
+                                   None, None, None, None, None)
+                    write_settings_state({
+                        'at': '2027-01-01T23:59:00Z', 'code': 0, 'action': 'started',
+                        'summary': None, 'done': False, 'repositories': {}})
+                    expect('pass settings-check running does not start a second: old at',
+                           round_.settings_due(), False)
+
+                with scratch():
+                    old_at = stamp(now - datetime.timedelta(seconds=4300))
+                    write_settings_state({
+                        'at': old_at, 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    state = json.loads(read('settings.json') or 'null')
+                    second = once(commands, Allowance(world=world), at=later(1))
+                    state_second = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check unfinished noted once',
+                           (first.code, 'settings-check-unread (unfinished)' in first.parts,
+                            state.get('action'), state.get('at'), commands.settings_check,
+                            [part for part in second.parts
+                             if part.startswith('settings-check')],
+                            state_second.get('at')),
+                           (0, True, 'unfinished', old_at, [],
+                            [], old_at))
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_replace = os.replace
+
+                    def fail_replace(*_args):
+                        raise OSError('no replace')
+
+                    os.replace = fail_replace
+                    raised = False
+                    try:
+                        try:
+                            round_.record_settings_check(0, '')
+                        except OSError:
+                            raised = True
+                    finally:
+                        os.replace = real_replace
+                    expect('pass settings-check state write failure removes temporary',
+                           (raised, [name for name in os.listdir(folder(module))
+                                     if name.startswith('.settings-')]),
+                           (True, []))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_chmod = os.chmod
+
+                    def fail_chmod(path, mode):
+                        if mode == 0o700:
+                            raise OSError('no chmod')
+                        return real_chmod(path, mode)
+
+                    os.chmod = fail_chmod
+                    try:
+                        round_.record_settings_check(0, '')
+                    finally:
+                        os.chmod = real_chmod
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check folder chmod failure still writes',
+                           (state.get('code'), state.get('action'), state.get('at')),
+                           (0, '', stamp(now)))
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': 'summary', 'repositories': {}})
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check finished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    summary = ('2 repositories, 0 settings differences, 0 requests opened, '
+                               '0 requests named, 0 label repairs, 1 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': summary,
+                        'repositories': {
+                            'nifeos/a': {'weekly': 'none', 'settings': None,
+                                         'labels': {'state': 'to repair: x (created 111111)'}},
+                            'nifeos/b': 'not a dict'}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    expect('pass settings-check malformed repository entry noted',
+                           (first.code, f'settings-check {summary}' in first.parts,
+                            'settings-labels nifeos/a' in first.parts,
+                            [part for part in first.parts
+                             if part.startswith('settings-unpinned')]),
+                           (0, True, True, []))
+
+                with scratch():
+                    old_at = stamp(now - datetime.timedelta(seconds=4300))
+                    write_settings_state({
+                        'at': old_at, 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check unfinished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+                    round_.spawn_command = lambda _argv, _log, _seconds: (1, '')
+
+                    def fail_exit_record(_code, action):
+                        if action == '':
+                            raise OSError('no')
+
+                    round_.record_settings_check = fail_exit_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check exit state write failure noted',
+                           round_.notes,
+                           ['settings-check-unread (exit 1)',
+                            'settings-check-unread (state write failed)'])
 
                 with scratch():
                     world = World().add('o/r', ready=[])
@@ -12953,8 +13461,8 @@ def selftest(junior, module, chosen_part):
                                        'severity_word', 'LEVELS', 'priority_for', 'not_before',
                                        'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                            ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
-                                     'read_refusals_of', 'edges_and_withheld', 'Failure',
-                                     'waiting_graph')),
+                                     'read_refusals_of', 'read_refusals_many',
+                                     'edges_and_withheld', 'Failure', 'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
                            ('ruling', ('asks', 'LABEL', 'OWNER_HOLD')),
@@ -25321,6 +25829,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             [line for line in dry.lines if line.startswith('skip issue ')]),
                            ([], {}, ['skip issue nifeos/s#1 it is not ready: it is not triaged, '
                                      'is held, or is claimed']))
+
+                with lanes(seniors=False):
+                    world = issue_world([1]).add(
+                        'nifeos/t', ready=[1],
+                        fields={1: {'status': 'Todo',
+                                    'createdAt': '2026-11-30T00:00:00Z'}})
+                    issue_policy(world)
+                    r = issue_pass(issue_board(world=world))
+                    expect('issue start: test 4 of two repositories is one read',
+                           (issue_refs(r), world.test_4_many,
+                            all(set(entry) == {'nifeos/s', 'nifeos/t'}
+                                for entry in world.test_4_many),
+                            len(world.test_4_many)),
+                           (['nifeos/s#1', 'nifeos/t#1'],
+                            [{'nifeos/s': [1], 'nifeos/t': [1]}] * 2, True, 2))
 
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'

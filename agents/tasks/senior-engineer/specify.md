@@ -84,7 +84,9 @@
    nifeos/agent_workflow, in one foreground shell call with a 3600000 ms tool timeout, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
    pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
-   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review lands,
+   with a waiter on the reviewer's exit. In a Flash session a call that exits 76 has not finished:
+   run exactly the same command again at once, with no other call or text before it. It prints
+   `review-landed <url>` when a review lands,
    `review-missing` when the reviewer ended and left no review that counts (a failure:
    report it and start no second reviewer for that wait), `review-queued` when no slot is free,
    no capability entry can answer, or a first `plan-review` or
