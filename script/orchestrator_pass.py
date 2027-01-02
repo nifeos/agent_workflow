@@ -536,7 +536,8 @@ calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`i
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
 `orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
 person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
-and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+and `not-triaged` do not settle, all repositories in one `deps.read_refusals_many` call per 100
+issue aliases. The module's docstring states the rule: every accepted issue of
 the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
@@ -932,6 +933,14 @@ again with the login, so the login then pays for both queries of the batch. No r
 ledger is private on 2026-12-30. `gh_reads.run` throws away an App answer that contains
 `authorAssociation` or `author_association`, so a ready or main-red issue whose body quotes either
 word sends its whole batch to the login; the result stays right.
+The waiting graph, the open board, a repository's issues and the cap's pull requests are read by
+REST search or REST lists, which cost no login GraphQL point; their fields come from App and login
+GraphQL alias queries. A refused App query runs again with the login, so the login pays for both
+queries. The open board's `lastEditedAt` is the REST search item's `updated_at`, which any comment
+or label moves, while the GraphQL `lastEditedAt` is the body's last edit. The cap reads a REST
+search plus one App and one login query for its pull requests, and its issue form still sends
+`ISSUE_QUERY`. The issue states read test 4 for all repositories in one query per 100 issue
+aliases, so a refused query can fail the whole step for that pass.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980:
 `STATUS_CHECK_REST_MINUTES`, `Round.daily_status`, `status-check.json`, the key
@@ -6754,6 +6763,54 @@ def selftest(junior, module, chosen_part):
     def login_fields(query):
         return 'blockedBy' in query or 'issueFieldValues' in query
 
+    def alias_repos_of(query):
+        """`(alias, owner, name, text)` of each `r<k>:repository(owner: "...", name: "...")`
+        block of a GraphQL query."""
+        found, position = [], 0
+        while True:
+            match = re.search(
+                r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
+                query[position:])
+            if not match:
+                break
+            alias, owner, name = match.groups()
+            brace = position + match.end() - 1
+            depth, end = 0, brace
+            for index in range(brace, len(query)):
+                if query[index] == '{':
+                    depth += 1
+                elif query[index] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        end = index
+                        break
+            found.append((alias, owner, name, query[brace + 1:end]))
+            position = end + 1
+        return found
+
+    def rest_from_graphql(node, repo=None):
+        author = node.get('author')
+        user = None
+        if isinstance(author, dict):
+            login = author.get('login')
+            if author.get('__typename') == 'Bot' and isinstance(login, str) \
+                    and not login.endswith('[bot]'):
+                login += '[bot]'
+            user = {'login': login,
+                    'type': 'Bot' if author.get('__typename') == 'Bot' else 'User'}
+        if repo is None:
+            repo = (node.get('repository') or {}).get('nameWithOwner', 'o/r')
+        labels = ((node.get('labels') or {}).get('nodes') or [])
+        return {
+            'number': node['number'], 'title': node.get('title', ''),
+            'body': node.get('body', ''), 'user': user,
+            'labels': [label for label in labels if isinstance(label, dict)],
+            'assignees': [], 'created_at': node.get('createdAt'),
+            'updated_at': node.get('lastEditedAt'), 'state': 'open', 'pull_request': {},
+            'repository_url': f'https://api.github.com/repos/{repo}',
+            'repository': {'full_name': repo},
+        }
+
     class Allowance:
         """The stand-in for `gh_read`: it answers by its arguments, from the repositories of
         `world`."""
@@ -6850,6 +6907,41 @@ def selftest(junior, module, chosen_part):
                 return 'm\n'
             nodes = [dict(node, body=getattr(self, 'pulls', {}).get(
                 f"nifeos/r#{node['number']}", node)['body']) for node in self.world.lanes]
+            if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                q = next((arg[2:] for arg in args if arg.startswith('q=')), None)
+                if q in (board_text, open_board_text):
+                    self.reads.append(args)
+                    chosen = [node for node in nodes
+                              if q != board_text or node.get('isDraft') is True]
+                    return json.dumps({'total_count': len(chosen),
+                                       'items': [rest_from_graphql(node) for node in chosen]})
+            if args[:2] == ('api', 'graphql'):
+                query = next((arg[len('query='):] for arg in args
+                              if arg.startswith('query=')), '')
+                if ('pullRequest(number:' in query and 'r0:repository(owner: "' in query
+                        and ('mergeStateStatus' in query
+                             or 'closingIssuesReferences(first: 20)' in query)):
+                    self.reads.append(args)
+                    by_ref = {f"{(node.get('repository') or {}).get('nameWithOwner')}"
+                              f"#{node['number']}": node for node in nodes}
+                    data = {}
+                    app = 'mergeStateStatus' in query
+                    for alias, owner, name, text in alias_repos_of(query):
+                        answer = data.setdefault(alias, {})
+                        for palias, number in re.findall(
+                                r'(p[0-9]+):pullRequest\(number:([0-9]+)\)', text):
+                            node = by_ref.get(f'{owner}/{name}#{int(number)}')
+                            if node is None:
+                                answer[palias] = None
+                            elif app:
+                                answer[palias] = {
+                                    key: value for key, value in node.items()
+                                    if key != 'closingIssuesReferences'}
+                            else:
+                                answer[palias] = {
+                                    'closingIssuesReferences':
+                                        node.get('closingIssuesReferences', {'nodes': []})}
+                    return json.dumps({'data': data})
             if 'query=' + stale_query in args:
                 self.reads.append(args)
                 board = next((arg[2:] for arg in args if arg.startswith('q=')), None)
@@ -6992,7 +7084,44 @@ def selftest(junior, module, chosen_part):
             if args[:2] == ('search', 'issues'):
                 return ''.join(name + '\n' for name in self.world.names()
                                if self.world.repos[name].get('ledger', True))
+            if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                q = next((arg[2:] for arg in args if arg.startswith('q=')), None)
+                if q == cap.SEARCH:
+                    if self.world.search_fails:
+                        raise junior.Failure('gh: no')
+                    nodes = self.world.pulls
+                    return json.dumps({
+                        'total_count': len(nodes),
+                        'items': [rest_from_graphql(node) for node in nodes]})
             query = args[-1][len('query='):]
+            if 'pullRequest(number:' in query:
+                print('DEBUG base q', repr(query[:60]), 'matches', ('pullRequest(number:' in query and 'r0:repository(owner: "' in query and 'mergeStateStatus' not in query and 'closingIssuesReferences(first: 20) ' not in query and 'comments(last:100)' not in query), file=__import__('sys').stderr)
+            if ('pullRequest(number:' in query and 'r0:repository(owner: "' in query
+                    and 'mergeStateStatus' not in query
+                    and 'closingIssuesReferences(first: 20) ' not in query
+                    and 'comments(last:100)' not in query):
+                by_ref = {f"{(node.get('repository') or {}).get('nameWithOwner')}"
+                          f"#{node['number']}": node for node in self.world.pulls}
+                data = {}
+                app = 'comments(last:30)' in query
+                for alias, owner, name, text in alias_repos_of(query):
+                    answer = data.setdefault(alias, {})
+                    for palias, number in re.findall(
+                            r'(p[0-9]+):pullRequest\(number:([0-9]+)\)', text):
+                        node = by_ref.get(f'{owner}/{name}#{int(number)}')
+                        if node is None:
+                            answer[palias] = None
+                        elif app:
+                            answer[palias] = {
+                                key: node[key] for key in
+                                ('number', 'body', 'author', 'repository', 'labels',
+                                 'comments') if key in node}
+                        else:
+                            answer[palias] = {
+                                'number': node.get('number'),
+                                'closingIssuesReferences':
+                                    node.get('closingIssuesReferences', {'nodes': []})}
+                return json.dumps({'data': data})
             if query == cap.SEARCH_QUERY:
                 if self.world.search_fails:
                     raise junior.Failure('gh: no')
@@ -7157,7 +7286,10 @@ def selftest(junior, module, chosen_part):
 
         def counts(self):
             """The searches for the unfinished pull requests."""
-            return [call for call in self.calls if call[-1] == 'query=' + cap.SEARCH_QUERY]
+            return [call for call in self.calls
+                    if call[-1] == 'query=' + cap.SEARCH_QUERY
+                    or (call[:4] == ('api', '-X', 'GET', 'search/issues')
+                        and f'q={cap.SEARCH}' in call)]
 
     class World:
         """What GitHub holds: per repository, its ready issues, their bodies, authors and further
@@ -7433,6 +7565,14 @@ def selftest(junior, module, chosen_part):
                 found[number] = pairs
             return found
 
+        def read_refusals_many(self, by_repo, _run, trusted=None):
+            if trusted is None:
+                raise shipped.deps.Failure('boom')
+            found = {}
+            for name in sorted(by_repo):
+                found[name] = self.read_refusals_of(name, list(by_repo[name]), _run, trusted)
+            return found
+
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
             if name in self.hooks:
@@ -7470,7 +7610,9 @@ def selftest(junior, module, chosen_part):
                 deps=types.SimpleNamespace(
                     refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
-                    read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
+                    read_refusals_of=self.read_refusals_of,
+                    read_refusals_many=self.read_refusals_many,
+                    Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
                     waiting_order=shipped.deps.waiting_order,
@@ -7533,6 +7675,13 @@ def selftest(junior, module, chosen_part):
     idle_step = junior.load_beside('orchestrator_idle', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_idle.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
+
+    def is_board_search(args, board=None):
+        if args[:4] != ('api', '-X', 'GET', 'search/issues'):
+            return False
+        if board is not None:
+            return f'q={board}' in args
+        return f'q={cap.SEARCH}' not in args
     if chosen_part == 'start':
         chain_ends = junior.load_beside('orchestrator_blockers', os.path.join(
             os.path.dirname(os.path.abspath(__file__)), 'orchestrator_blockers.py')).chain_ends
@@ -12911,13 +13060,16 @@ def selftest(junior, module, chosen_part):
 
                 def of_holds(self):
                     return [call for call in self.calls
-                            if call[:2] == ('api', '-X')
+                            if (call[:2] == ('api', '-X')
+                                and call[:3] != ('api', '-X', 'GET'))
                             or (call[0] == 'api' and call[1].startswith('repos/')
                                 and '?' not in call[1])
                             or 'viewerDidAuthor' in call[-1]]
 
                 def writes(self):
-                    return [call for call in self.calls if call[:2] == ('api', '-X')]
+                    return [call for call in self.calls
+                            if call[:2] == ('api', '-X')
+                            and call[:3] != ('api', '-X', 'GET')]
 
                 def __call__(self, *args):
                     said = self.claim_call(args)
@@ -13391,7 +13543,9 @@ def selftest(junior, module, chosen_part):
                     return self
 
                 def queries(self):
-                    return [call for call in self.calls if 'pullRequest(number:' in call[-1]]
+                    return [call for call in self.calls
+                            if 'r0:repository(owner:"' in call[-1]
+                            and 'pullRequest(number:' in call[-1]]
 
                 def views(self):
                     return [call for call in self.calls if call[:2] == ('pr', 'view')]
@@ -13415,7 +13569,8 @@ def selftest(junior, module, chosen_part):
                         self.pulls[name]['body'] = text
                         self.hooks.get('edit', lambda _name: None)(name)
                         return ''
-                    if 'pullRequest(number:' not in args[-1]:
+                    if ('pullRequest(number:' not in args[-1]
+                            or 'r0:repository(owner:"' not in args[-1]):
                         return super().__call__(*args)
                     self.calls.append(args)
                     self.hooks.get('query', lambda _name: None)(None)
@@ -15791,22 +15946,25 @@ def selftest(junior, module, chosen_part):
                     if said is not None:
                         return said
                     if args[:4] == ('api', '-X', 'GET', 'search/issues'):
-                        self.searches.append(args)
-                        if self.search_error:
-                            raise junior.Failure(self.search_error)
-                        return json.dumps({
-                            'total_count': (len(self.found) if self.total is None
-                                            else self.total),
-                            'incomplete_results': self.incomplete,
-                            'items': [{'repository_url':
-                                       f'https://api.github.com/repos/{repository}',
-                                       'number': number} for repository, number in self.found]})
+                        q = next((arg[2:] for arg in args if arg.startswith('q=')), None)
+                        if q not in (board_text, open_board_text, cap.SEARCH):
+                            self.searches.append(args)
+                            if self.search_error:
+                                raise junior.Failure(self.search_error)
+                            return json.dumps({
+                                'total_count': (len(self.found) if self.total is None
+                                                else self.total),
+                                'incomplete_results': self.incomplete,
+                                'items': [{'repository_url':
+                                           f'https://api.github.com/repos/{repository}',
+                                           'number': number}
+                                          for repository, number in self.found]})
                     if comments_query in args:
                         self.reads_of_comments.append(args)
                         number = int(args[-1].removeprefix('number='))
                         return json.dumps({'data': {'repository': {'issue': {
                             'comments': {'nodes': self.threads.get(number, [])}}}}})
-                    if '-X' in args:
+                    if '-X' in args and args[:3] != ('api', '-X', 'GET'):
                         if any(arg.startswith('labels[]=main-red') for arg in args):
                             return super().__call__(*args)
                         return self.write(args)
@@ -16216,6 +16374,8 @@ def selftest(junior, module, chosen_part):
             def answered_board(answer):
                 class Odd(Board):
                     def sonnet_read(self, args):
+                        if is_board_search(args):
+                            return answer()
                         if 'query=' + stale_query in args:
                             return answer()
                         return super().sonnet_read(args)
@@ -16227,8 +16387,9 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'sonnet':
                 got, want = [], []
                 for answer, note in (
-                        (failing, 'gh: no page'), (lambda: '{"data": {}}', "'search'"),
-                        (lambda: '{"errors": [1]}', 'the search answered with errors'),
+                        (failing, 'gh: no page'),
+                        (lambda: '{"data": {}}', 'the search answer is malformed'),
+                        (lambda: '{"errors": [1]}', 'the search answer is malformed'),
                         (None, 'the trusted reviewers could not be read: gh: no members')):
                     with lanes(swept=10):
                         kept = {sonnet_key: {'event': 'e', 'since': ago(hours=1), 'at': ago(hours=1)}}
@@ -16277,6 +16438,77 @@ def selftest(junior, module, chosen_part):
                     expect('sonnet dry run of a release',
                            ([line for line in got[0] if 'return' not in line], got[3]),
                            ([f'would release {sonnet_pr}'], []))
+
+                with lanes(seniors=False):
+                    gh = Board(lane())
+                    dry(gh, Commands())
+                    board_searches = [args for args in gh.reads if is_board_search(args)]
+                    board_fields = [args for args in gh.reads
+                                    if 'pullRequest(number:' in args[-1]
+                                    and 'r0:repository(owner: "' in args[-1]]
+                    expect('a dry run with the new readers reads the board by REST and two queries',
+                           (len(board_searches), len(board_fields)), (1, 2))
+
+                with lanes(seniors=False):
+                    gh_reads = junior.load_beside(
+                        'gh_reads', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                 'gh_reads.py'))
+                    app = sonnets_step.board_app_query({'o/r': [3]})
+                    login = sonnets_step.board_login_query({'o/r': [3]})
+                    moves = [
+                        gh_reads.moves(['api', 'graphql', '-f', 'query=' + query])
+                        for query in (
+                            shipped.triage.comments_query([1]),
+                            shipped.triage.closed_by_query([1]),
+                            shipped.deps.blocked_by_query(['o/r#1'])[0],
+                            shipped.deps.refusals_multi_query({'o/r': [1]}),
+                            app, login)]
+                    expect('new readers move to the App or stay with the login',
+                           moves, [True, False, False, False, True, False])
+
+                with lanes(seniors=False):
+                    import tempfile as _tempfile
+                    with _tempfile.TemporaryDirectory() as _tmp:
+                        _bin = os.path.join(_tmp, 'bin')
+                        os.makedirs(_bin)
+                        _gh = os.path.join(_bin, 'gh')
+                        with open(_gh, 'w', encoding='utf-8') as _handle:
+                            _handle.write('#!/usr/bin/env python3\n'
+                                          'import os, sys\n'
+                                          "if os.environ.get('GH_TOKEN'):\n"
+                                          "    sys.stderr.write('gh: HTTP 403 Forbidden\\n')\n"
+                                          "    sys.exit(1)\n"
+                                          "sys.stdout.write('{\"data\":{\"repository\":{\"i1\":"
+                                          "{\"comments\":{\"nodes\":[]},\"timelineItems\":"
+                                          "{\"nodes\":[]}}}}}\\n')\n")
+                        os.chmod(_gh, 0o755)
+                        _fake = os.path.join(_tmp, 'installation_tokens.py')
+                        with open(_fake, 'w', encoding='utf-8') as _handle:
+                            _handle.write("class _Token:\n"
+                                          "    value = 'tok'\n"
+                                          "def mint(role, repository):\n"
+                                          "    return _Token()\n")
+                        _query = shipped.triage.comments_query([1])
+                        _env = {key: value for key, value in os.environ.items()
+                                if key not in gh_reads.LOGIN_VARIABLES}
+                        _env['PATH'] = _bin + os.pathsep + _env.get('PATH', '')
+                        _env['PYTHONPATH'] = _tmp + os.pathsep + _env.get('PYTHONPATH', '')
+                        _env.pop('XDG_CONFIG_HOME', None)
+                        _ran = subprocess.run(
+                            [sys.executable, '-c',
+                             'import sys; sys.path.insert(0, %r); sys.path.insert(0, %r); '
+                             'import gh_reads; sys.exit(gh_reads.run(sys.argv[1:]))'
+                             % (os.path.dirname(os.path.abspath(__file__)), _tmp),
+                             'api', 'graphql', '-f', 'o=o', '-f', 'n=r',
+                             '-f', 'query=' + _query],
+                            env=_env, capture_output=True, text=True)
+                        expect('a refused App read falls back to the login with the same nodes',
+                               (_ran.returncode, _ran.stderr,
+                                _ran.stdout.strip() != '' and json.loads(_ran.stdout)[
+                                    'data']['repository']['i1']
+                                == {'comments': {'nodes': []},
+                                    'timelineItems': {'nodes': []}}),
+                               (0, '', True))
 
                 for case in ('per_owner', 'run_root'):
                     with lanes():
@@ -17359,7 +17591,7 @@ def selftest(junior, module, chosen_part):
                     gh = (answered_board(failing_page) if fails else Board)(idle_lane_of())
                     passing(gh)
                     return len(asked) if fails else sum(
-                        1 for args in gh.reads if 'query=' + stale_query in args)
+                        1 for args in gh.reads if is_board_search(args))
 
             # Each entry that reaches the GitHub floor now has one shared OPEN_BOARD read; the
             # failed board read is not kept, so the first failed read and the issue-state step's
@@ -17651,7 +17883,7 @@ def selftest(junior, module, chosen_part):
                     gh = Board(idle_lane_of(owner=owner, labels=['held-by-lane']))
                     r = passing(gh)
                     expect('idle subagent senior alone reads the board',
-                           (sum(1 for args in gh.reads if 'query=' + stale_query in args),
+                           (sum(1 for args in gh.reads if is_board_search(args)),
                             idle_parts(r)),
                            (1, ['idle-skipped 1 (none-due)']))
 
@@ -17878,8 +18110,7 @@ def selftest(junior, module, chosen_part):
                             self.board_calls = 0
 
                         def sonnet_read(self, args):
-                            if ('query=' + stale_query in args
-                                    and 'q=' + open_board_text in args):
+                            if is_board_search(args, open_board_text):
                                 self.board_calls += 1
                                 raise junior.Failure('board broke')
                             return super().sonnet_read(args)
@@ -18030,8 +18261,7 @@ def selftest(junior, module, chosen_part):
                     self.open_board_calls = self.failed = 0
 
                 def sonnet_read(self, args):
-                    if ('query=' + stale_query in args
-                            and 'q=' + open_board_text in args):
+                    if is_board_search(args, open_board_text):
                         self.open_board_calls += 1
                         if self.open_board_calls == 1:
                             self.failed += 1
@@ -20122,8 +20352,7 @@ def selftest(junior, module, chosen_part):
                     fail = False
 
                     def sonnet_read(self, args):
-                        if self.fail and 'query=' + stale_query in args \
-                                and 'q=' + open_board_text in args:
+                        if self.fail and is_board_search(args, open_board_text):
                             raise junior.Failure('gh: no open board')
                         return super().sonnet_read(args)
 
@@ -20179,8 +20408,8 @@ def selftest(junior, module, chosen_part):
                         self.open_reads = 0
 
                     def sonnet_read(self, args):
-                        if 'query=' + stale_query in args:
-                            if 'q=' + open_board_text in args:
+                        if is_board_search(args):
+                            if is_board_search(args, open_board_text):
                                 self.open_reads += 1
                             raise junior.Failure('gh: no page')
                         return super().sonnet_read(args)
@@ -20289,8 +20518,7 @@ def selftest(junior, module, chosen_part):
 
                 def open_board_searches(gh):
                     return sum(1 for args in gh.reads
-                               if 'query=' + stale_query in args
-                               and 'q=' + open_board_text in args)
+                               if is_board_search(args, open_board_text))
 
                 with scratch():
                     world = level_world({3: {'priority': 'Medium'},
@@ -21303,7 +21531,10 @@ def selftest(junior, module, chosen_part):
                             r = passing(gh)
                             def without_members(reads):
                                 return [args for args in reads
-                                        if args[:2] != ('api', '--paginate')]
+                                        if args[:2] != ('api', '--paginate')
+                                        and not is_board_search(args)
+                                        and not ('pullRequest(number:' in args[-1]
+                                                 and 'r0:repository(owner: "' in args[-1])]
                             got.append((r.commands.calls, entries(), opus_parts(r),
                                         without_members(gh.reads) == without_members(empty.reads),
                                         gh.posts))
@@ -24465,10 +24696,46 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     self.status = status
                     self.sub_issues, self.assignees = list(sub_issues), list(assignees)
 
+                def rest_item(self):
+                    names = [{'name': name} for name in self.labels]
+                    total = len(self.sub_issues)
+                    completed = sum(1 for state in self.sub_issues if state != 'OPEN')
+                    return {
+                        'number': 1, 'title': 't', 'body': self.body,
+                        'user': {'login': self.author, 'type': 'User'},
+                        'labels': names,
+                        'assignees': [{'login': login} for login in self.assignees],
+                        'created_at': set_at, 'updated_at': set_at, 'state': 'open',
+                        'status': {'name': self.status} if self.status else None,
+                        'issue_field_values': [],
+                        'sub_issues_summary': {'total': total, 'completed': completed},
+                        'issue_dependencies_summary': {'blocked_by': 0},
+                        'repository_url': 'https://api.github.com/repos/o/r'}
+
                 def __call__(self, *args, input_text=None):
                     if self.fails:
                         raise junior.Failure('gh: no')
                     names = [{'name': name} for name in self.labels]
+                    if (args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4
+                            and args[3].startswith('repos/o/r/issues?state=open')):
+                        return json.dumps([[self.rest_item()]] if self.listed else [[]])
+                    if args[:2] == ('api', 'graphql'):
+                        query = next((a[len('query='):] for a in args
+                                      if a.startswith('query=')), '')
+                        if 'comments(first: 100)' in query and 'ASSIGNED_EVENT' in query:
+                            aliases = re.findall(
+                                r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                            return json.dumps({'data': {'repository': {
+                                alias: {'comments': {'nodes': []},
+                                        'timelineItems': {'nodes': []}}
+                                for alias, _number in aliases}}})
+                        if ('closedByPullRequestsReferences(first: 20' in query
+                                and 'includeClosedPrs: false' in query):
+                            aliases = re.findall(
+                                r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                            return json.dumps({'data': {'repository': {
+                                alias: {'closedByPullRequestsReferences': {'nodes': []}}
+                                for alias, _number in aliases}}})
                     if 'query=' + proof_triage.ISSUES_QUERY in args:
                         node = {'number': 1, 'title': 't', 'labels': {'nodes': names},
                                 'assignees': {'nodes': [{'login': login}

@@ -41,3 +41,6 @@ sonnet two runs, a new event
 sonnet unproven leaves the allowance
 sonnet untrusted review does not answer
 sonnet usage limit does not count
+a dry run with the new readers reads the board by REST and two queries
+new readers move to the App or stay with the login
+a refused App read falls back to the login with the same nodes

@@ -515,13 +515,74 @@ def selftest():
                 'nodes': chunk}}}}
             for index, chunk in enumerate(chunks)]
 
+    def rest_of_node(repo, node):
+        author = node.get('author')
+        user = None
+        if isinstance(author, dict):
+            login = author.get('login')
+            if author.get('__typename') == 'Bot' and isinstance(login, str) \
+                    and not login.endswith('[bot]'):
+                login += '[bot]'
+            user = {'login': login,
+                    'type': 'Bot' if author.get('__typename') == 'Bot' else 'User'}
+        values = []
+        for value in ((node.get('issueFieldValues') or {}).get('nodes') or []):
+            field = (value.get('field') or {}).get('name')
+            values.append({'issue_field_name': field,
+                           'single_select_option': {'name': value.get('name')}})
+        blockers = ((node.get('blockedBy') or {}).get('nodes') or [])
+        return {
+            'number': node['number'], 'title': node.get('title') or '',
+            'body': node.get('body', ''), 'user': user,
+            'labels': list(((node.get('labels') or {}).get('nodes') or [])),
+            'assignees': list(((node.get('assignees') or {}).get('nodes') or [])),
+            'created_at': node.get('createdAt'), 'updated_at': node.get('updatedAt'),
+            'state': 'open', 'status': None,
+            'issue_field_values': values,
+            'sub_issues_summary': {'total': 0, 'completed': 0},
+            'issue_dependencies_summary': {'blocked_by': len(blockers)},
+            'repository_url': f'https://api.github.com/repos/{repo}',
+            '_blockers': blockers}
+
     def fake_triage_gh(nodes, page_size=None, calls=None):
+        stored = {}
+        for node in nodes:
+            stored[(node.get('repository') or 'o/r', node['number'])] = node
+
         def fake(*args, input_text=None):
             if calls is not None:
                 calls.append(args)
+            if args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4:
+                found = re.fullmatch(r'repos/([^/]+/[^/]+)/issues\?state=open&per_page=100',
+                                     args[3])
+                if found:
+                    repo = found[1]
+                    return json.dumps([[
+                        {key: value for key, value in rest_of_node(repo, node).items()
+                         if key != '_blockers'} for node in nodes]])
+            if args[:1] == ('api',) and len(args) == 2:
+                found = re.fullmatch(
+                    r'repos/([^/]+/[^/]+)/issues/([0-9]+)/dependencies/blocked_by', args[1])
+                if found:
+                    node = stored.get((found[1], int(found[2])), {})
+                    return json.dumps([
+                        {'state': one.get('state'), 'html_url': one.get('url')}
+                        for one in ((node.get('blockedBy') or {}).get('nodes') or [])])
             if args[:2] == ('api', 'graphql'):
-                return json.dumps(issue_pages(nodes, page_size))
+                query = next((a[len('query='):] for a in args
+                              if a.startswith('query=')), '')
+                aliases = re.findall(r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                if 'comments(first: 100)' in query:
+                    return json.dumps({'data': {'repository': {
+                        alias: {'comments': {'nodes': []},
+                                'timelineItems': {'nodes': []}}
+                        for alias, _number in aliases}}})
+                if 'closedByPullRequestsReferences(first: 20' in query:
+                    return json.dumps({'data': {'repository': {
+                        alias: {'closedByPullRequestsReferences': {'nodes': []}}
+                        for alias, _number in aliases}}})
             raise AssertionError(args)
+
         return fake
 
     member = {'__typename': 'User', 'login': 'calef'}
@@ -662,11 +723,14 @@ def selftest():
           '- ready: 1' in text,
           [i['number'] for i in triage.ready(read_issues, labels)].count(17)),
          (True, True, True, 0)),
-        ('read queries open issues and their blockers through the oldest-first GraphQL read',
+        ('read queries open issues and their blockers by REST',
          (bool(issue_calls)
-          and issue_calls[0][:4] == ('api', 'graphql', '--paginate', '--slurp')
-          and 'owner=o' in issue_calls[0] and 'name=r' in issue_calls[0]
-          and 'query=' + triage.ISSUES_BLOCKERS_QUERY in issue_calls[0]), True),
+          and issue_calls[0] == ('api', '--paginate', '--slurp',
+                                 'repos/o/r/issues?state=open&per_page=100')
+          and any(call[:1] == ('api',) and len(call) == 2
+                  and call[1].startswith('repos/o/r/issues/')
+                  and call[1].endswith('/dependencies/blocked_by')
+                  for call in issue_calls)), True),
         ('read keeps the pull request limit 200',
          ({args[:2] for args in many_calls} == {('pr', 'list')}
           and all(limit_of(args) == '1000' for args in many_calls)
@@ -797,6 +861,29 @@ def selftest():
          (date_next, '- ready: 1' in date_text), ('- #41 today', True)),
     ]
 
+    def alias_repos_of(query):
+        found, position = [], 0
+        while True:
+            match = re.search(
+                r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
+                query[position:])
+            if not match:
+                break
+            alias, owner, name = match.groups()
+            brace = position + match.end() - 1
+            depth, end = 0, brace
+            for index in range(brace, len(query)):
+                if query[index] == '{':
+                    depth += 1
+                elif query[index] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        end = index
+                        break
+            found.append((alias, owner, name, query[brace + 1:end]))
+            position = end + 1
+        return found
+
     def stand_in(calls, all_issues, all_pulls, waiting_fail=False):
         """One recording stand-in for `gh` in this module, `triage` and `deps`."""
 
@@ -808,8 +895,77 @@ def selftest():
 
         def fake(*args, input_text=None):
             calls.append(args)
+            if (args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4
+                    and args[3].startswith('orgs/')):
+                repos = {}
+                for issue in all_issues:
+                    name = issue.get('repository', 'o/r')
+                    repos[name] = bool(issue.get('private', False))
+                return json.dumps([[{'full_name': name, 'private': value}
+                                    for name, value in repos.items()]])
             if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
                 return 'calef\n'
+            if (args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4
+                    and args[3].startswith('repos/')):
+                found = re.fullmatch(r'repos/([^/]+/[^/]+)/issues\?state=open&per_page=100',
+                                     args[3])
+                if found:
+                    repo = found[1]
+                    items = []
+                    for issue in all_issues:
+                        node = as_node(issue)
+                        item = rest_of_node(repo, node)
+                        if issue.get('repository') not in (None, repo):
+                            item['repository_url'] = (
+                                f"https://api.github.com/repos/{issue['repository']}")
+                        items.append({key: value for key, value in item.items()
+                                      if key != '_blockers'})
+                    return json.dumps([items])
+            if args[:1] == ('api',) and len(args) == 2:
+                found = re.fullmatch(
+                    r'repos/([^/]+/[^/]+)/issues/([0-9]+)/dependencies/blocked_by', args[1])
+                if found:
+                    issue = next((one for one in all_issues
+                                  if one['number'] == int(found[2])
+                                  and one.get('repository', 'o/r') == found[1]), {})
+                    node = as_node(issue) if issue else {'blockedBy': {'nodes': []}}
+                    return json.dumps([
+                        {'state': one.get('state'), 'html_url': one.get('url')}
+                        for one in ((node.get('blockedBy') or {}).get('nodes') or [])])
+            if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                if waiting_fail:
+                    raise Failure('gh refused')
+                items = []
+                for issue in all_issues:
+                    node = as_node(issue)
+                    item = rest_of_node(issue.get('repository', 'o/r'), node)
+                    item['repository_url'] = (
+                        f"https://api.github.com/repos/{issue.get('repository', 'o/r')}")
+                    item['_private'] = bool(issue.get('private', False))
+                    item['_blocked_by'] = issue.get('blocked_by', ())
+                    item.pop('_blockers', None)
+                    items.append(item)
+                return json.dumps({'total_count': len(items), 'items': items})
+            if args[:2] == ('api', 'graphql') and 'blockedBy(first: 100)' in args[-1]:
+                query = next(a[len('query='):] for a in args if a.startswith('query='))
+                by_ref = {}
+                for issue in all_issues:
+                    by_ref[f"{issue.get('repository', 'o/r')}#{issue['number']}"] = issue
+                data = {}
+                for alias, owner, name, text in alias_repos_of(query):
+                    answer = data.setdefault(alias, {})
+                    for ialias, number in re.findall(
+                            r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text):
+                        issue = by_ref.get(f'{owner}/{name}#{int(number)}')
+                        blockers = []
+                        if issue:
+                            for ref in issue.get('blocked_by', ()):
+                                repo_name, _, ref_number = ref.partition('#')
+                                blockers.append({'number': int(ref_number), 'state': 'OPEN',
+                                                 'repository': {'nameWithOwner': repo_name}})
+                        answer[ialias] = {'blockedBy': {
+                            'totalCount': len(blockers), 'nodes': blockers}}
+                return json.dumps({'data': data})
             if args[:2] == ('api', 'graphql') and 'query=' + deps.WAITING_QUERY in args:
                 if waiting_fail:
                     raise Failure('gh refused')
@@ -830,6 +986,18 @@ def selftest():
                     'issueCount': len(nodes), 'nodes': nodes,
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}])
             if args[:2] == ('api', 'graphql'):
+                query = next((a[len('query='):] for a in args
+                              if a.startswith('query=')), '')
+                aliases = re.findall(r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                if 'comments(first: 100)' in query:
+                    return json.dumps({'data': {'repository': {
+                        alias: {'comments': {'nodes': []},
+                                'timelineItems': {'nodes': []}}
+                        for alias, _number in aliases}}})
+                if 'closedByPullRequestsReferences(first: 20' in query:
+                    return json.dumps({'data': {'repository': {
+                        alias: {'closedByPullRequestsReferences': {'nodes': []}}
+                        for alias, _number in aliases}}})
                 return json.dumps(issue_pages([as_node(issue) for issue in all_issues]))
             if args[:2] == ('pr', 'list'):
                 if (args[7] not in ('number,title,isDraft,labels,body,author',
@@ -1074,8 +1242,8 @@ def selftest():
     org_reads = [args[2] for args in gate_calls
                  if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/')]
     issue_read = next((i for i, args in enumerate(gate_calls)
-                       if args[:2] == ('api', 'graphql')
-                       and 'query=' + triage.ISSUES_BLOCKERS_QUERY in args), None)
+                       if args[:4] == ('api', '--paginate', '--slurp',
+                                       'repos/o/r/issues?state=open&per_page=100')), None)
     pull_read = next((i for i, args in enumerate(gate_calls)
                       if args[:2] == ('pr', 'list') and limit_of(args) == '1000'), None)
     verdict_read = min(acceptance_at) if acceptance_at else None
@@ -1096,8 +1264,9 @@ def selftest():
         ('render reads the text before the verdict',
          (issue_read is not None and pull_read is not None and verdict_read is not None
           and issue_read < verdict_read and pull_read < verdict_read,
-          len([args for args in gate_calls if args[:2] == ('api', 'graphql')
-               and 'query=' + triage.ISSUES_BLOCKERS_QUERY in args]),
+          len([args for args in gate_calls
+               if args[:4] == ('api', '--paginate', '--slurp',
+                               'repos/o/r/issues?state=open&per_page=100')]),
           len([args for args in gate_calls if args[:2] == ('pr', 'list')
                and limit_of(args) == '1000'])),
          (True, 1, 1)),

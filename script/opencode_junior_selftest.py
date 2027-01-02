@@ -111,11 +111,52 @@ def now_stamp():
 
 if args[:2] == ['api', 'graphql']:
     if 'fragment refusals on Issue' in query:
-        repository = {f'i{n}': {'blockedBy': {'nodes': []},
-                                'closedByPullRequestsReferences': {'nodes': []},
-                                'timelineItems': {'nodes': []}}
-                      for n in range(1, 30) if f'i{n}:issue' in query}
-        print(json.dumps({'data': {'repository': repository}}))
+        empty = {'blockedBy': {'nodes': []},
+                 'closedByPullRequestsReferences': {'nodes': []},
+                 'timelineItems': {'nodes': []}}
+        if 'r0:repository(' in query and 'r0:repository(owner: \"' in query:
+            data = {}
+            position = 0
+            while True:
+                match = re.search(
+                    r'(r[0-9]+):repository\\(owner: \\"([^\\"]*)\\", name: \\"([^\\"]*)\\"\\)\\s*\\{',
+                    query[position:])
+                if not match:
+                    break
+                alias = match.group(1)
+                brace = position + match.end() - 1
+                depth, end = 0, brace
+                for index in range(brace, len(query)):
+                    if query[index] == '{':
+                        depth += 1
+                    elif query[index] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            end = index
+                            break
+                text = query[brace + 1:end]
+                data[alias] = {one: dict(empty) for one, _n in re.findall(
+                    r'(i[0-9]+):issue\\(number:\\s*([0-9]+)\\)', text)}
+                position = end + 1
+            print(json.dumps({'data': data}))
+        else:
+            repository = {f'i{n}': dict(empty)
+                          for n in range(1, 30) if f'i{n}:issue' in query}
+            print(json.dumps({'data': {'repository': repository}}))
+    elif 'comments(first: 100)' in query and 'ASSIGNED_EVENT' in query:
+        data = {alias: {'comments': {'nodes': []},
+                        'timelineItems': {'nodes': []}}
+                for alias, _n in re.findall(
+                    r'(i[0-9]+):issue\\(number:\\s*([0-9]+)\\)', query)}
+        print(json.dumps({'data': {'repository': data}}))
+    elif 'closedByPullRequestsReferences(first: 20' in query \
+            and 'includeClosedPrs: false' in query:
+        data = {alias: {'closedByPullRequestsReferences': {'nodes': []}}
+                for alias, _n in re.findall(
+                    r'(i[0-9]+):issue\\(number:\\s*([0-9]+)\\)', query)}
+        print(json.dumps({'data': {'repository': data}}))
+    elif 'blockedBy(first: 100)' in query and 'r0:repository(' in query:
+        print(json.dumps({'data': {}}))
     elif 'issues(first: 100' in query:
         write_state()
         node = {'number': 7, 'title': 't',
@@ -182,6 +223,27 @@ if args[:2] == ['api', 'graphql']:
     sys.exit(0)
 if (len(args) == 4 and args[:3] == ['api', '--paginate', '--slurp']
         and args[3].startswith('repos/')):
+    listed = re.match(r'^repos/([^/]+/[^/]+)/issues\\?state=open&per_page=100$', args[3])
+    if listed:
+        write_state()
+        if not proof.get('listed', True):
+            print(json.dumps([[]]))
+            sys.exit(0)
+        names = [{'name': name} for name in proof.get('labels', ['triaged'])]
+        item = {'number': proof.get('number', 7), 'title': 't', 'body': body,
+                'user': {'login': author, 'type': 'User'}, 'labels': names,
+                'assignees': [{'login': login} for login in assignees],
+                'created_at': '2026-11-30T10:00:00Z',
+                'updated_at': '2026-11-30T10:00:00Z', 'state': 'open',
+                'status': {'name': status} if status else None,
+                'issue_field_values': [],
+                'sub_issues_summary': {'total': len(sub_issues), 'completed': 0},
+                'issue_dependencies_summary': {
+                    'blocked_by': len(proof.get('blocked_by', []))},
+                'repository_url': 'https://api.github.com/repos/' + listed.group(1),
+                'repository': {'full_name': listed.group(1)}}
+        print(json.dumps([[item]]))
+        sys.exit(0)
     match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments[?]per_page=100$', args[3])
     if match:
         if os.path.exists(os.path.join(here, 'gh-fails')):
@@ -222,6 +284,13 @@ if (len(args) == 4 and args[:3] == ['api', '-X', 'DELETE']
         save_claims(claims)
         print('{}')
         sys.exit(0)
+if (len(args) == 2 and args[0] == 'api'
+        and re.match(r'^repos/[^/]+/[^/]+/issues/[0-9]+/dependencies/blocked_by$', args[1])):
+    print(json.dumps([]))
+    sys.exit(0)
+if args[:4] == ['api', '-X', 'GET', 'search/issues']:
+    print(json.dumps({'total_count': 0, 'items': []}))
+    sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     print('member')
     sys.exit(0)
@@ -4098,7 +4167,6 @@ def selftest_seat_requests_fixtures():
 import datetime, json, os, re, sys
 args = sys.argv[1:]
 here = os.path.dirname(os.path.abspath(__file__))
-
 def now_stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -4128,6 +4196,11 @@ if (len(args) == 5 and args[:2] == ['api', '--paginate']
     sys.exit(0)
 if (len(args) == 4 and args[:3] == ['api', '--paginate', '--slurp']
         and args[3].startswith('repos/')):
+    if re.match(r'^repos/[^/]+/[^/]+/issues\\?state=open&per_page=100$', args[3]):
+        with open('@ISSUES@') as f:
+            _text = f.read()
+        sys.stdout.write(_text)
+        sys.exit(0)
     match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments[?]per_page=100$', args[3])
     if match:
         key = match.group(1) + '#' + match.group(2)
@@ -4163,6 +4236,26 @@ if len(args) == 2 and args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+', ar
     print(json.dumps({'private': False}))
     sys.exit(0)
 joined = ' '.join(args)
+if 'comments(first: 100)' in joined and 'ASSIGNED_EVENT' in joined:
+    aliases = re.findall(r'(i[0-9]+):issue\\(number:\\s*([0-9]+)\\)', joined)
+    print(json.dumps({'data': {'repository': {
+        alias: {'comments': {'nodes': []}, 'timelineItems': {'nodes': []}}
+        for alias, _n in aliases}}}))
+    sys.exit(0)
+if 'closedByPullRequestsReferences(first: 20' in joined \
+        and 'includeClosedPrs: false' in joined:
+    aliases = re.findall(r'(i[0-9]+):issue\\(number:\\s*([0-9]+)\\)', joined)
+    print(json.dumps({'data': {'repository': {
+        alias: {'closedByPullRequestsReferences': {'nodes': []}}
+        for alias, _n in aliases}}}))
+    sys.exit(0)
+if len(args) == 2 and args[0] == 'api' \
+        and re.match(r'^repos/[^/]+/[^/]+/issues/[0-9]+/dependencies/blocked_by$', args[1]):
+    print(json.dumps([]))
+    sys.exit(0)
+if args[:4] == ['api', '-X', 'GET', 'search/issues']:
+    print(json.dumps({'total_count': 0, 'items': []}))
+    sys.exit(0)
 if 'issues(first' in joined:
     with open('@ISSUES@') as f:
         sys.stdout.write(f.read())
@@ -4184,10 +4277,19 @@ sys.exit(1)
                    FAKE_OPENCODE_PID_FILE=mark('pid'), GIT_CEILING_DIRECTORIES=tmp)
 
         def put_issues(*numbers, labels=('triaged',)):
-            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]}}
+            items = [{'number': n, 'title': 't', 'body': '',
+                      'user': {'login': 'member', 'type': 'User'},
+                      'labels': [{'name': one} for one in labels], 'assignees': [],
+                      'created_at': '2026-01-01T00:00:00Z',
+                      'updated_at': '2026-01-01T00:00:00Z', 'state': 'open',
+                      'status': None, 'issue_field_values': [],
+                      'sub_issues_summary': {'total': 0, 'completed': 0},
+                      'issue_dependencies_summary': {'blocked_by': 0},
+                      'repository_url': 'https://api.github.com/repos/o/r',
+                      'repository': {'full_name': 'o/r'}}
                      for n in numbers]
             with open(mark('issues.json'), 'w') as f:
-                json.dump([{'data': {'repository': {'issues': {'nodes': nodes}}}}], f)
+                json.dump([items], f)
 
         def put_test4(*closers):
             with open(mark('test4.json'), 'w') as f:
@@ -8835,6 +8937,34 @@ if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
         time.sleep(30)
     print('calef')
     sys.exit(0)
+if args[:3] == ['api', '--paginate', '--slurp'] and len(args) == 4 \
+        and re.match(r'^repos/[^/]+/[^/]+/issues\\?state=open&per_page=100$', args[3]):
+    repo = args[3][len('repos/'):].split('/issues')[0]
+    items = [{'number': int(number), 'title': 't', 'body': body,
+              'user': {'login': 'calef', 'type': 'User'},
+              'labels': label, 'assignees': [],
+              'created_at': '2026-12-01T00:00:00Z',
+              'updated_at': '2026-12-01T00:00:00Z', 'state': 'open',
+              'status': None, 'issue_field_values': [],
+              'sub_issues_summary': {'total': 0, 'completed': 0},
+              'issue_dependencies_summary': {'blocked_by': 0},
+              'repository_url': 'https://api.github.com/repos/' + repo,
+              'repository': {'full_name': repo}}
+             for number, body in REPOSITORIES.get(repo, {}).items()]
+    items.append({'number': 9, 'title': 'p', 'body': '',
+                  'user': {'login': 'stranger', 'type': 'User'},
+                  'labels': [], 'assignees': [],
+                  'created_at': '2026-12-01T00:00:00Z',
+                  'updated_at': '2026-12-01T00:00:00Z', 'state': 'open',
+                  'pull_request': {},
+                  'repository_url': 'https://api.github.com/repos/' + repo,
+                  'repository': {'full_name': repo}})
+    answer([items])
+if len(args) == 2 and args[0] == 'api' \
+        and re.match(r'^repos/[^/]+/[^/]+/issues/[0-9]+/dependencies/blocked_by$', args[1]):
+    answer([])
+if args[:4] == ['api', '-X', 'GET', 'search/issues']:
+    answer({'total_count': 0, 'items': []})
 if args[:2] == ['api', 'graphql']:
     repository = fields.get('owner', '') + '/' + fields.get('name', '')
     if 'issues(first:' in query:
@@ -10786,10 +10916,39 @@ def selftest_orchestrator(expect):
                                 'user': {'login': 'm', 'type': 'User'}}]])
                     if words[1] == '--paginate':
                         return 'm\n'
-                    nodes = [{'number': n, 'body': '**Lane:** x\n' + body,
+                    if words[:4] == ('api', '-X', 'GET', 'search/issues'):
+                        items = [{'number': n + 1, 'body': '**Lane:** x\n' + body,
+                                  'user': {'login': author[1],
+                                           'type': 'Bot' if author[0] == 'Bot' else 'User'},
+                                  'labels': [], 'repository_url':
+                                      'https://api.github.com/repos/o/r',
+                                  'repository': {'full_name': 'o/r'},
+                                  'pull_request': {}} for n in range(count)]
+                        return json.dumps({'total_count': count, 'items': items})
+                    nodes = [{'number': n + 1, 'body': '**Lane:** x\n' + body,
                               'author': {'__typename': author[0], 'login': author[1]},
                               'repository': {'nameWithOwner': 'o/r'}, 'labels': {'nodes': []},
                               'closingIssuesReferences': {'nodes': []}} for n in range(count)]
+                    if words[:2] == ('api', 'graphql'):
+                        query = next((w[6:] for w in words if w.startswith('query=')), '')
+                        if 'comments(last:30)' in query and 'r0:repository(owner: "' in query:
+                            data = {}
+                            for alias, number in re.findall(
+                                    r'(p[0-9]+):pullRequest\(number:\s*([0-9]+)\)', query):
+                                node = nodes[int(number) - 1]
+                                data[alias] = {
+                                    key: node[key] for key in
+                                    ('number', 'body', 'author', 'repository', 'labels')
+                                    if key in node}
+                            return json.dumps({'data': {'r0': data}})
+                        if ('closingIssuesReferences(first:20)' in query
+                                and 'r0:repository(owner: "' in query):
+                            data = {}
+                            for alias, number in re.findall(
+                                    r'(p[0-9]+):pullRequest\(number:\s*([0-9]+)\)', query):
+                                data[alias] = {'number': int(number),
+                                               'closingIssuesReferences': {'nodes': []}}
+                            return json.dumps({'data': {'r0': data}})
                     data = {'search': {'issueCount': count, 'nodes': nodes,
                                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
                     if any(word.startswith('number=') for word in words):
@@ -10887,8 +11046,10 @@ def selftest_orchestrator(expect):
 
                 capped('cap-unreadable', 1)
                 said = []
-                for fail, reason in (('graphql', 'gh:\n  no ' + 'x' * 300), ('orgs/', 'gh: no')):
-                    unfinished(0, fail=fail, reason=reason)
+                for fail, count, reason in (
+                        ('search/issues', 0, 'gh:\n  no ' + 'x' * 300),
+                        ('graphql', 1, 'gh: no')):
+                    unfinished(count, fail=fail, reason=reason)
                     said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
                 cannot = 'cannot count the unfinished pull requests (%s), limit 1: no new lane for '
                 expect('cap 9 an unreadable count refuses a new lane', said,
@@ -12648,6 +12809,24 @@ with open(os.path.join(ROOT, 'gh-calls'), 'a') as f:
 if args[:3] == ['api', '--paginate', '--slurp']:
     if os.path.exists(os.path.join(ROOT, 'gh-fails')):
         sys.exit('gh: no')
+    if args[3] == 'repos/o/r/issues?state=open&per_page=100' \
+            and os.path.exists(os.path.join(ROOT, 'proof.json')):
+        with open(os.path.join(ROOT, 'proof.json')) as f:
+            one = json.load(f)
+        names = [{'name': name} for name in one.get('labels', ['triaged'])]
+        item = {'number': one['number'], 'title': 't', 'body': one.get('body', ''),
+                'user': {'login': 'member', 'type': 'User'}, 'labels': names,
+                'assignees': [], 'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z', 'state': 'open',
+                'status': None, 'issue_field_values': [],
+                'sub_issues_summary': {'total': len(one.get('sub_issues', [])),
+                                       'completed': 0},
+                'issue_dependencies_summary': {
+                    'blocked_by': len(one.get('blocked_by', []))},
+                'repository_url': 'https://api.github.com/repos/o/r',
+                'repository': {'full_name': 'o/r'}}
+        print(json.dumps([[item]]))
+        sys.exit(0)
     path = os.path.join(ROOT, 'rest-%s-%s.json' % tuple(args[3].split('/')[-2:]))
     found = []
     if os.path.exists(path):
@@ -12672,6 +12851,36 @@ def proof_answer(one):
     number = one['number']
     names = [{'name': name} for name in one['labels']]
     query = next((word for word in args if word.startswith('query=')), '')
+    if args[:3] == ['api', '--paginate', '--slurp'] and len(args) == 4 \
+            and args[3] == 'repos/o/r/issues?state=open&per_page=100':
+        item = {'number': number, 'title': 't', 'body': one['body'],
+                'user': {'login': 'member', 'type': 'User'}, 'labels': names,
+                'assignees': [], 'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z', 'state': 'open',
+                'status': None, 'issue_field_values': [],
+                'sub_issues_summary': {'total': len(one.get('sub_issues', [])),
+                                       'completed': 0},
+                'issue_dependencies_summary': {
+                    'blocked_by': len(one.get('blocked_by', []))},
+                'repository_url': 'https://api.github.com/repos/o/r',
+                'repository': {'full_name': 'o/r'}}
+        return json.dumps([[item]])
+    if args[:2] == ['api', 'graphql'] and 'comments(first: 100)' in query \
+            and 'ASSIGNED_EVENT' in query:
+        aliases = re.findall(r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+        return json.dumps({'data': {'repository': {
+            alias: {'comments': {'nodes': []}, 'timelineItems': {'nodes': []}}
+            for alias, _number in aliases}}})
+    if args[:2] == ['api', 'graphql'] and 'closedByPullRequestsReferences(first: 20' in query \
+            and 'includeClosedPrs: false' in query:
+        aliases = re.findall(r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+        return json.dumps({'data': {'repository': {
+            alias: {'closedByPullRequestsReferences': {'nodes': []}}
+            for alias, _number in aliases}}})
+    if args[:1] == ['api'] and len(args) == 2 \
+            and args[1].startswith('repos/o/r/issues/') \
+            and args[1].endswith('/dependencies/blocked_by'):
+        return json.dumps([])
     if 'issues(first:' in query:
         node = {'number': number, 'title': 't', 'labels': {'nodes': names},
                 'assignees': {'nodes': []}, 'createdAt': '2026-01-01T00:00:00Z',
@@ -14734,6 +14943,8 @@ def selftest_stable(expect):
             def gh(*words):
                 if words[1] == '--paginate':
                     return 'm\n'
+                if words[:4] == ('api', '-X', 'GET', 'search/issues'):
+                    return json.dumps({'total_count': 0, 'items': []})
                 return json.dumps({'data': {'search': {
                     'issueCount': 0, 'nodes': [],
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})

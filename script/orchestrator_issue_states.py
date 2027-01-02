@@ -6,7 +6,10 @@ from one of those reaches through a wait edge or a pull request's link. The read
 cached waiting graph (`Round.waiting_graph`) and open board (`script/orchestrator_sonnets.py`,
 `OPEN_BOARD`, through `read_board`), issue comments for classified issues with a person-hold label,
 and test 4 of the launchable test for the classified issues that states 1 to 4 do not settle and
-that have a ready label. No other GitHub read is made, and `script/orchestrator status` makes none.
+that have a ready label. Test 4 for all candidate issues of all repositories is read in one
+`deps.read_refusals_many` call per 100 issue aliases, not one call per repository or 20 issues; a
+failed query is cut in halves down to single issues. No other GitHub read is made, and
+`script/orchestrator status` makes none.
 
 The start of the target set is every trust-accepted open issue whose native status is in
 `ACCEPTED_STATUSES` and every open pull request of the board. A chain is followed from every start
@@ -80,7 +83,9 @@ seen as `working` until its pull request is open. The board holds every open pub
 pull request of the trusted organizations, so an absent open pull request is private or archived
 and no read says which. The waiting graph search reads at most 1000 open issues. A circle's key
 and `refs` name private issues even though its reason writes `a private repository`, so a caller
-that writes public text must not copy them.
+that writes public text must not copy them. A failed test 4 query for one repository fails the whole
+read of `read_refusals_many`, so the step notes `issue-states-unread` and writes no state for the
+pass rather than keeping the states of the repositories that answered.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#998.
 """
@@ -842,16 +847,16 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             if isinstance(repository, str) and repository and type(number) is int:
                 by_repository.setdefault(repository, set()).add(number)
         refusals = {}
-        for repository in sorted(by_repository):
-            numbers = sorted(by_repository[repository])
+        if by_repository:
             try:
-                found = round_.read(scripts.deps.read_refusals_of, repository, numbers,
+                found = round_.read(scripts.deps.read_refusals_many, by_repository,
                                     round_.gh_read, trusted)
             except passing.ReadFailed as err:
                 _note_unread(round_, err)
                 return free, allowed, False
-            for number, pairs_for in found.items():
-                refusals[f'{repository}#{number}'.lower()] = pairs_for
+            for repository, numbers_found in found.items():
+                for number, pairs_for in numbers_found.items():
+                    refusals[f'{repository}#{number}'.lower()] = pairs_for
         counts, issue_alarms, free_refs = finish(
             issues, states, candidates, refusals, pr_refs, counted_refs, scripts, now)
         circle_nodes = {str(key).lower(): issue for key, issue in issues.items()}
@@ -1494,8 +1499,34 @@ def selftest():
                                        if arg.startswith('number=')), None)
                         return json.dumps({'data': {'repository': {
                             'issue': refusal_issue(number)}}})
-                    data = {alias: refusal_issue(number) for alias, number in aliases}
-                    return json.dumps({'data': {'repository': data}})
+                    data = {}
+                    position = 0
+                    while True:
+                        found = re.search(
+                            r'(r\d+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
+                            query[position:])
+                        if not found:
+                            break
+                        alias = found.group(1)
+                        brace = position + found.end() - 1
+                        depth, end = 0, brace
+                        for index in range(brace, len(query)):
+                            if query[index] == '{':
+                                depth += 1
+                            elif query[index] == '}':
+                                depth -= 1
+                                if depth == 0:
+                                    end = index
+                                    break
+                        text = query[brace + 1:end]
+                        data[alias] = {
+                            one: refusal_issue(number) for one, number in re.findall(
+                                r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text)}
+                        position = end + 1
+                    if data:
+                        return json.dumps({'data': data})
+                    return json.dumps({'data': {'repository': {
+                        alias: refusal_issue(number) for alias, number in aliases}}})
                 raise AssertionError(f'unexpected read: {args}')
 
             return reader
@@ -1558,7 +1589,7 @@ def selftest():
         test4_calls = [call for call in round_.calls if is_test4(call)]
         expect('case 8: comments and test 4 read counts',
                (result, len(comment_calls), len(test4_calls)),
-               ((3, 5, False), 3, 3))
+               ((3, 5, False), 3, 1))
         # comments halving on failure.
         half_issues = [issue(1, labels=('needs-owner',)),
                        issue(2, labels=('needs-owner',))]

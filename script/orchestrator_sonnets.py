@@ -6,11 +6,16 @@ left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/
 stays the only judge of a start: every test here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
-reads the open pull requests of both organizations once per pass with the query of
-`script/stale_lanes` and `OPEN_BOARD`, in pages, until there is no next one; this is the shared
-board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or too long answer, and
-a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
-and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
+reads the open pull requests of both organizations once per pass with the `OPEN_BOARD` REST search
+(`board_rest_search`), until a page holds fewer than 100 items. It then reads the rest of each pull
+request's fields with two GraphQL queries over repository and pull-request aliases: an App query
+(`board_app_query`) for every field of `script/stale_lanes`'s node except
+`closingIssuesReferences`, and a login query (`board_login_query`) for
+`closingIssuesReferences(first: 20)` alone. `createdAt` comes from the REST item's `created_at` and
+`lastEditedAt` from its `updated_at`. This is the shared board of the idle step
+(`script/orchestrator_idle.py`). A failed, malformed or too long answer, and a failed read of the
+trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the pass goes
+on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
 and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
@@ -107,7 +112,11 @@ the step starts and releases nothing, before it reads the board, and counts `cla
 `Claude Code login is held`. The pass notes the hold and probes it ("THE CLAUDE LOGIN" of
 `script/orchestrator_pass.py`).
 
-BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
+BUGS. The board's `lastEditedAt` is the REST search item's `updated_at`, which any comment or label
+moves, while the GraphQL `lastEditedAt` is the body's last edit; a comment without a body edit can
+read as a newer edit of the body. The REST search returns at most 1000 results, and the App query
+costs no login GraphQL point unless it is refused, when `gh_reads` runs it again with the login.
+A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
 senior waits for the sweep. A lane with no state on this host is started by no pass here. A lane
 whose senior was started with `--issue`, in a repository of which no session state on this host
 names a directory, is counted `sonnet-elsewhere`. With a `per_owner` of 1 this step starts nothing.
@@ -144,7 +153,9 @@ provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, 
 (UTC) in nifeos/agent_workflow#820: `SCRATCH`, `Step.clones`, `Step.loose_worktree`,
 `Step.switch_words`, `Step.put_back`, `Step.on_no_branch`, `Step.lane_worktree`, `Step.settle`,
 and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
-provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
+provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft. `board_rest_search`,
+`board_app_query` and `board_login_query` are provisional, minted 2026-12-31 (UTC) by
+lane/1115-seat-check-reads in nifeos/agent_workflow#1115.
 """
 
 import datetime
@@ -186,39 +197,174 @@ def board_item_end(round_, passing, pull_request, item, wait_trusted, ruling=Fal
         return None
 
 
+BOARD_APP_FIELDS = (
+    'number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} '
+    'repository{nameWithOwner} headRefName mergeStateStatus autoMergeRequest{enabledAt} '
+    'mergeQueueEntry{state} labels(first:20){nodes{name}} '
+    'comments(last:100){nodes{body createdAt url author{__typename login} lastEditedAt '
+    'editor{__typename login}}} '
+    'reviews(last:100){nodes{body submittedAt url author{__typename login} lastEditedAt '
+    'editor{__typename login}}} '
+    'timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt '
+    'actor{__typename login} label{name}}}} '
+    'commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){'
+    'checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}')
+
+
+def _board_repo_name(item):
+    repo = item.get('repository')
+    if isinstance(repo, dict):
+        for key in ('full_name', 'nameWithOwner'):
+            if isinstance(repo.get(key), str):
+                return repo[key]
+    url = item.get('repository_url')
+    if isinstance(url, str):
+        marker = '/repos/'
+        at = url.rfind(marker)
+        if at >= 0:
+            rest = url[at + len(marker):].strip('/')
+            if rest.count('/') == 1:
+                return rest
+    return None
+
+
+def board_rest_search(board, run):
+    """The REST search items of the board `board`, following pages of 100; `ValueError` when an
+    answer is malformed or reports more than GitHub search returns."""
+    items, total, page = [], None, 1
+    while True:
+        out = run('api', '-X', 'GET', 'search/issues', '-f', f'q={board}',
+                  '-f', 'per_page=100', '-f', f'page={page}')
+        try:
+            answer = json.loads(out)
+        except ValueError:
+            raise ValueError('the search answer is malformed')
+        if not isinstance(answer, dict):
+            raise ValueError('the search answer is malformed')
+        count, found = answer.get('total_count'), answer.get('items')
+        if type(count) is not int or count < 0 or not isinstance(found, list):
+            raise ValueError('the search answer is malformed')
+        if total is None:
+            total = count
+        elif count != total:
+            raise ValueError('the search answer is malformed')
+        if total > 1000:
+            raise ValueError(f'the search reports {total} results, over 1000')
+        for item in found:
+            if not isinstance(item, dict):
+                raise ValueError('the search answer is malformed')
+            items.append(item)
+        if len(found) < 100:
+            return items
+        page += 1
+
+
+def _board_aliases(by_repo):
+    aliases = []
+    for index, repo in enumerate(sorted(by_repo)):
+        owner, _, name = repo.partition('/')
+        pulls = ' '.join(
+            f'p{int(number)}:pullRequest(number: {int(number)}) {{ %s }}'
+            for number in by_repo[repo])
+        aliases.append(
+            f'r{index}:repository(owner: "{owner}", name: "{name}") {{ {pulls} }}')
+    return aliases
+
+
+def board_app_query(by_repo):
+    """One App GraphQL query of the board fields of a mapping of repository to numbers, each
+    repository an alias `r<k>` and each pull request `p<N>`."""
+    aliases = []
+    for index, repo in enumerate(sorted(by_repo)):
+        owner, _, name = repo.partition('/')
+        pulls = ' '.join(
+            f'p{int(number)}:pullRequest(number:{int(number)}) {{ {BOARD_APP_FIELDS} }}'
+            for number in by_repo[repo])
+        aliases.append(
+            f'r{index}:repository(owner: "{owner}", name: "{name}") {{ {pulls} }}')
+    return 'query { ' + ' '.join(aliases) + ' }'
+
+
+def board_login_query(by_repo):
+    """One login GraphQL query of the closing issues of a mapping of repository to numbers, each
+    repository an alias `r<k>` and each pull request `p<N>`."""
+    aliases = []
+    for index, repo in enumerate(sorted(by_repo)):
+        owner, _, name = repo.partition('/')
+        pulls = ' '.join(
+            f'p{int(number)}:pullRequest(number:{int(number)}) {{ '
+            'closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } } }'
+            for number in by_repo[repo])
+        aliases.append(
+            f'r{index}:repository(owner: "{owner}", name: "{name}") {{ {pulls} }}')
+    return 'query { ' + ' '.join(aliases) + ' }'
+
+
+def _board_answer(out, by_repo):
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        raise ValueError('the board answer is malformed')
+    if not isinstance(answer, dict) or answer.get('errors'):
+        raise ValueError('the board answer is malformed')
+    data = answer.get('data')
+    if not isinstance(data, dict):
+        raise ValueError('the board answer is malformed')
+    found = {}
+    for index, repo in enumerate(sorted(by_repo)):
+        repository = data.get(f'r{index}')
+        if not isinstance(repository, dict):
+            raise ValueError('the board answer is malformed')
+        for number in by_repo[repo]:
+            node = repository.get(f'p{int(number)}')
+            if not isinstance(node, dict):
+                raise ValueError('the board answer is malformed')
+            found[f'{repo}#{int(number)}'] = node
+    return found
+
+
 def read_board(round_, passing, stale, board=OPEN_BOARD):
     """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise. A successful
     read of `OPEN_BOARD` is kept on `round_` for the rest of the pass."""
     if board == OPEN_BOARD and getattr(round_, 'open_board_nodes', None) is not None:
         return round_.open_board_nodes
-    nodes, after = [], None
-    for _ in range(PAGES):
-        def page():
-            args = ['api', 'graphql', '-f', 'query=' + stale.SEARCH_QUERY, '-f', 'q=' + board]
-            if after is not None:
-                args += ['-f', 'after=' + after]
-            answer = json.loads(round_.gh_read(*args))
-            if answer.get('errors'):
-                raise ValueError('the search answered with errors')
-            search = answer['data']['search']
-            found, info = search['nodes'], search['pageInfo']
-            more, cursor = info['hasNextPage'], info['endCursor']
-            if not isinstance(found, list) or not isinstance(more, bool) \
-                    or (more and not isinstance(cursor, str)):
-                raise ValueError('the search answer is malformed')
-            for node in found:
-                node['pull_request'] = pull_request_of(node)
-                node['item_end'] = functools.partial(board_item_end, round_, passing,
-                                                     node['pull_request'])
-            return found, more, cursor
-
-        found, more, after = round_.read(page)
-        nodes += found
-        if not more:
-            if board == OPEN_BOARD:
-                round_.open_board_nodes = nodes
-            return nodes
-    raise passing.ReadFailed(f'the board is over {PAGES} pages')
+    items = round_.read(board_rest_search, board, round_.gh_read)
+    by_repo, order = {}, []
+    for item in items:
+        number = item.get('number')
+        repo = _board_repo_name(item)
+        if type(number) is not int or not isinstance(repo, str):
+            raise passing.ReadFailed('the board answer is malformed')
+        by_repo.setdefault(repo, [])
+        if number not in by_repo[repo]:
+            by_repo[repo].append(number)
+        order.append((repo, number, item))
+    app = {}
+    login = {}
+    if by_repo:
+        app = round_.read(lambda: _board_answer(
+            round_.gh_read('api', 'graphql', '-f', 'query=' + board_app_query(by_repo)),
+            by_repo))
+        login = round_.read(lambda: _board_answer(
+            round_.gh_read('api', 'graphql', '-f', 'query=' + board_login_query(by_repo)),
+            by_repo))
+    nodes = []
+    for repo, number, item in order:
+        key = f'{repo}#{number}'
+        node = dict(app[key])
+        closing = login[key].get('closingIssuesReferences')
+        if not isinstance(closing, dict):
+            raise passing.ReadFailed('the board answer is malformed')
+        node['closingIssuesReferences'] = closing
+        node['createdAt'] = item.get('created_at')
+        node['lastEditedAt'] = item.get('updated_at')
+        node['pull_request'] = pull_request_of(node)
+        node['item_end'] = functools.partial(board_item_end, round_, passing,
+                                             node['pull_request'])
+        nodes.append(node)
+    if board == OPEN_BOARD:
+        round_.open_board_nodes = nodes
+    return nodes
 
 
 def opus_lane(node, fallback, classes):

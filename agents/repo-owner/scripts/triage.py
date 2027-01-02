@@ -100,18 +100,24 @@ body states no level, and a `**Priority:**` line or `### Priority` section is ig
 gives no level to an escaped defect. An issue with the field unset has no level, and a repository
 whose owner is a user has no `Priority` field and so no level. The field is visible to organization
 members only, and a token that cannot see it gets an answer without it and no error, which reads as
-unset. So the query asks for `viewerCanSetFields`, which keeps the read on the login's token
-(`script/gh_reads.py`), at the cost of about 6 points a page from the login's GraphQL allowance.
+unset. The issue list, the waiting graph and REST reads carry it as `issue_field_values`, which costs
+no GraphQL point; `read_native` still asks for `viewerCanSetFields`, which keeps that read on the
+login's token (`script/gh_reads.py`).
 
-Every command except `ready` and `blockers` reads every open issue, oldest first, by paging through
-the repository's open issues in creation order (`issues`), so a repository with more open issues
-than one page loses none of them. `ready` and `blockers` take their issues from the search behind
-`deps.waiting_graph`. `issues(repo, blockers=True)` sends `ISSUES_BLOCKERS_QUERY`, the same query
-with each issue's native `blockedBy` node states and URLs, which `ledger.py` reads; without
-`blockers` it sends `ISSUES_QUERY`. Each issue carries its native status name (`status`, or None
-when unset) and the count of its open sub-issues (`open_sub_issues`), adding one when
-`subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open. It
-also carries the count of all its sub-issues (`sub_issue_count`).
+Every command except `ready` and `blockers` reads every open issue (`issues`), so a repository with
+more open issues than one page loses none of them. `issues` reads the open issues of the repository
+by REST (`gh api --paginate --slurp repos/<owner>/<repo>/issues?state=open&per_page=100`) and drops
+the entries that have a `pull_request` key. It builds each issue with `_issue_from_rest` from the
+REST issue object. It then fills `comments` and `assignedAt` with `comments_query`, an App-safe
+GraphQL query over issue aliases, and fills `closed_by` with `closed_by_query`, which stays with the
+login because the word `closedByPullRequestsReferences` is in `WHO_ASKS`. The numbers are read in
+chunks of 100. With `blockers=True` it reads each issue's native blockers from the REST
+`repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by` endpoint for the issues whose
+`issue_dependencies_summary.blocked_by` is above 0, setting `blockedBy.nodes` to `{state, url}` for
+`ledger.py`. Each issue carries its native status name (`status`, or None when unset), the exact
+count of its open sub-issues (`open_sub_issues`) and the count of all its sub-issues
+(`sub_issue_count`) from `sub_issues_summary`. `ISSUES_QUERY` and `ISSUES_BLOCKERS_QUERY` remain for
+callers that send them, and no issue-list query names `viewerCanSetFields`.
 
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
@@ -390,6 +396,10 @@ BUGS.
 23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
     hides a later `Not before:` line. So does a code block that opens on a list item's own line,
     such as `- ```sh`, since only its closing marker is seen.
+24. `issues` reads the REST list without a `--jq` filter, so the call stays with the login; its
+    comments and closing pull requests are read in chunks of 100 issue aliases, and a refused
+    comments query runs again with the login in `gh_reads`, costing both. A REST issue object's
+    `updated_at` moves on any edit or comment, as `updatedAt` does.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -417,6 +427,8 @@ nifeos/agent_workflow#809. `initial_priority`, `set_filed_priority` and the comm
 are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The argument
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
+`_issue_from_rest`, `comments_query`, `closed_by_query` and `rest_items` are provisional, minted
+2026-12-31 (UTC) by lane/1115-seat-check-reads in nifeos/agent_workflow#1115.
 `backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
 `_load_orchestrator` is private. The command `pieces`, the constants `AFTER_MERGE`, `MEASUREMENT`
 and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`, and the field
@@ -518,10 +530,9 @@ ESCAPED_FIELDS = (
     ('Should have caught', ('should have caught',)),
 )
 ESCAPED_CHECK_SINCE = '2026-12-31T00:00:00Z'
-# The value of `viewerCanSetFields` is not used. The word `viewer` and the native `Priority` field
-# through `issueFieldValues` keep this read on the login's token (`WHO_ASKS` in
-# `script/gh_reads.py`): a token that cannot see the Priority field gets an answer without it and
-# no error, which reads as unset.
+# Kept for callers that send them; `issues` reads the list by REST and its comments and closing
+# pull requests by the two queries below. Neither names `viewerCanSetFields`, whose value was not
+# read.
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -535,7 +546,6 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         body
         status { name }
         subIssues(first: 100) { totalCount nodes { state } }
-        viewerCanSetFields
         issueFieldValues(first: 100) {
           nodes {
             ... on IssueFieldSingleSelectValue {
@@ -607,13 +617,9 @@ def gh(*args, input_text=None):
     return run.stdout
 
 
-def issues(repo, blockers=False):
-    owner, sep, name = repo.partition('/')
-    if not sep or not owner or not name:
-        raise Failure(f'{repo}: expected <owner>/<repo>')
-    out = gh('api', 'graphql', '--paginate', '--slurp',
-             '-f', f'owner={owner}', '-f', f'name={name}',
-             '-f', 'query=' + (ISSUES_BLOCKERS_QUERY if blockers else ISSUES_QUERY))
+def rest_items(out, repo):
+    """The items of a REST `--paginate --slurp` answer of a repository's issue list, each page a
+    JSON list; `Failure` when the answer is malformed."""
     try:
         pages = json.loads(out or '[]')
     except ValueError:
@@ -622,13 +628,176 @@ def issues(repo, blockers=False):
         raise Failure(f'{repo}: the issue list is malformed')
     items = []
     for page in pages:
-        try:
-            nodes = page['data']['repository']['issues']['nodes']
-        except (KeyError, TypeError):
+        if not isinstance(page, list):
             raise Failure(f'{repo}: the issue list is malformed')
-        if not isinstance(nodes, list):
+        for item in page:
+            if not isinstance(item, dict):
+                raise Failure(f'{repo}: the issue list is malformed')
+            items.append(item)
+    return items
+
+
+def _issue_from_rest(item):
+    """The dict `_issue_from_node` returns, from a REST issue object; `comments` is empty and
+    `assignedAt` None until `comments_query` fills them."""
+    user = item.get('user')
+    if not isinstance(user, dict):
+        mapped_author = None
+    else:
+        login = user.get('login')
+        if user.get('type') == 'Bot':
+            if isinstance(login, str) and login.endswith('[bot]'):
+                login = login[:-5]
+            mapped_author = {'login': 'app/' + (login or ''), 'is_bot': True}
+        else:
+            mapped_author = {'login': login, 'is_bot': False}
+    labels = item.get('labels') or []
+    assignees = item.get('assignees') or []
+    status = item.get('status')
+    mapped_status = (status.get('name') if isinstance(status, dict)
+                     and isinstance(status.get('name'), str) else None)
+    summary = item.get('sub_issues_summary') or {}
+    total = summary.get('total') if type(summary.get('total')) is int else 0
+    completed = summary.get('completed') if type(summary.get('completed')) is int else 0
+    level = None
+    for value in item.get('issue_field_values') or []:
+        if not isinstance(value, dict) or value.get('issue_field_name') != 'Priority':
+            continue
+        option = value.get('single_select_option')
+        if isinstance(option, dict) and isinstance(option.get('name'), str):
+            word = option['name'].lower()
+            if word in LEVELS:
+                level = word
+        break
+    return {
+        'number': item['number'],
+        'title': item.get('title'),
+        'labels': [{'name': label['name']} for label in labels],
+        'assignees': [{'login': assignee['login']} for assignee in assignees],
+        'createdAt': item.get('created_at'),
+        'updatedAt': item.get('updated_at'),
+        'status': mapped_status,
+        'open_sub_issues': max(total - completed, 0),
+        'sub_issue_count': total,
+        'body': item.get('body'),
+        'comments': [],
+        'author': mapped_author,
+        'priority': level,
+        'closed_by': [],
+        'blockedBy': {'nodes': []},
+        'assignedAt': None,
+    }
+
+
+def comments_query(numbers):
+    """One App-safe GraphQL query of the comments and assignment time of `numbers`, each an alias
+    `i<N>`."""
+    aliases = ' '.join(
+        f'i{int(number)}:issue(number:{int(number)}) {{ '
+        'comments(first: 100) { nodes { author { __typename login } body createdAt '
+        'lastEditedAt editor { __typename login } } } '
+        'timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent '
+        '{ createdAt } } } }'
+        for number in numbers)
+    return ('query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { '
+            + aliases + ' } }')
+
+
+def closed_by_query(numbers):
+    """One login GraphQL query of the closing pull requests of `numbers`, each an alias `i<N>`."""
+    aliases = ' '.join(
+        f'i{int(number)}:issue(number:{int(number)}) {{ '
+        'closedByPullRequestsReferences(first: 20, includeClosedPrs: false) '
+        '{ nodes { state } } }'
+        for number in numbers)
+    return ('query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { '
+            + aliases + ' } }')
+
+
+def _answer_issues(out, repo, numbers):
+    try:
+        repository = json.loads(out)['data']['repository']
+    except (ValueError, KeyError, TypeError):
+        raise Failure(f'{repo}: the issue list is malformed')
+    if not isinstance(repository, dict):
+        raise Failure(f'{repo}: the issue list is malformed')
+    found = {}
+    for number in numbers:
+        node = repository.get(f'i{int(number)}')
+        if not isinstance(node, dict):
             raise Failure(f'{repo}: the issue list is malformed')
-        items.extend(_issue_from_node(node) for node in nodes)
+        found[number] = node
+    return found
+
+
+def _fill_comments(issue, node):
+    comments = node.get('comments') or {}
+    nodes = comments.get('nodes') if isinstance(comments, dict) else []
+    if not isinstance(nodes, list):
+        raise Failure(f"{issue['number']}: the issue list is malformed")
+    issue['comments'] = [
+        {'author': ({'login': author_login(comment['author'])}
+                    if comment.get('author') else None),
+         'body': comment.get('body'),
+         'createdAt': comment.get('createdAt'),
+         'edit': {key: comment.get(key) for key in ('author', 'lastEditedAt', 'editor')}}
+        for comment in nodes if isinstance(comment, dict)]
+    timeline = node.get('timelineItems')
+    assigned_at = None
+    if isinstance(timeline, dict):
+        entries = timeline.get('nodes')
+        if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+            assigned_at = entries[0].get('createdAt')
+    issue['assignedAt'] = assigned_at
+
+
+def _fill_closed_by(issue, node):
+    closed = node.get('closedByPullRequestsReferences')
+    closed_by = []
+    if isinstance(closed, dict) and isinstance(closed.get('nodes'), list):
+        closed_by = [entry.get('state') for entry in closed['nodes']
+                     if isinstance(entry, dict) and isinstance(entry.get('state'), str)]
+    issue['closed_by'] = closed_by
+
+
+def issues(repo, blockers=False):
+    owner, sep, name = repo.partition('/')
+    if not sep or not owner or not name:
+        raise Failure(f'{repo}: expected <owner>/<repo>')
+    out = gh('api', '--paginate', '--slurp',
+             f'repos/{repo}/issues?state=open&per_page=100')
+    raw = [item for item in rest_items(out, repo) if 'pull_request' not in item]
+    items = [_issue_from_rest(item) for item in raw]
+    by_number = {issue['number']: issue for issue in items}
+    numbers = [issue['number'] for issue in items]
+    for start in range(0, len(numbers), 100):
+        chunk = numbers[start:start + 100]
+        out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                 '-f', 'query=' + comments_query(chunk))
+        for number, node in _answer_issues(out, repo, chunk).items():
+            _fill_comments(by_number[number], node)
+        out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                 '-f', 'query=' + closed_by_query(chunk))
+        for number, node in _answer_issues(out, repo, chunk).items():
+            _fill_closed_by(by_number[number], node)
+    if blockers:
+        for item, issue in zip(raw, items):
+            summary = item.get('issue_dependencies_summary') or {}
+            count = summary.get('blocked_by') if isinstance(summary, dict) else None
+            if type(count) is not int or count <= 0:
+                continue
+            out = gh('api', f"repos/{repo}/issues/{issue['number']}/dependencies/blocked_by")
+            try:
+                nodes = json.loads(out or '[]')
+            except ValueError:
+                raise Failure(f'{repo}: the issue list is malformed')
+            if not isinstance(nodes, list):
+                raise Failure(f'{repo}: the issue list is malformed')
+            issue['blockedBy'] = {'nodes': [
+                {'state': (str(node.get('state')).upper()
+                           if isinstance(node, dict) and node.get('state') is not None else None),
+                 'url': node.get('html_url')}
+                for node in nodes if isinstance(node, dict)]}
     return items
 
 
@@ -2903,8 +3072,203 @@ def selftest():
         def called(calls, *args):
             return any(call == args for call in calls)
 
+        def adapt(fake):
+            """Answer the REST issue list and the GraphQL queries of the new readers from a fake
+            built for the old issue-list query."""
+            if getattr(fake, '_adapted', False):
+                return fake
+            stored = {}
+            waiting = []
+
+            def pass_through(*args, input_text=None):
+                return (fake(*args) if input_text is None
+                        else fake(*args, input_text=input_text))
+
+            def old_issue_nodes(repo):
+                owner, _, name = repo.partition('/')
+                out = fake('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                           '-f', 'query=' + ISSUES_QUERY)
+                try:
+                    pages = json.loads(out)
+                except ValueError:
+                    raise Failure(f'{repo}: the issue list is not JSON')
+                if not isinstance(pages, list):
+                    raise Failure(f'{repo}: the issue list is malformed')
+                nodes = []
+                for page in pages:
+                    try:
+                        found = page['data']['repository']['issues']['nodes']
+                    except (KeyError, TypeError):
+                        raise Failure(f'{repo}: the issue list is malformed')
+                    if not isinstance(found, list):
+                        raise Failure(f'{repo}: the issue list is malformed')
+                    nodes.extend(found)
+                return nodes
+
+            def rest_from_node(repo, node):
+                author = node.get('author')
+                if isinstance(author, dict) and author.get('__typename') == 'Bot':
+                    user = {'login': (author.get('login') or '') + '[bot]', 'type': 'Bot'}
+                elif isinstance(author, dict):
+                    user = {'login': author.get('login'), 'type': 'User'}
+                else:
+                    user = None
+                sub = node.get('subIssues') or {}
+                total = sub.get('totalCount', 0) if isinstance(sub, dict) else 0
+                sub_nodes = sub.get('nodes') if isinstance(sub, dict) else []
+                open_count = sum(1 for one in sub_nodes or []
+                                 if isinstance(one, dict) and one.get('state') == 'OPEN')
+                if total > len(sub_nodes or []):
+                    open_count += 1
+                values = []
+                for value in ((node.get('issueFieldValues') or {}).get('nodes') or []):
+                    if isinstance(value, dict):
+                        field = (value.get('field') or {}).get('name')
+                        values.append({'issue_field_name': field,
+                                       'single_select_option': {'name': value.get('name')}})
+                status = node.get('status')
+                node_repo = (node.get('repository') or {}).get('nameWithOwner', repo)
+                item = {
+                    'number': node['number'], 'title': node.get('title'),
+                    'body': node.get('body'), 'user': user,
+                    'labels': list(((node.get('labels') or {}).get('nodes') or [])),
+                    'assignees': list(((node.get('assignees') or {}).get('nodes') or [])),
+                    'created_at': node.get('createdAt'), 'updated_at': node.get('updatedAt'),
+                    'state': 'open',
+                    'status': {'name': status.get('name')} if isinstance(status, dict) else None,
+                    'issue_field_values': values,
+                    'sub_issues_summary': {'total': total,
+                                           'completed': max(total - open_count, 0)},
+                    'issue_dependencies_summary': {
+                        'blocked_by': len(((node.get('blockedBy') or {}).get('nodes') or []))},
+                    'repository_url': f'https://api.github.com/repos/{node_repo}',
+                }
+                stored[(node_repo, node['number'])] = node
+                return item
+
+            def old_waiting_nodes():
+                out = fake('api', 'graphql', '-f', 'search=is:issue is:open org:nifeos '
+                           'org:partsfoundry', '-f', 'query=' + deps.WAITING_QUERY)
+                pages = json.loads(out)
+                nodes = []
+                total = 0
+                for page in pages:
+                    search = page['data']['search']
+                    total = search.get('issueCount', total)
+                    nodes.extend(search.get('nodes') or [])
+                return nodes, total
+
+            def waiting_rest(nodes):
+                items = []
+                for node in nodes:
+                    repo = (node.get('repository') or {}).get('nameWithOwner', 'o/r')
+                    items.append(rest_from_node(repo, node))
+                waiting[:] = nodes
+                return items
+
+            def answer_blocked(query):
+                by_ref = {}
+                for node in waiting:
+                    repo = (node.get('repository') or {}).get('nameWithOwner', 'o/r')
+                    by_ref[f"{repo}#{node.get('number')}"] = node
+                data = {}
+                position = 0
+                while position < len(query):
+                    found = re.search(
+                        r'(r\d+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
+                        query[position:])
+                    if not found:
+                        break
+                    alias, owner, name = found.groups()
+                    brace = position + found.end() - 1
+                    depth, end = 0, brace
+                    for index in range(brace, len(query)):
+                        if query[index] == '{':
+                            depth += 1
+                        elif query[index] == '}':
+                            depth -= 1
+                            if depth == 0:
+                                end = index
+                                break
+                    text = query[brace + 1:end]
+                    answer = data.setdefault(alias, {})
+                    for ialias, number in re.findall(
+                            r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text):
+                        node = by_ref.get(f'{owner}/{name}#{int(number)}')
+                        if node is not None:
+                            answer[ialias] = {'blockedBy': node.get('blockedBy') or {
+                                'totalCount': 0, 'nodes': []}}
+                    position = end + 1
+                return json.dumps({'data': data})
+
+            def wrapped(*args, input_text=None):
+                if (args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4
+                        and args[3].startswith('repos/') and '/issues?state=open' in args[3]):
+                    repo = args[3].split('/issues?')[0][len('repos/'):]
+                    nodes = old_issue_nodes(repo)
+                    return json.dumps([[rest_from_node(repo, node) for node in nodes]])
+                if args[:2] == ('api', 'graphql'):
+                    query = next((a[len('query='):] for a in args
+                                  if a.startswith('query=')), '')
+                    if ('comments(first: 100)' in query and 'ASSIGNED_EVENT' in query
+                            and re.search(r'i\d+:issue\(number:', query)):
+                        aliases = re.findall(
+                            r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                        repo = next((a.split('=', 1)[1] for a in args
+                                     if a.startswith('name=')), 'r')
+                        owner = next((a.split('=', 1)[1] for a in args
+                                      if a.startswith('owner=')), 'o')
+                        data = {}
+                        for alias, number in aliases:
+                            node = stored.get((f'{owner}/{repo}', int(number)), {})
+                            data[alias] = {
+                                'comments': node.get('comments') or {'nodes': []},
+                                'timelineItems': node.get('timelineItems') or {'nodes': []}}
+                        return json.dumps({'data': {'repository': data}})
+                    if ('closedByPullRequestsReferences(first: 20' in query
+                            and 'nodes { state }' in query
+                            and re.search(r'i\d+:issue\(number:', query)
+                            and 'orderBy' not in query):
+                        aliases = re.findall(
+                            r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                        repo = next((a.split('=', 1)[1] for a in args
+                                     if a.startswith('name=')), 'r')
+                        owner = next((a.split('=', 1)[1] for a in args
+                                      if a.startswith('owner=')), 'o')
+                        data = {}
+                        for alias, number in aliases:
+                            node = stored.get((f'{owner}/{repo}', int(number)), {})
+                            data[alias] = {
+                                'closedByPullRequestsReferences':
+                                    node.get('closedByPullRequestsReferences') or {'nodes': []}}
+                        return json.dumps({'data': {'repository': data}})
+                    if 'blockedBy(first: 100)' in query and 'r0:repository' in query:
+                        return answer_blocked(query)
+                if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                    nodes, total = old_waiting_nodes()
+                    items = waiting_rest(nodes)
+                    return json.dumps({'total_count': total, 'items': items})
+                if args[:3] == ('api', '--paginate', '--slurp') and args[3].startswith('orgs/'):
+                    repos = {}
+                    for node in waiting:
+                        repo = (node.get('repository') or {})
+                        name = repo.get('nameWithOwner', 'o/r')
+                        repos[name] = bool(repo.get('isPrivate', False))
+                    return json.dumps([[{'full_name': name, 'private': value}
+                                        for name, value in repos.items()]])
+                if (args[:1] == ('api',) and len(args) == 2
+                        and args[1].endswith('/dependencies/blocked_by')):
+                    return '[]'
+                if (args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4
+                        and args[3].startswith('repos/') and '/issues?state=open' not in args[3]):
+                    return pass_through(*args, input_text=input_text)
+                return pass_through(*args, input_text=input_text)
+
+            wrapped._adapted = True
+            return wrapped
+
         def run_main(argv, fake, path=None):
-            globals()['gh'] = fake
+            globals()['gh'] = adapt(fake)
             previous = os.environ.pop(config.ENV, None)
             if path is not None:
                 os.environ[config.ENV] = path
@@ -3002,7 +3366,7 @@ def selftest():
                 if args[:2] == ('issue', 'comment'):
                     refuse('comment')
                 return ''
-            return fake, recorded
+            return adapt(fake), recorded
 
         def writes(recorded):
             """The mutations a run sent, as `('field', <field>, <option>)` and
@@ -3348,27 +3712,88 @@ def selftest():
             ]
             fake, recorded = fake_inbox(fixture_a)
             rc, out, _ = run_main(['inbox', 'o/r'], fake)
-            graphql_calls = [call for call in recorded if call[:2] == ('api', 'graphql')]
-            query_call = graphql_calls[0] if graphql_calls else None
-            cases.append(
-                ('issues query pages through every open issue',
-                 (query_call is not None
-                  and query_call[:4] == ('api', 'graphql', '--paginate', '--slurp')
-                  and 'owner=o' in query_call and 'name=r' in query_call
-                  and 'query=' + ISSUES_QUERY in query_call
-                  and all(text in ISSUES_QUERY for text in (
-                      'states: OPEN', 'orderBy: {field: CREATED_AT, direction: ASC}',
-                      '$endCursor: String', 'after: $endCursor', 'first: 100',
-                      'hasNextPage', 'endCursor', 'number', 'title', 'createdAt', 'updatedAt',
-                      'body', 'labels', 'assignees', 'comments', 'author'))),
-                 True))
             reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                       '..', '..', '..', 'script', 'gh_reads.py')
             spec = importlib.util.spec_from_file_location('gh_reads', reads_path)
             gh_reads = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(gh_reads)
-            cases.append(('the issues query stays on the login token',
-                          gh_reads.moves(list(query_call or ())), False))
+            reader_calls = []
+
+            def reader_fake(*args, input_text=None):
+                reader_calls.append(args)
+                if args[:3] == ('api', '--paginate', '--slurp'):
+                    return json.dumps([[
+                        {'number': 30, 'title': 't', 'body': 'b',
+                         'user': {'login': 'member', 'type': 'User'},
+                         'labels': [{'name': 'triaged'}], 'assignees': [],
+                         'created_at': '2026-12-18T00:00:00Z',
+                         'updated_at': '2026-12-18T01:00:00Z', 'state': 'open',
+                         'status': {'name': 'Todo'},
+                         'issue_field_values': [{'issue_field_name': 'Priority',
+                                                 'single_select_option': {'name': 'High'}}],
+                         'sub_issues_summary': {'total': 2, 'completed': 1},
+                         'issue_dependencies_summary': {'blocked_by': 0}},
+                        {'number': 31, 'title': 'pull', 'pull_request': {},
+                         'user': {'login': 'member', 'type': 'User'},
+                         'labels': [], 'assignees': [],
+                         'created_at': '2026-12-18T00:00:00Z',
+                         'updated_at': '2026-12-18T00:00:00Z', 'state': 'open'}]])
+                query = next((a[len('query='):] for a in args
+                              if a.startswith('query=')), '')
+                aliases = re.findall(r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query)
+                if 'comments(first: 100)' in query:
+                    data = {}
+                    for alias, number in aliases:
+                        data[alias] = (
+                            {'comments': {'nodes': [{
+                                'author': {'__typename': 'User', 'login': 'member'},
+                                'body': 'hi', 'createdAt': '2026-12-18T02:00:00Z',
+                                'lastEditedAt': None, 'editor': None}]},
+                             'timelineItems': {'nodes': [
+                                 {'createdAt': '2026-12-18T03:00:00Z'}]}}
+                            if number == '30' else
+                            {'comments': {'nodes': []}, 'timelineItems': {'nodes': []}})
+                    return json.dumps({'data': {'repository': data}})
+                if 'closedByPullRequestsReferences(first: 20' in query:
+                    data = {}
+                    for alias, number in aliases:
+                        data[alias] = {'closedByPullRequestsReferences': {
+                            'nodes': [{'state': 'MERGED'}] if number == '30' else []}}
+                    return json.dumps({'data': {'repository': data}})
+                raise AssertionError(args)
+
+            saved = globals()['gh']
+            globals()['gh'] = reader_fake
+            try:
+                read_all = issues('o/r')
+            finally:
+                globals()['gh'] = saved
+            read_issue = read_all[0]
+            rest_call = reader_calls[0]
+            comments_call = next(call for call in reader_calls
+                                 if any('comments(first: 100)' in a for a in call))
+            closed_call = next(call for call in reader_calls
+                               if any('closedByPullRequestsReferences(first: 20' in a
+                                      for a in call))
+            cases.append((
+                'issues reads the open issues by REST and skips pull requests',
+                ([item['number'] for item in read_all], rest_call,
+                 read_issue['status'], read_issue['priority'],
+                 read_issue['open_sub_issues'], read_issue['sub_issue_count'],
+                 read_issue['comments'][0]['body'], read_issue['assignedAt'],
+                 read_issue['closed_by']),
+                ([30], ('api', '--paginate', '--slurp',
+                        'repos/o/r/issues?state=open&per_page=100'),
+                 'Todo', 'high', 1, 2, 'hi', '2026-12-18T03:00:00Z', ['MERGED'])))
+            cases.append((
+                'the comments query moves to the App and the closing query stays with the login',
+                (gh_reads.moves(list(comments_call)), gh_reads.moves(list(closed_call))),
+                (True, False)))
+            cases.append((
+                'the issue list constants name no viewerCanSetFields',
+                ('viewerCanSetFields' in ISSUES_QUERY,
+                 'viewerCanSetFields' in ISSUES_BLOCKERS_QUERY),
+                (False, False)))
             open_fixture = [
                 {'number': 1, 'labels': [{'name': 'triaged'}, {'name': 'needs-bench'}],
                  'assignees': []},
@@ -3663,7 +4088,7 @@ def selftest():
                             'timelineItems': {'nodes': []}}}}})
                     return listing(*args, input_text=input_text)
 
-                return fake, recorded
+                return adapt(fake), recorded
 
             fixture_a = [ready_issue(1, 'low'),
                          ready_issue(2, 'high', body='Blocked-by: #1'),
@@ -3707,7 +4132,7 @@ def selftest():
             fake, recorded = ready_fixture(fixture_c)
             rc, out, err = run_main(['ready', 'o/r'], fake)
             waiting_c = deps.waiting_graph(
-                settings, trusted=trust.load_trust(settings, run=fake), run=fake)
+                settings, trusted=trust.load_trust(settings, run=adapt(fake)), run=adapt(fake))
             cases.append((
                 'ready does not count or raise an excluded issue behind it',
                 (rc, out.splitlines(), err,
@@ -3726,9 +4151,11 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#30 issue 30 [low, medium from o/r#31]', '#31 issue 31 [medium]'],
                  'triage: circle o/r#30 -> o/r#31 -> o/r#30\n')))
+            masked_one = issue(31, '2026-12-18T00:00:00Z', 'Blocked-by: o/r#30',
+                               private=True)
+            masked_one['repository'] = 'o/zprivate'
             masked, _ = ready_fixture([
-                ready_issue(30, 'low', body='Blocked-by: #31'),
-                issue(31, '2026-12-18T00:00:00Z', 'Blocked-by: #30', private=True)])
+                ready_issue(30, 'low', body='Blocked-by: o/zprivate#31'), masked_one])
             cases.append((
                 'ready names a private issue in a circle without its ref',
                 run_main(['ready', 'o/r'], masked)[2],
@@ -3752,9 +4179,10 @@ def selftest():
                 'ready waiting_fail fallback reads ISSUES_QUERY once',
                 len([call for call in recorded if 'query=' + ISSUES_QUERY in call]), 1))
 
-            fixture_i = [ready_issue(50, 'low'),
-                         issue(51, '2026-12-18T00:00:00Z', 'Blocked-by: #50',
-                               priority='high', private=True)]
+            private_behind = issue(51, '2026-12-18T00:00:00Z', 'Blocked-by: o/r#50',
+                                   priority='high', private=True)
+            private_behind['repository'] = 'o/zprivate'
+            fixture_i = [ready_issue(50, 'low'), private_behind]
             fake, recorded = ready_fixture(fixture_i)
             rc, out, err = run_main(['ready', 'o/r'], fake)
             cases.append((
@@ -4387,7 +4815,7 @@ def selftest():
                      issue(90, '2026-12-15T00:00:00Z', all_fields)], page_size=1))
 
             direct_gh = globals()['gh']
-            globals()['gh'] = fake_paged
+            globals()['gh'] = adapt(fake_paged)
             try:
                 paged_numbers = [item['number'] for item in issues('o/r')]
             finally:
@@ -4404,7 +4832,7 @@ def selftest():
                 return json.dumps(issue_pages(mapped_fixture))
 
             direct_gh = globals()['gh']
-            globals()['gh'] = fake_mapped
+            globals()['gh'] = adapt(fake_mapped)
             try:
                 mapped_issues = issues('o/r')
             finally:
@@ -4475,7 +4903,7 @@ def selftest():
                 return json.dumps(issue_pages(mapped_bot_fixture))
 
             direct_gh = globals()['gh']
-            globals()['gh'] = fake_mapped_bot
+            globals()['gh'] = adapt(fake_mapped_bot)
             try:
                 mapped_bot_issues = issues('o/r')
             finally:
@@ -4493,10 +4921,10 @@ def selftest():
 
             direct_gh = globals()['gh']
             try:
-                globals()['gh'] = fake_not_json
+                globals()['gh'] = adapt(fake_not_json)
                 no_repo_error = error_of(lambda: issues('nope')) or ''
                 not_json_error = error_of(lambda: issues('o/r')) or ''
-                globals()['gh'] = fake_repository_none
+                globals()['gh'] = adapt(fake_repository_none)
                 malformed_error = error_of(lambda: issues('o/r')) or ''
             finally:
                 globals()['gh'] = direct_gh

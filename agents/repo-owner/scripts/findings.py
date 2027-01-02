@@ -441,9 +441,77 @@ def selftest():
         tags_fail = tags_fail or {}
         calls = []
 
+        def rest_item(one):
+            author = one.get('author') or {}
+            user = {'login': author.get('login'),
+                    'type': 'Bot' if author.get('__typename') == 'Bot' else 'User'}
+            values = []
+            for value in ((one.get('issueFieldValues') or {}).get('nodes') or []):
+                values.append({'issue_field_name': (value.get('field') or {}).get('name'),
+                               'single_select_option': {'name': value.get('name')}})
+            repo = one['repository']['nameWithOwner']
+            blockers = ((one.get('blockedBy') or {}).get('nodes') or [])
+            return {
+                'number': one['number'], 'title': one.get('title'),
+                'body': one.get('body'), 'user': user,
+                'labels': list(((one.get('labels') or {}).get('nodes') or [])),
+                'assignees': [], 'created_at': None, 'updated_at': one.get('updatedAt'),
+                'state': str(one.get('state', 'OPEN')).lower(), 'status': None,
+                'issue_field_values': values,
+                'sub_issues_summary': {'total': 0, 'completed': 0},
+                'issue_dependencies_summary': {'blocked_by': len(blockers)},
+                'repository_url': f'https://api.github.com/repos/{repo}',
+                'repository': {'full_name': repo}}
+
+        def blocked_answer(query):
+            by_ref = {f"{one['repository']['nameWithOwner']}#{one['number']}": one
+                      for one in nodes}
+            data = {}
+            position = 0
+            while True:
+                match = re.search(
+                    r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
+                    query[position:])
+                if not match:
+                    break
+                alias, owner, name = match.groups()
+                brace = position + match.end() - 1
+                depth, end = 0, brace
+                for index in range(brace, len(query)):
+                    if query[index] == '{':
+                        depth += 1
+                    elif query[index] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            end = index
+                            break
+                text = query[brace + 1:end]
+                answer = data.setdefault(alias, {})
+                for ialias, number in re.findall(
+                        r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text):
+                    one = by_ref.get(f'{owner}/{name}#{int(number)}')
+                    if one is not None:
+                        answer[ialias] = {'blockedBy': one.get('blockedBy')}
+                position = end + 1
+            return json.dumps({'data': data})
+
         def run(*args):
             calls.append(args)
+            if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                return json.dumps({'total_count': len(nodes),
+                                   'items': [rest_item(one) for one in nodes]})
+            if args[:3] == ('api', '--paginate', '--slurp'):
+                repos = {}
+                for one in nodes:
+                    repo = one['repository']
+                    repos[repo['nameWithOwner']] = bool(repo.get('isPrivate', False))
+                return json.dumps([[{'full_name': name, 'private': value}
+                                    for name, value in repos.items()]])
             if args[:2] == ('api', 'graphql'):
+                query = next((a[len('query='):] for a in args
+                              if a.startswith('query=')), '')
+                if 'blockedBy(first: 100)' in query and 'r0:repository' in query:
+                    return blocked_answer(query)
                 if 'query=' + deps.WAITING_QUERY not in args:
                     raise AssertionError(f'unexpected graphql call: {args}')
                 return reply(nodes)
@@ -470,9 +538,13 @@ def selftest():
         if len(calls) > 30:
             return False
         for args in calls:
-            if any('mutation' in arg for arg in args) or '-X' in args:
+            if any('mutation' in arg for arg in args):
+                return False
+            if '-X' in args and args[:3] != ('api', '-X', 'GET'):
                 return False
             if not (args[:2] == ('api', 'graphql')
+                    or args[:4] == ('api', '-X', 'GET', 'search/issues')
+                    or (args[:3] == ('api', '--paginate', '--slurp'))
                     or (args[:2] == ('api', '--paginate') and len(args) > 2
                         and args[2].startswith('repos/'))):
                 return False
