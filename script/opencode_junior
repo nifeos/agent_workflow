@@ -179,9 +179,7 @@ receives `--effort <effort>`. The state records `effort` beside `model`, and a `
 keeps the recorded model reads it back; a foreground start writes no session state, so a
 `continue` of it runs at the model's default effort unless `--effort` is given. The five levels
 are what the settings accept; an opencode model runs only at the levels opencode lists for it, and
-a start at another level is refused by opencode and uses up the entry. The names `efforts()`,
-`base_model`, the `--effort` option and the state field `effort` are provisional, minted
-2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
+a start at another level is refused by opencode and uses up the entry.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The log
