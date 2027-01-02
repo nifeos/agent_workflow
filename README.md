@@ -93,7 +93,7 @@ duplicate action or a missing owner definition is a red run.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 and checks that each refuses what its script refuses and refuses every call when the script cannot
-run.
+run. It also covers the rule hook's token-ceiling warning context hook.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
 The `coverage` workflow reports on each pull request the share of each Python script's lines that
@@ -116,48 +116,44 @@ the body lands in git history; every nifeos repository uses the same setting.
 ## The rehearsal
 
 `script/rehearsal` runs the fleet's own scripts together in one temporary directory, with no model
-and no network, and fails when an issue does not get from filed to merged or when a slot or a lease
-is left behind. `script/rehearsal --list` prints its scenarios:
+and no network, and fails when an issue does not get from filed to merged or when a slot is left
+behind. `script/rehearsal --list` prints its scenarios:
 
-- `filed-to-merged`: one seat takes an issue filed and an issue triaged to merged pull requests.
-- `issues-bundled`: a seat gives three documentation issues to one lane and a code issue to
-  another. It fails when a bundle's pull request does not close every issue of it, when a bundled
-  issue gets a lane of its own, or when one stays launchable while its lane is held.
-- `issues-revisited`: one seat per repository revisits old open issues; `partsfoundry/line_editor#32`
-  is closed as not planned with the ruling in `nifeos/record`'s first-publish file as evidence,
-  `nifeos/nife#5109` is rewritten to point at nifeos/agent_workflow, `nifeos/nife#5110` is left
-  alone except for its `Revisited: still applies, ...` comment, and the wait loop between
-  `nifeos/record#752` and `partsfoundry/jh7110_audio_output#24` is commented on both with `#752`
-  recorded as waiting on `#24` while `#24`'s edge stays. It fails when an outcome is not reached,
-  when a closing comment lacks its evidence, or when a valid old issue changes otherwise.
-- `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
-  lanes of a third repository fill it again while a lane of the second still runs. It fails when
-  seat lanes cannot run at once, are not counted, or stop with another seat.
+- `filed-to-merged`: the issue-triager and two lanes from the list take an issue filed and an issue
+  triaged to merged pull requests.
+- `issues-revisited`: the issue-triager for each of `partsfoundry/line_editor`, `nifeos/nife` and
+  `nifeos/record` revisits old open issues; `partsfoundry/line_editor#32` is closed as not planned
+  with the ruling in `nifeos/record`'s first-publish file as evidence, `nifeos/nife#5109` is
+  rewritten to point at nifeos/agent_workflow, `nifeos/nife#5110` is left alone except for its
+  `Revisited: still applies, ...` comment, and the wait loop between `nifeos/record#752` and
+  `partsfoundry/jh7110_audio_output#24` is commented on both with `#752` recorded as waiting on
+  `#24` while `#24`'s edge stays. It fails when an outcome is not reached, when a closing comment
+  lacks its evidence, or when a valid old issue changes otherwise.
+- `slots-refilled`: the lanes of two repositories fill the slot pool of four, two of them end, and
+  the lanes of a third repository fill it again while a lane of the second still runs. It fails
+  when the lanes are not counted, when the slots are not refilled, when a queued lane does not
+  start, or when a saved status shows more used slots than four.
 - `stable-followed`: the fleet follows a promotion and a rollback, over a scratch repository of
-  this checkout's tracked files. It fails when a seat or its lane does not run from the worktree of
-  the commit that was promoted when it started, or a run that is going does not keep its own.
+  this checkout's tracked files. It fails when a lane does not run from the worktree of the commit
+  that was promoted when it started, or a run that is going does not keep its own.
 - `reviewer-refused`: a lane whose final reviewer is refused because every slot is taken is carried
-  to merge by the queued review, the shepherd it wakes and the returning senior, and a repo-owner
-  seat queued before the review starts only after it. It fails when a refused review is lost, when
-  nobody is woken by a review that landed, or when a queued seat takes the slot of a waiting review.
-- `dead-owner`: a seat is killed while its lane runs; its lease refuses another owner while it is
-  live, the lane, which a killed launcher cannot stop (`script/opencode_junior`, BUGS), still
-  merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
-  when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
-  left does not merge, or when its slot is not given back.
-- `provider-refuses`: a seat whose provider refuses its first call because the month is used up ends
+  to merge by the queued review, the shepherd it wakes and the returning senior, and a lane queued
+  before the review starts only after it. It fails when a refused review is lost, when nobody is
+  woken by a review that landed, or when a queued lane takes the slot of a waiting review.
+- `provider-refuses`: a lane whose provider refuses its first call because the month is used up ends
   as refused and leaves a hold: `status` shows it, a pass says that it would report it and starts
-  nothing, a second start is refused with the queue, the lease and the issues as they were, an hour
-  later a pass says that it would ask the provider, and a `probe` that is answered ends the hold. It
-  fails when a refusal makes no hold, when anything starts while it stands, or when an answer does
-  not end it.
-- `local-fault`: three seats end with an error that is not the provider's, such as of opencode's
-  database, and a pass still starts work. It fails when such an error counts as a refusal.
-- `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
-  start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
-  slots back and starts the queued seat; nothing resumes an interrupted run
-  (nifeos/agent_workflow#387). It fails when an interrupted run is counted as going, is not listed
-  or keeps its slot, or when a queued start is lost.
+  nothing, a second start is refused with the queue and the issues as they were, an hour later a
+  pass says that it would ask the provider, and a `probe` that is answered ends the hold. It fails
+  when a refusal makes no hold, when anything starts while it stands, or when an answer does not
+  end it.
+- `local-fault`: the issue-triager and two lanes end with an error that is not the provider's, such
+  as of opencode's database, and a pass still starts work. It fails when such an error counts as a
+  refusal.
+- `host-restarts`: two lanes are killed, as a restart of the host ends them, while the start of a
+  third is queued. Both runs stay listed as dead, and the next `drain` takes their slots back and
+  starts the queued lane; nothing resumes an interrupted run (nifeos/agent_workflow#387). It fails
+  when an interrupted run is counted as going, is not listed or keeps its slot, or when a queued
+  start is lost.
 - `slots-kept`: a lane holds the only slot and a second is queued; a dry pass counts it, the slots
   are kept for it, and a third lane started when the first has ended is queued behind the second.
   It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
@@ -178,33 +174,36 @@ A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each fail
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
-`script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/helper`, `script/orchestrator status`
-and `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
-cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
-and the role scripts are in `script/fixtures/rehearsal/`.
+`script/agent_id`, the repo-owner scripts `triage.py`, `trust.py` and `deps.py` (the last two loaded
+by `triage.py` and the launcher), `script/pr_wait`, `script/review_wait`, `script/helper`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each of the others runs as a
+process under a scratch home, state folder and cache, so no token or configuration of the host
+reaches it. The scenarios are in `script/rehearsal` and the role scripts are in
+`script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
-`script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
+`script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `triager.sh`,
 `senior.sh`, `shepherd.sh`, `returning.sh` and `helper-senior.sh`, which run the commands their
 definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
 and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
 unknown repository or number is refused and fails the scenario, so a new call in a script is never
-answered with an empty success. Each of `owner.sh`, `senior.sh`, `shepherd.sh`, `returning.sh`,
+answered with an empty success. Each of `triager.sh`, `senior.sh`, `shepherd.sh`, `returning.sh`,
 `helper-senior.sh` and `claude` marks each command it takes from a definition with `# from <file>:
 <text>`, and a scenario fails before it runs when that text is no longer in the file.
 
-What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
-a start that is refused, the junior of `instructions-reordered` only starts, ends and is
-continued, and the `helper-path` junior only commits a file. Of `script/orchestrator pass` only the
-dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
-to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
-`script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
-senior is a child process of the shepherd's script: the shepherd's queued start is not rehearsed,
-and `selftest_shepherd_seniors` covers it. `inbox.py`, `read.py`, `ruling.py` and
-`deps.py migrate` are not run;
-and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
+What it cannot show: whether a model follows its definition. No junior does a lane's work in any
+scenario: `hand-off-number` rehearses the request and a start that is refused, the junior of
+`instructions-reordered` only starts, ends and is continued, and the `helper-path` junior only
+commits a file. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`,
+`local-fault` and `slots-kept`, since a real pass refuses to run inside a session the launcher
+started and a scenario must pass there; `reviewer-refused` runs `script/review_wait next` and
+`script/opencode_junior drain` in place of a pass. Its returning senior is a child process of the
+shepherd's script: the shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors`
+covers it. `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate` are not run. The issue-triager
+fills no missing field in any scenario: `filed-to-merged` starts it with no issue named, which a
+pass does not do, so that it runs `triage.py inbox`. `trust.py check`, `triage.py hold`,
+`triage.py security` and `triage.py set-priority` are not run; and the stand-in knows only what is
+written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 
@@ -816,16 +815,18 @@ you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
-id, its parent session and its first message, and a `subagent` call is an Agent call.
+id, its parent session and its first message, and a `subagent` call is an Agent call. The plugin
+also reads the token-ceiling warning marker on each context event (below, "The token ceiling").
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
-for opencode's context. The hook binds the session's row to the line its brief names, or mints it
-under its parent session, and at a `subagent` call it mints the child and puts the child's line at
-the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
-row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
-with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
-the machine's global opencode configuration does not change. The plugin refuses the command when the
-hook cannot run, as `"onFailure": "block"` does under Claude Code.
+for opencode's context. It also covers the rule hook's token-ceiling warning context hook. The hook
+binds the session's row to the line its brief names, or mints it under its parent session, and at a
+`subagent` call it mints the child and puts the child's line at the top of its prompt. An opencode
+junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints
+for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at this
+repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
+configuration does not change. The plugin refuses the command when the hook cannot run, as
+`"onFailure": "block"` does under Claude Code.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
@@ -1469,7 +1470,9 @@ script/helper help --release <owner>/<repo>#<N> <worktree>
 The review call asks the helper server beside the senior's session, which runs the review in the
 senior's slot and outside its session. The call prints what `script/review_wait run` prints and
 exits with its status. `junior` has a junior carry out the brief in the senior's worktree; `fix`
-sends the same junior a message. Each returns the junior's report, its commits and its list of
+sends the same junior a message. A junior with the marker
+(`<cache>/agent_workflow/opencode/sessions/<session>.warn`) is replaced by a fresh junior and not
+continued. Each returns the junior's report, its commits and its list of
 commands in the senior's session, prints them and exits with the junior's status. When the work
 still runs after 110 seconds, the call exits 76 and asks for the same command again; a refusal is
 `helper: <why>` on standard error, exit 3. The lane's owner line stays the senior's: the junior's
@@ -1831,9 +1834,16 @@ prints the issue states from `issue-states.json`: `issue states working <n> free
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
-an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
-records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once
+a UTC day, after the GitHub floor check and before the slot limits, records its findings in
+`findings.json` in the pass folder, and notes `findings <n>` on its line when it found any. For
+each pair of repository and finding kind that has a finding not handed to that repository, the
+pass files at most one issue there, titled and bodied with only the finding's kind and repository,
+sets its Priority `medium`, and marks the finding handed to that repository; it notes
+`findings-filed <n>` when it filed any. A failed write counts `finding-failed <kind> <repository>`
+and leaves the finding unhanded for the next pass, and a failed Priority write counts
+`finding-unprioritized <repository>#<number>`. A repository is not seated for a finding of this
+check. A pass that passes the GitHub floor reads the open issues, the open pull-request
 board, the comments of person-hold issues and of assigned issues with no live lane or open pull
 request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
@@ -2005,13 +2015,15 @@ measured pass with 35 such items and two pending rulings. The dependency migrati
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
 read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
-one measured dry run with 3 over holds, plus one label edit per released hold in a real run. Once
-a UTC day, when due, a pass also runs
-`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
-costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
-lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
-exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
-and 1 issue comment. A pass with a free slot also reads
+one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
+finding job makes one GraphQL read of a repository's open issues for each unhanded pair of
+repository and kind, and filing one issue costs 4 requests: 1 issue create, 1 GraphQL read of the
+native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once a UTC day, when due,
+a pass also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A
+red repository costs one more REST request for its open `main-red` issues, plus 2 requests for the
+trusted author lists in the pass, and filing one costs 5 requests: 1 label create (passed over when
+the label exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation
+to set it and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
@@ -2271,6 +2283,16 @@ the next senior, as after any senior that ended on a draft with no `WAITING` or 
 (`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
+
+Only a junior is warned: at `CEILING_WARN_PERCENT` (80) percent of the ceiling the launcher writes
+the marker `<cache>/agent_workflow/opencode/sessions/<session>.warn` with `session`, `total`,
+`ceiling` and `at`, once per run, and a run removes any earlier marker for its session at its start.
+Another opencode role writes no marker and gets no warning. A write failure is suppressed. The
+`opencode/plugins/rule_hook` context hook reads the marker on every context event and adds a user
+message on each event, with no record of warned sessions, telling the session to start no new work or
+gate, commit and push now, report what is left, and end its turn so that a fresh junior session can
+carry on; it reaches only the session the launcher named, not a subagent below it. A junior with the
+marker is replaced by a fresh junior and not continued.
 
 ### A run with no event
 
