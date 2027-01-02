@@ -3521,8 +3521,9 @@ def selftest():
                                     'report': 'Outcome: done\n\nrunning'}])
                 world.start_server()
                 first = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                   text='first', call_seconds='0.3')
+                                   text='first', call_seconds='0.3', keep_caller=True)
                 junior_session = wait_junior(world, 20).get('junior')
+                world.release_callers()
                 worktree = os.path.realpath(world.worktree)
                 same_pr = world.call(action='junior', kind='junior', pull_request='o/r#1',
                                      text='other', call_seconds='10.0')
