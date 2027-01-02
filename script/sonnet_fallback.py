@@ -87,7 +87,8 @@ or an issue of GitHub, `<owner>/<repo>#<N>` or `#<N>`, or a CI run `<owner>/<rep
 nearest run before it in the text, and the lane's repository when there is none. A run ends when
 GitHub says its `status` is `completed`, at its `updated_at`; one that is not completed holds, and
 one that cannot be read refuses. The words beside the runs are ignored only when the text opens
-with a run (`RUN_FIRST`), names no `<owner>/<repo>#<N>` item and has no word `ruling`; any other
+with a run (`RUN_FIRST`), names no `<owner>/<repo>#<N>` item other than the lane's own pull
+request and has no word `ruling`; any other
 text holds the lane on a word outside `WAIT_WORDS`. A text with the word `ruling` and no
 `<owner>/<repo>#<N>` item gives None. A run is never ruled; in a ruling wait a run ends by its own
 end, whatever its time against the wait line. A run is an item of a `WAITING` line only; a
@@ -353,7 +354,8 @@ def named_items(text, repository, key, stale, with_runs=True):
     items, runs, words = _items_and_words(text, repository, with_runs)
     found = items | runs
     if any(word not in WAIT_WORDS for word in words):
-        if not (with_runs and RUN_FIRST.match(text) and not items and 'ruling' not in words):
+        if not (with_runs and RUN_FIRST.match(text) and not items - {key}
+                and 'ruling' not in words):
             return None
     if 'ruling' in words and not items:
         return None

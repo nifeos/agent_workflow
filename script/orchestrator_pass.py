@@ -19348,6 +19348,8 @@ def selftest(junior, module, chosen_part):
                     'run only': idle_wait({run_item: completed_run}, f'{run_item} on coverage'),
                     'bare run': idle_wait({run_item: completed_run},
                                           '51882739607 on coverage'),
+                    'own run': idle_wait({run_item: completed_run},
+                                         '51882739607 on coverage of nifeos/r#3'),
                     'blocked-by': idle_wait(one, body='\nBlocked-by: nifeos/r#2\n'),
                     'bare number': idle_wait(one, body='\nBlocked-by: #2\n'),
                     'link': idle_wait(one, body=f'\n**Blocked on:** {link}\n'),
@@ -24870,6 +24872,7 @@ def selftest(junior, module, chosen_part):
                 two_urls = ['repos/nifeos/s/actions/runs/51882739607',
                             'repos/nifeos/s/actions/runs/51882739608']
                 run_and_item = f'{run_item} on the merge of nifeos/r#2'
+                own_run = '51882739607 on coverage of nifeos/r#3'
                 run_item_reads = ['repos/nifeos/r/issues/2', run_url,
                                   'repos/nifeos/r/issues/2', run_url]
                 expect('launcher proofs of a wait naming a CI run',
@@ -24885,6 +24888,8 @@ def selftest(junior, module, chosen_part):
                         proofs(merged(), line=run_and_item, runs={run_url: completed_run}),
                         proofs(None, line='nifeos/s:51882739607 51882739608 on coverage',
                                runs=two_runs),
+                        proofs(None, line=own_run, runs={run_url: completed_run}),
+                        proofs(None, line=own_run, runs={run_url: open_run}),
                         proofs(None, line="the architect's ruling on run 51882739607",
                                runs={run_url: completed_run}),
                         proofs(None, line='ruling on 51882739607',
@@ -24901,6 +24906,9 @@ def selftest(junior, module, chosen_part):
                          run_item_reads),
                         (None, None, run_item_reads),
                         (None, None, [*two_urls, *two_urls]),
+                        (None, None, [run_url, run_url]),
+                        (f'it waits on {own_run}', f'it waits on {own_run}',
+                         [run_url, run_url]),
                         ("it waits on the architect's ruling on run 51882739607",
                          "it waits on the architect's ruling on run 51882739607", []),
                         ('it waits on ruling on 51882739607',
