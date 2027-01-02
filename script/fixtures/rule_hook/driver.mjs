@@ -2,19 +2,24 @@
 // context opencode gives it. It holds no rule of its own: it prints what the plugin did.
 //
 //     driver.mjs <plugin path> <directory> <JSON list of [tool, input] pairs>
+//                [JSON list of {sessionID, messages} context events]
 //
 // A pair may have a third field, the agent that makes the call; without it the agent is `lane`.
 //
 // For each pair it runs the plugin's `execute.before` and prints one JSON object: `tool`, `ok`, the
 // input afterwards, and the message when the call was refused.
 //
+// After the pairs, for each context event it runs the plugin's context hook and prints one JSON
+// object: `context`, `sessionID`, the messages afterwards, and the message when the hook threw.
+//
 // Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
 
 import { pathToFileURL } from "node:url";
 
-const [pluginPath, directory, pairs] = process.argv.slice(2);
+const [pluginPath, directory, pairs, contextEvents] = process.argv.slice(2);
 const plugin = (await import(pathToFileURL(pluginPath).href)).default;
 const hooks = {};
+const sessionHooks = {};
 const ctx = {
   location: { directory },
   session: {
@@ -22,6 +27,9 @@ const ctx = {
       throw new Error("no session record");
     },
     context: async () => [{ role: "user", content: "hello" }],
+    hook: (name, run) => {
+      sessionHooks[name] = run;
+    },
   },
   tool: {
     hook: (name, run) => {
@@ -38,5 +46,22 @@ for (const [index, [tool, input, agent = "lane"]] of JSON.parse(pairs).entries()
     console.log(JSON.stringify({ tool, ok: true, input: event.input }));
   } catch (error) {
     console.log(JSON.stringify({ tool, ok: false, input: event.input, message: error.message }));
+  }
+}
+
+for (const event of JSON.parse(contextEvents || "[]")) {
+  try {
+    await sessionHooks["context"](event);
+    console.log(JSON.stringify({
+      context: true,
+      sessionID: event.sessionID,
+      messages: event.messages,
+    }));
+  } catch (error) {
+    console.log(JSON.stringify({
+      context: true,
+      sessionID: event.sessionID,
+      error: error.message,
+    }));
   }
 }

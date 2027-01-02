@@ -74,6 +74,7 @@ session: the brief carries everything the junior said.
    takes no `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is
    left. This holds wherever this definition says `continue ... --detach`. When `continue` or
    `hand-off` refuses the session because it is over the token ceiling, mint a new junior and hand
-   off the fix to it.
+   off the fix to it. When `<cache>/agent_workflow/opencode/sessions/<session>.warn` exists, never
+   `continue` or `hand-off` the session; mint a new junior and hand the fix to it.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
