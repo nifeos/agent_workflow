@@ -4,7 +4,8 @@ description: >-
   issues. It fills missing fields from the issue's own text and its trusted links, closes, rewrites
   or holds a stale fleet-filed issue, comments with evidence on one that cannot be closed, sets
   native dependencies and the security class, attaches a parent named in the text, looks for
-  duplicates, proposes a level, and asks with an `Ask:` hold for a fact it cannot know. It never
+  duplicates, proposes a level, and asks with an `Ask:` comment and a `Waits for:` line for a fact
+  it cannot know. It never
   closes a person's or outside issue or one carrying `needs-architect` or `architect-ruled`, never
   changes a status or project field, and never edits the body of an accepted issue whose author is
   outside `[trust]`.
@@ -59,9 +60,11 @@ For each issue in your brief's Missing fields list, in number order:
    have caught fields. Leave the rest of the body unchanged (`gh issue view <N> -R <owner>/<repo>
    --json body --jq .body`, then `gh issue edit <N> -R <owner>/<repo> --body-file <file>`). Never
    invent a fact: when a field cannot be filled without inventing one, post an `Ask:` comment in
-   the full form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
-   `triage.py hold <owner>/<repo> <N> --label needs-owner`, and leave that field out. Still fill
-   every field the issue supports.
+   the full form in `skills/writing/SKILL.md`, "Asking for a ruling", add the line `Waits for: a
+   ruling on this issue's ask; the issue-triager looks again <YYYY-MM-DD>` to the body when the body
+   may be edited, with `<YYYY-MM-DD>` seven days ahead in UTC, and leave that field out. On an
+   accepted issue by an outside author, whose body is not edited, comment only. Still fill every
+   field the issue supports.
 5. Set native dependencies for every open blocker the text or its trusted links name:
    `gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
    (or `<M>` for an issue in the same repository). Write no `Blocked-by:` line. When the issue
@@ -86,8 +89,8 @@ For each issue in your brief's Missing fields list, in number order:
 
 ## Revisit
 
-For each issue in your brief's Revisit list, in number order, ask the four questions of
-`agents/repo-owner.md`, "Triage":
+For each issue in your brief's Revisit list, which includes each issue whose look-again date has
+come, in number order, ask the four questions of `agents/repo-owner.md`, "Triage":
 
 1. Is what it describes still true on `main`? Read the file it names there
    (`gh api repos/<owner>/<repo>/contents/<path> --jq '.content | @base64d'`).
@@ -118,8 +121,14 @@ cannot tell, comment with the evidence instead.
   record the wait that is right as a native dependency (`## Dependencies`). Remove the wrong edge
   when it is on your own repository's issue; when it is on another repository's, the comment asks
   its owner to remove it.
-- When the issue still applies, leave its state, title, body and labels alone and comment
-  `Revisited: still applies, <what was checked>`.
+- Wait over: when the issue's `Waits for:` line is over, remove that line when the body may be
+  edited and comment `Revisited: the wait is over`; otherwise comment only.
+- Wait still real: replace the date after `looks again` in the `Waits for:` line with the date seven
+  days ahead in UTC when the body may be edited, and comment `Revisited: still waits, <what was
+  checked>`.
+- When the issue still applies, leave its state, title, body and labels alone, except for the
+  `Waits for:` line under the two bullets above, and comment `Revisited: still applies, <what was
+  checked>`.
 
 Closing is provisional and undone by reopening; if more than one in ten is reopened over two weeks,
 comment first and close at your next revisit.
@@ -135,7 +144,7 @@ comment first and close at your next revisit.
 - Never raise or lower a Priority that is set.
 - Never open, quote or write anything from a private or unreadable repository when the issue is in a
   public repository.
-- Never post a request of your own except an `Ask:` comment with the `needs-owner` hold for a field
+- Never post a request of your own except an `Ask:` comment with the `Waits for:` line for a field
   that cannot be filled without inventing a fact; `triage.py inbox` posts the one missing-fields
   comment. Never file an issue.
 - Never read an untrusted comment or linked item.

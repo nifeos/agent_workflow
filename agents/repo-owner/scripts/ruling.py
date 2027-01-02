@@ -85,9 +85,8 @@ act only calef can do asked with the `Fails the two-way test:` and `Standing rul
 options. When the newest ask by a writer lacks a line, the gate leaves `needs-architect` on and
 posts a comment naming what the item lacks, so the author or the owner repairs the ask; the owner
 takes the label off when the question is not the architect's. When the item carries
-`architect-ruled`, a new `needs-architect` label removes it in the same call, in the kept branch,
-in the branch that keeps the label over a missing line and in the branch that replaces the label
-with the hold, so an older ruling cannot release the new hold. It changes
+`architect-ruled`, a new `needs-architect` label removes it in the same call, in every branch that
+keeps the label, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
 every private member's ask, and an outsider never holds write permission. A withdrawn ask is not

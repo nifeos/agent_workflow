@@ -95,9 +95,9 @@ comments again. Do neither while one of these holds, and say in your report whic
   ruling for every change that needs the architect, first release a labeler's `needs-architect` as
   `skills/writing/SKILL.md`, "Release a hold under a ruling", says; when `ruling.py release`
   refuses, the hold stands;
-- its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
-  author adds `needs-owner`, or `script/orchestrator_asks.py` adds `needs-architect` when the ask
-  fails the two-way test, so that label is a hold while the ask has no later ruling: leave it on;
+- its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. An issue
+  ask is held by a `Waits for:` line and a pull request ask by its `Ask:` comment; `needs-architect`
+  is still a hold while the ask has no later ruling: leave it on;
 - its body names a wait that is not met, in whatever words;
 - a review thread on it is unresolved. First answer and resolve the threads, as "Review threads"
   says, which names the threads that stay open;

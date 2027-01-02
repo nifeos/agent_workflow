@@ -14,9 +14,8 @@ Two lists are not split and are not named by triage: the cleanup issue and a `Ch
   review asks for them (`agents/tasks/pull-request-reviewer/code-review.md`).
 - **A measurement after the merge is its own issue.** No issue asks in its acceptance for a count
   or measurement that can only be known after its own merge. That measurement is an issue of its
-  own, at medium Priority, held with `needs-owner` and a line
-  `Waits for: <what>; <who> looks again <when>`, as `agents/repo-owner.md`, "What holds an issue",
-  says.
+  own, at medium Priority, held with the line `Waits for: <what>; <who> looks again <when>` alone,
+  as `agents/repo-owner.md`, "What holds an issue", says.
 - **Several pull requests are split before the first one opens.** Work that needs several pull
   requests gets one sub-issue for each part, each a GitHub sub-issue of the issue and at the
   parent's Priority level. The parent holds only its sub-issues, asks for nothing of its own, and

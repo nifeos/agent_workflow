@@ -137,8 +137,11 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    list -R <owner>/<repo> --state open --label <label> --json number --jq '.[].number'`, and read
    each with `inbox.py item`. Ask whether the wait is still true. Do what it waits for when that is
    yours; else leave it. When the wait is over, release the hold label with `triage.py release
-   <owner>/<repo> <N> --label <label>`. Only then run `deps.py migrate <owner>/<repo>`
-   ("Dependencies").
+   <owner>/<repo> <N> --label <label>`. Also list the open issues with a wait line with `gh issue
+   list -R <owner>/<repo> --state open --search '"Waits for" in:body' --limit 100 --json number
+   --jq '.[].number'`, read each with `inbox.py item`, and remove the line when the wait is over and
+   the body may be edited. The search also matches prose, so pass over an issue with no `Waits for:`
+   line outside fenced code. Only then run `deps.py migrate <owner>/<repo>` ("Dependencies").
 7. Top up before you report, whatever the brief names: after the item and triage, and before the
    ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
    the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
@@ -241,7 +244,8 @@ the comment asks its owner to remove it. Closing is provisional and undone by re
 than one in ten is reopened over two weeks, comment first and close at your next seat.
 
 In each seat run `triage.py revisit <owner>/<repo>`. It prints up to three open issues that nobody has
-looked at for 14 days, oldest first, held and claimed ones included; ask the four questions of each.
+looked at for 14 days or whose look-again date has come, those whose date has come first, then each
+by creation, held and claimed ones included; ask the four questions of each.
 The issues it prints do not count against the budget, and a triage-only run does it too. When an
 issue still applies, leave its state, title, body and labels alone and comment `Revisited: still
 applies, <what was checked>`.
@@ -409,20 +413,22 @@ added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencie
 joined by `, `. Then run `triage.py inbox`, which labels the completed issue.
 
 When Customer or Acceptance cannot be filled without inventing scope, do not guess. Post an `Ask:`
-comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
-`triage.py hold <owner>/<repo> <N> --label needs-owner`, and handle it as "Asks" says: rule it when
+comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", add the line
+`Waits for: a ruling on this issue's ask; <who> looks again <when>` to the issue's body when the
+body may be edited, and handle it as "Asks" says: rule it when
 every option that is left passes the two-way test, and otherwise have a fresh
-`pull-request-reviewer` review it, with `needs-architect` on when it says it fails that test. Both labels are
-in `labels.holds`, so `missing` and `stale` treat the issue the same way in the meantime. Still
-append `Fields completed by the owner: <field list>` for any fields it did fill.
+`pull-request-reviewer` review it, with `needs-architect` on when it says it fails that test. The
+line and `needs-architect` hold the issue, so `missing` and `stale` treat it the same way in the
+meantime. Still append `Fields completed by the owner: <field list>` for any fields it did fill.
 
 When any other field of a fleet-agent issue cannot be filled without inventing a fact, do not guess
-or leave it out. Hold the issue with `triage.py hold <owner>/<repo> <N> --label needs-owner` and
-comment `Owner hold: cannot fill <field list> without inventing a fact.` on the issue, where
+or leave it out. Add the line `Waits for: the repository owner to decide or do; <who> looks again
+<when>` to the issue's body when the body may be edited, and comment `Owner hold: cannot fill <field
+list> without inventing a fact.` on the issue, where
 `<field list>` is the canonical field names in field order joined by `, `. Still append `Fields
 completed by the owner: <field list>` for any fields it did fill. Name the held issue and its
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
-remove the hold with `triage.py release <owner>/<repo> <N> --label needs-owner`, and run `inbox`.
+remove the `Waits for:` line, and run `inbox`.
 
 An outside issue stays behind the trust gate. A member-filed incomplete issue no longer waits on its
 author: a pass starts an `issue-triager` (`script/orchestrator_triage.py`) to fill it from its text
@@ -440,10 +446,10 @@ is unset (an escaped defect's first level comes from its Severity). Run `triage.
 with its text as a hint; never change a set field from a text. Remove the level line or
 `### Priority` section where you may edit the body, and report the list. When its scope or
 acceptance is not one a lane can judge, or its organization has a `Priority` field and it is still
-unset after that, keep the ready label, add a configured hold label with `triage.py hold
-<owner>/<repo> <N> --label <label>` (`needs-owner` in the shipped configuration), and comment on the
+unset after that, keep the ready label, add the line `Waits for: the repository owner to decide or
+do; <who> looks again <when>` to the issue's body, and comment on the
 issue what is wrong (`gh issue comment <N> -R <owner>/<repo> --body <text>`). Where there is no
-field, run no `set-priority` for it. The ready label and the hold keep the issue out of `ready`, and
+field, run no `set-priority` for it. The ready label and the line keep the issue out of `ready`, and
 `inbox` does not revisit a labelled issue, so do not remove the ready label.
 
 The ledger records the untriaged count in Health, and your report records the triaged count and the
@@ -468,8 +474,9 @@ nifeos/record, the labeler of the crates (`label.yml` of partsfoundry/crate-work
 drain of nifeos/nife, only you add `needs-architect` after review, and the architect never rules a
 two-way door (`skills/writing/SKILL.md`, "Asking for a ruling").
 
-An ask is held by `needs-owner`, or by `needs-architect` when it is the architect's: "the ask's
-hold" below.
+An ask on an issue is held by the line `Waits for: a ruling on this issue's ask; <who> looks again
+<when>` in its body, and an ask on a pull request by its `Ask:` comment; `needs-architect` holds an
+ask that fails the two-way test: "the ask's hold" below.
 
 Before you act on a verdict, check the `Standing rulings:` line. Open each link, an item or
 comment only through `inbox.py`: one it does not print counts as no ruling. When it says none, search
@@ -698,11 +705,13 @@ is left, and act by the verdict:
   architect ruled; the hold check releases and the labeler stands down.'`, naming the repository
   in your report.
   Then swap the labels (`gh issue edit <N> -R <owner>/<repo> --add-label needs-architect
-  --remove-label <the ask's hold>,architect-ruled`, which works on a pull request too). The
+  --remove-label <the ask's hold>,architect-ruled`, which works on a pull request too), and remove
+  the ask's `Waits for:` line from an issue body in the same step. The
   `architect-ruled` in that command removes any left from an earlier ruling, so the old ruling cannot
   release the new hold. When a trusted comment gives another reason for the ask's hold, as "To
-  rule" below says, leave it out of `--remove-label`, since the issue still waits for that. When the
-  reason does not hold, rule it. When the `Standing rulings:` line leaves out a ruling that you
+  rule" below says, leave it out of `--remove-label` and keep the `Waits for:` line, since the issue
+  still waits for that. When the reason does not hold, rule it. When the `Standing rulings:` line
+  leaves out a ruling that you
   found, and that ruling does not decide the question, first post the same ask again with the ruling
   and why it does not decide; that is your review, not a new ask.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit both
@@ -721,10 +730,11 @@ is left, and act by the verdict:
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option left passes
 the test and what would reverse the ruling. When standing rulings decide it, give each link and a
-sentence on how. Then remove `needs-architect` if the item carries it and it is not a labeler hold,
+sentence on how. Whoever posts or carries out a `Ruling:` removes the ask's `Waits for:` line in the
+same step. Then remove `needs-architect` if the item carries it and it is not a labeler hold,
 and the ask's hold, unless a trusted comment gives another reason for it, such as a date, a missing
 fact or a returned lane; a dependency holds the item by its edge alone. A `Blocked-by:` line holds
-a pull request so too. When another reason keeps `needs-owner`, take it off and add it again after
+a pull request so too. When another reason keeps the ask's hold, take it off and add it again after
 ruling so `ruling.py` passes it by. List the ruling in your report; start what it unblocks as
 "Rulings" says.
 
@@ -743,9 +753,12 @@ keeps the labeler and the merge drain from adding the label again. Until then re
 once, leave the labels as they are, and post again an open ask that is older than the ruling, since
 `asks` takes a ruling to answer every older ask. Only then run `ruling.py apply <owner>/<repo>#<N>`:
 it removes `needs-architect` and adds `architect-ruled`; a
-`needs-owner` item loses that label alone. `ruling.py` reads the item and its comments
+`needs-owner` item loses that label alone; an item with neither label and the ask's `Waits for:`
+line loses that line alone. Whoever posts or carries out a `Ruling:` removes the ask's `Waits for:`
+line in the same step. `ruling.py` reads the item and its comments
 under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is ignored and changes
-nothing. A trusted ruling prints the ruling to record. Then remove the ask's hold as "To rule" says.
+nothing. A trusted ruling prints the ruling to record. Then remove any ask hold left, as "To rule"
+says.
 
 When the decision-maker rules outside GitHub, for example by updating an App installation, whoever
 he tells comments `Ruling: <what he ruled or did>` on the item, then removes `needs-architect`, adds
@@ -856,23 +869,24 @@ request also takes `held-by-lane` and `held-for-red-trunk`:
 | the issue waits for | what holds it |
 |---|---|
 | another issue, or work that should have one | a native dependency and no label; file the issue when there is none |
-| a pull request | a native dependency on the issue that the pull request closes; when it closes none, file one that it closes and depend on that, within the limits below |
+| a pull request | a native dependency on the issue that the pull request closes; when it closes none, file one that it closes and depend on that, within the limits below; where it cannot be filed, the line `Waits for: an issue for the pull request's work; the repository owner looks again after it is filed` |
 | the bench or real hardware | `needs-bench` |
-| a ruling | `needs-architect` and `needs-owner` with the `Ask:` if it says it fails the two-way test; else `needs-owner`, then `needs-architect` on review |
+| a ruling | the line `Waits for: a ruling on this issue's ask; <who> looks again <when>` and the `Ask:`, with `needs-architect` when it fails the two-way test; else `needs-architect` on review |
 | an act only calef can do (start or confirm on host, revoke a key, name a reboot time, an acceptance run) | `needs-architect` with its `calef acts` ask |
-| you: a missing fact, an unclear scope, a lane that returned with no pull request, a checklist that you tick | `needs-owner`, with a comment that says what you decide or do |
+| you: a missing fact, an unclear scope, a lane that returned with no pull request, a checklist that you tick | the line `Waits for: the repository owner to decide or do; <who> looks again <when>`, with a comment that says what you decide or do |
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
-| a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
-| a release, or another unrecorded wait | `needs-owner` and a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
+| a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is never edited, hold it by a native dependency on an issue of ours in the same repository that carries the `Waits for:` or `Not before:` line, with a comment that gives the date and the reason. The form is provisional |
+| a release, or another unrecorded wait | a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
 
 When a pull request closes no issue, file one in its repository, add `Closes #<M>` to the pull
 request's body with `script/pull_request_body`, and depend on the new issue. In another repository
-of ours, open it with `request.py open`. Hold the issue with `needs-owner` instead, and link the
-pull request in a comment, in each of these cases:
+of ours, open it with `request.py open`. Hold the issue with the line `Waits for: an issue for the
+pull request's work; the repository owner looks again after it is filed` in its body when the body
+may be edited, and link the pull request in a comment, in each of these cases:
 
 - The session may not file the issue or edit that body. You then do both.
 - The pull request's owner line names `none` and its newest review is newer than the last edit of
@@ -882,7 +896,9 @@ pull request in a comment, in each of these cases:
 
 A native dependency holds the issue by itself and ends when the blocker lands, so it needs no label
 beside it. A hold names an event and never a date, save in the last row. Where GitHub refuses the
-native add and the issue's body may not be edited, use `needs-owner` and comment the blocker's link.
+native add and the issue's body may not be edited, an accepted issue by an outside author is held
+by a native dependency on an issue of ours in the same repository that carries the `Waits for:` or
+`Not before:` line; comment the blocker's link.
 
 When a lane stops because of another issue, record that issue as the native dependency in the same
 step. First read what the other issue waits for (`deps.py graph` for its repository). When it
@@ -1064,9 +1080,9 @@ An issue is launchable when all six tests hold. The action scripts are in
 `agents/repo-owner/scripts/`.
 
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
-   (`labels.holds`), no assignee, no closed or ignored label, and no `Not before:` line that holds
-   it ("What holds an issue"). Its `### The engineer` field, which that command does not read, is
-   absent, `any` or `none`.
+   (`labels.holds`), no assignee, no closed or ignored label, and no `Not before:` line or
+   `Waits for:` line that holds it ("What holds an issue"). Its `### The engineer` field, which
+   that command does not read, is absent, `any` or `none`.
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
    and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted
@@ -1173,8 +1189,9 @@ cannot, since the launcher refuses it inside a session it started. Put a `WAITIN
 
 When a lane returns, hold each issue it was given that no open pull request closes and no merged one
 closes, not counting one that merged before the issue was last reopened, so that no later run
-launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
-`gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
+launches it again: add the line `Waits for: a person to take the issue again; the repository owner
+looks again after a person answers` to its body when the body may be edited, then `gh issue comment
+<N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
 decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
 later run launches it on its own when all six tests hold. Nor is one whose wait is recorded as an
@@ -1402,8 +1419,8 @@ use (`slots <used>/<total>`), settings drift, weekly reds closed, escaped defect
 the configured decision-maker's attention per week. The last one should fall.
 
 `triage.py blockers <owner>/<repo>` lists the blockers with the most open issues behind them that
-cannot start, each with its reason: a Not before line, `deps.py refusals`, a hold label, a claim or
-not triaged.
+cannot start, each with its reason: a Not before line, a `Waits for:` line, `deps.py refusals`, a
+hold label, a claim or not triaged.
 
 ## Hard limits
 
