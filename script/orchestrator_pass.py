@@ -4075,6 +4075,8 @@ class Round:
         """Apply trusted rulings pending on `needs-architect` or `needs-owner` items."""
         if self.dry:
             return
+        if self.github_word() is not None:
+            return
         code, out, _err, timed_out = self.command(
             [sys.executable, RULING_PATH, 'apply-pending'], RULING_SECONDS, STOP_SECONDS)
         if timed_out:
@@ -8701,8 +8703,10 @@ def selftest(junior, module, chosen_part):
                         ('pass github failed', Allowance(fails='gh exited 1'), 'github-failed')):
                     with scratch():
                         hand_off(a)
-                        r = once(gh=gh)
-                        expect(label, (r.code, r.commands.calls, r.parts[-1]), (0, [], word))
+                        commands = Commands()
+                        r = once(commands, gh=gh)
+                        expect(label, (r.code, r.commands.calls, r.commands.rulings, r.parts[-1]),
+                               (0, [], [], word))
 
                 with scratch():
                     hand_off(a)

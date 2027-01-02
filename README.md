@@ -1820,10 +1820,14 @@ searches both organizations for open items carrying `needs-architect` or `needs-
 for each label, and applies each trusted ruling on the repositories that have one. The item loses
 `needs-architect` and gains `architect-ruled`, or loses the `needs-owner` hold that its ruling
 answers; the pass line notes `rulings <n> applied` when any changed, and a failed or timed-out run
-notes `rulings-unread` with the exit status or timeout. A dry run runs nothing. The job makes two
-GitHub search reads in every pass, and reads no item in a repository without either label. The
-names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the note `rulings <n> applied` and
-the word `rulings-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+notes `rulings-unread` with the exit status or timeout. A dry run runs nothing. In one measured
+pass with 8 open items carrying either label and a `Ruling` mention in their comments and no
+pending ruling, the job made 28 `gh` calls: two searches (one per label, with pull requests),
+two member-list reads, and for each of the 8 items one read of its events, one of its comments and
+one GraphQL edit check; each pending ruling adds the reads of `apply`. It reads no repository
+without either label. The names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the note
+`rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821.
 
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
@@ -1909,9 +1913,11 @@ pays for both queries of that batch. The login query costs 4 GraphQL points on a
 (at most 6) and 1 to 4 for a smaller last batch; at a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
-GraphQL points. Every pass also makes two `gh search issues` reads, one for each of
-`needs-architect` and `needs-owner`, by the ruling job. Once a UTC day, when due, a pass also runs
-`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
+GraphQL points. The ruling job makes two `gh search issues` reads for `needs-architect` and
+`needs-owner`, plus the reads of the open items carrying either label whose comments mention
+`Ruling`: 28 `gh` calls in one measured pass with 8 such items. Once a UTC day, when due, a pass
+also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A red
+repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it

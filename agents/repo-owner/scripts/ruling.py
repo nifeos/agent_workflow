@@ -22,11 +22,11 @@ newest ask.
 newer than its newest `needs-architect` label event, or, for a `needs-owner` item, newer than its
 newest trusted `Ask:` and its newest `needs-owner` label event. It changes nothing.
 
-`apply-pending` finds the open items carrying `needs-architect` or `needs-owner` across the
-trusted organizations with one `gh search issues` for each label, and for each repository that has
-one applies each item with a trusted ruling, printing the lines of `apply` and a last line
-`rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`). A failed search or read
-exits 1 and leaves the item's label as it was.
+`apply-pending` finds the open issues and pull requests carrying `needs-architect` or
+`needs-owner` whose comments mention `Ruling`, across the trusted organizations, with one
+`gh search issues` for each label, and applies each item with a trusted ruling, printing the lines
+of `apply` and a last line `rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`).
+A failed search or read exits 1 and leaves the item's label as it was.
 
 `apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect or
 needs-owner` and returns 0 when the item carries neither label; it prints
@@ -143,8 +143,8 @@ release, the label that it puts back is a person's, so a later release refuses i
 asked.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
-`lacks`, `earlier_ruling` and the form `Standing rulings:`. `apply-pending`, `pending_items` and
-`apply_pending` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+`lacks`, `earlier_ruling` and the form `Standing rulings:`. `apply-pending`, `pending_items`, `_pending_refs` and `apply_pending` are provisional, minted
+2027-01-02 (UTC) in nifeos/agent_workflow#821.
 Provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provisional, minted
 2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`,
@@ -363,17 +363,11 @@ def labelled(repo, label):
     return listed
 
 
-def pending_items(repo, settings):
-    """The `(reference, ruling)` pairs of `repo` whose labelled item has a trusted ruling."""
-    trusted = trust.load_trust(settings, run=gh)
-    items = {}
-    for label in (LABEL, OWNER_HOLD):
-        for found in labelled(repo, label):
-            items.setdefault(found['number'], found)
+def _pending_refs(repo, items, trusted):
+    """The `(reference, ruling)` pairs of `repo` for `items`, number to label names."""
     found_items = []
     for number in sorted(items):
-        found = items[number]
-        labels = item_names(found, f'{repo}#{number}')
+        labels = items[number]
         events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
         comments, edited = own_comments(repo, number, trusted)
         if edited is not None:
@@ -392,6 +386,18 @@ def pending_items(repo, settings):
         if ruling is not None:
             found_items.append((f'{repo}#{number}', ruling[1]))
     return found_items
+
+
+def pending_items(repo, settings, trusted=None):
+    """The `(reference, ruling)` pairs of `repo` whose labelled item has a trusted ruling."""
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=gh)
+    items = {}
+    for label in (LABEL, OWNER_HOLD):
+        for found in labelled(repo, label):
+            number = found['number']
+            items[number] = item_names(found, f'{repo}#{number}')
+    return _pending_refs(repo, items, trusted)
 
 
 def pending(repo, settings):
@@ -672,7 +678,7 @@ def gate(target, settings):
     return 0
 
 
-def apply(target, settings, dry_run):
+def apply(target, settings, dry_run, trusted=None):
     """Apply a trusted ruling to one item and print the ruling.
 
     An item carrying `needs-architect` swaps that label for `architect-ruled` when a
@@ -691,7 +697,8 @@ def apply(target, settings, dry_run):
     if LABEL not in labels and OWNER_HOLD not in labels:
         print(f'{reference} unchanged: no needs-architect or needs-owner')
         return 0
-    trusted = trust.load_trust(settings, run=gh)
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=gh)
     events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
     comments, edited = own_comments(repo, number, trusted)
     if edited is not None:
@@ -920,23 +927,40 @@ def named_ruling(url, pull, reference, settings, trusted):
 
 def apply_pending(settings, dry_run=False):
     """Apply every trusted ruling pending on an open item of the trusted organizations."""
+    trusted = trust.load_trust(settings, run=gh)
     owners = []
     for organization in sorted(settings['trust']['organizations']):
         owners += ['--owner', organization]
-    repos = set()
+    items = {}
     for label in (LABEL, OWNER_HOLD):
         out = gh('search', 'issues', *owners, '--label', label, '--state', 'open',
-                 '--limit', '200', '--json', 'repository', '--jq',
-                 '.[].repository.nameWithOwner')
-        for line in out.splitlines():
-            name = line.strip()
-            if REPOSITORY.fullmatch(name):
-                repos.add(name)
+                 '--include-prs', '--limit', '200', '--json', 'number,repository,labels',
+                 'Ruling in:comments')
+        try:
+            listed = json.loads(out or '[]')
+        except (ValueError, TypeError):
+            raise config.Failure('the search answer is not JSON')
+        if not isinstance(listed, list):
+            raise config.Failure('the search answer is not a list')
+        for found in listed:
+            number = found.get('number') if isinstance(found, dict) else None
+            repository = found.get('repository') if isinstance(found, dict) else None
+            labels = found.get('labels') if isinstance(found, dict) else None
+            name = repository.get('nameWithOwner') if isinstance(repository, dict) else None
+            if (type(number) is not int or number < 1 or not isinstance(name, str)
+                    or not REPOSITORY.fullmatch(name) or not isinstance(labels, list)):
+                raise config.Failure('the search answer is malformed')
+            names = {entry.get('name') for entry in labels
+                     if isinstance(entry, dict) and isinstance(entry.get('name'), str)}
+            items.setdefault((name, number), names)
+    by_repo = {}
+    for (repo, number), names in items.items():
+        by_repo.setdefault(repo, {})[number] = names
     pending = []
-    for repo in sorted(repos):
-        pending.extend(pending_items(repo, settings))
+    for repo in sorted(by_repo):
+        pending.extend(_pending_refs(repo, by_repo[repo], trusted))
     for reference, _text in pending:
-        apply(reference, settings, dry_run)
+        apply(reference, settings, dry_run, trusted=trusted)
     word = 'would apply' if dry_run else 'applied'
     print(f'rulings {len(pending)} {word}')
     return 0
@@ -1512,7 +1536,12 @@ def selftest():
             label = args[args.index('--label') + 1] if '--label' in args else ''
             repos = sorted({repo for (repo, name), numbers in label_lists.items()
                             if name == label and numbers})
-            return ''.join(repo + '\n' for repo in repos)
+            if '--include-prs' not in args:
+                repos = [repo for repo in repos if repo != 'o/pronly']
+            return json.dumps([
+                {'number': number, 'repository': {'nameWithOwner': repo},
+                 'labels': [{'name': name} for name in found_items[(repo, number)]['labels']]}
+                for repo in repos for number in label_lists.get((repo, label), [])])
         if args[:2] == ('api', 'graphql'):
             return edits({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
         if args[:3] == ('api', '--paginate', '--slurp'):
@@ -1561,6 +1590,9 @@ def selftest():
             return json.dumps(item_of(found.group(1), int(found.group(2))))
         raise config.Failure(f'unexpected call {args}')
 
+    add('o/pronly', 7, [LABEL], pull_request={'url': 'https://github.com/o/pronly/pull/7'},
+        comments=[[comment(700, '2027-01-01T01:00:00Z', 'Ruling: Use option B.')]])
+    listing('o/pronly', LABEL, [7])
     add('o/r', 7, [LABEL], events=[
         [event('labeled', '2027-01-01T00:00:00Z', LABEL),
          event('labeled', '2027-01-01T04:00:00Z', 'triaged')]], comments=[
@@ -2490,25 +2522,54 @@ def selftest():
             (rc, out, made_writes),
             (0, 'o/owner#12 unchanged: another account edited a comment\n', ())))
 
-        saved_pending, saved_apply = pending_items, apply
+        saved_refs, saved_apply, saved_apply_pending = _pending_refs, apply, apply_pending
         try:
             seen = []
-            globals()['pending_items'] = lambda repo, _settings: (
-                [('o/r#7', 'Use option B.')] if repo == 'o/r' else [])
-            globals()['apply'] = lambda target, _settings, dry: seen.append((target, dry))
-            applied_out, dry_out = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(applied_out):
-                applied_code = apply_pending(settings)
-            with contextlib.redirect_stdout(dry_out):
-                dry_code = apply_pending(settings, dry_run=True)
+            repos_seen = []
+            globals()['_pending_refs'] = lambda repo, items, trusted: (
+                repos_seen.append(repo) or
+                ([('o/pronly#7', 'Use option B.')] if repo == 'o/pronly' else []))
+            globals()['apply'] = lambda target, _settings, dry, trusted=None: seen.append(
+                (target, dry))
+            applied = run_main(['apply-pending'])
+            dry = run_main(['apply-pending', '--dry-run'])
+            globals()['apply_pending'] = lambda _settings, _dry: (_ for _ in ()).throw(
+                config.Failure('search failed'))
+            failed = run_main(['apply-pending'])
+            globals()['apply_pending'] = saved_apply_pending
+            current = globals()['gh']
+            malformed = []
+            try:
+                for answer in ('not json', '{}',
+                               '[{"number": "7", "repository": {"nameWithOwner": "o/r"}, '
+                               '"labels": []}]'):
+                    def bad_search(*args, answer=answer):
+                        if args[:2] == ('api', '--paginate'):
+                            return 'member\n'
+                        if args[:2] == ('search', 'issues'):
+                            return answer
+                        raise AssertionError(args)
+                    globals()['gh'] = bad_search
+                    malformed.append(run_main(['apply-pending'])[:3])
+            finally:
+                globals()['gh'] = current
         finally:
-            globals()['pending_items'] = saved_pending
+            globals()['_pending_refs'] = saved_refs
             globals()['apply'] = saved_apply
+            globals()['apply_pending'] = saved_apply_pending
         cases.append((
             'apply-pending applies each pending ruling',
-            (applied_code, dry_code, seen, applied_out.getvalue(), dry_out.getvalue()),
-            (0, 0, [('o/r#7', False), ('o/r#7', True)],
-             'rulings 1 applied\n', 'rulings 1 would apply\n')))
+            (applied[0], applied[1], dry[0], dry[1], failed[0], failed[2], seen,
+             'o/pronly' in repos_seen),
+            (0, 'rulings 1 applied\n', 0, 'rulings 1 would apply\n', 1,
+             'ruling.py: search failed\n',
+             [('o/pronly#7', False), ('o/pronly#7', True)], True)))
+        cases.append((
+            'apply-pending refuses a malformed search answer',
+            malformed,
+            [(1, '', 'ruling.py: the search answer is not JSON\n'),
+             (1, '', 'ruling.py: the search answer is not a list\n'),
+             (1, '', 'ruling.py: the search answer is malformed\n')]))
 
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])
