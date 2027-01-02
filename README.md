@@ -811,16 +811,17 @@ you then delete.
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
 id, its parent session and its first message, and a `subagent` call is an Agent call. The plugin
-also reads the token-ceiling warning marker on each context event (above, "The token ceiling").
+also reads the token-ceiling warning marker on each context event (below, "The token ceiling").
 `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
 covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
-for opencode's context. It also covers the rule hook's token-ceiling warning context hook. The hook binds the session's row to the line its brief names, or mints it
-under its parent session, and at a `subagent` call it mints the child and puts the child's line at
-the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
-row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
-with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
-the machine's global opencode configuration does not change. The plugin refuses the command when the
-hook cannot run, as `"onFailure": "block"` does under Claude Code.
+for opencode's context. It also covers the rule hook's token-ceiling warning context hook. The hook
+binds the session's row to the line its brief names, or mints it under its parent session, and at a
+`subagent` call it mints the child and puts the child's line at the top of its prompt. An opencode
+junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints
+for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at this
+repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
+configuration does not change. The plugin refuses the command when the hook cannot run, as
+`"onFailure": "block"` does under Claude Code.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
