@@ -3,9 +3,11 @@
 
 The settings are `[models.capabilities]` of the repo-owner configuration
 (`agents/repo-owner/config.toml`, or `REPO_OWNER_CONFIG`). Each capability lists, in order, entry
-tables with `model` or `route`, `non_public` and `runs`. This module resolves a route to the
-model of `[models.routes]`, checks whether an entry may see text that is not public, whether its
-run limit is reached, and whether its provider takes calls and has allowance left.
+tables with `model` or `route`, `non_public`, `runs` and `effort` (absent means the model's
+default effort). This module resolves a route to the model of `[models.routes]`, checks whether
+an entry may see text that is not public, whether its run limit is reached, and whether its
+provider takes calls and has allowance left. An entry's `key` and `label` are `<model>#<effort>`
+when an effort is set, and `choice_text` names it.
 
 Names provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#858: the capability names
 `plan-review`, `plan-review-again`, `code-review`, `security-review`,
@@ -20,6 +22,8 @@ config key `[models.capabilities]` and entry keys
 `the Claude subscription allowance is used up` and `that snapshot already ran`.
 `claude_usage_record` and its problem words `missing`, `unreadable`, `invalid` and `old`:
 provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
+The entry key `effort`, the `#<effort>` suffix and the changed `key`, `label` and `choice_text`:
+provisional, minted 2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
 
 BUGS:
 
@@ -149,14 +153,16 @@ def entries(capability, settings=None, env=None):
             model = st['routes'][route_role]
         else:
             model = raw['model']
+        effort = raw.get('effort')
+        key = f'{model}#{effort}' if effort else model
         found.append({
             'kind': 'model',
             'model': model,
-            'effort': None,
+            'effort': effort,
             'non_public': bool(raw.get('non_public', False)),
             'runs': int(raw.get('runs', 1)),
-            'key': model,
-            'label': model,
+            'key': key,
+            'label': key,
             'route_role': route_role,
         })
     return found
@@ -188,8 +194,8 @@ def _low_risk_snapshot_ok(entry, st):
 
 
 def _same_trailer(first, second, st):
-    one = _trailer(first, st)
-    two = _trailer(second, st)
+    one = _trailer(first.split('#', 1)[0], st)
+    two = _trailer(second.split('#', 1)[0], st)
     return one is not None and two is not None and one == two
 
 
@@ -307,7 +313,7 @@ def choose(capability, *, non_public_work=False, tried=(), providers=None, env=N
                               providers=providers, env=env)
         if result is None:
             return {'capability': capability, 'entry': entry, 'model': entry['model'],
-                    'skipped': skipped}
+                    'effort': entry['effort'], 'skipped': skipped}
         reason, kind = result
         skipped.append({'entry': entry, 'label': entry['label'], 'reason': reason})
         reasons.append((entry['label'], reason, kind))
@@ -379,7 +385,10 @@ def work_non_public(reference, run=None):
 
 def choice_text(choice):
     """The pull request comment that names the model chosen for a review run."""
-    text = f'Model choice for {choice["capability"]}: {choice["model"]} ran.'
+    shown = choice['model']
+    if choice.get('effort'):
+        shown = f'{shown}#{choice["effort"]}'
+    text = f'Model choice for {choice["capability"]}: {shown} ran.'
     skipped = choice.get('skipped') or []
     if skipped:
         said = '; '.join(f'{item["label"]}: {item["reason"]}' for item in skipped)
@@ -584,6 +593,37 @@ def selftest():
               ('claude-code/claude-opus-5.6', ['its limit of 1 run(s) is reached',
                                                'that snapshot already ran']))
 
+        # An entry may carry an effort; its key and label name it.
+        effort_config = write_config(
+            tmp, 'effort.toml',
+            '[[models.capabilities.effort]]\nmodel = "gateway/a"\neffort = "high"\n'
+            '[[models.capabilities.effort]]\nmodel = "gateway/b"\n')
+        effort_env = {**base_env, 'REPO_OWNER_CONFIG': effort_config}
+        effort_entries = entries('effort', env=effort_env)
+        check('an effort entry carries effort and its key and label',
+              (effort_entries[0]['effort'], effort_entries[0]['key'],
+               effort_entries[0]['label']),
+              ('high', 'gateway/a#high', 'gateway/a#high'))
+        check('an entry with no effort has no suffix',
+              (effort_entries[1]['effort'], effort_entries[1]['key'],
+               effort_entries[1]['label']),
+              (None, 'gateway/b', 'gateway/b'))
+        chosen_effort = choose('effort', env=effort_env)
+        check('choose returns the base model and the effort',
+              (chosen_effort['model'], chosen_effort['effort']),
+              ('gateway/a', 'high'))
+        skipped_effort = choose('effort', tried=['gateway/a#high'], env=effort_env)
+        check('a tried effort key skips its entry',
+              (skipped_effort['model'], skipped_effort['skipped'][0]['label']),
+              ('gateway/b', 'gateway/a#high'))
+        check('the base model key does not skip an effort entry',
+              choose('effort', tried=['gateway/a'], env=effort_env)['model'],
+              'gateway/a')
+        check('availability matches the base model trailer of a tried effort key',
+              availability('low-risk-review', entries('low-risk-review', env={})[0],
+                           tried=[f'{LOW_RISK_FLASH}#high'], env={}),
+              ('that snapshot already ran', 'run-limit'))
+
         # Sonnet in security-review is listed and available when the provider allows, with no
         # special rule.
         sonnet_config = write_config(
@@ -630,6 +670,18 @@ def selftest():
                                         'reason': 'its limit of 1 run(s) is reached'}]}),
               'Model choice for code-review: claude-code/claude-opus-5.5 ran. Earlier entries did '
               'not answer: claude-code/claude-opus-5.6: its limit of 1 run(s) is reached')
+        check('choice text with effort',
+              choice_text({'capability': 'code-review', 'model': 'claude-code/claude-opus-5.6',
+                           'effort': 'high', 'skipped': []}),
+              'Model choice for code-review: claude-code/claude-opus-5.6#high ran.')
+        check('choice text names a skipped entry with effort',
+              choice_text({'capability': 'code-review',
+                           'model': 'claude-code/claude-opus-5.5',
+                           'skipped': [{'entry': 'x',
+                                        'label': 'claude-code/claude-opus-5.6#high',
+                                        'reason': 'its limit of 1 run(s) is reached'}]}),
+              'Model choice for code-review: claude-code/claude-opus-5.5 ran. Earlier entries did '
+              'not answer: claude-code/claude-opus-5.6#high: its limit of 1 run(s) is reached')
 
         # Provider hold and Claude usage records.
         state_dir = os.path.join(tmp, 'state', 'agent_workflow')
