@@ -630,7 +630,13 @@ must be listed for the review capability that `start_capability` gives its brief
 is admitted, `check_review_listed` asks `script/model_capabilities.listed` for that capability and
 `non_public_work` from `start_non_public`, and refuses a model it does not list for the work with
 `a review on <model> is refused: <model> is not listed for <capability>`, or `... may see public
-text only for <capability>` when the model is listed for public work only. A brief that is
+text only for <capability>` when the model is listed for public work only. By the defaults in
+`[models.capabilities]`, a plan review of a lane that is not security work and has no final
+review yet, and a repeat plan review of a security lane, run on Claude Sonnet 5.6; the first plan
+review of a security lane, a plan review that follows a final review on a lane that is not
+security work, a plan review whose history cannot be read and every final review run on Claude
+Opus 5.6, save the final review of a low-risk pull request, which runs on DeepSeek V4.1 Flash
+1214. A brief that is
 neither a plan nor a final line and not a dependency is `pull-request-reviewer`, and its listing
 may also come from `code-review`; a one-line `dependency https://github.com/<owner>/<repo>/pull/<N>`
 brief keeps `pull-request-reviewer` and reads nothing ("THE CAPABILITY MODELS" below). A Claude
@@ -778,9 +784,13 @@ senior-engineer|lane --model claude-code/claude-sonnet-5.6 --detach --pull-reque
 `--detach` and `--pull-request`, else `a senior-fallback senior needs --detach and --pull-request`,
 and is refused with `SeniorRefused('senior-fallback senior refused: a pass starts it')` when a
 pass (`swept_by` or `requested_by`) or a seat (`seat_session`) starts it. A reviewer may run on
-Sonnet when its review capability lists it (above); no other role runs on Sonnet, no role is
-routed to it, and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach
-and --pull-request`.
+Sonnet when its review capability lists it (above): by the defaults in `[models.capabilities]`, a
+plan review of a lane that is not security work and has no final review yet and a repeat plan
+review of a security lane run on Claude Sonnet 5.6; the first plan review of a security lane, a
+plan review that follows a final review on a lane that is not security work, a plan review whose
+history cannot be read and every final review run on Claude Opus 5.6, save the final review of a
+low-risk pull request. No other role runs on Sonnet, no role is routed to it, and `--issue` is
+refused with it: the form is `a Claude Sonnet senior needs --detach and --pull-request`.
 
 One senior, not two. A pass starts the senior of a lane whose comments carry the STOP line when it
 is due (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), with the model that
@@ -1022,13 +1032,16 @@ result.
 names the model with `--model` or the capability choice names it. The class of a lane
 (`script/senior_model`) picks its reviewers: every senior lane, whatever its kind, runs on
 DeepSeek V4.1 Flash 1214 under opencode, and a security lane gets the engineer of every other
-lane, with its plan and final reviews on Claude Opus. A Flash senior whose plan is sent back twice
+lane, with its first plan review and final reviews on Claude Opus 5.6 and a repeat plan review on
+Claude Sonnet 5.6. A Flash senior whose plan is sent back twice
 gives the lane to a Claude senior of the `senior-fallback` capability ("THE SONNET SENIOR"). A
 reviewer's model comes from its review capability in `[models.capabilities]` (`script/review_wait`),
-and a reviewer is refused unless its model is listed for its review capability. The defaults put a
-plan or final review on a `pull-request-reviewer` on Claude Opus, whatever the senior, save that a
-plan review of a lane that is not security work may be on Claude Sonnet, and that the final review
-of a low-risk pull request (`script/review_wait class`) is on DeepSeek V4.1 Flash 1214. "THE
+and a reviewer is refused unless its model is listed for its review capability. The defaults put
+a plan review of a lane that is not security work and has no final review yet, and a repeat plan
+review of a security lane, on Claude Sonnet 5.6; the first plan review of a security lane, a plan
+review that follows a final review on a lane that is not security work, a plan review whose
+history cannot be read and every final review run on Claude Opus 5.6, save the final review of a
+low-risk pull request (`script/review_wait class`), which is on DeepSeek V4.1 Flash 1214. "THE
 CLAUDE LIMIT" says what happens when the subscription is used up. opencode is billed per token
 through Vercel AI Gateway. The Claude Code definitions in `agents/` keep their own models.
 
@@ -1760,9 +1773,13 @@ HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner str
                      'ledger. Do not rewrite the lane line and do not take the lane.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), the default entry
 # of the `senior-fallback` capability, where a lane role runs on it from the proof of
-# `refuse_claude_start`, and a declined senior has no fallback. A reviewer runs on it too when its
-# review capability lists it (nifeos/agent_workflow#699). No role is routed to it. Provisional,
-# minted 2026-12-22 (UTC).
+# `refuse_claude_start`, and a declined senior has no fallback. A reviewer runs on it too when
+# its review capability lists it (nifeos/agent_workflow#699): a plan review of a lane that is not
+# security work and has no final review yet, and a repeat plan review of a security lane. The
+# first plan review of a security lane, a plan review that follows a final review on a lane that
+# is not security work, a plan review whose history cannot be read and every final review run on
+# `CLAUDE_OPUS`, save the final review of a low-risk pull request, which runs on `FLASH`. No role
+# is routed to it. Provisional, minted 2026-12-22 (UTC).
 CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
 # The model that a reviewer's run goes once more on, by the model it ran on
 # (`script/review_wait`, item 3 of its contract).
