@@ -2326,9 +2326,10 @@ def start_capability(role, args, brief):
             fallback = load_sonnet_fallback()
             stale, _classes, _security = proof_modules()
             node = fallback.read(args.pull_request, gh_read)
-            state = fallback.stronger_lane(
+            state = (fallback.stronger_lane(
                 node, stale.wait_author_trusted, stale.review_author_trusted)[0]
-            if isinstance(node, dict) and state is not None:
+                if isinstance(node, dict) else None)
+            if state is not None:
                 return 'stronger-engineer', None, state
         except Exception as err:
             raise Failure(f'the pull request could not be read: {collapse(err)}')
