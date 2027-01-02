@@ -119,10 +119,13 @@ THE LINE, `Agent: <agent uuid> · Parent: <parent uuid or none>`, then the owner
 `owner_note`), and the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
 the row of `TRAILERS` for the model it runs (`--model`, else the role's route in `ROUTES`).
-A read-only role, one whose generated definition denies `edit` and `shell`, gets one note in its
+A senior, lane or reviewer start also gets the task note (`task_note`), which names the task file
+of its step and reason in this launcher's own checkout, or the core and its `## Tasks` list when
+the reason has none; a short final review's note names `repeat-review.md`. A read-only role, one
+whose generated definition denies `edit` and `shell`, gets one note in its
 place that says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since
-its last message is its report. A Claude Code reviewer gets the trailer note alone, since it takes
-no lane and so has no owner string. Then a blank line and
+its last message is its report. A Claude Code reviewer gets the trailer note and the task note,
+since it takes no lane and so has no owner string. Then a blank line and
 the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1214`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
@@ -1344,6 +1347,9 @@ the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12
 lane/876-capability-launcher.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
 `load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
+Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief: `TASK_ROLES`,
+`TASK_FILES`, `TASK_NOTE`, `REPEAT_NOTE`, `NO_TASK_NOTE`, `task_file`, `task_note` and the `task`
+argument of `launcher_notes`.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
 pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
@@ -1758,6 +1764,41 @@ HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner str
                      'called this helper; the lane line names it. Commit under it: the rule hook '
                      'lets a junior commit under an owner that is among its ancestors in the agent '
                      'ledger. Do not rewrite the lane line and do not take the lane.')
+# The task files of a role, by role and by the folder under `agents/tasks/`. Names: provisional,
+# minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_ROLES = {
+    'senior-engineer': 'senior-engineer',
+    'lane': 'senior-engineer',
+    'pull-request-reviewer': 'pull-request-reviewer',
+}
+# The task file of each step and reason, by definition and `(step, reason)`. Name: provisional,
+# minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_FILES = {
+    ('senior-engineer', 'specify', 'issue'): 'specify.md',
+    ('senior-engineer', 'pick-up', 'new-lane'): 'specify.md',
+    ('senior-engineer', 'final-review', 'junior-done'): 'judge.md',
+    ('senior-engineer', 'repair', 'junior-stopped'): 'answer-a-stop.md',
+    ('senior-engineer', 'repair', 'junior-failed'): 'answer-a-stop.md',
+    ('senior-engineer', 'repair', 'junior-refused'): 'answer-a-stop.md',
+    ('senior-engineer', 'plan-answer', 'plan-review'): 'answer-a-review.md',
+    ('senior-engineer', 'final-review', 'final-review'): 'answer-a-review.md',
+    ('senior-engineer', 'repair', 'check-failed'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'behind'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'dirty'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'queue-unmergeable'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'ejected'): 'ready-and-arm.md',
+    ('senior-engineer', 'repair', 'threads-open'): 'ready-and-arm.md',
+    ('pull-request-reviewer', 'plan-review', 'plan'): 'plan-review.md',
+    ('pull-request-reviewer', 'code-review', 'final'): 'code-review.md',
+    ('pull-request-reviewer', 'dependency-review', 'dependency'): 'dependency-review.md',
+}
+# Names: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief.
+TASK_NOTE = ('Launcher note (script/opencode_junior): the task file of this start is `{path}`; '
+             'open it.')
+REPEAT_NOTE = ('Launcher note (script/opencode_junior): the task file of this start is `{path}`; '
+               'open it after `code-review.md`.')
+NO_TASK_NOTE = ('Launcher note (script/opencode_junior): the reason `{reason}` of this start has '
+                'no task file; the list of task files is in the core `{core}` under `## Tasks`.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), the default entry
 # of the `senior-fallback` capability, where a lane role runs on it from the proof of
 # `refuse_claude_start`, and a declined senior has no fallback. A reviewer runs on it too when its
@@ -4913,28 +4954,61 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
-def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None):
+def task_file(role, step, reason, brief):
+    """The task file of `role`'s start, relative to `agents/tasks/<definition>/`, or None.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief."""
+    definition = TASK_ROLES.get(role)
+    if definition is None:
+        return None
+    name = TASK_FILES.get((definition, step, reason))
+    if name is None:
+        return None
+    if (role == REVIEW_ROLE and (step, reason) == ('code-review', 'final')
+            and any(line.startswith('Review kind: short:') for line in brief.splitlines())):
+        return 'repeat-review.md'
+    return name
+
+
+def task_note(role, step, reason, brief):
+    """The launcher note that names the task file of `role`'s start in this checkout, or the core
+    when the reason has none; None for a role with no task files.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief."""
+    if role not in TASK_ROLES:
+        return None
+    definition = TASK_ROLES[role]
+    name = task_file(role, step, reason, brief)
+    if name is not None:
+        path = os.path.join(ROOT, 'agents', 'tasks', definition, name)
+        return (REPEAT_NOTE if name == 'repeat-review.md' else TASK_NOTE).format(path=path)
+    core = os.path.join(ROOT, 'agents', role + '.md')
+    return NO_TASK_NOTE.format(reason=reason, core=core)
+
+
+def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None, task=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
     on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
-    and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`; with `helper`, the
-    opencode senior and lane and the Claude Sonnet senior get HELPER_NOTE right before it. With
-    `owner`, a helper junior's first note is HELPER_OWNER_NOTE instead of owner_note."""
+    and SENIOR_NOTE. With `task`, a writing role gets it after its owner, trailer and role notes
+    and before HELPER_NOTE and SCRATCH_NOTE. Every role with a shell gets SCRATCH_NOTE last at
+    `start`; with `helper`, the opencode senior and lane and the Claude Sonnet senior get
+    HELPER_NOTE right before it. With `owner`, a helper junior's first note is HELPER_OWNER_NOTE
+    instead of owner_note."""
     extra = [HELPER_NOTE.format(helper=HELPER_PATH)] if helper else []
+    noted = [task] if task is not None else []
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
-                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *extra, SCRATCH_NOTE]
+                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *noted, *extra, SCRATCH_NOTE]
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        return [trailer_note(line), SONNET_REVIEW_NOTE, *extra, SCRATCH_NOTE]
+        return [trailer_note(line), SONNET_REVIEW_NOTE, *noted, *extra, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
-        return [trailer_note(line), *extra, SCRATCH_NOTE]
+        return [trailer_note(line), *noted, *extra, SCRATCH_NOTE]
     first = (HELPER_OWNER_NOTE.format(host=host, agent=agent, owner=owner)
              if owner is not None else owner_note(host, agent))
     return [first, trailer_note(line, replaces=host_route(role, model)),
-            *extra, SCRATCH_NOTE]
+            *noted, *extra, SCRATCH_NOTE]
 
 
 def continue_message(model, message, role=AGENT):
@@ -6075,6 +6149,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
     fields = start_fields(ids, args, role, brief, admitted)
+    task = task_note(role, fields[0], fields[2], brief)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES
                    and recover_issue is None)
@@ -6228,7 +6303,7 @@ def start_run(args, admitted, held):
     helper_junior = slot is not None and role == AGENT
     message = '\n'.join([ids.brief_line(agent, parent),
                          *launcher_notes(role, host, agent, line, model, helper=helper,
-                                         owner=owner if helper_junior else None)])
+                                         owner=owner if helper_junior else None, task=task)])
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
