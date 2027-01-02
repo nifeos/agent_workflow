@@ -76,7 +76,7 @@ Rules:
   step 6). In a
   bracketed lane, whoever runs the junior waiter releases the junior's owner when the junior ends
   and `script/orchestrator take` lets it go on ("The junior waiter"), or a pass, for an end that
-  nobody took in ten minutes, or whose taker started no senior within five. A pull request parked
+  nobody took in ten minutes, or whose taker started no senior within five (at once, without the ten minutes, for an end at `exit stopped: token ceiling`). A pull request parked
   for the architect or bench gets owner `none`, with the time.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
