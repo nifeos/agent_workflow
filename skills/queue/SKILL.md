@@ -1175,8 +1175,8 @@ Do this too: what "Delegation" says for <pull request> and <checklist issue>.
 ```
 
 A repository also gets its owner for an issue that only merged parts hold: a ready issue, not the
-cleanup issue, that test 4 refuses for nothing but merged lane pull requests of the trusted
-organizations. `script/orchestrator pass` seats for it, and again only after a newer merge, after
+cleanup issue, with no open sub-issues, that test 4 refuses for nothing but merged lane pull
+requests of the trusted organizations. `script/orchestrator pass` seats for it, and again only after a newer merge, after
 the issue became startable anew, after a seat that failed, or after 7 days
 (`script/orchestrator_pass.py`, "THE SEATS"). That seat's brief has these lines after the others,
 with one line for each such issue, as `<owner>/<repo>#<N> (<pull requests>)`:
@@ -1186,6 +1186,8 @@ Only merged pull requests hold these issues. Read each one and do what test 4 of
 test says: close it, or file the work that is left.
 <issues>
 ```
+
+`seat_skip` does not hide a remainder: its seat handles those issues alone, with no top-up.
 
 `script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) or old issues to revisit, instead of seating an owner for them.
 

@@ -25,7 +25,8 @@ issue ref, queued lane starts, and running launcher session states of `LANE_ROLE
 
 Each classified issue gets the first state that holds, in this order:
 
-1. `working`: it has a live lane or an open pull request in `pr_links`.
+1. `working`: it has a live lane or an open pull request in `pr_links`, or it is a remainder that
+   the pass's remainder step seats an owner for.
 2. `waits-issue`: it has a wait edge to an open issue or an open pull request, or open sub-issues,
    or the `batching` label (or a `blockedBy` test 4 line, in `finish`).
 3. `waits-person`: its body has a `Waits for:` line that `findings.WAIT_LINE` matches with a
@@ -43,14 +44,23 @@ Each classified issue gets the first state that holds, in this order:
 5. `free`: no earlier state holds, `triage.ready` keeps it, it has no open sub-issues, no open wait
    target, and test 4 is clear. A `Backlog` issue can be `free`.
 6. Anything else gives one alarm, of the first kind that applies: `merged-part` (the only test 4
-   refusals are merged lane pull requests of trusted organizations), `refused` (any other test 4
-   refusal), `bad-date` (a malformed `Not before:` line), `hold-unwritten` (a hold label other than
-   `batching` with no written question), `claimed` (an assignee with no open lane or pull request),
-   `closed-label` (a closed or ignored label), `not-triaged` (no ready label), else `no-state`.
+   refusals are merged lane pull requests of trusted organizations, and the issue is not a
+   remainder), `refused` (any other test 4 refusal), `bad-date` (a malformed `Not before:` line),
+   `hold-unwritten` (a hold label other than `batching` with no written question), `claimed` (an
+   assignee with no open lane or pull request), `closed-label` (a closed or ignored label),
+   `not-triaged` (no ready label), else `no-state`.
    Test 4 is read for classified issues that states 1 to 4 do not settle and that have a ready
    label. An `OPEN` or `OPEN (branch)` line counts when its ref is in `counted_refs`, or when it is
    not in `pr_refs` and its owner is in `settings['trust']['organizations']`; a `blockedBy` line
    makes the issue `waits-issue`; `closedBy` never makes an issue `working`.
+
+A remainder is an accepted, ready issue, whose title is not `triage.CLEANUP_TITLE`, with no open
+sub-issues, that only merged lane pull requests of the trusted organizations refuse. It gets state
+`working` and raises no alarm, since the pass's remainder step seats one owner for it
+(`script/orchestrator_pass.py`, "THE SEATS"). A merged-part issue that is not a remainder (a hold
+label without a written question, an assignee, a closed or ignored label, or the cleanup issue)
+still gives a `merged-part` alarm, and the alarm engineer stays for it. A parent of sub-issues with
+no open sub-issues is a remainder; one with open sub-issues is `waits-issue` and no remainder.
 
 Before the alarms are computed, the step settles a lapsed lane claim of an assigned issue with no
 live lane or open pull request: it writes the ready label when the claim had `ready=yes`, the
@@ -140,7 +150,9 @@ the last 100 comments, so an older claim marker is not seen and the issue keeps 
 alarm. A hand assignment is read again on every pass (one comment read per 20 per repository)
 because it has no claim marker. An issue outside the waiting graph is not settled. A claim of
 another fleet is counted `other-fleet` and left alone, so it may still raise a `claimed` alarm
-here. A claim with no pull request names no fleet, so any fleet may release it.
+here. A claim with no pull request names no fleet, so any fleet may release it. A remainder raises
+no alarm even when no seat reaches it: new work waits, the host is at `seats_max`, its repository
+is on hold, or an earlier seat left it open, which is repeated only after `REMAINDER_DAYS` days.
 
 The step also says whether each record of the host's `waiting` state still waits, in
 `round_.waiting_results`, a map from the lower-case issue ref to `stands`, `over` or `gone`. It
@@ -161,6 +173,7 @@ start alarm`. `claim-settled`, `claim-settle-failed`, `would settle`, `other-fle
 nifeos/agent_workflow#1136.
 Name: provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1133: SHARED_FILES_WORDS,
 reasonless, shared_files_only.
+Name: provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#1150: `_remainder`.
 """
 
 import contextlib
@@ -534,6 +547,19 @@ def _issue_alarm(kind, issue, reason, now):
             'reason': _cut(reason), 'first_seen': stamp(now)}
 
 
+def _remainder(issue, scripts, now):
+    """Whether the pass's remainder step seats an owner for `issue`: an accepted, ready issue,
+    whose title is not `CLEANUP_TITLE`, with no open sub-issues. Name: provisional, minted
+    2027-01-02 (UTC) in nifeos/agent_workflow#1150."""
+    if issue.get('accepted') is False:
+        return False
+    if issue.get('title') == scripts.triage.CLEANUP_TITLE:
+        return False
+    if (issue.get('open_sub_issues') or 0) > 0:
+        return False
+    return bool(scripts.triage.ready([issue], scripts.settings['labels'], current=now))
+
+
 def finish(issues, states, candidates, refusals, pr_refs, counted_refs, scripts, now):
     """Apply test 4 and settle `free` and the alarms for the issues still without a state.
 
@@ -584,12 +610,15 @@ def finish(issues, states, candidates, refusals, pr_refs, counted_refs, scripts,
         elif found:
             merged = scripts.deps.merged_parts(found, organizations)
             if merged:
-                kind = MERGED_PART
-                reason = 'refused only by merged part: ' + ', '.join(merged)
+                if _remainder(issue, scripts, now):
+                    state = WORKING
+                else:
+                    alarms.append(_issue_alarm(
+                        MERGED_PART, issue,
+                        'refused only by merged part: ' + ', '.join(merged), now))
             else:
-                kind = REFUSED
-                reason = 'test 4 refuses it: ' + ', '.join(lines)
-            alarms.append(_issue_alarm(kind, issue, reason, now))
+                alarms.append(_issue_alarm(
+                    REFUSED, issue, 'test 4 refuses it: ' + ', '.join(lines), now))
         else:
             kept = bool(scripts.triage.ready([issue], scripts.settings['labels'], current=now))
             if kept and (issue.get('open_sub_issues') or 0) == 0:
@@ -1643,7 +1672,7 @@ def selftest():
            (counts_t4[FREE], counts_t4[WORKING], counts_t4[WAITS_ISSUE],
             by_key_alarm.get('merged-part:o/r#1', {}).get('reason'),
             [item['ref'] for item in free_t4]),
-           (1, 3, 1, 'refused only by merged part: o/r#90', ['o/r#2']))
+           (1, 4, 1, None, ['o/r#2']))
     expect('case 2: closedBy is a refused alarm, and fork or untrusted or foreign OPEN is refused',
            (by_key_alarm.get('refused:o/r#8', {}).get('reason'),
             by_key_alarm.get('refused:o/r#9', {}).get('reason'),
@@ -1652,8 +1681,24 @@ def selftest():
            ('test 4 refuses it: closedBy', 'test 4 refuses it: o/r#92 OPEN',
             'test 4 refuses it: o/r#92 OPEN (branch)',
             'test 4 refuses it: other/repo#5 OPEN'))
+    no_remainder = [
+        issue(7, labels=('triaged', 'needs-owner')),
+        issue(12, labels=('triaged',), title=scripts.triage.CLEANUP_TITLE),
+        issue(13, labels=('triaged',), open_sub_issues=1),
+        issue(14, labels=('triaged',), open_sub_issues=0),
+    ]
+    nr_counts, nr_alarms, _nr_kinds, _nr_since, nr_states, _nr_cands, _nr_free = pipeline(
+        no_remainder,
+        refusals={f'o/r#{number}': [('o/r#90 MERGED', '2026-12-01T00:00:00Z')]
+                  for number in (7, 12, 13, 14)},
+        free=0)
+    expect('case 2: a merged part that is no remainder alarms, and a parent is a remainder only '
+           'with no open sub-issue',
+           ([alarm['key'] for alarm in nr_alarms],
+            nr_states['o/r#13'], nr_states['o/r#14'], nr_counts[WORKING]),
+           (['merged-part:o/r#12', 'merged-part:o/r#7'], WAITS_ISSUE, None, 1))
     long_counts, long_alarms, _long_free = finish(
-        as_map([issue(20, labels=('triaged',))]), {'o/r#20': None}, ['o/r#20'],
+        as_map([issue(20, labels=('triaged', 'needs-owner'))]), {'o/r#20': None}, ['o/r#20'],
         {'o/r#20': twenty}, pr_refs=set(), counted_refs=set(), scripts=scripts, now=now)
     expect('case 2: merged-part reason cut to 200',
            (len(long_alarms[0]['reason']), long_alarms[0]['reason'][:33],
@@ -2309,26 +2354,20 @@ def selftest():
         expect('case 10: first pass feeds live lanes, board links and waits',
                (result, status, saved['counts']),
                ((0, 5, False), 'ok',
-                {WORKING: 5, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0}))
-        expect('case 10: first pass circle and merged-part alarms, kinds and free_since',
+                {WORKING: 6, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0}))
+        expect('case 10: first pass circle alarm, kinds and free_since',
                (saved['alarms'], saved['kinds'], saved['free_since']),
                ([{'key': 'circle:o/r#11->o/r#12', 'kind': CIRCLE, 'issue': None,
                   'refs': ['o/r#11', 'o/r#12', 'o/r#11'],
                   'reason': 'circle o/r#11 -> o/r#12 -> o/r#11',
-                  'first_seen': stamp(now), 'second': False},
-                 {'key': 'merged-part:o/r#14', 'kind': MERGED_PART, 'issue': 'o/r#14',
-                  'refs': [], 'reason': 'refused only by merged part: o/r#90',
                   'first_seen': stamp(now), 'second': False}],
                 {CIRCLE: {'count': 1, 'last': stamp(now),
-                          'key': 'circle:o/r#11->o/r#12'},
-                 MERGED_PART: {'count': 1, 'last': stamp(now),
-                               'key': 'merged-part:o/r#14'}},
+                          'key': 'circle:o/r#11->o/r#12'}},
                 {'o/r#13': stamp(now)}))
         expect('case 10: first pass status lines', status_lines(temp, now),
-               [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
+               [f'issue states working 6 free 1 waits-issue 4 waits-person 1 waits-date 0, '
                 f'read {stamp(now)}',
-                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11',
-                'alarm merged-part:o/r#14 merged-part refused only by merged part: o/r#90'])
+                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11'])
 
         later = now + datetime.timedelta(hours=25)
         round_ = FakeRound(temp, passing, step_graph, step_nodes, at=later,
@@ -2347,21 +2386,18 @@ def selftest():
                 free_alarm['reason'] if free_alarm else None,
                 saved['kinds']),
                ((1, 5, False), 'ok',
-                {WORKING: 5, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0},
+                {WORKING: 6, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0},
                 {'o/r#13': stamp(now)}, stamp(now), stamp(later),
                 'the daily limit is reached',
                 {CIRCLE: {'count': 1, 'last': stamp(now),
                           'key': 'circle:o/r#11->o/r#12'},
                  FREE_WAITING: {'count': 1, 'last': stamp(later),
-                                'key': 'free-waiting:o/r#13'},
-                 MERGED_PART: {'count': 1, 'last': stamp(now),
-                               'key': 'merged-part:o/r#14'}}))
+                                'key': 'free-waiting:o/r#13'}}))
         expect('case 10: second pass status lines', status_lines(temp, later),
-               [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
+               [f'issue states working 6 free 1 waits-issue 4 waits-person 1 waits-date 0, '
                 f'read {stamp(later)}',
                 'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11',
-                'alarm free-waiting:o/r#13 free-waiting the daily limit is reached',
-                'alarm merged-part:o/r#14 merged-part refused only by merged part: o/r#90'])
+                'alarm free-waiting:o/r#13 free-waiting the daily limit is reached'])
 
     with tempfile.TemporaryDirectory() as temp:
         passing = FakePassing(temp, step_sessions)
@@ -2452,10 +2488,11 @@ def selftest():
     expect('case 12: a merged Part of lane claim settles before the alarms',
            (result, status, 'claimed:o/r#7' in alarm_keys(saved),
             'merged-part:o/r#7' in alarm_keys(saved),
+            saved['counts'][WORKING],
             ('claim-settled', 'o/r#7 released') in round_.counts,
             issue_calls(round_),
             any(call[:2] == ('issue', 'close') for call in round_.calls)),
-           ((0, 5, False), 'ok', False, True, True, settle_writes, False))
+           ((0, 5, False), 'ok', False, False, 1, True, settle_writes, False))
 
     result, status, saved, round_, _ = run_settlement(
         {'o/r#24': ('MERGED', eight_hours, claim_pull_body)},

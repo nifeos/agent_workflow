@@ -95,7 +95,8 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
 which comes after it, and seats none of `seat_skip`, which wins over
-`seat_first`, save for a due `main-red` issue, which gets a seat that starts that lane alone.
+`seat_first`, save for a due `main-red` issue, which gets a seat that starts that lane alone, or
+a due remainder, which gets a seat that handles only that issue with no top-up.
 `seat_skip` keeps passes from seating there otherwise, and the issue-start step does not read it
 (it covers every repository of both organizations; nifeos/agent_workflow#943).
 The launcher does not read it, so a start by hand is not refused for it.
