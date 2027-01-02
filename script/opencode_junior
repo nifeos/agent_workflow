@@ -1194,6 +1194,17 @@ Names: `MEMORY_LIMIT`, `SCOPE_SECONDS`, `HEAVY_PATH`, `run_memory`, `run_scope`,
 minted 2026-12-28 (UTC) by lane/629-run-memory-limit. `drop_no_limit_line` is provisional, minted
 2026-12-29 (UTC) by lane/629-run-memory-limit.
 
+THE TIME LIMIT OF A JUNIOR. `TIME_LIMIT_WARNING` seconds (1200) before a junior run's `--timeout`
+the launcher writes the warning marker `<session>.limit-warning` beside the session's state
+(`session_path(named, TIME_LIMIT_MARK)`), holding `{"session", "minutes", "at"}`, with `minutes`
+how long the run has left and `at` in `utc_now` form, once per run. A write that fails with
+`OSError` is suppressed and retried on the next watch, so the run goes on and its exit is unchanged.
+The launcher removes the marker before the run starts and when it ends. `opencode/plugins/rule_hook`
+reads the marker on each context event and adds a user message warning that the run reaches its
+time limit in about `minutes` minutes, to push what it has committed and report where it stands.
+Names `TIME_LIMIT_WARNING` and `TIME_LIMIT_MARK` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#1099.
+
 With `[budget] call_seconds` above 0 (110 when absent), a run on the Flash snapshot (`is_flash`: the
 same trailer as `FLASH`, so a role on the host's gateway that runs the same snapshot counts) gets
 `OPENCODE_JUNIOR_CALL_SECONDS=<n>` and `OPENCODE_JUNIOR_CALLS=<log base>.calls`. `opencode_env`
@@ -1376,7 +1387,10 @@ time; a store that cannot be read stops nothing and prints one line on stderr, a
 have no ceiling since their tokens are not in opencode's store. The ceiling weighs every model and
 host by the Token Pass ratios, so its dollar cost holds for the Token Pass only.
 A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
-nobody, each run ends so, and a pass reads nothing of the provider from it. For up to
+nobody, each run ends so, and a pass reads nothing of the provider from it.
+The time-limit warning is written on the first watch tick at or after the 1200-second mark, so it can
+be up to `WATCH_SECONDS` late, and when the timeout is at most `TIME_LIMIT_WARNING` it is written on
+the first watch tick; a session without `opencode/plugins/rule_hook` gets no warning. For up to
 `EVIDENCE_HOURS` after the last answered run the credit word stays `answers`, so an outage can take
 both ends of every lane that starts in it, and each is then held. A junior that is started once more
 runs on the model of its first start, but with the default title. When opencode stored nothing of a
@@ -1917,6 +1931,11 @@ TRAILERS = {model: dict(row) for model, row in BUILTIN_TRAILERS.items()}
 SNAPSHOT_FORM = re.compile(r'[0-9]{4,8}')
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
+# Seconds before a junior run's `--timeout` at which the launcher writes the warning marker, and
+# the suffix of the warning marker beside the session state. Names: provisional, minted
+# 2027-01-02 (UTC) in nifeos/agent_workflow#1099.
+TIME_LIMIT_WARNING = 1200
+TIME_LIMIT_MARK = '.limit-warning'
 # How often a run on a `vercel/` model is asked whether it waits at the provider's five-hour limit,
 # and what `probe` runs. Names: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 WATCH_SECONDS = 30
@@ -4245,12 +4264,20 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     env = opencode_env(worktree, config, route=copy, calls=calls)
     waited, over, silent, watch = [], [], [], None
     began = time.time() * 1000
-    if named is not None and (host is not None or ceiling is not None):
+    if named is not None and (host is not None or ceiling is not None or agent == AGENT):
         hold = load_provider_hold()
         tokens = load_session_tokens() if ceiling is not None else None
         warned = []
+        warned_limit = []
 
         def watch():
+            if (agent == AGENT and not warned_limit and timeout > 0
+                    and time.monotonic() - began_mono >= timeout - TIME_LIMIT_WARNING):
+                minutes = max(1, round(max(0.0, timeout - (time.monotonic() - began_mono)) / 60))
+                with contextlib.suppress(OSError):
+                    write_state(session_path(named, TIME_LIMIT_MARK),
+                                {'session': named, 'minutes': minutes, 'at': utc_now()})
+                    warned_limit.append(True)
             if host is not None:
                 found = hold.retry_refusal(hold.store_path(env), named, began,
                                            time.time() * 1000)
@@ -4270,6 +4297,10 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
                     return True
             return False
 
+    began_mono = time.monotonic()
+    if named is not None and agent == AGENT:
+        with contextlib.suppress(OSError):
+            os.unlink(session_path(named, TIME_LIMIT_MARK))
     with run_scratch(named) as scratch:
         if scratch is not None:
             env['TMPDIR'] = scratch.path
@@ -4278,6 +4309,9 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
             collected=collected, watch=watch, silent=silent, resets_timeout=resets_timeout)
         if scratch is not None:
             scratch.keep = agent == AGENT and interrupted is None and not over
+        if named is not None and agent == AGENT:
+            with contextlib.suppress(OSError):
+                os.unlink(session_path(named, TIME_LIMIT_MARK))
     left_labels = ()
     if calls_folder is not None:
         left_labels = load_short_wait().left(calls_folder)

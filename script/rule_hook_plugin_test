@@ -7,9 +7,11 @@ opencode/plugins/rule_hook/index.ts and opencode/plugins/executive_guard/index.t
 Each plugin stands between an opencode agent's calls and its script: the rule hook before every
 shell and subagent call, the executive guard before every tool call of the executive. These cases
 check that each refuses what its script refuses, and that a plugin which cannot run refuses the
-call. It runs the plugins through script/fixtures/rule_hook/driver.mjs, on this checkout's plugins
-and scripts, and on a copy of each plugin beside a stand-in script. The commands a case names are
-only text: nothing runs them.
+call. It also checks the time-limit warning context hook: a marker under the scratch cache, the
+warning appended on each context event, and an absent, malformed, wrong-session or wrong-type
+marker adding nothing. It runs the plugins through script/fixtures/rule_hook/driver.mjs, on this
+checkout's plugins and scripts, and on a copy of each plugin beside a stand-in script. The commands
+a case names are only text: nothing runs them.
 
 The plugin is TypeScript and the test adds no dependency. It takes the first of these that runs a
 small TypeScript file it writes itself: `node` on PATH (22.18 or later strips the types by itself),
@@ -21,8 +23,10 @@ It prints one line for each failed case, and exits 1 when a case fails or no run
 it prints the number of cases that pass and exits 0.
 
 BUGS. The context is a stand-in, so a change in opencode's own plugin interface is not seen, and
-neither is whether opencode loads the plugin. `execute.after` is not tested. The 15 second limit of
-both scripts is not tested, since that would take 15 seconds. The event's `parent_session` and
+neither is whether opencode loads the plugin. The context hook is a stand-in too: the test writes
+the marker files under the scratch cache itself and does not test whether opencode calls a context
+hook or whether the launcher writes the marker. `execute.after` is not tested. The 15 second limit
+of both scripts is not tested, since that would take 15 seconds. The event's `parent_session` and
 `prompt` are not checked.
 
 Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
@@ -83,13 +87,15 @@ def find_runtime(tmp):
     return None
 
 
-def drive(runtime, folder, plugin, pairs):
+def drive(runtime, folder, plugin, pairs, contexts=None):
     """(results, None) from one driver run, or (None, why the run failed)."""
     path, extra = runtime
     env = scratch_env(folder, extra)
+    command = [path, str(DRIVER), str(plugin), str(folder), json.dumps(pairs)]
+    if contexts is not None:
+        command.append(json.dumps(contexts))
     try:
-        run = subprocess.run([path, str(DRIVER), str(plugin), str(folder), json.dumps(pairs)],
-                             capture_output=True, env=env, cwd=folder, timeout=TIMEOUT)
+        run = subprocess.run(command, capture_output=True, env=env, cwd=folder, timeout=TIMEOUT)
         status, out, err = run.returncode, run.stdout, run.stderr
     except subprocess.TimeoutExpired as expired:
         status, out, err = f'none, out of time after {TIMEOUT}s', expired.stdout, expired.stderr
@@ -99,7 +105,8 @@ def drive(runtime, folder, plugin, pairs):
             results.append(json.loads(line))
         except ValueError:
             pass
-    if status != 0 or len(results) < len(pairs):
+    expected = len(pairs) + (len(contexts) if contexts is not None else 0)
+    if status != 0 or len(results) < expected:
         tail = (err or b'').decode('utf-8', 'replace')[-600:]
         return None, f'the driver failed: exit status {status}, standard error ends {tail!r}'
     return results, None
@@ -146,40 +153,94 @@ def ledger_parent_line(result, folder):
 
 
 def runs(tmp):
-    """Each driver run: its folder, the plugin, the pairs, and its cases. A case is a label, what
-    it wants, and a check of the run's results."""
+    """Each driver run: its folder, the plugin, the pairs, the context events (or None), and its
+    cases. A case is a label, what it wants, and a check of the run's results."""
     real = ROOT / PLUGIN
-    yield (tmp / 'status', real, [STATUS], [
+    yield (tmp / 'status', real, [STATUS], None, [
         ('git status goes through', 'it allowed, its input unchanged',
          lambda r, _: r[0]['ok'] and r[0]['input'] == STATUS[1])])
     yield (tmp / 'refusals', real,
-           [['shell', {'command': 'git stash'}], ['bash', {'command': 'git push --force'}]], [
+           [['shell', {'command': 'git stash'}], ['bash', {'command': 'git push --force'}]], None, [
                ('git stash is refused', 'a refusal by the rule stash',
                 lambda r, _: refused(r[0], 'refuse-rule-breaks [stash]:')),
                ('git push --force is refused', 'a refusal by the rule force-push',
                 lambda r, _: refused(r[1], 'refuse-rule-breaks [force-push]:'))])
     settings = ['shell', {'command': 'script/apply-settings o/r'}]
-    yield (tmp / 'settings', real, [[*settings, 'repo-owner'], [*settings, 'junior-engineer']], [
-        ('the repository owner is refused apply-settings',
-         'a refusal by the rule repo-owner-settings',
-         lambda r, _: refused(r[0], 'refuse-rule-breaks [repo-owner-settings]:')),
-        ('a junior is allowed apply-settings', 'it allowed', lambda r, _: r[1]['ok'])])
+    yield (tmp / 'settings', real,
+           [[*settings, 'repo-owner'], [*settings, 'junior-engineer']], None, [
+               ('the repository owner is refused apply-settings',
+                'a refusal by the rule repo-owner-settings',
+                lambda r, _: refused(r[0], 'refuse-rule-breaks [repo-owner-settings]:')),
+               ('a junior is allowed apply-settings', 'it allowed', lambda r, _: r[1]['ok'])])
     # The hook reads a message file from the call's directory, so these show which one it was given.
     folder = tmp / 'messages'
     inner = commit_messages(folder)
     yield (folder, real,
            [['shell', {'command': 'git commit -F outer.txt'}],
-            ['shell', {'command': 'git commit -F inner.txt', 'workdir': str(inner)}]], [
+            ['shell', {'command': 'git commit -F inner.txt', 'workdir': str(inner)}]], None, [
                ('a message file in the session directory is read', 'a refusal by attribution',
                 lambda r, _: refused(r[0], 'refuse-rule-breaks [attribution]:')),
                ('a message file in the call workdir is read', 'a refusal by attribution',
                 lambda r, _: refused(r[1], 'refuse-rule-breaks [attribution]:'))])
-    yield (tmp / 'read', real, [['read', {'path': 'README.md'}]], [
+    yield (tmp / 'read', real, [['read', {'path': 'README.md'}]], None, [
         ('a tool it does not judge goes through', 'it allowed', lambda r, _: r[0]['ok'])])
-    yield (tmp / 'line', real, [STATUS, SUBAGENT], [
+    yield (tmp / 'line', real, [STATUS, SUBAGENT], None, [
         ('a subagent prompt gets the child line',
          'the line, a blank line and the prompt, under the ledger row of ses_test',
          lambda r, folder: r[0]['ok'] and ledger_parent_line(r[1], folder))])
+    folder = tmp / 'limit-warning'
+    markers = folder / 'cache' / 'agent_workflow' / 'opencode' / 'sessions'
+    markers.mkdir(parents=True)
+    (markers / 'ses_limit.limit-warning').write_text(
+        json.dumps({'session': 'ses_limit', 'minutes': 20, 'at': '2027-01-02T00:00:00Z'}),
+        encoding='utf-8')
+    (markers / 'ses_bad.limit-warning').write_text('not json', encoding='utf-8')
+    (markers / 'ses_types.limit-warning').write_text(
+        json.dumps({'session': 'ses_types', 'minutes': '20'}), encoding='utf-8')
+    (markers / 'ses_wrong.limit-warning').write_text(
+        json.dumps({'session': 'ses_other', 'minutes': 20}), encoding='utf-8')
+    (markers / 'ses_other.limit-warning').write_text(
+        json.dumps({'session': 'ses_other', 'minutes': 20}), encoding='utf-8')
+    base = [{'role': 'user', 'content': [{'type': 'text', 'text': 'base'}]}]
+    base2 = [{'role': 'user', 'content': [{'type': 'text', 'text': 'base2'}]}]
+    warning = ('This run reaches its time limit in about 20 minutes. '
+               'Push what you have committed and report where you stand.')
+    appended = [{'role': 'user', 'content': [{'type': 'text', 'text': warning}]}]
+    contexts = [
+        {'sessionID': 'ses_none', 'messages': base},
+        {'sessionID': 'ses_limit', 'messages': base},
+        {'sessionID': 'ses_limit', 'messages': base2},
+        {'sessionID': 'ses_bad', 'messages': base},
+        {'sessionID': 'ses_types', 'messages': base},
+        {'sessionID': 'ses_wrong', 'messages': base},
+        {'sessionID': 'ses_missing', 'messages': base},
+    ]
+
+    def context_case(index, session, original, messages):
+        def check(r, _):
+            got = r[index]
+            return (got.get('context') is True and got.get('sessionID') == session
+                    and 'error' not in got and got.get('messages') == messages
+                    and got.get('original') == original)
+        return check
+
+    yield (folder, real, [], contexts, [
+        ('time limit an absent marker adds nothing', 'the messages unchanged',
+         context_case(0, 'ses_none', base, base)),
+        ('time limit the warning is appended', 'the warning appended after the messages',
+         context_case(1, 'ses_limit', base, base + appended)),
+        ('time limit the warning is appended to a new array',
+         'the warning appended after the new messages',
+         context_case(2, 'ses_limit', base2, base2 + appended)),
+        ('time limit a malformed marker adds nothing', 'the messages unchanged',
+         context_case(3, 'ses_bad', base, base)),
+        ('time limit a non-integer minutes adds nothing', 'the messages unchanged',
+         context_case(4, 'ses_types', base, base)),
+        ('time limit a marker naming another session adds nothing', 'the messages unchanged',
+         context_case(5, 'ses_wrong', base, base)),
+        ('time limit another session marker adds nothing', 'the messages unchanged',
+         context_case(6, 'ses_missing', base, base)),
+    ])
     efolder = tmp / 'executive'
     config = efolder / 'config'
     policy = config / 'agent_workflow' / 'orchestrator.toml'
@@ -210,23 +271,23 @@ def runs(tmp):
         detail = inp.get('command', inp.get('path', tool))
         exec_cases.append((f'executive allows {detail!r} for {agent}', 'it allowed',
                            lambda r, _, index=index: r[index]['ok'] is True))
-    yield (efolder, ROOT / EXECUTIVE_PLUGIN, exec_refused + exec_allowed, exec_cases)
+    yield (efolder, ROOT / EXECUTIVE_PLUGIN, exec_refused + exec_allowed, None, exec_cases)
     for folder, label, script, mode in (
             ('absent', 'no hook file', None, 0o755),
             ('not-executable', 'a hook that is not executable', 'exit 0', 0o644),
             ('exit-1', 'a hook that exits 1', 'exit 1', 0o755),
             ('signal', 'a hook ended by a signal', 'kill -TERM $$', 0o755)):
-        yield (tmp / folder, stand_in(tmp / folder, script, mode), [STATUS, SUBAGENT], [
+        yield (tmp / folder, stand_in(tmp / folder, script, mode), [STATUS, SUBAGENT], None, [
             (label, f'both refused with a message that begins {NOT_RUN!r}',
              lambda r, _: all(refused(x, NOT_RUN) for x in r))])
         exec_folder = tmp / f'executive-{folder}'
         exec_plugin = stand_in(exec_folder, script, mode, plugin=EXECUTIVE_PLUGIN,
                                program=Path('script', 'executive_guard'))
-        yield (exec_folder, exec_plugin, [['shell', {'command': 'git status'}, 'executive']], [
+        yield (exec_folder, exec_plugin, [['shell', {'command': 'git status'}, 'executive']], None, [
             (f'executive {label}', f'refused with a message that begins {EXECUTIVE_NOT_RUN!r}',
              lambda r, _: all(refused(x, EXECUTIVE_NOT_RUN) for x in r))])
     folder = tmp / 'exit-2'
-    yield (folder, stand_in(folder, 'echo why >&2\nexit 2'), [STATUS, SUBAGENT], [
+    yield (folder, stand_in(folder, 'echo why >&2\nexit 2'), [STATUS, SUBAGENT], None, [
         ('a hook that exits 2', "both refused with exactly 'why'",
          lambda r, _: all(x['ok'] is False and x.get('message') == 'why' for x in r))])
 
@@ -239,8 +300,8 @@ def main():
         if runtime is None:
             print('rule_hook_plugin_test: needs node 22.18 or later, or opencode, on PATH')
             return 1
-        for folder, plugin, pairs, cases in runs(tmp):
-            results, why = drive(runtime, folder, plugin, pairs)
+        for folder, plugin, pairs, contexts, cases in runs(tmp):
+            results, why = drive(runtime, folder, plugin, pairs, contexts)
             for label, want, check in cases:
                 total += 1
                 if results is None:
