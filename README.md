@@ -1894,6 +1894,30 @@ candidate `needs-owner` issue; a real run adds one label edit per released hold.
 `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`, `Round.release_holds`, the note `holds <n> released` and
 the word `holds-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 
+Once a UTC day, when due, a pass writes `settings.json` in its folder with today's `at`, `code` 0
+and `action` `started`, starts `agents/repo-owner/scripts/settings_check.py report --state <pass
+folder>/settings.json --limit 3600` without waiting for it, and notes `settings-check started`; a
+child that ends within the 5 s wait with a nonzero exit notes `settings-check-unread (exit
+<code>)`, and a state write failure notes `settings-check-unread (state write failed)`. A later
+pass notes `settings-check-unread (unfinished)` for a run that never finished, and
+`settings-check <summary>` once the run is done, then `settings-labels <repo>, ...` and
+`settings-unpinned <repo>, ...` when those lists are not empty. The job reads the active
+repositories of both organizations, each repository's `weekly.yml` pin and root `Cargo.toml`, runs
+`check-settings` from partsfoundry/crate-workflows at the pin and, when the pin reports a
+difference, at `main`, files a `Settings request:` issue held `needs-settings` or comments on an
+open trusted one for drift that both readings report and is not a label and not an unreadable line,
+runs `label_repair.py <repo> --no-lease --checkout <main clone> --dry-run` and repairs the
+difference with the same command without `--dry-run`, unless a label was repaired to the same color
+before, which it only names, and records the reading in `settings.json` after each repository. It
+takes no lease. A dry run runs nothing. The names `settings_check.py`, its subcommand `report` and
+options `--state` and `--limit`, the state file `settings.json` and its keys `summary` and `done`,
+`label_repair.py`'s options `--no-lease` and `--checkout`, `SETTINGS_CHECK_SECONDS`,
+`SETTINGS_CHECK_NAME`, `SETTINGS_CHECK_PATH`, `Round.settings_due`,
+`Round.record_settings_check`, `Round.daily_settings_check`, the notes `settings-check`,
+`settings-check-unread`, `settings-labels` and `settings-unpinned`, and the state's
+`labels.repairs` and its keys `color` and `at` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#1209.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1999,8 +2023,13 @@ measured pass with 35 such items and two pending rulings. The dependency migrati
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
 read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
-one measured dry run with 3 over holds, plus one label edit per released hold in a real run. Once
-a UTC day, when due, a pass also runs
+one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
+settings and labels check makes the active repository list (two REST requests), one `weekly.yml`
+read and one `Cargo.toml` read per active repository, one `check-settings` run per active
+repository (its own reads), one `main` run more for each repository whose pin reports a
+difference, the organization member lists once (two requests), and one labels read per active
+repository through the shared `main` clone. In one measured dry run with 61 active repositories,
+it took 1520 s. Once a UTC day, when due, a pass also runs
 `script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label

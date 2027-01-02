@@ -989,7 +989,9 @@ short is read with `script/opencode_junior wait <session> --line --timeout 0`.
 ### Settings requests
 
 An issue titled `Settings request: ...` asks for a repository's settings to be applied. A repository
-owner opens it for drift that is not a label, and a sweep opens it for the `setting` row. The
+owner or the pass settings check opens it for drift that is not a label, and a sweep opens it for
+the `setting` row. For a `settings-labels` note in a pass line, follow `agents/repo-owner.md`,
+"The same label again". The
 session that runs the orchestrator answers it; no seat, lane or sweep does. At each check for a due
 sweep, that session lists the open requests with the search in step 8 of "The hourly sweep" and
 answers each one it has not answered yet.
