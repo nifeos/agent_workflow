@@ -360,8 +360,8 @@ label. It reads every open issue oldest first and changes nothing.
 A triage-only run is an owner run whose brief's first line after any `Agent:` line is `triage-only
 <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3, 5, 6 and 7:
 it takes the seat, delegates nothing, launches no lane, runs the triage step within the configured
-budget, updates the ledger Health with `ledger.py render <owner>/<repo> --owner <your owner
-string> --write`, and releases the seat as the last action. It names no other item. Its trigger is
+budget, runs `ledger.py render <owner>/<repo>`, which writes nothing, puts the triaged and
+untriaged counts in its report, and releases the seat as the last action. It names no other item. Its trigger is
 a person or the orchestrator running `triage.py stale <owner>/<repo>...` and launching that brief
 for each listed repository; no unattended timer or polling agent is added, and a scheduled trigger
 needs the configured decision-maker's approval.

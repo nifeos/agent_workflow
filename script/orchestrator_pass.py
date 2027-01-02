@@ -1431,8 +1431,7 @@ UNKNOWN_ANSWER = 'gh: Could not resolve to a '
 SEAT_BRIEF = (
     'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
     'every turn, the triage step included, and step 7 ("The top-up"). There is no other item. '
-    'Update\n'
-    'the ledger and release the seat as the last action.\n')
+    'Release the seat as the last action.\n')
 # the label of an issue that says main is red in its repository
 MAIN_RED_LABEL = 'main-red'
 # the seats that one such issue gets before the ordinary rest applies
@@ -1447,8 +1446,7 @@ MAIN_RED_BRIEF = (
 SKIPPED_SEAT_BRIEF = (
     "Take the seat for {repository}, which this host's policy skips (`seat_skip`). Triage "
     '{reference}, which says that main is red, and start its lane when none has it. Start no '
-    'other lane: the top-up does not run. Update the ledger and release the seat as the last '
-    'action.\n')
+    'other lane: the top-up does not run. Release the seat as the last action.\n')
 # the conclusions of a completed run that say the run failed
 MAIN_RED_FAILED = ('failure', 'timed_out', 'startup_failure')
 # the word that the title and the body give each of those conclusions

@@ -95,9 +95,7 @@ and the issue queue, the issue and pull request dependencies, the repository's s
 and its own record, and it delegates execution to lanes. It does not write code and does not merge
 by hand.
 
-Each repository's standing report is its pinned issue carrying the configured ledger label
-(`labels.ledger`). This table is only the seat; the work is in that ledger and the repository's
-issues.
+This table is only the seat; the work is in the repository's issues.
 
 ## The scripts
 
@@ -107,14 +105,13 @@ The action scripts are in
 - `lease.py` takes, refreshes and releases a row in this table;
 - `triage.py` lists the untriaged and claimable issues and sets the configured ready label
   (`labels.primary_ready`) and the configured holds (`labels.holds`);
-- `ledger.py` renders and writes the pinned issue carrying the configured ledger label
-  (`labels.ledger`);
+- `ledger.py` prints a repository's state from GitHub and writes nothing;
 - `deps.py` reads, checks and migrates the issue and pull request dependency graph;
 - `request.py` opens a cross-repository request inside your organization or administration;
 - `outbound.py` drafts third-party correspondence for the configured approver's approval;
 - `ruling.py` finds trusted `Ruling:` lines on items carrying the architect hold (one of
   `labels.holds`), removes that label and prints the ruling to record;
-- `read.py` prints an issue or pull request after `trust.py` accepts it, reads the ledger issue,
+- `read.py` prints an issue or pull request after `trust.py` accepts it,
   and reads a target repository's `CONTRIBUTING` and issue templates.
 
 The queue rules are
@@ -861,7 +858,7 @@ def selftest():
     cases += [
         ('preamble names configured keys',
          all(key in initial_body() for key in (
-             '`labels.ledger`', '`labels.primary_ready`', '`labels.holds`')), True),
+             '`labels.primary_ready`', '`labels.holds`')), True),
         ('preamble avoids shipped label names',
          any(token in initial_body() for token in (
              '`repo-ledger`', '`repo-owners`', '`triaged`', '`needs-architect`',
