@@ -6379,6 +6379,28 @@ def selftest_token_ceiling(expect):
                    tokens_module.weighted_total(input=150000000), 150000000)
             expect('token ceiling weighted_total of nothing is zero',
                    tokens_module.weighted_total(), 0)
+            claude_usage_one = {'input_tokens': 100, 'output_tokens': 10,
+                                'cache_read_input_tokens': 20,
+                                'cache_creation_input_tokens': 30}
+            claude_usage_two = {'input_tokens': 50, 'output_tokens': 5,
+                                'cache_read_input_tokens': 4,
+                                'cache_creation_input_tokens': 6}
+            claude_transcript_file = write('claude-transcript.jsonl', '\n'.join([
+                json.dumps({'type': 'assistant',
+                            'message': {'id': 'msg_a', 'usage': claude_usage_one}}),
+                json.dumps({'type': 'assistant',
+                            'message': {'id': 'msg_a', 'usage': claude_usage_one}}),
+                json.dumps({'type': 'assistant',
+                            'message': {'id': 'msg_b', 'usage': claude_usage_two}}),
+                json.dumps({'type': 'user',
+                            'message': {'id': 'msg_c', 'usage': claude_usage_one}}),
+            ]) + '\n')
+            expect('token ceiling a Claude transcript counts each message once',
+                   claude_token_total(claude_transcript_file),
+                   tokens_module.weighted_total(input=150, output=15, cache_read=24,
+                                                cache_write=36))
+            expect('token ceiling a Claude transcript that is absent is None',
+                   claude_token_total(os.path.join(tmp, 'absent-transcript.jsonl')), None)
 
             def clear_record():
                 with contextlib.suppress(FileNotFoundError):
@@ -6477,6 +6499,30 @@ def selftest_token_ceiling(expect):
                     return str(err), None
 
             globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+
+            unreadable_result = json.dumps({
+                'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 1,
+                'total_cost_usd': 0.01, 'result': 'Review posted: https://example.invalid/1',
+                'usage': {'input_tokens': 1, 'output_tokens': 1,
+                          'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}})
+            unreadable_claude = write(
+                'fake-claude-unreadable',
+                f'#!{sys.executable}\n'
+                'import sys, time\n'
+                'time.sleep(1)\n'
+                f'sys.stdout.write({unreadable_result!r})\n',
+                mode=0o755)
+            unreadable_stderr = io.StringIO()
+            with contextlib.redirect_stderr(unreadable_stderr):
+                _text, unreadable_exit, unreadable_code = run_claude(
+                    unreadable_claude, tmp, 'ses_' + '1' * 26, CLAUDE_OPUS, REVIEW_ROLE,
+                    'review', 30, ceiling=1000)
+            unreadable_lines = unreadable_stderr.getvalue().splitlines()
+            expect('token ceiling an unreadable Claude transcript stops nothing and says so once',
+                   (unreadable_exit, unreadable_code,
+                    sum('cannot be read; no token ceiling holds' in line
+                        for line in unreadable_lines)),
+                   (0, 0, 1))
 
             def written_pid():
                 """The pid that the stand-in wrote to its pid file, or None before it did."""
@@ -18956,7 +19002,8 @@ def selftest_helpers(expect):
              'REPO_OWNER_CONFIG', 'GIT_CEILING_DIRECTORIES', 'FAKE_OPENCODE_RUN',
              'FAKE_OPENCODE_RUN_DONE', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_PROMPT',
              'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_DIRECTORY', 'FAKE_CLAUDE_ARGS',
-             'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
+             'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE', 'FAKE_CLAUDE_USAGE',
+             'FAKE_CLAUDE_SLEEP', 'FAKE_CLAUDE_DONE')
     previous = {name: os.environ.get(name) for name in names}
     original_path = os.environ.get('PATH') or os.defpath
     procs, handles, watched = [], [], []
@@ -20230,7 +20277,7 @@ def selftest_helpers(expect):
             expect('helper 23 a policy without helpers_per_slot has helpers on',
                    (default_limit, default_serves), (2, True))
 
-            # 24: a Claude Sonnet senior with a helper server keeps the wall-clock limit.
+            # 24: a helper Claude Sonnet senior's time limit is one of quiet.
             claude_wrapper = os.path.join(tmp, 'claude-helper-wrapper.py')
             with open(claude_wrapper, 'w', encoding='utf-8') as f:
                 f.write('import importlib.machinery, importlib.util, os, sys\n'
@@ -20240,10 +20287,12 @@ def selftest_helpers(expect):
                         "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
                         'module = importlib.util.module_from_spec(spec)\n'
                         'loader.exec_module(module)\n'
+                        'module.WATCH_SECONDS = 0.1\n'
+                        'module.WAIT_SLICE = 0.1\n'
                         'module.refuse_sonnet_start = lambda lane, session: os.open(os.devnull, '
                         'os.O_RDONLY)\n'
                         "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
-            group('k', policies['one'], gh_plain_dir)
+            group('l', policies['one'], gh_plain_dir)
             claude_done = os.path.join(tmp, 'claude-done')
             claude_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
                           + q(claude_done))
@@ -20251,7 +20300,7 @@ def selftest_helpers(expect):
                 [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
                  'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
                  '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
-                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run),
+                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run, FAKE_CLAUDE_OUT=result),
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
             claude_session = session_of_text(claude_start.stdout)
             watch(claude_session)
@@ -20259,10 +20308,137 @@ def selftest_helpers(expect):
                 if claude_session else None
             claude_state = read_state(session_path(claude_session, '.json')) \
                 if claude_session else {}
-            expect('helper 24 a Claude Sonnet senior keeps the wall-clock limit',
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a helper Claude Sonnet senior keeps producing output past its '
+                   'time limit',
                    (claude_start.returncode, claude_wait.returncode if claude_wait else 1,
                     (claude_state or {}).get('exit'), os.path.exists(claude_done)),
+                   (0, 0, 0, True))
+
+            group('m', policies['zero'], gh_plain_dir)
+            wall_done = os.path.join(tmp, 'claude-wall-done')
+            wall_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
+                        + q(wall_done))
+            wall_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=wall_run, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            wall_session = session_of_text(wall_start.stdout)
+            watch(wall_session)
+            wall_wait = run('wait', wall_session, '--timeout', '30') \
+                if wall_session else None
+            wall_state = read_state(session_path(wall_session, '.json')) \
+                if wall_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a Claude Sonnet senior without a helper keeps the wall-clock limit',
+                   (wall_start.returncode, wall_wait.returncode if wall_wait else 1,
+                    (wall_state or {}).get('exit'), os.path.exists(wall_done)),
                    (0, 0, 1, False))
+
+            group('n', policies['one'], gh_plain_dir)
+            quiet_done = os.path.join(tmp, 'claude-quiet-done')
+            quiet_run = 'sleep 3; touch ' + q(quiet_done)
+            quiet_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=quiet_run, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            quiet_session = session_of_text(quiet_start.stdout)
+            watch(quiet_session)
+            quiet_wait = run('wait', quiet_session, '--timeout', '30') \
+                if quiet_session else None
+            quiet_state = read_state(session_path(quiet_session, '.json')) \
+                if quiet_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a helper Claude Sonnet senior that goes quiet ends at its time limit',
+                   (quiet_start.returncode, quiet_wait.returncode if quiet_wait else 1,
+                    (quiet_state or {}).get('exit'), os.path.exists(quiet_done)),
+                   (0, 0, 1, False))
+
+            # 25: a Claude Code run has the token ceiling.
+            ceiling_policy = os.path.join(tmp, 'policy-claude-ceiling.toml')
+            with open(ceiling_policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\nhelpers_per_slot = 1\n\n'
+                        '[remediate]\nprune_command = ""\n\n'
+                        '[budget]\nsession_tokens = 1000\n')
+            claude_ceiling_bin = os.path.join(tmp, 'fake-claude-ceiling')
+            ceiling_project = claude_project_name(worktree)[0]
+            with open(claude_ceiling_bin, 'w', encoding='utf-8') as f:
+                f.write('#!/usr/bin/env python3\n'
+                        'import json, os, sys, time\n'
+                        'args = sys.argv[1:]\n'
+                        "uuid_value = args[args.index('--session-id') + 1]\n"
+                        f'project = {ceiling_project!r}\n'
+                        "path = os.path.join(os.environ['HOME'], '.claude', 'projects', project,\n"
+                        "                    uuid_value + '.jsonl')\n"
+                        'os.makedirs(os.path.dirname(path), exist_ok=True)\n'
+                        "usage = json.loads(os.environ['FAKE_CLAUDE_USAGE'])\n"
+                        "record = {'type': 'assistant',\n"
+                        "          'message': {'id': 'msg_fake', 'usage': usage}}\n"
+                        "with open(path, 'w', encoding='utf-8') as out:\n"
+                        "    out.write(json.dumps(record) + '\\n' + json.dumps(record) + '\\n')\n"
+                        "time.sleep(float(os.environ['FAKE_CLAUDE_SLEEP']))\n"
+                        "with open(os.environ['FAKE_CLAUDE_DONE'], 'w', encoding='utf-8'):\n"
+                        '    pass\n'
+                        "sys.stdout.write(os.environ.get('FAKE_CLAUDE_OUT', ''))\n")
+            os.chmod(claude_ceiling_bin, 0o755)
+
+            group('o', ceiling_policy, gh_plain_dir)
+            over_done = os.path.join(tmp, 'claude-over-done')
+            over_usage = {'input_tokens': 2000, 'output_tokens': 0,
+                          'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}
+            over_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '30', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, CLAUDE_BIN=claude_ceiling_bin,
+                         FAKE_CLAUDE_USAGE=json.dumps(over_usage), FAKE_CLAUDE_SLEEP='5',
+                         FAKE_CLAUDE_DONE=over_done, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            over_session = session_of_text(over_start.stdout)
+            watch(over_session)
+            over_wait = run('wait', over_session, '--timeout', '30') \
+                if over_session else None
+            over_state = read_state(session_path(over_session, '.json')) \
+                if over_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 25 a Claude Code run that passes the token ceiling ends and is '
+                   'recorded as stopped',
+                   (over_start.returncode, over_wait.returncode if over_wait else 1,
+                    (over_state or {}).get('exit'),
+                    'exit stopped: token ceiling' in ((over_state or {}).get('summary') or ''),
+                    'error token-ceiling: 2000 weighted tokens, over [budget] session_tokens = '
+                    '1000' in ((over_state or {}).get('summary') or ''),
+                    os.path.exists(over_done)),
+                   (0, 0, TOKEN_CEILING, True, True, False))
+
+            group('p', ceiling_policy, gh_plain_dir)
+            under_done = os.path.join(tmp, 'claude-under-done')
+            under_usage = {'input_tokens': 600, 'output_tokens': 0,
+                           'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}
+            under_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '30', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, CLAUDE_BIN=claude_ceiling_bin,
+                         FAKE_CLAUDE_USAGE=json.dumps(under_usage), FAKE_CLAUDE_SLEEP='1',
+                         FAKE_CLAUDE_DONE=under_done, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            under_session = session_of_text(under_start.stdout)
+            watch(under_session)
+            under_wait = run('wait', under_session, '--timeout', '30') \
+                if under_session else None
+            under_state = read_state(session_path(under_session, '.json')) \
+                if under_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 25 a Claude Code run under the token ceiling is not stopped',
+                   (under_start.returncode, under_wait.returncode if under_wait else 1,
+                    (under_state or {}).get('exit'), os.path.exists(under_done)),
+                   (0, 0, 0, True))
     finally:
         for proc in procs:
             if proc.poll() is None:

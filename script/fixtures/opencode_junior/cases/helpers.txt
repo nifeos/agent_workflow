@@ -25,4 +25,8 @@ helper 21 a helper junior continued without --slot takes its own owner
 helper 22 a helper owner's time limit is one of quiet
 helper 22 a helper owner that goes quiet ends at its time limit
 helper 23 a policy without helpers_per_slot has helpers on
-helper 24 a Claude Sonnet senior keeps the wall-clock limit
+helper 24 a helper Claude Sonnet senior keeps producing output past its time limit
+helper 24 a Claude Sonnet senior without a helper keeps the wall-clock limit
+helper 24 a helper Claude Sonnet senior that goes quiet ends at its time limit
+helper 25 a Claude Code run that passes the token ceiling ends and is recorded as stopped
+helper 25 a Claude Code run under the token ceiling is not stopped
