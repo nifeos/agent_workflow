@@ -10677,6 +10677,110 @@ def selftest(junior, module, chosen_part):
                            (True, []))
 
                 with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    round_ = Round(junior, module, detached, False, lambda: now, None,
+                                   None, None, None, None)
+                    real_chmod = os.chmod
+
+                    def fail_chmod(path, mode):
+                        if mode == 0o700:
+                            raise OSError('no chmod')
+                        return real_chmod(path, mode)
+
+                    os.chmod = fail_chmod
+                    try:
+                        round_.record_settings_check(0, '')
+                    finally:
+                        os.chmod = real_chmod
+                    state = json.loads(read('settings.json') or 'null')
+                    expect('pass settings-check folder chmod failure still writes',
+                           (state.get('code'), state.get('action'), state.get('at')),
+                           (0, '', stamp(now)))
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': 'summary', 'repositories': {}})
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check finished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    summary = ('2 repositories, 0 settings differences, 0 requests opened, '
+                               '0 requests named, 0 label repairs, 1 labels to repair, 0 unread')
+                    write_settings_state({
+                        'at': stamp(now), 'code': 0, 'action': 'started', 'done': True,
+                        'summary': summary,
+                        'repositories': {
+                            'nifeos/a': {'weekly': 'none', 'settings': None,
+                                         'labels': {'state': 'to repair: x (created 111111)'}},
+                            'nifeos/b': 'not a dict'}})
+                    world = World().add('o/r', ready=[])
+                    commands = Commands()
+                    first = once(commands, Allowance(world=world))
+                    expect('pass settings-check malformed repository entry noted',
+                           (first.code, f'settings-check {summary}' in first.parts,
+                            'settings-labels nifeos/a' in first.parts,
+                            [part for part in first.parts
+                             if part.startswith('settings-unpinned')]),
+                           (0, True, True, []))
+
+                with scratch():
+                    old_at = stamp(now - datetime.timedelta(seconds=4300))
+                    write_settings_state({
+                        'at': old_at, 'code': 0, 'action': 'started', 'summary': None,
+                        'done': False, 'repositories': {}})
+
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+
+                    def fail_record(_code, _action):
+                        raise OSError('no')
+
+                    round_.record_settings_check = fail_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check unfinished state write failure noted',
+                           round_.notes, ['settings-check-unread (state write failed)'])
+
+                with scratch():
+                    def allowed_gh(*_args):
+                        return json.dumps({'resources': {
+                            'graphql': {'remaining': 5000},
+                            'core': {'remaining': 5000}}})
+
+                    round_ = Round(junior, module, detached, False, lambda: now,
+                                   allowed_gh, None, None, None, None)
+                    round_.spawn_command = lambda _argv, _log, _seconds: (1, '')
+
+                    def fail_exit_record(_code, action):
+                        if action == '':
+                            raise OSError('no')
+
+                    round_.record_settings_check = fail_exit_record
+                    round_.daily_settings_check()
+                    expect('pass settings-check exit state write failure noted',
+                           round_.notes,
+                           ['settings-check-unread (exit 1)',
+                            'settings-check-unread (state write failed)'])
+
+                with scratch():
                     world = World().add('o/r', ready=[])
                     commands = Commands({('rulings',): lambda _a: (
                         0, 'o/r#7 removed needs-architect\no/r#7 added architect-ruled\n'

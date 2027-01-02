@@ -134,7 +134,11 @@ pass senior runs goes on
 pass senior runs goes on
 pass settings-check damaged state runs
 pass settings-check dry run writes nothing
+pass settings-check exit state write failure noted
 pass settings-check failure noted without stderr
+pass settings-check finished state write failure noted
+pass settings-check folder chmod failure still writes
+pass settings-check malformed repository entry noted
 pass settings-check not twice a day
 pass settings-check runs once a day
 pass settings-check runs the next day
@@ -143,6 +147,7 @@ pass settings-check state write failure noted
 pass settings-check state write failure removes temporary
 pass settings-check summary noted once
 pass settings-check unfinished noted once
+pass settings-check unfinished state write failure noted
 pass slots full reads nothing
 pass start time limit
 pass starts a hand-off
