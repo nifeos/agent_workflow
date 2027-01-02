@@ -504,7 +504,9 @@ orchestrator runs it at each check, before it seats or sweeps, and once more whe
 
 A plan or final reviewer starts under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, the waiter on its exit: the launcher's foreground `start` returns when the
-reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+reviewer ends (in a Flash session the call returns 76 at the limit and the same call returns to it;
+README, "Short calls"), and `review_wait` then reads the pull request for a review dated after the
+start.
 The model comes from the capability settings. It adds one line to the `final` brief,
 `Review kind: <line>`: whether the review is short or full, and for a short one the commit the
 last review read. Never write that line yourself; the reviewer still runs
