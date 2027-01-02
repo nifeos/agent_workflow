@@ -13,7 +13,7 @@
   "ledger": {
     "script": "agents/repo-owner/scripts/ledger.py",
     "owner": "repo-owner",
-    "description": "Render or write the pinned roadmap and dependency ledger."
+    "description": "Print the roadmap and dependency state of a repository from GitHub, and write nothing."
   },
   "deps": {
     "script": "agents/repo-owner/scripts/deps.py",
@@ -48,7 +48,7 @@
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
     "owner": "repo-owner",
-    "description": "Print an issue or pull request after the trust gate, the ledger issue, and a target repository's CONTRIBUTING and issue templates."
+    "description": "Print an issue or pull request after the trust gate, and a target repository's CONTRIBUTING and issue templates."
   },
   "inbox": {
     "script": "agents/repo-owner/scripts/inbox.py",

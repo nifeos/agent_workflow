@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Print an issue, a pull request, the ledger issue or a target repository's guidelines, gated.
+"""Print an issue, a pull request or a target repository's guidelines, gated.
 
     read.py item <owner>/<repo>#<N>
-    read.py ledger <owner>/<repo>
     read.py target <owner>/<repo>
     read.py --selftest
 
-`item` and `ledger` apply `trust.py` before a body is read and check again after the body is
+`item` applies `trust.py` before a body is read and checks again after the body is
 read, so an edit or a push between the two checks is caught (the rule in `trust.py` `BUGS` 4).
 The reader prints text through `script/visible_text`, so it prints only what a person sees on
 GitHub. `target` reads the target's tree listings one directory at a time and falls back to the
@@ -64,8 +63,7 @@ Failure = config.Failure
 
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 ITEM = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
-NUMBER = re.compile(r'[1-9][0-9]*')
-USAGE = ('usage: read.py item <owner>/<repo>#<N> | ledger <owner>/<repo> | '
+USAGE = ('usage: read.py item <owner>/<repo>#<N> | '
          'target <owner>/<repo> | --selftest')
 FULL = 'application/vnd.github.full+json'
 HTML = 'application/vnd.github.html+json'
@@ -130,31 +128,6 @@ def read_item(reference, settings, run=gh):
     except visible_text.NotRendered as err:
         raise Failure(f'{reference}: {err}')
     return verdict, visible
-
-
-def read_ledger(repository, settings, run=gh):
-    """Find the one open issue carrying the configured ledger label, and read it.
-
-    Returns `(reference, verdict, visible)`, where `visible` is `None` when the gate refuses.
-    """
-    label = settings['labels']['ledger']
-    out = run('api', '--paginate',
-              f'repos/{repository}/issues?state=open&labels={quote(label, safe="")}&per_page=100',
-              '--jq', '.[] | select(.pull_request == null) | .number')
-    numbers = []
-    for line in out.splitlines():
-        text = line.strip()
-        if not text:
-            continue
-        if not NUMBER.fullmatch(text):
-            raise Failure(f'{repository}: the ledger list is malformed')
-        numbers.append(int(text))
-    if not numbers:
-        raise Failure(f'{repository}: no open issue carries label {label}')
-    if len(numbers) > 1:
-        raise Failure(f'{repository}: {len(numbers)} open issues carry label {label}; keep one')
-    reference = f'{repository}#{numbers[0]}'
-    return (reference, *read_item(reference, settings, run=run))
 
 
 def select_target_paths(paths):
@@ -261,7 +234,7 @@ def read_target(repository, run=gh):
 
 
 def _print_item(reference, verdict, visible):
-    """Print one read item or ledger issue, and return the exit status."""
+    """Print one read item, and return the exit status."""
     if visible is None:
         print(f'{reference} refused: {verdict.reason}')
         return 1
@@ -283,7 +256,7 @@ def main(argv, run=None, settings=None):
         if not ITEM.fullmatch(argument):
             print(USAGE, file=sys.stderr)
             return 2
-    elif command in ('ledger', 'target'):
+    elif command == 'target':
         if not REPOSITORY.fullmatch(argument):
             print(USAGE, file=sys.stderr)
             return 2
@@ -297,8 +270,6 @@ def main(argv, run=None, settings=None):
             settings = config.load()
         if command == 'item':
             return _print_item(argument, *read_item(argument, settings, run=run))
-        if command == 'ledger':
-            return _print_item(*read_ledger(argument, settings, run=run))
         files = read_target(argument, run=run)
     except Failure as err:
         print(f'read.py: {err}', file=sys.stderr)
@@ -442,7 +413,7 @@ TIMELINE = [{'event': 'labeled', 'created_at': LABEL_TIME, 'label': 'intake-acce
              'actor': {'login': 'calef', 'type': 'User'}, 'app': False}]
 
 
-def _fake(items, documents, states=(), edits=(), ledger='', trees=None, contents=None):
+def _fake(items, documents, states=(), edits=(), trees=None, contents=None):
     """A `gh` stand-in that returns fixtures and records every call, and starts nothing."""
     calls = []
     state_reads = list(states)
@@ -458,8 +429,6 @@ def _fake(items, documents, states=(), edits=(), ledger='', trees=None, contents
                 return 'calef\narchitect\n'
             if path.startswith('orgs/partsfoundry/'):
                 return 'calef\n'
-            if path.startswith('repos/o/r/issues?'):
-                return ledger
             raise AssertionError(args)
         if args[:2] == ('api', 'graphql'):
             if 'reviews' in args[-3]:
@@ -516,7 +485,7 @@ def _calls_text(made):
 
 
 def selftest():
-    """Run the 25 cases with fixed records and no network call, and start no process."""
+    """Run the 20 cases with fixed records and no network call, and start no process."""
     saved = (subprocess.run, subprocess.Popen, os.system)
     previous = os.environ.pop(config.ENV, None)
 
@@ -538,7 +507,6 @@ def selftest():
             return {'number': number, 'title': 'SECRET', 'body': 'SECRET',
                     'body_html': '<p>SECRET</p>'}
 
-        secret_ledger_issue = _secret(7)
         cases = [
             ('select target paths', select_target_paths(TARGET_PATHS), SELECTED_PATHS),
         ]
@@ -642,52 +610,6 @@ def selftest():
             tuple(malformed),
             ((1, '', 'read.py: o/r#7: the item read is malformed\n'),) * 2))
 
-        fake, calls = _fake({7: trusted_issue},
-                            {7: {'number': 7, 'title': 'Repo ledger', 'body': 'Body',
-                                 'body_html': '<p>Body</p>'}}, ledger='7\n',
-                            edits=(_edits(),))
-        rc, out, err, made = _outcome(fake, calls, ['ledger', 'o/r'], settings)
-        query = ('api', '--paginate',
-                 'repos/o/r/issues?state=open&labels=repo-ledger&per_page=100',
-                 '--jq', '.[] | select(.pull_request == null) | .number')
-        cases.append((
-            'ledger issue is found and printed',
-            (rc, out, err, query in made),
-            (0, 'o/r#7 trusted author\nTitle: Repo ledger\n\nBody\n\nremoved: nothing\n', '',
-             True)))
-
-        fake, calls = _fake({}, {}, ledger='', edits=(_edits(),))
-        rc, out, err, made = _outcome(fake, calls, ['ledger', 'o/r'], settings)
-        cases.append((
-            'missing ledger issue is refused',
-            (rc, out, err),
-            (1, '', 'read.py: o/r: no open issue carries label repo-ledger\n')))
-
-        fake, calls = _fake({}, {}, ledger='7\n8\n', edits=(_edits(),))
-        rc, out, err, made = _outcome(fake, calls, ['ledger', 'o/r'], settings)
-        cases.append((
-            'two ledger issues are refused',
-            (rc, out, err),
-            (1, '', 'read.py: o/r: 2 open issues carry label repo-ledger; keep one\n')))
-
-        malformed = []
-        for ledger in ('x\n', '0\n'):
-            fake, calls = _fake({}, {}, ledger=ledger, edits=(_edits(),))
-            rc, out, err, made = _outcome(fake, calls, ['ledger', 'o/r'], settings)
-            malformed.append((rc, out, err))
-        cases.append((
-            'malformed ledger list is refused',
-            tuple(malformed),
-            ((1, '', 'read.py: o/r: the ledger list is malformed\n'),) * 2))
-
-        fake, calls = _fake({7: _item(7, 'stranger')}, {7: secret_ledger_issue},
-                            ledger='7\n', edits=(_edits(),))
-        rc, out, err, made = _outcome(fake, calls, ['ledger', 'o/r'], settings)
-        cases.append((
-            'untrusted ledger issue is refused without a body read',
-            (rc, out, err, 'SECRET' in out, any(call[:2] == ('api', '-H') for call in made)),
-            (1, 'o/r#7 refused: no acceptance\n', '', False, False)))
-
         fake, calls = _fake({}, {}, trees=CASE17_TREES, contents=CASE17_CONTENTS)
         rc, out, err, made = _outcome(fake, calls, ['target', 'o/t'], settings)
         contents = _contents_calls(made)
@@ -750,12 +672,12 @@ def selftest():
 
         refused = []
         for argv in ([], ['item', 'o/r'], ['item', 'o/r#0'], ['item', 'o/r#07'],
-                     ['ledger', 'o/r/x'], ['target', 'o/t#1'], ['other', 'o/r']):
+                     ['target', 'o/t#1'], ['other', 'o/r']):
             fake, calls = _fake({}, {}, edits=(_edits(),))
             rc, out, err, made = _outcome(fake, calls, argv, settings)
             refused.append((rc, out, err, made))
         cases.append((
-            'bad usage refused', tuple(refused), ((2, '', USAGE + '\n', ()),) * 7))
+            'bad usage refused', tuple(refused), ((2, '', USAGE + '\n', ()),) * 6))
 
         fake, calls = _fake({}, {}, trees=CASE22_TREES, contents=CASE22_CONTENTS)
         rc, out, err, made = _outcome(fake, calls, ['target', 'o/t'], settings)
