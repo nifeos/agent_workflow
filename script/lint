@@ -6,6 +6,9 @@
     script/lint --only SCRIPT...
                            the same, with the self-tests of the named scripts alone: for use while
                            editing, and enough for a push that asks for no review yet
+    script/lint --shard K/N
+                           the text checks and the checks of shard K of N (1 <= K <= N); cannot be
+                           combined with --only
     script/lint --selftest check the checker against known good and bad texts
 
 An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. For each one:
@@ -134,10 +137,23 @@ the files in `JUNIOR_CASES`. `--only SCRIPT...` runs the text checks and the che
 scripts alone, reads no palette, and refuses a script that has no check. It does not find the
 scripts that a change reaches: the caller names them.
 
+`--shard K/N` runs the text checks and the checks of shard K of N, so that N runners together run
+the same checks as a full lint. Every runner assigns the commands of `checks` the same way: each
+command has a weight in seconds from `WEIGHTS`, or `DEFAULT_WEIGHT` when it is not listed, and the
+commands sorted by decreasing weight, ties by name and arguments, go one by one to the shard with
+the least total weight, ties to the lowest shard number. `WEIGHTS` holds the checks that took about
+5 seconds or more in the lint job of #1156 (job 164329131762); a new check gets `DEFAULT_WEIGHT`.
+The weights only guide balance: correctness does not depend on them, and every command lands in
+exactly one shard. Within a shard the commands keep their order in `checks`, so its command problems
+are in `checks` order after the text-check problems. The text checks run in every shard, and so does
+`palette_copy_problems` in `main`, so their problems repeat in each shard; the verdict is unchanged.
+`--shard` cannot be combined with `--only` or another argument.
+
 `scan` runs those checks at the same time, at most 8 at once, or as many as there are processors
 when that is fewer; `--jobs N` sets the bound, and `--jobs 1` runs them one after another. Each
 prints a line with its result and time when it ends, and the problems come in the order of
-`checks`. When a signal ends the lint at once, the checks that are running end by themselves later.
+`checks`, or within a shard in the order those commands have in `checks`. When a signal ends the
+lint at once, the checks that are running end by themselves later.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
@@ -152,7 +168,11 @@ unpacks a list. The role-name check sees only the forms `ROLE_FORMS` lists; a ro
 words ("ask the maintainer") is not seen. The size check reads one tree, so it does not see that a
 change raised a number of `OVER_LIMIT` or added an entry: the review of that change does. Two pull
 requests that each pass can together take a file over its number, and `main` is then red until a
-change cuts the file.
+change cuts the file. The shard weights are static, so a single check longer than its shard's share
+sets the floor of that shard: with the #1156 weights, `script/helper` and `script/canary` take about
+116 to 120 seconds. A new check, or a renamed check whose old name is still in `WEIGHTS`, gets
+`DEFAULT_WEIGHT` and can load its shard until the table is updated; a key in `WEIGHTS` that is no
+longer a check of `checks` fails the self-test.
 """
 
 import ast
@@ -196,6 +216,12 @@ COLOR_EXCEPTIONS = (
     ("script/lane_measures", "a1b2c3", "a test value that is not a color"),
     ("script/trial_cost", "100000", "a test value that is not a color"),
     ("script/trial_cost", "200000", "a test value that is not a color"),
+    ("script/installation_tokens.py", "040000", "a git tree mode, not a color"),
+    ("script/installation_tokens.py", "100644", "a git blob mode, not a color"),
+    ("script/installation_tokens.py", "100755", "a git executable blob mode, not a color"),
+    ("script/installation_token", "040000", "a git tree mode, not a color"),
+    ("script/installation_token", "100644", "a git blob mode, not a color"),
+    ("script/installation_token", "120000", "a git symlink mode, not a color"),
 )
 # The most characters of one definition, task file or skill (nifeos/agent_workflow#771).
 MAXIMUM_CHARACTERS = 16000
@@ -646,7 +672,8 @@ def draft_problems(root):
 
 # The files under `script/` whose `--selftest` runs.
 SELFTESTED = (
-    "lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model", "stale_lanes",
+    "lane_measures", "lane_tokens", "line_coverage", "starting_context", "agent_id", "senior_model",
+    "stale_lanes",
     "trial_log", "owner_state", "dependency_verdict", "merge_records", "block_edit", "trial_cost",
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
@@ -655,11 +682,11 @@ SELFTESTED = (
     "fleet_owner.py", "fleet_claim.py", "pull_request_figures", "heavy", "helper", "short_wait.py", "reproduction",
     "rework_report", "standard_senior.py", "low_risk_review.py",
     "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks", "executive_guard",
-    "order_of_work.py", "orchestrator_issue_states.py")
+    "order_of_work.py", "orchestrator_issue_states.py", "claude_week.py")
 
 # These are listed modules that run with `python3` and are deliberately not executable. The name
 # `MODULES` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965.
-MODULES = ("order_of_work.py", "orchestrator_issue_states.py")
+MODULES = ("order_of_work.py", "orchestrator_issue_states.py", "claude_week.py")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
@@ -675,6 +702,85 @@ JUNIOR_CASES = "script/fixtures/opencode_junior/cases"
 # The checks that run by themselves, before the others. The self-test of `script/stale_lanes` fails
 # when a file in `script/__pycache__` changes while it runs, and other checks write there.
 ALONE = ("script/stale_lanes",)
+# Seconds of one check, from the lint job of #1156 (job 164329131762), for the checks that took
+# about 5 seconds or more. A check not listed has DEFAULT_WEIGHT. The weights only guide balance.
+WEIGHTS = {
+    ("script/canary", "--selftest"): 119.5,
+    ("script/helper", "--selftest"): 116.0,
+    ("script/review_wait", "--selftest"): 72.3,
+    ("script/opencode_junior", "--selftest helpers"): 53.2,
+    ("script/short_wait.py", "--selftest"): 51.1,
+    ("script/orchestrator", "--selftest"): 50.9,
+    ("script/opencode_junior", "--selftest claude-2"): 22.6,
+    ("script/opencode_junior", "--selftest sonnet-senior-6"): 22.1,
+    ("script/opencode_junior", "--selftest nested-reviewers"): 21.7,
+    ("script/opencode_junior", "--selftest shepherd-seniors"): 20.8,
+    ("script/opencode_junior", "--selftest provider-5"): 18.7,
+    ("script/opencode_junior", "--selftest hand-off-10"): 18.1,
+    ("script/opencode_junior", "--selftest seat-lanes-5"): 17.8,
+    ("script/opencode_junior", "--selftest busy"): 16.9,
+    ("script/permission_probe", "--selftest"): 16.9,
+    ("script/heavy", "--selftest"): 16.6,
+    ("script/opencode_junior", "--selftest routes-command"): 14.8,
+    ("script/opencode_junior", "--selftest hand-off-2"): 14.1,
+    ("script/opencode_junior", "--selftest tree"): 13.3,
+    ("script/opencode_junior", "--selftest hand-off-7"): 13.2,
+    ("script/opencode_junior", "--selftest hand-off-6"): 13.0,
+    ("script/opencode_junior", "--selftest reap"): 12.6,
+    ("script/opencode_junior", "--selftest hand-off-4"): 12.4,
+    ("script/opencode_junior", "--selftest orchestrator"): 12.4,
+    ("script/opencode_junior", "--selftest route-file"): 11.7,
+    ("script/opencode_junior", "--selftest flash-host"): 11.6,
+    ("script/opencode_junior", "--selftest no-event"): 11.4,
+    ("script/opencode_junior", "--selftest hand-off-9"): 10.9,
+    ("script/opencode_junior", "--selftest hand-off-3"): 10.8,
+    ("script/opencode_junior", "--selftest seat-lanes-4"): 10.4,
+    ("script/opencode_junior", "--selftest sonnet-senior-5"): 10.4,
+    ("script/opencode_junior", "--selftest hand-off-12"): 9.9,
+    ("script/opencode_junior", "--selftest hand-off-1"): 9.7,
+    ("script/opencode_junior", "--selftest sonnet-senior-2"): 9.4,
+    ("script/opencode_junior", "--selftest sonnet-senior-9"): 9.3,
+    ("script/opencode_junior", "--selftest sonnet-senior-10"): 9.2,
+    ("script/opencode_junior", "--selftest token-ceiling"): 9.2,
+    ("script/opencode_junior", "--selftest seat-requests-11"): 9.1,
+    ("script/opencode_junior", "--selftest seat-lanes-1"): 8.9,
+    ("script/opencode_junior", "--selftest sonnet-senior-1"): 8.8,
+    ("script/opencode_junior", "--selftest sonnet-senior-7"): 8.7,
+    ("script/opencode_junior", "--selftest hand-off-5"): 8.4,
+    ("script/opencode_junior", "--selftest provider-3"): 8.3,
+    ("script/opencode_junior", "--selftest seat-lanes-3"): 7.9,
+    ("script/trial_log", "--selftest"): 7.9,
+    ("script/installation_token", "--selftest"): 7.8,
+    ("script/opencode_junior", "--selftest provider-2"): 7.6,
+    ("script/sandbox_token.py", "--selftest"): 7.6,
+    ("script/opencode_junior", "--selftest seat-lanes-2"): 7.5,
+    ("script/opencode_junior", "--selftest sonnet-senior-4"): 7.5,
+    ("script/opencode_junior", "--selftest claude-login"): 6.9,
+    ("script/opencode_junior", "--selftest steps"): 6.8,
+    ("script/opencode_junior", "--selftest scratch"): 6.7,
+    ("script/opencode_junior", "--selftest stop"): 6.7,
+    ("script/model_capabilities", "--selftest"): 6.5,
+    ("script/opencode_junior", "--selftest signals"): 6.5,
+    ("script/opencode_junior", "--selftest routes-6"): 6.2,
+    ("script/stable_worktree", "--selftest"): 6.2,
+    ("script/opencode_junior", "--selftest sonnet-senior-8"): 5.8,
+    ("script/opencode_junior", "--selftest hand-off-11"): 5.7,
+    ("script/opencode_junior", "--selftest claude-3"): 5.6,
+    ("script/opencode_junior", "--selftest run-configuration"): 5.6,
+    ("script/opencode_junior", "--selftest sonnet-senior-3"): 5.6,
+    ("script/opencode_junior", "--selftest claude-6"): 5.3,
+    ("script/opencode_junior", "--selftest detach-6"): 5.3,
+    ("script/opencode_junior", "--selftest seat-requests-10"): 5.3,
+    ("script/opencode_junior", "--selftest seat-requests-4"): 5.3,
+    ("script/opencode_junior", "--selftest routes-5"): 5.2,
+    ("script/opencode_junior", "--selftest seat-requests-3"): 5.2,
+    ("agents/repo-owner/scripts/security_findings.py", "--selftest"): 5.1,
+    ("script/opencode_junior", "--selftest hand-off-8"): 5.1,
+    ("script/opencode_junior", "--selftest provider-4"): 5.1,
+    ("script/line_coverage", "--selftest"): 5.0,
+    ("script/opencode_junior", "--selftest routes-4"): 5.0,
+}
+DEFAULT_WEIGHT = 1.0
 
 
 def role_scripts(root):
@@ -712,6 +818,30 @@ def checks(root):
     commands += [("script/opencode_junior", "check")]
     return [(name, argument) for name, argument in commands
             if os.path.isfile(os.path.join(root, name))]
+
+
+def parse_shard(spec):
+    """The (number, count) of a shard `K/N`, or None when it is not valid."""
+    pieces = spec.split("/")
+    if len(pieces) != 2 or not all(re.fullmatch(r"[0-9]+", piece) for piece in pieces):
+        return None
+    number, count = int(pieces[0]), int(pieces[1])
+    if count < 1 or not 1 <= number <= count:
+        return None
+    return number, count
+
+
+def shard_of(commands, number, count):
+    """The commands of shard `number` (1 to `count`), greedy longest-processing-time first."""
+    weights = [WEIGHTS.get(command, DEFAULT_WEIGHT) for command in commands]
+    bins = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for index in sorted(range(len(commands)),
+                        key=lambda index: (-weights[index], commands[index])):
+        chosen = min(range(count), key=lambda chosen: (loads[chosen], chosen))
+        bins[chosen].append(index)
+        loads[chosen] += weights[index]
+    return [commands[index] for index in sorted(bins[number - 1])]
 
 
 def default_jobs():
@@ -791,7 +921,7 @@ def only_checks(commands, names):
             [name for name in names if name not in listed])
 
 
-def scan(root, jobs=None, only=None):
+def scan(root, jobs=None, only=None, shard=None):
     problems = []
     problems += label_problems(root)
     problems += role_name_problems(root)
@@ -844,6 +974,8 @@ def scan(root, jobs=None, only=None):
     commands = checks(root)
     if only is not None:
         commands, _unknown = only_checks(commands, only)
+    if shard is not None:
+        commands = shard_of(commands, *shard)
     results = run_checks(root, commands, jobs or default_jobs())
     module_paths = {f"script/{entry}" for entry in MODULES}
     for (name, argument), result in zip(commands, results):
@@ -1007,14 +1139,26 @@ def argument_details():
     global scan, palette_copy_problems
     details = [("case 6: default_jobs() is from 1 to 8", 1 <= default_jobs() <= 8, True)]
     for arguments in (["--jobs", "0"], ["--jobs", "x"], ["--jobs"], ["--only"],
-                      ["--only", "script/none"], ["--only", "script/canary", "script/none"]):
+                      ["--only", "script/none"], ["--only", "script/canary", "script/none"],
+                      ["--shard"], ["--shard", "x"], ["--shard", "1"], ["--shard", "0/2"],
+                      ["--shard", "3/2"], ["--shard", "1/0"], ["--shard", "1/x"],
+                      ["--shard", "1/2", "extra"]):
         with contextlib.redirect_stderr(io.StringIO()):
             code = main(["script/lint"] + arguments)
         details.append((f"case 6: {' '.join(arguments)} is a usage error", code, 1))
+    combined = []
+    for arguments in (["--shard", "1/2", "--only", "script/canary"],
+                      ["--only", "script/canary", "--shard", "1/2"]):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            combined.append((main(["script/lint"] + arguments),
+                             "cannot be combined" in stderr.getvalue()))
+    details.append(("case 6: --shard with --only is refused by name",
+                    combined, [(1, True), (1, True)]))
     passed_on = []
 
-    def record(_root, jobs=None, only=None):
-        passed_on.append((jobs, only))
+    def record(_root, jobs=None, only=None, shard=None):
+        passed_on.append((jobs, only, shard))
         return []
 
     def palette(_root):
@@ -1029,14 +1173,17 @@ def argument_details():
             main(["script/lint", "--jobs", "1"])
             main(["script/lint"])
             main(["script/lint", "--only", "script/canary"])
+            main(["script/lint", "--shard", "2/10"])
     finally:
         scan, palette_copy_problems = saved
     details += [
-        ("case 6: main passes --jobs and --only on to scan, and --only reads no palette",
-         passed_on, [(1, None), "palette", (None, None), "palette", (None, ["script/canary"])]),
-        ("case 6: a clean --only does not print the line of a clean lint",
+        ("case 6: main passes --jobs, --only and --shard on to scan, and --only reads no palette",
+         passed_on, [(1, None, None), "palette", (None, None, None), "palette",
+                     (None, ["script/canary"], None), (None, None, (2, 10)), "palette"]),
+        ("case 6: a clean --only or --shard prints its own line",
          [line.partition(",")[0] for line in printed.getvalue().splitlines()],
-         ["lint: agent definitions", "lint: agent definitions", "lint: clean"]),
+         ["lint: agent definitions", "lint: agent definitions", "lint: clean",
+          "lint: shard 2/10 clean"]),
     ]
     return details
 
@@ -1144,6 +1291,63 @@ def size_details():
         ("size 9: every number is whole steps over the limit",
          [path for path, number in OVER_LIMIT.items()
           if number % STEP_CHARACTERS or number <= MAXIMUM_CHARACTERS], []),
+    ]
+
+
+def shard_details():
+    """Case 9: the shard assignment, its parsing, and a shard run over a fake root."""
+    commands = checks(ROOT)
+    count = 10
+    shards = [shard_of(commands, number, count) for number in range(1, count + 1)]
+    flattened = [command for shard in shards for command in shard]
+    weights = [WEIGHTS.get(command, DEFAULT_WEIGHT) for command in commands]
+    loads = [sum(WEIGHTS.get(command, DEFAULT_WEIGHT) for command in shard) for shard in shards]
+    floor = max(weights, default=0.0)
+    balanced = max(loads, default=0.0) <= 1.25 * max(floor, sum(weights) / count)
+    again = [shard_of(commands, number, count) for number in range(1, count + 1)]
+    reversed_shards = [sorted(shard_of(list(reversed(commands)), number, count))
+                       for number in range(1, count + 1)]
+    ordered = all([commands.index(command) for command in shard] ==
+                  sorted(commands.index(command) for command in shard) for shard in shards)
+    stale = [command for command in WEIGHTS if command not in commands]
+    fake = [("script/canary", "--selftest"), ("script/helper", "--selftest"),
+            ("script/review_wait", "--selftest"), ("script/other", "--selftest"),
+            ("script/other2", "--selftest"), ("script/other3", "--selftest")]
+    fake_shards = [sorted(shard_of(fake, number, 2)) for number in range(1, 3)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("script/lane_measures", "script/canary", "script/owners",
+                     "script/opencode_junior", "agents/role/scripts/thing"):
+            write_check(tmp, name,
+                        "mark('ran', ' '.join([NAME] + sys.argv[1:]) + '\\n')\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            scan(tmp, 1)
+        whole = "".join(read_marks(tmp, "ran")).splitlines()
+        for path in glob.glob(os.path.join(tmp, "ran")):
+            os.remove(path)
+        pieces = []
+        for number in range(1, 4):
+            with contextlib.redirect_stdout(io.StringIO()):
+                scan(tmp, 1, shard=(number, 3))
+            pieces.extend("".join(read_marks(tmp, "ran")).splitlines())
+            for path in glob.glob(os.path.join(tmp, "ran")):
+                os.remove(path)
+    return [
+        ("case 9: every command lands in exactly one shard",
+         (len(flattened), sorted(flattened) == sorted(commands)), (len(commands), True)),
+        ("case 9: the assignment is deterministic",
+         (again == shards, reversed_shards == [sorted(shard) for shard in shards]), (True, True)),
+        ("case 9: every shard keeps the order of checks", ordered, True),
+        ("case 9: every WEIGHTS key is a check of checks(ROOT)", stale, []),
+        ("case 9: the real shards are balanced", balanced, True),
+        ("case 9: a heavy check sets its shard, and the rest balance", fake_shards,
+         [[("script/canary", "--selftest"), ("script/other", "--selftest"),
+           ("script/other2", "--selftest"), ("script/other3", "--selftest")],
+          [("script/helper", "--selftest"), ("script/review_wait", "--selftest")]]),
+        ("case 9: a shard run over a fake root covers the whole run",
+         (len(pieces), sorted(pieces) == sorted(whole)), (len(whole), True)),
+        ("case 9: the shard weights come from the table and the default",
+         (WEIGHTS.get(("script/canary", "--selftest")),
+          WEIGHTS.get(("script/other", "--selftest"), DEFAULT_WEIGHT)), (119.5, 1.0)),
     ]
 
 
@@ -1497,7 +1701,8 @@ def selftest():
             bad += 1
 
     for group in (list_details, problem_details, bound_details, alone_details,
-                  argument_details, only_details, exception_details, size_details, task_details):
+                  argument_details, only_details, exception_details, size_details, task_details,
+                  shard_details):
         for label, got, want in group():
             if got != want:
                 print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
@@ -1512,19 +1717,31 @@ def selftest():
 def main(argv):
     if argv[1:] == ["--selftest"]:
         return selftest()
-    jobs = only = None
-    if len(argv) == 3 and argv[1] == "--jobs" and re.fullmatch(r"[0-9]+", argv[2]):
-        jobs = int(argv[2])
-    elif len(argv) > 2 and argv[1] == "--only":
-        only = argv[2:]
+    jobs = only = shard = None
+    args = argv[1:]
+    if "--shard" in args and "--only" in args:
+        print("lint: --shard cannot be combined with --only", file=sys.stderr)
+        return 1
+    if len(args) == 2 and args[0] == "--jobs" and re.fullmatch(r"[0-9]+", args[1]):
+        jobs = int(args[1])
+    elif len(args) > 1 and args[0] == "--only":
+        only = args[1:]
         _commands, unknown = only_checks(checks(ROOT), only)
         if unknown:
             print(f"lint: no self-test of its own: {', '.join(unknown)}", file=sys.stderr)
             return 1
-    if argv[1:] and not jobs and not only:
+    elif args and args[0] == "--shard":
+        if len(args) != 2:
+            print(__doc__.split("\n\n")[1], file=sys.stderr)
+            return 1
+        shard = parse_shard(args[1])
+        if shard is None:
+            print(f"lint: bad shard {args[1]!r}, wanted K/N with 1 <= K <= N", file=sys.stderr)
+            return 1
+    if args and not jobs and not only and not shard:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 1
-    problems = scan(ROOT, jobs, only)
+    problems = scan(ROOT, jobs, only, shard)
     if only is None:
         problems += palette_copy_problems(ROOT)
     for p in problems:
@@ -1535,6 +1752,9 @@ def main(argv):
     if only is not None:
         print("lint: clean, with the named self-tests alone; the push that asks for a "
               "review needs the full lint")
+        return 0
+    if shard is not None:
+        print(f"lint: shard {shard[0]}/{shard[1]} clean")
         return 0
     print("lint: agent definitions, skills and prose clean")
     return 0

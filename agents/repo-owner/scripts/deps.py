@@ -4,6 +4,7 @@
     deps.py graph <owner>/<repo> [--json]
     deps.py check <owner>/<repo>
     deps.py migrate <owner>/<repo> [--dry-run]
+    deps.py migrate-pending [--dry-run]
     deps.py refusals <owner>/<repo>#<N>
     deps.py --selftest
 
@@ -61,6 +62,13 @@ writes nothing to it and prints nothing for it; a line inside a code block is re
 reads it; comments are posted before the body edit; `--dry-run` prints the actions and changes
 nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
+`migrate-pending` searches the open issues of the trusted organizations whose bodies carry
+`Blocked-by:` or `Blocked-on:`, keeps the repositories with a valid dependency line, and runs
+`migrate` on each. It prints each `migrate` line and ends with
+`migrate-pending: <n> repositories`, where `<n>` is the number of repositories where `migrate`
+changed, or in a dry run would change, an issue; a failed search exits 1. A dry run passes
+`--dry-run` to each `migrate`.
+
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
 for each open or merged pull request that closes it, except a merged pull request when the issue
 is open now and was reopened at or after that merge, then each lane pull request that holds it,
@@ -98,6 +106,8 @@ pairs for a list of numbers as a dict from each number to its pairs, 20 in one c
 raises `Failure` is cut in halves down to single reads, and a failed read raises, so no number is
 missing from the dict.
 A group of 20 whose every call fails costs five calls, one after the other, before it raises.
+Name: `migrate-pending`, `migrate_pending`, `pending_repositories` and `REPOSITORY` are provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_query`,
 `REFUSALS_FIELDS` and `REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
@@ -115,8 +125,7 @@ The waiting graph is every open issue of the trusted organizations, read with on
 states the edge, also when a `Blocked-by:` or `Blocks:` line states it too, and false when only a
 text line states it. Each issue carries `updatedAt`; `waiting_order` is the pure computation over
 accepted issue dicts and `(blocker, blocked)` edges; its `order` comes from `order_of_work.places`
-and the order of work is in the docstring of `script/order_of_work.py` until #979 creates
-`skills/queue/order-of-work.md`. An accepted open issue waits on each
+and the order of work is in `skills/queue/order-of-work.md`. An accepted open issue waits on each
 accepted open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and
 the `Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's
 `level` is the highest effective Priority of itself and every accepted open issue behind it, with
@@ -148,7 +157,7 @@ repository and every open native blocker from the list, so they make no REST rea
 blocker; closed and unknown targets still read `target_state`.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem. `--dry-run` on a command
-other than `migrate` is bad usage, exit 2.
+other than `migrate` or `migrate-pending` is bad usage, exit 2.
 
 The repo-owner configuration is loaded before any GitHub call, so a malformed explicit
 configuration path is refused here as it is in the other repo-owner action scripts.
@@ -156,6 +165,11 @@ configuration path is refused here as it is in the other repo-owner action scrip
 BUGS. An item's body is read before its verdict. A review submitted, or an accepting label
 reapplied, between the two reads, after an edit, accepts a body this run did not read; the window
 is one run's list-to-verdict time.
+`migrate-pending` searches at most 1000 open issues per phrase and trusts the body the search
+returns; an issue edited between `migrate`'s read and its write is skipped (`skipped body
+changed`) and left to the next pass. It selects a repository from any valid dependency line,
+including lines `migrate` keeps or on issues whose author is untrusted, so such a repository is
+searched and read again every pass though `migrate` changes nothing.
 An issue outside the trusted organizations is closed by accounts that are not trusted, so its edge
 stays until an owner drops it.
 `migrate` keeps only issues, but its `items` call reads outside pull requests through the same
@@ -198,6 +212,7 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
 ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
+REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 REFUSALS_FIELDS = '''
     state
     blockedBy(first:20){nodes{state}}
@@ -709,7 +724,7 @@ def add_native(repo, number, target):
        f'https://github.com/{owner_repo}/issues/{target_number}')
 
 
-def migrate(repo, settings, dry_run=False):
+def migrate(repo, settings, dry_run=False, changed=None):
     """Convert dependency lines to native edges, and clear merged or completed blockers."""
     trusted = trust.load_trust(settings, run=gh)
     listed = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open', '--json',
@@ -732,6 +747,7 @@ def migrate(repo, settings, dry_run=False):
                 'comment': f'Dependency cleared: {target} ({reason})'}
 
     counts = {'native': 0, 'cleared': 0, 'kept': 0}
+    did_change = False
     for item in sorted(all_items, key=lambda each: each['number']):
         number = item['number']
         ref = item['ref']
@@ -894,6 +910,8 @@ def migrate(repo, settings, dry_run=False):
                 gone.update(record['closers'])
         comments = [record['comment'] for record in seq
                     if record['op'] == 'cleared' and record['target'] in gone]
+        if comments or new_body != item['body']:
+            did_change = True
         if dry_run:
             continue
         for text in comments:
@@ -901,6 +919,8 @@ def migrate(repo, settings, dry_run=False):
         if new_body != item['body']:
             gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
                input_text=new_body)
+    if changed is not None and did_change:
+        changed.append(repo)
     print(f'migrate: {counts["native"]} native, {counts["cleared"]} cleared, '
           f'{counts["kept"]} kept')
     return 0
@@ -1088,9 +1108,64 @@ def merged_parts(found, organizations):
     return refs
 
 
+def pending_repositories(settings):
+    """The sorted repositories whose open issues have a `Blocked-by:` or `Blocked-on:` line."""
+    organizations = ' '.join(f'org:{name}'
+                             for name in sorted(settings['trust']['organizations']))
+    repositories = set()
+    for phrase in ('Blocked-by', 'Blocked-on'):
+        query = f'{organizations} is:issue is:open "{phrase}:" in:body'
+        out = gh('api', '--paginate', '--slurp', '-X', 'GET', 'search/issues',
+                 '-f', f'q={query}', '-f', 'per_page=100')
+        try:
+            pages = json.loads(out or '[]')
+        except (ValueError, TypeError):
+            raise Failure('the search answer is not JSON')
+        if not isinstance(pages, list):
+            raise Failure('the search answer is not a list')
+        for page in pages:
+            items = page.get('items') if isinstance(page, dict) else None
+            if not isinstance(items, list):
+                raise Failure('the search answer is malformed')
+            for item in items:
+                if not isinstance(item, dict):
+                    raise Failure('the search answer is malformed')
+                url, body = item.get('repository_url'), item.get('body')
+                if not isinstance(url, str) or not isinstance(body, str):
+                    raise Failure('the search answer is malformed')
+                position = url.rfind('/repos/')
+                repo = url[position + len('/repos/'):] if position >= 0 else ''
+                if not REPOSITORY.fullmatch(repo):
+                    raise Failure('the search answer is malformed')
+                for line in body.split('\n'):
+                    match = MIGRATE_LINE.match(line)
+                    if match and migrate_targets(match.group(3), repo):
+                        repositories.add(repo)
+                        break
+    return sorted(repositories)
+
+
+def migrate_pending(settings, dry_run=False):
+    """Run `migrate` on every repository with a `Blocked-by:` or `Blocked-on:` line."""
+    repositories = pending_repositories(settings)
+    changed = []
+    for repo in repositories:
+        code = migrate(repo, settings, dry_run=dry_run, changed=changed)
+        if code != 0:
+            return code
+    print(f'migrate-pending: {len(changed)} repositories')
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
+    if argv in (['migrate-pending'], ['migrate-pending', '--dry-run']):
+        try:
+            return migrate_pending(config.load(), dry_run='--dry-run' in argv)
+        except Failure as err:
+            print(f'deps.py: {err}', file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command', choices=('graph', 'check', 'migrate', 'refusals'))
     parser.add_argument('repo')
@@ -1231,7 +1306,7 @@ def selftest_body():
         'trust': {
             'organizations': ('nifeos', 'partsfoundry'),
             'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
-                     'partsfoundry-smelter[bot]'),
+                     'partsfoundry-smelter[bot]', 'nifeos-agents[bot]'),
             'review_bots': ('nifeos-reviewer[bot]',),
             'wait_bots': ('nifeos-agents[bot]',),
             'accepted_label': 'intake-accepted',
@@ -1244,6 +1319,7 @@ def selftest_body():
         'models': {
             'routes': {
                 'repo-owner': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'issue-triager': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
@@ -1909,7 +1985,7 @@ def selftest_body():
             return ''
         raise Failure(f'unexpected gh call: {args}')
 
-    def run_migration(dry_run=False):
+    def run_migration(dry_run=False, changed=None):
         for key in record:
             record[key].clear()
         out = io.StringIO()
@@ -1918,7 +1994,7 @@ def selftest_body():
         globals()['gh'] = migration_gh
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = migrate('o/r', settings, dry_run=dry_run)
+                code = migrate('o/r', settings, dry_run=dry_run, changed=changed)
         finally:
             globals()['gh'] = real
         return code, out.getvalue().splitlines(), err.getvalue().splitlines()
@@ -1993,7 +2069,8 @@ def selftest_body():
     ]
     cleared_comment = 'Dependency cleared: o/r#12 (merged 2026-12-21T00:31:39Z)'
     verdicts[42] = trust.Verdict(True, trust.ACCEPTED)
-    code, lines, refused_errors = run_migration()
+    migration_changed = []
+    code, lines, refused_errors = run_migration(changed=migration_changed)
     writes = list(record['writes'])
     rereads = list(record['rereads'])
     adds = list(record['adds'])
@@ -2003,6 +2080,7 @@ def selftest_body():
                           for args, _ in writes if args[:2] == ('issue', 'comment')]
     new_bodies = dict(body_edits)
     cases.append(('migrate returns 0', code, 0))
+    cases.append(('migrate reports a changed repository once', migration_changed, ['o/r']))
     cases.append(('migrate lines', lines, migration_lines))
     cases.append(('migrate native adds', adds, migration_adds))
     cases.append(('migrate body edits', body_edits, migration_edits))
@@ -2043,10 +2121,12 @@ def selftest_body():
     with contextlib.redirect_stderr(refused_error):
         refused = main(['graph', 'o/r', '--dry-run'])
     cases.append(('migrate dry run is refused elsewhere', refused, 2))
-    dry_code, dry_lines, dry_errors = run_migration(dry_run=True)
+    dry_changed = []
+    dry_code, dry_lines, dry_errors = run_migration(dry_run=True, changed=dry_changed)
     dry_writes = list(record['writes'])
     dry_rereads = list(record['rereads'])
     cases.append(('migrate dry run writes nothing', dry_writes, []))
+    cases.append(('migrate dry run reports a planned change', dry_changed, ['o/r']))
     cases.append(('migrate dry run reports nothing refused', dry_errors, []))
     cases.append(('migrate dry run lines', dry_lines, [
         'o/r#1 native o/r#2',
@@ -2083,6 +2163,20 @@ def selftest_body():
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
                   [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
+    kept_issues = {2: '', 5: 'Blocked-by: o/r#13\n', 42: 'Blocked-by: #2\n'}
+    saved_issues = migration_issues
+    try:
+        migration_issues = kept_issues
+        no_change_changed = []
+        no_change_code, no_change_lines, no_change_errors = run_migration(
+            changed=no_change_changed)
+    finally:
+        migration_issues = saved_issues
+    cases.append(('migrate reports no change when lines are kept or untrusted',
+                  (no_change_code, no_change_changed, no_change_lines,
+                   no_change_errors),
+                  (0, [], ['o/r#5 kept o/r#13', 'o/r#42 untrusted intake',
+                           'migrate: 0 native, 0 cleared, 1 kept'], [])))
 
     def author_field(author):
         if isinstance(author, dict) or author is None:
@@ -2866,6 +2960,63 @@ def selftest_body():
         'unaccepted issue is not listed',
         native_and_text['edges'],
         [('o/r#140', 'o/r#141', True), ('o/r#143', 'o/r#142', False)]))
+    saved_migrate = migrate
+    try:
+        migrated = []
+        changed_repos = {'o/r'}
+
+        def migrate_stub(repo, _settings, dry_run=False, changed=None):
+            migrated.append((repo, dry_run))
+            if repo in changed_repos and changed is not None:
+                changed.append(repo)
+            return 0
+
+        globals()['migrate'] = migrate_stub
+
+        def search_gh(pages):
+            text = pages if isinstance(pages, str) else json.dumps(pages)
+
+            def fake(*args, input_text=None):
+                if args[:2] == ('api', '--paginate') and 'search/issues' in args:
+                    return text
+                raise Failure(f'unexpected gh call: {args}')
+            return fake
+
+        def search_item(repo, body):
+            return {'repository_url': f'https://api.github.com/repos/{repo}', 'body': body}
+
+        page = [{'items': [
+            search_item('o/r', 'Blocked-by: #2'),
+            search_item('k/r', 'Blocked on: #5'),
+            search_item('x/y', '- #1 text: Blocked-by: #2'),
+        ]}]
+        found = run_main(['migrate-pending'], search_gh(page))
+        dry = run_main(['migrate-pending', '--dry-run'], search_gh(page))
+        empty = run_main(['migrate-pending'], search_gh([]))
+        changed_repos.clear()
+        unchanged = run_main(
+            ['migrate-pending'],
+            search_gh([{'items': [search_item('k/r', 'Blocked on: #5')]}]))
+        malformed = [run_main(['migrate-pending'], search_gh(value))[:3]
+                     for value in ('not json', '{}', [{'items': {}}], [{'items': [1]}])]
+    finally:
+        globals()['migrate'] = saved_migrate
+    cases.append((
+        'migrate-pending runs only on repositories with a dependency line',
+        (found, dry, empty, unchanged, migrated),
+        ((0, ['migrate-pending: 1 repositories'], []),
+         (0, ['migrate-pending: 1 repositories'], []),
+         (0, ['migrate-pending: 0 repositories'], []),
+         (0, ['migrate-pending: 0 repositories'], []),
+         [('k/r', False), ('o/r', False), ('k/r', True), ('o/r', True),
+          ('k/r', False)])))
+    cases.append((
+        'migrate-pending refuses a malformed search answer',
+        malformed,
+        [(1, [], ['deps.py: the search answer is not JSON']),
+         (1, [], ['deps.py: the search answer is not a list']),
+         (1, [], ['deps.py: the search answer is malformed']),
+         (1, [], ['deps.py: the search answer is malformed'])]))
     bad = 0
     for label, got, want in cases:
         if got != want:

@@ -86,7 +86,8 @@ until the next good read. The daily check's open-pull search reads only the trus
 organizations, so a pull request elsewhere does not count; it reads refusals for every open issue
 with no open pull request, not only started ones; a claimed lane with no pull request yet, which
 started while a check ran or runs on another host, can be set back to `Todo` or `Backlog`; a pull
-request of a login in `wait_bots` does not count, so its issue can be set back; and an issue that
+request of a login in `wait_bots` that `bots` does not name does not count, so its issue can be set
+back; and an issue that
 GitHub moved for a pull request that was then closed unmerged goes to `Todo`, also when nobody
 accepted it.
 """
