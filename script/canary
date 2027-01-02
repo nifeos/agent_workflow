@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seat one repository owner in one repository, count all it causes, and stop it at a limit.
+"""Start one issue, count all it causes, and stop at a limit.
 
     script/canary run         a live run; each one needs a ruling by calef first
     script/canary stop
@@ -18,8 +18,8 @@ a session the launcher started. It exits 2 too when the shipped `agents/repo-own
 cannot be read or the two replacements that make the run's copy do not fit it.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
-`$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt`, `policy.toml`,
-`repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
+`$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `triage.md`, `report.txt`,
+`policy.toml`, `repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
 and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and `REPO_OWNER_CONFIG`
 set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS`, `OPENCODE_DB` or
 `OPENCODE_CONFIG`.
@@ -37,21 +37,22 @@ and the host has nothing more to start. A count that cannot be read is never zer
 cost of 0 are such a count. The part of a count that can be read is still compared with its limit,
 since the whole is no smaller.
 
-Between the seat and the merge the canary does the host's part, one session at a time: it starts the
-junior that a senior handed off; after a junior it releases the pull request's owner line and starts
-the returning senior; and it starts a senior for a plan or final review that an ended senior waits
-for. It also ends the run when one of those cannot be done, or a seat or senior fails. Its
-`policy.toml` sets `starts_per_day = 0`, so that no launcher starts such a step itself
-(`script/orchestrator_pass.py`, "THE CHAIN"): `stop` ends only what the canary started.
+Between the first start and the merge the canary does the host's part, one session at a time: it
+starts the junior that a senior handed off; after a junior it releases the pull request's owner line
+and starts the returning senior; and it starts a senior for a plan or final review that an ended
+senior waits for. It also ends the run when one of those cannot be done, or a triage, junior or
+senior fails. Its `policy.toml` sets `starts_per_day = 0`, so that no launcher starts such a step
+itself (`script/orchestrator_pass.py`, "THE CHAIN"): `stop` ends only what the canary started.
 
-THE SEED. Before a run a person closes every open issue of the repository but the lease issue (label
-`repo-owners`) and the ledger issue (label `repo-ledger`), so that the seed is the only work, and
-then runs `gh issue create -R <repository> --title "Canary: add one line to the README"
---body-file script/canary-seed.md`, with no label, since triage is part of what is tested.
+THE SEED. Before a run a person closes every other open issue of the repository; the lease issue
+(label `repo-owners`) and the ledger issue (label `repo-ledger`) may stay open while they exist and
+are skipped. The person then runs `gh issue create -R <repository> --title "Canary: add one line to
+the README" --body-file script/canary-seed.md`, with no label, since triage is part of what is
+tested.
 
 The launcher is started in a session of its own, so that a Ctrl-C or a closed terminal signals the
 canary alone. A launcher that got the signal too would die before it named its session, while its
-detached child went on to start a seat that nothing records.
+detached child went on to start a session that nothing records.
 
 However a run ends, it stops: it closes its own gate, and sends SIGTERM to each launcher it started
 itself, only while that process still has the start time recorded in `run.json`. Nothing is looked
@@ -93,10 +94,10 @@ BUGS.
   a canary that already runs: use `script/canary stop`.
 - A canary killed between a start and the write of `run.json` leaves a launcher that `stop` does not
   know; that session's own `--timeout` ends it.
-- A `stop` run beside a `run` between those two closes the gate and reports the seat as
+- A `stop` run beside a `run` between those two closes the gate and reports the session as
   `still runs`; run it again.
 - A launcher that gets a second SIGTERM while it handles the first can deadlock. A `stop` beside
-  a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
+  a `run` that reaches a limit at the same moment can send both; the session is then `still runs`.
 - While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
   because `run.json` does not name it, blocks `run` until that session's own `--timeout` ends it.
 - Off Linux, a process's start time has a resolution of one second.
@@ -106,8 +107,8 @@ BUGS.
 - That the sessions use only the checkout under test is an instruction in their briefs and is not
   enforced.
 - `record` reads only the newest run, so a later run hides an earlier one.
-- The canary follows one lane. With more than one launchable issue, only the hand-offs of the
-  others are started, one after another, and only the last session is followed.
+- The canary starts one issue, the first in the order of work, and leaves the others; only the
+  hand-offs of the others are started, one after another, and only the last session is followed.
 - A review that ended without posting is not run again; the run then ends as
   `no pull request merged`.
 - A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
@@ -120,7 +121,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcomma
 `repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
 `script/canary-seed.md`, `return-<n>.md` and `body.md` are provisional, minted 2026-12-23 (UTC) by
 lane/504-canary-chain. `record` is provisional, minted 2026-12-23 (UTC) by
-lane/446-canary-evidence.
+lane/446-canary-evidence. `issue_and_watch`, `TIMEOUT_GRACE` and `triage.md` are provisional, minted
+2027-01-02 (UTC) by lane/1210-seats-go.
 """
 
 import contextlib
@@ -168,16 +170,11 @@ TICK = 5.0
 UNREADABLE_SECONDS = 60.0
 STOP_SECONDS = 270.0
 START_SECONDS = 120.0
-SEAT_GRACE = 60
+TIMEOUT_GRACE = 60
 TRIES = 3
 GH_SECONDS = 60
 GUARD = 'canary: only a person runs the canary; this is a session the launcher started'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-# The seat's brief is the one of skills/queue/SKILL.md, "Seating owners".
-SEAT_BRIEF = (
-    'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
-    'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'
-    'Update the ledger and release the seat as the last action.\n')
 RULES = """\
 Rules of this run. Put them, whole, in every brief you write.
 - The code under test is the checkout of nifeos/agent_workflow at {root}. Run every script of
@@ -243,6 +240,23 @@ def modules():
 def passes():
     """`script/orchestrator_pass.py`, for what a pass does with an ended junior."""
     return load_file('orchestrator_pass', os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+
+
+def opus_issues():
+    """`script/orchestrator_opus_issues.py`, for the engineer's brief."""
+    return load_file('orchestrator_opus_issues',
+                     os.path.join(ROOT, 'script', 'orchestrator_opus_issues.py'))
+
+
+def triage():
+    """`script/orchestrator_triage.py`, for the triager's brief."""
+    return load_file('orchestrator_triage',
+                     os.path.join(ROOT, 'script', 'orchestrator_triage.py'))
+
+
+def order_of_work():
+    """`script/order_of_work.py`, for the order of the issues."""
+    return load_file('order_of_work', os.path.join(ROOT, 'script', 'order_of_work.py'))
 
 
 def process_start(pid):
@@ -663,8 +677,7 @@ class Canary:
         if state is None:
             return None, f'cannot read the state of {session}'
         if state.get('status') != 'ended':
-            role = junior.state_role(state)
-            return state, f"{'seat' if role == junior.SEAT_ROLE else role} launcher gone"
+            return state, f'{junior.state_role(state)} launcher gone'
         return state, None
 
     def session_end(self, session):
@@ -678,7 +691,7 @@ class Canary:
             return reason
         role = junior.state_role(state)
         if role != junior.AGENT and state.get('exit') != 0:
-            return f"{'seat' if role == junior.SEAT_ROLE else role} exit {state.get('exit')}"
+            return f"{role} exit {state.get('exit')}"
         return None
 
     # ---- the host's part -------------------------------------------------------------------
@@ -691,42 +704,28 @@ class Canary:
         self.reason = self.session_end(last)
         if self.reason:
             return None
+        state, self.reason = self.ended_state(last)
+        if state is None or self.reason:
+            return None
+        role = junior.state_role(state)
+        if role == 'issue-triager':
+            issues = self.open_issues()
+            if issues is None:
+                return None
+            seed = self.record.get('issue')
+            if any(issue['number'] == seed and ready for issue, ready in issues):
+                return self.start_engineer(seed)
+            self.reason = 'issue not triaged'
+            return None
         names = sorted(os.listdir(os.path.join(self.logs(), 'sessions')))
         for name in names:
             if name.endswith(junior.HAND_OFF):
                 return self.start_junior(name[:-len(junior.HAND_OFF)])
-        if last != self.launched[0]['session']:
-            state, self.reason = self.ended_state(last)
-        else:
-            state = self.seat_lane(names)
-        if state is None or self.reason:
-            return None
-        role = junior.state_role(state)
         if role == junior.AGENT:
             return self.return_senior(state)
         if role in junior.LANE_ROLES:
             return self.answer_wait(state)
         return None
-
-    def seat_lane(self, names):
-        """The state of the seat lane that ended last, else None; sets `self.reason`."""
-        lanes = []
-        for name in names:
-            if not name.endswith('.json'):
-                continue
-            state, reason = self.ended_state(name[:-len('.json')])
-            if state is not None and state.get('issue') is None:
-                continue
-            if reason:
-                self.reason = reason
-                return None
-            lanes.append(state)
-        if not lanes:
-            return None
-        state = max(lanes, key=lambda lane: str(lane.get('ended')))
-        if state.get('exit') != 0:
-            self.reason = f"senior-engineer exit {state.get('exit')}"
-        return state
 
     def ours(self, pull_request):
         """Whether `pull_request` is one of this repository; `self.reason` says when not."""
@@ -822,7 +821,79 @@ class Canary:
         brief = os.path.join(self.folder, f'return-{self.briefs}.md')
         write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n', self.rules())))
         return self.start(['start', worktree, brief, '--agent', 'senior-engineer', '--parent',
-                           parent, '--detach', '--pull-request', pull_request])
+                           parent, '--detach', '--pull-request', pull_request, '--timeout',
+                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
+
+    def open_issues(self):
+        """`[(issue, ready)]` of the open issues of the repository that the labels keep, or None
+        with `self.reason` set."""
+        output = self.gh(['issue', 'list', '-R', self.repository, '--state', 'open', '--limit',
+                          '100', '--json', 'number,labels,createdAt'])
+        try:
+            found = json.loads(output or '')
+            if not isinstance(found, list):
+                raise ValueError('the issue list is not a list')
+            labels = tomllib.loads(read_owner_config(self.repository))['labels']
+            ignored = set(labels.get('ignore') or ())
+            ledger = labels.get('ledger')
+            ready = set(labels['ready'])
+            kept = []
+            for issue in found:
+                if not isinstance(issue, dict) or not isinstance(issue.get('number'), int):
+                    raise ValueError('the issue list is malformed')
+                names = {label.get('name') if isinstance(label, dict) else label
+                         for label in issue.get('labels') or ()}
+                if names & ignored or (ledger is not None and ledger in names):
+                    continue
+                kept.append((issue, bool(names & ready)))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            self.reason = f'cannot read the issues of {self.repository}'
+            return None
+        return kept
+
+    def choose_seed(self):
+        """`(number, ready)` of the seed issue, the first kept issue in the order of work, or None
+        with `self.reason` set."""
+        issues = self.open_issues()
+        if issues is None:
+            return None
+        if not issues:
+            self.reason = 'no open issue'
+            return None
+        module = order_of_work()
+        issue, ready = min(issues, key=lambda pair: module.place(
+            module.issue_item(pair[0], self.repository)))
+        self.record['issue'] = issue['number']
+        self.save()
+        return issue['number'], ready
+
+    def start_engineer(self, number):
+        """Start the engineer on issue `number`, its brief and the rules. Return the session, or
+        None with `self.reason` set."""
+        brief = os.path.join(self.folder, 'brief.md')
+        write_file(brief, opus_issues().brief_text(f'{self.repository}#{number}',
+                                                   passes().RETURN_MAY_ARM)
+                   + '\n' + self.rules())
+        return self.start(['start', ROOT, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                           '--detach', '--issue', f'{self.repository}#{number}', '--timeout',
+                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
+
+    def start_issue(self):
+        """Start the one session for the seed issue: the triager when it is not ready, else the
+        engineer. Return the session, or None with `self.reason` set."""
+        choice = self.choose_seed()
+        if choice is None:
+            return None
+        number, ready = choice
+        if ready:
+            return self.start_engineer(number)
+        brief = os.path.join(self.folder, 'triage.md')
+        write_file(brief, triage().TRIAGE_BRIEF.format(
+            repository=self.repository, references=f'{self.repository}#{number}',
+            revisit='none') + '\n' + self.rules())
+        return self.start(['start', ROOT, brief, '--agent', 'issue-triager', '--repository',
+                           self.repository, '--parent', 'none', '--detach', '--timeout',
+                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
 
     # ---- GitHub ----------------------------------------------------------------------------
 
@@ -858,7 +929,6 @@ class Canary:
         """Read the counts every tick until the run has a reason to end."""
         since = {}
         while True:
-            # the seat's launcher stops its lanes before it frees its lock
             ended = not any(lock_held(self.session_file(entry['session'], '.lock'))
                             for entry in self.launched)
             reading = self.read()
@@ -991,7 +1061,7 @@ class Canary:
         return None
 
     def run(self):
-        """Steps 2 to 8: the gate, the lock, the folder, the seat, the watch, the stop."""
+        """Steps 2 to 8: the gate, the lock, the folder, the first start, the watch, the stop."""
         _junior, module = modules()
         try:
             module.require_open(module.default_state_path(self.host_env))
@@ -1021,22 +1091,17 @@ class Canary:
             if threading.current_thread() is threading.main_thread():
                 previous = {sig: signal.signal(sig, self.handle) for sig in SIGNALS}
             self.prepare()
-            return self.seat_and_watch()
+            return self.issue_and_watch()
         finally:
             for sig, old in previous.items():
                 signal.signal(sig, old)
             os.close(lock)
 
-    def seat_and_watch(self):
+    def issue_and_watch(self):
         started = self.clock.monotonic()
         try:
-            brief = os.path.join(self.folder, 'brief.md')
-            write_file(brief, SEAT_BRIEF.format(repository=self.repository) + '\n'
-                       + self.rules())
-            seat = self.start(['start', ROOT, brief, '--agent', 'repo-owner',
-                               '--repository', self.repository, '--parent', 'none', '--detach',
-                               '--timeout', str(self.limits['seconds'] + SEAT_GRACE)])
-            reason = self.reason if seat is None else self.watch(started)
+            session = self.start_issue()
+            reason = self.reason if session is None else self.watch(started)
         except BaseException as err:
             traceback.print_exc()
             reason = f'error: {err!r}'
@@ -1228,23 +1293,49 @@ class Rig:
         for folder in folders.values():
             os.makedirs(folder)
         junior, _module = modules()
+        self.github_file = self.path('github.json')
+        rehearsal = load_file('rehearsal', os.path.join(ROOT, 'script', 'rehearsal'))
+        self.write_github({
+            'repositories': {'o/r': {
+                'labels': ['repo-ledger', 'triaged'],
+                'next': 3,
+                'items': [rehearsal.item(2, 'issue', 'a triaged issue',
+                                         rehearsal.FIELDS.format(scope='o/r#2'), ['triaged'],
+                                         priority='Medium')]}},
+            'members': {'nifeos': ['calef'], 'partsfoundry': ['calef']},
+            'refused': []})
         self.env = {
             'PATH': os.path.join(tmp, 'bin') + os.pathsep + os.environ.get('PATH', os.defpath),
             'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
             'GIT_CEILING_DIRECTORIES': os.path.realpath(tmp),
             'OPENCODE_BIN': junior.STAND_IN, 'CLAUDE_BIN': os.path.join(tmp, 'bin', 'claude'),
             'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'),
-            'AGENT_WORKFLOW_ISSUE_STATUS': 'off', **folders}
+            'AGENT_WORKFLOW_ISSUE_STATUS': 'off', 'REHEARSAL_GITHUB': self.github_file, **folders}
         os.environ.clear()
         os.environ.update(self.env)
         self.store = os.path.join(folders['XDG_DATA_HOME'], 'opencode', 'opencode.db')
         os.makedirs(os.path.dirname(self.store))
         self.sql('create table session_v2 (id text primary key, parent_id text, '
                  + ', '.join(f'tokens_{kind} integer' for kind in TOKEN_KINDS) + ', cost real)')
-        self.pid_file = self.path('seat.pid')
+        self.pid_file = self.path('engineer.pid')
         self.processes = []
         self.recorded = []
         self.canaries = []
+
+    def write_github(self, state):
+        with open(self.github_file, 'w', encoding='utf-8') as f:
+            json.dump(state, f)
+
+    def github_state(self):
+        with open(self.github_file, encoding='utf-8') as f:
+            return json.load(f)
+
+    def set_issues(self, items, **extra):
+        """Set the open issues of `o/r` in the stand-in GitHub's state."""
+        state = self.github_state()
+        state['repositories']['o/r']['items'] = items
+        state.update(extra)
+        self.write_github(state)
 
     def path(self, name):
         return os.path.join(self.tmp, name)
@@ -1270,23 +1361,23 @@ class Rig:
         self.canaries.append(canary)
         return canary
 
-    def ending_seat(self, pulls=MERGED, **extra):
-        """A canary whose seat ends, successfully, once the file `seat.done` exists, over a
-        GitHub where a pull request was merged."""
-        return self.canary({'FAKE_OPENCODE_RUN': self.until(self.path('seat.done')),
+    def ending_engineer(self, pulls=MERGED, **extra):
+        """A canary whose engineer ends, successfully, once the file `engineer.done` exists, over
+        a GitHub where a pull request was merged."""
+        return self.canary({'FAKE_OPENCODE_RUN': self.until(self.path('engineer.done')),
                             'FAKE_OPENCODE_SAY': 'done',
-                            'FAKE_OPENCODE_RUN_DONE': self.path('seat.done'),
+                            'FAKE_OPENCODE_RUN_DONE': self.path('engineer.done'),
                             **self.github(pulls), **extra})
 
     @staticmethod
     def until(path):
-        """A `FAKE_OPENCODE_RUN` that ends when there is a file `path`. The seat waits here, since
-        the stand-in waits only 30 seconds for `FAKE_OPENCODE_RUN_DONE`."""
+        """A `FAKE_OPENCODE_RUN` that ends when there is a file `path`. The session waits here,
+        since the stand-in waits only 30 seconds for `FAKE_OPENCODE_RUN_DONE`."""
         return (f'i=0; while [ ! -e {shlex.quote(path)} ] && [ "$i" -lt 6000 ]; '
                 'do sleep 0.1; i=$((i + 1)); done')
 
     def done(self):
-        with open(self.path('seat.done'), 'w', encoding='utf-8'):
+        with open(self.path('engineer.done'), 'w', encoding='utf-8'):
             pass
 
     def github(self, pulls=MERGED):
@@ -1329,43 +1420,16 @@ else:
         with open(self.path(name), encoding='utf-8') as f:
             return f.read()
 
-    def chain(self, seat_lanes=('lane',), lane=None, junior=None, senior=None, **limits):
-        """A canary whose seat starts the lanes `seat_lanes`, one after another, and waits for
-        each. `lane`, `junior` and `senior` are the environment of those sessions over one that
-        ends well, with its row in the store; `lane` may give one for each name."""
-        worktree = self.path('worktree')
-        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=WAIT_SECONDS)
-        subprocess.run(['git', '-C', worktree, 'remote', 'add', 'origin',
-                        'https://github.com/o/r.git'], check=True, timeout=WAIT_SECONDS)
-        subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
-                        'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
-                        'one'], check=True, timeout=WAIT_SECONDS)
-        row = self.write('row.py', f'''import os, sqlite3
+    def row_script(self):
+        """A script that gives a session its store row, for `FAKE_OPENCODE_RUN`."""
+        return self.write('row.py', f'''import os, sqlite3
 with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
     store.execute('insert or ignore into session_v2 values (?, null, 1, 2, 3, 4, 5, 0.01)',
                   (os.environ['FAKE_OPENCODE_SESSION'],))
 ''')
-        insert = f'"{sys.executable}" -I "{row}"'
-        brief = self.write('lane.md', 'plan-review of o/r#1: take the issue')
-        agent = f'$("{os.path.join(ROOT, "script", "agent_id")}" show "$FAKE_OPENCODE_SESSION" | ' \
-            "awk '$1 == \"agent\" { print $2; exit }')"
-        script = [insert, f'AGENT={agent}']
-        for name in seat_lanes:
-            env = {'FAKE_OPENCODE_RUN': insert, 'FAKE_OPENCODE_SAY': 'done',
-                   **(lane or {}).get(name, {})}
-            if 'FAKE_OPENCODE_ZOMBIE' in env:
-                del env['FAKE_OPENCODE_SAY']
-            words = ' '.join(f'{key}={shlex.quote(value)}' for key, value in env.items())
-            script += [f'OUT=$(env -u FAKE_OPENCODE_SAY {words} "{LAUNCHER}" start "{worktree}" '
-                       f'"{brief}" --agent senior-engineer --parent "$AGENT" --detach '
-                       f'--issue o/r#2)',
-                       f'"{LAUNCHER}" wait "$(echo "$OUT" | awk \'$1 == "session" '
-                       f'{{ print $2 }}\')" --timeout {WAIT_SECONDS} > /dev/null']
-        seat = self.write('seat.sh', '\n'.join(script) + '\n')
-        canary = self.canary(dict(self.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
-        steps = [{'FAKE_OPENCODE_RUN': f'sh "{seat}"'}]
-        steps += [{'FAKE_OPENCODE_RUN': insert, **(junior or {})}] if junior is not None else []
-        steps.append({'FAKE_OPENCODE_RUN': insert, **(senior or {})})
+
+    def stepping(self, canary, steps):
+        """Set the environment of each start of `canary` from `steps`, one per start."""
         start = canary.start
 
         def wrapped(arguments, new=True):
@@ -1378,10 +1442,29 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
             return start(arguments, new)
 
         canary.start = wrapped
+
+    def chain(self, lane=None, junior=None, senior=None, **limits):
+        """A canary whose engineer, then junior and senior, run the environments `lane`, `junior`
+        and `senior` over one that ends well, with its row in the store."""
+        worktree = self.path('worktree')
+        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=WAIT_SECONDS)
+        subprocess.run(['git', '-C', worktree, 'remote', 'add', 'origin',
+                        'https://github.com/o/r.git'], check=True, timeout=WAIT_SECONDS)
+        subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
+                        'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
+                        'one'], check=True, timeout=WAIT_SECONDS)
+        row = self.row_script()
+        insert = f'"{sys.executable}" -I "{row}"'
+        self.write('lane.md', 'plan-review of o/r#1: take the issue')
+        canary = self.canary(dict(self.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
+        steps = [{'FAKE_OPENCODE_RUN': insert, **(lane or {})}]
+        steps += [{'FAKE_OPENCODE_RUN': insert, **(junior or {})}] if junior is not None else []
+        steps.append({'FAKE_OPENCODE_RUN': insert, **(senior or {})})
+        self.stepping(canary, steps)
         return canary
 
     def handing_off(self, junior='true', **keywords):
-        """A chain whose lane mints a junior, claims `o/r#1` for it and hands it off."""
+        """A chain whose engineer mints a junior, claims `o/r#1` for it and hands it off."""
         self.write('body.in', '**Lane:** `lane/x` · **Fleet:** `h` · **Owner:** `$OWNER` '
                    'since 2026-01-01T00:00Z\n\nText.')
         script = self.write('lane.sh', f'''"{sys.executable}" -I "{self.path('row.py')}"
@@ -1392,25 +1475,25 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
 "{LAUNCHER}" hand-off "{self.path('worktree')}" "{self.path('lane.md')}" --pull-request o/r#1 \\
     --session "$(awk '$1 == "session" {{ print $2 }}' "{self.path('mint')}")"
 ''')
-        lane = {'lane': {'FAKE_OPENCODE_RUN': f'sh "{script}"'}}
+        lane = {'FAKE_OPENCODE_RUN': f'sh "{script}"'}
         run = f'"{sys.executable}" -I "{self.path("row.py")}"; cd "{self.tmp}"; {junior}'
         return self.chain(lane=lane, junior={'FAKE_OPENCODE_RUN': run,
                                              'FAKE_OPENCODE_SAY': 'Outcome: done'}, **keywords)
 
     def after_start(self, canary, then):
-        """Run `then(seat)` when the canary has started its seat, before its first reading."""
+        """Run `then(session)` when the canary has started its session, before its first reading."""
         start = canary.start
 
         def wrapped(arguments, new=True):
-            seat = start(arguments, new)
-            if seat is not None:
-                then(seat)
-            return seat
+            session = start(arguments, new)
+            if session is not None:
+                then(session)
+            return session
 
         canary.start = wrapped
 
-    def seated(self):
-        """Whether the newest run has recorded its seat and the seat's stand-in is up."""
+    def session_up(self):
+        """Whether the newest run has recorded its session and the session's stand-in is up."""
         junior, _module = modules()
         folder = newest_run(self.env)
         record = junior.read_state(os.path.join(folder, 'run.json')) if folder else None
@@ -1431,10 +1514,10 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
         self.recorded.append((pid, process_start(pid)))
         return pid
 
-    def long_seat(self, canary, tokens=(1, 2, 3, 4, 5)):
-        """Give the seat its store row once its stand-in is up."""
-        def then(seat):
-            self.row(seat, tokens=tokens)
+    def long_engineer(self, canary, tokens=(1, 2, 3, 4, 5)):
+        """Give the engineer its store row once its stand-in is up."""
+        def then(session):
+            self.row(session, tokens=tokens)
             self.child_pid()
 
         self.after_start(canary, then)
@@ -1525,10 +1608,10 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=WAIT_SECONDS)
         canaries = [canary for canary in self.canaries if canary.folder is not None]
-        seats = []
+        launched = []
         for canary in canaries:
             record = junior.read_state(os.path.join(canary.folder, 'run.json')) or {}
-            seats += [(entry['pid'], entry['start']) for entry in record.get('launched', [])]
+            launched += [(entry['pid'], entry['start']) for entry in record.get('launched', [])]
         signaled = set()
 
         def end(found):
@@ -1541,8 +1624,8 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
                         os.kill(pid, signal.SIGTERM)
             wait_for(lambda: not any(process_start(pid) == start for pid, start in found))
 
-        # the seats first, since each stops its own lanes
-        end(seats)
+        # the launchers first, since each stops its own sessions
+        end(launched)
         for canary in canaries:
             for session in canary.held():
                 self.launcher_of(canary, session)
@@ -1612,41 +1695,22 @@ def check_sessions(rig, expect):
     brief = rig.path('lane.md')
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('plan-review of o/r#1: take the issue')
-    lane_pid = rig.path('lane.pid')
-    seat_script = rig.path('seat.sh')
-    agent_id = os.path.join(ROOT, 'script', 'agent_id')
-    with open(seat_script, 'w', encoding='utf-8') as f:
-        f.write(f'AGENT=$("{agent_id}" show "$FAKE_OPENCODE_SESSION" | '
-                "awk '$1 == \"agent\" { print $2; exit }')\n"
-                'env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_RUN_DONE '
-                f'FAKE_OPENCODE_PID_FILE="{lane_pid}" "{LAUNCHER}" start "{rig.tmp}" "{brief}" '
-                '--agent senior-engineer --parent "$AGENT" --detach --issue o/r#2 '
-                f'> "{rig.path("lane.out")}" 2>&1\n'
-                f'touch "{rig.path("seat.done")}"\n')
-    canary = rig.canary({'FAKE_OPENCODE_RUN': f'sh "{seat_script}"',
-                         'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')},
-                        sessions=1, pace=300)
+    canary = rig.canary(sessions=1, pace=300)
     found = {}
 
-    def then(seat):
-        found['seat_child'] = rig.child_pid()
-        found['lane_child'] = rig.child_pid(lane_pid)
-        rig.row(seat)
-        for session in canary.sessions():
-            found.setdefault('launchers', []).append(rig.launcher_of(canary, session))
-            if session != seat:
-                rig.row(session)
+    def then(engineer):
+        found['engineer'] = engineer
+        found['engineer_child'] = rig.child_pid()
+        rig.row(engineer)
+        rig.review(canary, review_result(), wait=rig.path('never'))
 
     rig.after_start(canary, then)
     code, out, _err = quiet(canary.run)
-    expect(3, 'the lane passes the limit', (code, first(out)),
+    expect(3, 'the review passes the limit', (code, first(out)),
            (1, 'canary failed: sessions 2 over 1'))
-    children = [found.get('seat_child'), found.get('lane_child')]
-    expect(3, 'both stand-ins had children', None in children, False)
-    expect(3, 'the children are gone',
-           [junior.gone(pid) for pid in children if pid is not None], [True, True])
-    expect(3, 'seat and lane are gone', (len(found.get('launchers', [])), canary.held()),
-           (2, []))
+    expect(3, 'the engineer is not held', found.get('engineer') in canary.held(), False)
+    expect(3, 'the engineer had a child', found.get('engineer_child') is not None, True)
+    expect(3, 'the child is gone', junior.gone(found.get('engineer_child')), True)
 
     canary = rig.canary(sessions=1)
     os.makedirs(canary_folder(rig.env), exist_ok=True)
@@ -1667,9 +1731,9 @@ def check_tokens(rig, expect):
     """Cases 5 and 6."""
     canary = rig.canary(flash_tokens=100, pace=300)
 
-    def then(seat):
-        rig.row(seat)
-        rig.row('ses_sub', parent=seat)
+    def then(session):
+        rig.row(session)
+        rig.row('ses_sub', parent=session)
         rig.row('ses_sub_sub', parent='ses_sub', tokens=(500, 0, 0, 0, 0))
         rig.row('ses_other', tokens=(900000, 0, 0, 0, 0))
         rig.child_pid()
@@ -1678,13 +1742,13 @@ def check_tokens(rig, expect):
     code, out, _err = quiet(canary.run)
     expect(5, 'a subagent two levels down passes the limit', (code, first(out)),
            (1, 'canary failed: flash tokens 530 over 100'))
-    expect(5, 'the seat is gone', canary.held(), [])
+    expect(5, 'the session is gone', canary.held(), [])
 
     def priced(cost):
-        def then(seat):
-            rig.row(seat)
-            rig.row(f'{seat}_sub', parent=seat)
-            rig.row(f'{seat}_sub_sub', parent=f'{seat}_sub', cost=cost)
+        def then(session):
+            rig.row(session)
+            rig.row(f'{session}_sub', parent=session)
+            rig.row(f'{session}_sub_sub', parent=f'{session}_sub', cost=cost)
             rig.child_pid()
 
         os.remove(rig.pid_file)
@@ -1736,8 +1800,8 @@ def check_opus(rig, expect):
     check_logs(rig, expect)
     canary = rig.canary(opus_tokens=100, pace=300)
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.child_pid()
         rig.review(canary, review_result(400))
 
@@ -1745,12 +1809,12 @@ def check_opus(rig, expect):
     code, out, _err = quiet(canary.run)
     expect(6, 'a review passes the limit', (code, first(out)),
            (1, 'canary failed: opus tokens 400 over 100'))
-    expect(6, 'the seat is gone', canary.held(), [])
+    expect(6, 'the session is gone', canary.held(), [])
 
     canary = rig.canary(opus_sessions=1, pace=300)
 
-    def two(seat):
-        rig.row(seat)
+    def two(session):
+        rig.row(session)
         rig.review(canary, review_result())
         rig.review(canary, review_result())
 
@@ -1769,8 +1833,8 @@ def check_time(rig, expect):
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('plan-review of o/r#2: another lane')
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.child_pid()
         rig.review(canary, review_result(40))
         found['running'] = rig.review(canary, review_result(), wait=rig.path('never'))
@@ -1793,7 +1857,7 @@ def check_time(rig, expect):
             sum(line.startswith('review ') and line.endswith(' tokens 40') for line in lines),
             f'still runs {review}' in lines, process.poll()),
            (True, 1, True, None))
-    expect(7, 'the seat is gone', canary.launched[0]['session'] in canary.held(), False)
+    expect(7, 'the session is gone', canary.launched[0]['session'] in canary.held(), False)
     session, pid, start = found['second']
     expect(8, 'a launcher the canary did not start survives',
            (process_start(pid) == start, f'still runs {session}' in lines), (True, True))
@@ -1827,7 +1891,7 @@ def check_isolation(rig, expect):
     module.require_open(module.default_state_path(rig.env))
     before = folder_files(rig.env)
     canary = rig.canary(pace=300)
-    rig.long_seat(canary)
+    rig.long_engineer(canary)
     quiet(canary.run)
     brief = rig.path('after.md')
     with open(brief, 'w', encoding='utf-8') as f:
@@ -1846,33 +1910,33 @@ def check_isolation(rig, expect):
 def check_unreadable(rig, expect):
     """Case 11."""
     canary = rig.canary(unreadable=150, pace=300)
-    rig.after_start(canary, lambda seat: rig.child_pid())
+    rig.after_start(canary, lambda session: rig.child_pid())
     code, out, _err = quiet(canary.run)
     expect(11, 'a count that stays unreadable', (code, first(out)),
            (1, 'canary failed: cannot read flash tokens'))
 
-    canary = rig.ending_seat()
+    canary = rig.ending_engineer()
     canary.unreadable = 3
-    read, calls, seats = canary.read, [], []
+    read, calls, started = canary.read, [], []
 
     def recovering():
         calls.append(None)
         if len(calls) == 3:
-            rig.row(seats[0])
+            rig.row(started[0])
         if len(calls) == 6:
             rig.done()
         return read()
 
     canary.read = recovering
-    rig.after_start(canary, seats.append)
+    rig.after_start(canary, started.append)
     code, out, _err = quiet(canary.run)
     expect(11, 'a count that recovers in time', (code, first(out)), (0, 'canary ended'))
 
-    os.remove(rig.path('seat.done'))
+    os.remove(rig.path('engineer.done'))
     canary = rig.canary(unreadable=150, pace=300)
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.child_pid()
         rig.review(canary, '')
 
@@ -1885,9 +1949,9 @@ def check_unreadable(rig, expect):
 def check_killed(rig, expect):
     """Case 12."""
     canary = rig.canary()
-    rig.long_seat(canary)
+    rig.long_engineer(canary)
     child = rig.fork(canary)
-    expect(12, 'the child seats', wait_for(rig.seated), True)
+    expect(12, 'the child starts', wait_for(rig.session_up), True)
     canary.attach(newest_run(rig.env))
     session = next(iter(canary.held()), None)
     pid, start = rig.launcher_of(canary, session)
@@ -1895,17 +1959,17 @@ def check_killed(rig, expect):
     rig.reap(child)
     code, out, _err = quiet(lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])},
                                             pid=100))
-    expect(12, 'stop stops the seat of a killed canary',
+    expect(12, 'stop stops the session of a killed canary',
            (code, out, start is not None and process_start(pid) != start),
            (0, f'stopped {session}\n', True))
 
 
 def check_ends(rig, expect):
     """Case 13."""
-    canary = rig.ending_seat()
+    canary = rig.ending_engineer()
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.done()
 
     rig.after_start(canary, then)
@@ -1917,29 +1981,30 @@ def check_ends(rig, expect):
               'flash tokens 15 of 1000000 input=1 output=2 reasoning=3 cache_read=4 cache_write=5',
               'flash dollars 0.01 of 100.00',
               'opus tokens 0 of 1000000, 0 reviews counted, 0 without a count',
-              f'session {session} repo-owner {junior.role_model("repo-owner")} tokens 15',
+              f'session {session} senior-engineer {junior.role_model("senior-engineer")} tokens 15',
               'pull request o/r#1 MERGED']
-    expect(13, 'a seat that ends inside the limits',
+    expect(13, 'an engineer that ends inside the limits',
            (code, [line for line in wanted if line not in lines]), (0, []))
     with open(os.path.join(canary.folder, 'report.txt'), encoding='utf-8') as f:
         expect(13, 'the report is written', f.read(), out)
 
-    os.remove(rig.path('seat.done'))
-    canary = rig.canary({'FAKE_OPENCODE_RUN': rig.until(rig.path('seat.done')),
+    os.remove(rig.path('engineer.done'))
+    canary = rig.canary({'FAKE_OPENCODE_RUN': rig.until(rig.path('engineer.done')),
                          'FAKE_OPENCODE_ZOMBIE': '0.1',
-                         'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')})
+                         'FAKE_OPENCODE_RUN_DONE': rig.path('engineer.done')})
     rig.after_start(canary, then)
     code, out, _err = quiet(canary.run)
-    expect(13, 'a seat that exits 3', (code, first(out)), (1, 'canary failed: seat exit 3'))
+    expect(13, 'the engineer exits 3', (code, first(out)),
+           (1, 'canary failed: senior-engineer exit 3'))
 
-    os.remove(rig.path('seat.done'))
-    canary = rig.ending_seat()
+    os.remove(rig.path('engineer.done'))
+    canary = rig.ending_engineer()
     canary.limits['opus_tokens'] = 100
     go = rig.path('review.go')
     review = []
 
-    def late(seat):
-        rig.row(seat)
+    def late(session):
+        rig.row(session)
         review.append(rig.review(canary, review_result(400), wait=go))
         rig.done()
 
@@ -1957,11 +2022,11 @@ def check_ends(rig, expect):
     expect(13, 'the last reading alone passes the limit', (code, first(out)),
            (1, 'canary failed: opus tokens 400 over 100'))
 
-    os.remove(rig.path('seat.done'))
-    canary = rig.ending_seat()
-    rig.after_start(canary, lambda seat: rig.done())
+    os.remove(rig.path('engineer.done'))
+    canary = rig.ending_engineer()
+    rig.after_start(canary, lambda session: rig.done())
     code, out, _err = quiet(canary.run)
-    expect(13, 'a seat with no row in the store', (code, first(out)),
+    expect(13, 'an engineer with no row in the store', (code, first(out)),
            (1, 'canary failed: cannot read flash tokens'))
 
 
@@ -1984,7 +2049,7 @@ def check_guard(rig, expect):
 def check_signal(rig, expect):
     """Case 16."""
     canary = rig.canary()
-    rig.long_seat(canary)
+    rig.long_engineer(canary)
     stop = canary.stop
 
     def slow_stop():
@@ -1995,7 +2060,7 @@ def check_signal(rig, expect):
 
     canary.stop = slow_stop
     child = rig.fork(canary)
-    expect(16, 'the child seats', wait_for(rig.seated), True)
+    expect(16, 'the child starts', wait_for(rig.session_up), True)
     canary.attach(newest_run(rig.env))
     pid, start = rig.launcher_of(canary, next(iter(canary.held()), None))
     os.kill(child, signal.SIGTERM)
@@ -2014,9 +2079,9 @@ def check_signal(rig, expect):
 def check_person(rig, expect):
     """Case 17."""
     canary = rig.canary()
-    rig.long_seat(canary)
+    rig.long_engineer(canary)
     child = rig.fork(canary)
-    expect(17, 'the child seats', wait_for(rig.seated), True)
+    expect(17, 'the child starts', wait_for(rig.session_up), True)
     canary.attach(newest_run(rig.env))
     stopped, _out, _err = quiet(
         lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
@@ -2069,10 +2134,10 @@ def check_damaged(rig, expect):
     canary = rig.canary(pace=300)
     found = []
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.child_pid()
-        found.append(rig.launcher_of(canary, seat))
+        found.append(rig.launcher_of(canary, session))
         with open(canary.state_path(), 'w', encoding='utf-8') as f:
             f.write('{')
 
@@ -2095,18 +2160,18 @@ def check_terminal(rig, expect):
         canary = rig.canary()
         before = newest_run(rig.env)
         child = rig.fork(canary, group=True)
-        seat_lock = []
+        session_lock = []
 
-        def seat_locked():
+        def session_locked():
             folder = newest_run(rig.env)
             if folder == before:
                 return False
             canary.attach(folder)
-            seat_lock.extend(canary.sessions())
-            return bool(seat_lock)
+            session_lock.extend(canary.sessions())
+            return bool(session_lock)
 
         deadline = time.monotonic() + WAIT_SECONDS
-        while not seat_locked() and time.monotonic() < deadline:
+        while not session_locked() and time.monotonic() < deadline:
             time.sleep(0.001)
         with contextlib.suppress(ProcessLookupError):
             os.killpg(child, signal.SIGINT)
@@ -2114,16 +2179,16 @@ def check_terminal(rig, expect):
         with open(rig.path('child.out'), encoding='utf-8') as f:
             out = f.read()
         expect(21, f'SIGINT to the group, try {attempt + 1}',
-               (bool(seat_lock), code, first(out), canary.held()),
+               (bool(session_lock), code, first(out), canary.held()),
                (True, 1, 'canary failed: signal SIGINT', []))
 
 
 def check_second_run(rig, expect):
     """Case 22."""
     canary = rig.canary()
-    rig.long_seat(canary)
+    rig.long_engineer(canary)
     child = rig.fork(canary)
-    expect(22, 'the child seats', wait_for(rig.seated), True)
+    expect(22, 'the child starts', wait_for(rig.session_up), True)
     canary.attach(newest_run(rig.env))
     session = next(iter(canary.held()), None)
     rig.launcher_of(canary, session)
@@ -2131,16 +2196,16 @@ def check_second_run(rig, expect):
     rig.reap(child)
     folders = sorted(os.listdir(canary_folder(rig.env)))
     code, _out, err = quiet(rig.canary().run)
-    expect(22, 'a second run beside the first seat',
+    expect(22, 'a second run beside the first session',
            (code, err, sorted(os.listdir(canary_folder(rig.env)))),
            (2, f'canary: an earlier canary left {session} running; use script/canary stop\n',
             folders))
     stopped, _out, _err = quiet(
         lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
-    after = rig.ending_seat()
+    after = rig.ending_engineer()
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         rig.done()
 
     rig.after_start(after, then)
@@ -2207,11 +2272,11 @@ def check_commit(rig, expect):
           f'commit {head} with uncommitted changes')
     check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
 
-    canary = rig.ending_seat()
+    canary = rig.ending_engineer()
     canary.checkout = checkout
 
-    def then(seat):
-        rig.row(seat)
+    def then(session):
+        rig.row(session)
         git('commit', '-q', '--allow-empty', '-m', 'two')
         rig.done()
 
@@ -2315,7 +2380,7 @@ def check_chain(rig, expect):
     code, lines, sessions = run_of(canary)
     expect(25, 'the chain ends with a merge',
            (code, lines[0], 'pull request o/r#1 MERGED' in lines, len(sessions),
-            len(canary.launched)), (0, 'canary ended', True, 4, 3))
+            len(canary.launched)), (0, 'canary ended', True, 3, 3))
     if len(canary.launched) != 3:
         return
     before, after = rig.read('body'), rig.read('edited')
@@ -2339,13 +2404,13 @@ def check_chain(rig, expect):
 def check_waited(rig, expect):
     """Case 26."""
     def lane(pull_request):
-        return {'lane': {'FAKE_OPENCODE_SAY':
-                         f'WAITING final-review on {pull_request}\\nI wait for it.'}}
+        return {'FAKE_OPENCODE_SAY':
+                f'WAITING final-review on {pull_request}\\nI wait for it.'}
 
     canary = rig.chain(lane=lane('o/r#1'))
     code, lines, sessions = run_of(canary)
     expect(26, 'a waited review gets a senior',
-           (code, lines[0], len(sessions), len(canary.launched)), (0, 'canary ended', 3, 2))
+           (code, lines[0], len(sessions), len(canary.launched)), (0, 'canary ended', 2, 2))
     brief = rig.read(os.path.join(canary.folder, 'return-1.md'))
     expect(26, 'its brief', brief, '\n'.join((
         WAITED_BRIEF.format(pull_request='o/r#1', kind='final'),
@@ -2353,16 +2418,15 @@ def check_waited(rig, expect):
     expect(26, 'it names the checkout', f'at {ROOT}. Run every script' in brief, True)
 
     chain_case(rig, expect, 26, 'another repository', 'chain', None, 1, lane=lane('o/s#1'))
-    chain_case(rig, expect, 26, 'the session limit', 'chain', 'sessions 3 over 2', 1,
-               lane=lane('o/r#1'), sessions=2)
+    chain_case(rig, expect, 26, 'the session limit', 'chain', 'sessions 2 over 1', 1,
+               lane=lane('o/r#1'), sessions=1)
 
 
 def check_host_refusals(rig, expect):
     """Case 27."""
     junior, _module = modules()
     exits = {'FAKE_OPENCODE_ZOMBIE': '0.1'}
-    waits = {'lane': {'FAKE_OPENCODE_SAY': 'WAITING plan-review on o/r#1'}}
-    two = {'seat_lanes': ('one', 'two')}
+    waits = {'FAKE_OPENCODE_SAY': 'WAITING plan-review on o/r#1'}
 
     def rewrite(canary, session=None, text=None, **changes):
         session = session or canary.launched[-1]['session']
@@ -2371,25 +2435,17 @@ def check_host_refusals(rig, expect):
                   if text is None else text)
         return session
 
-    def lane_of(canary):
-        return next(session for session in canary.sessions() if junior.read_state(
-            canary.session_file(session, '.json')).get('issue'))
-
     def hand_off(canary, text):
         rig.write(canary.session_file('ses_bad', junior.HAND_OFF), text)
 
     case = functools.partial(chain_case, rig, expect, 27)
 
     case('a returning senior exits 3', 'handing_off', 'senior-engineer exit 3', 3, senior=exits)
-    case('a seat lane exits 3', 'chain', 'senior-engineer exit 3', 1, lane={'lane': exits})
+    case('the engineer exits 3', 'chain', 'senior-engineer exit 3', 1, lane=exits)
     case('a senior is gone', 'chain', 'senior-engineer launcher gone', 2, 2,
          lambda c: rewrite(c, status='running', exit=None), lane=waits)
-    case('a seat lane is gone', 'chain', 'senior-engineer launcher gone', 1, 1,
-         lambda c: rewrite(c, lane_of(c), status='running', exit=None), **two)
-    case('the seat state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
+    case("the engineer's state is damaged", 'chain', 'cannot read the state of {session}', 1, 1,
          lambda c: rewrite(c, text='{'))
-    case('a lane state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
-         lambda c: rewrite(c, lane_of(c), '{'), **two)
     case('a damaged hand-off', 'chain', 'cannot read the hand-off of ses_bad', 1, 1,
          lambda c: hand_off(c, '{'))
     case('a hand-off elsewhere', 'chain', 'o/s#1 is not in o/r', 1, 1,
@@ -2452,14 +2508,14 @@ def check_host_refusals(rig, expect):
 def check_outcome(rig, expect):
     """Case 28."""
     def run(pulls, **limits):
-        for name in ('seat.done', 'calls'):
+        for name in ('engineer.done', 'calls'):
             rig.write(name, '')
             os.remove(rig.path(name))
-        canary = rig.ending_seat(pulls)
+        canary = rig.ending_engineer(pulls)
         canary.limits.update(limits)
 
-        def then(seat):
-            rig.row(seat)
+        def then(session):
+            rig.row(session)
             rig.done()
 
         rig.after_start(canary, then)
@@ -2547,6 +2603,70 @@ def check_record(rig, expect):
         stable.run_gh = saved
 
 
+def check_issue(rig, expect):
+    """Case 30."""
+    junior, _module = modules()
+    rehearsal = load_file('rehearsal', os.path.join(ROOT, 'script', 'rehearsal'))
+    row = rig.row_script()
+    insert = f'"{sys.executable}" -I "{row}"'
+
+    def issue(number, labels, created='2026-12-22T00:00:00Z'):
+        return rehearsal.item(number, 'issue', 'an issue',
+                              rehearsal.FIELDS.format(scope=f'o/r#{number}'),
+                              list(labels), created=created, priority='Medium')
+
+    def roles(canary):
+        return [junior.state_role(junior.read_state(canary.session_file(
+            entry['session'], '.json'))) for entry in canary.launched]
+
+    def run(steps, **limits):
+        canary = rig.canary(dict(rig.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
+        rig.stepping(canary, steps)
+        code, lines, _sessions = run_of(canary)
+        return canary, code, lines
+
+    rig.set_issues([issue(2, [])])
+    canary, code, lines = run([
+        {'FAKE_OPENCODE_RUN': f'{insert}; gh issue edit 2 -R o/r --add-label triaged'},
+        {'FAKE_OPENCODE_RUN': insert}])
+    expect(30, 'an untriaged seed that the triager labels',
+           (code, lines[0], len(canary.launched), roles(canary)),
+           (0, 'canary ended', 2, ['issue-triager', 'senior-engineer']))
+
+    rig.set_issues([issue(2, [])])
+    canary, code, lines = run([{'FAKE_OPENCODE_RUN': insert,
+                                'FAKE_OPENCODE_ZOMBIE': '0.1'}])
+    expect(30, 'a triager that exits 3', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: issue-triager exit 3', 1))
+
+    rig.set_issues([issue(2, [])])
+    canary, code, lines = run([{'FAKE_OPENCODE_RUN': insert}])
+    expect(30, 'a triager that sets no label', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: issue not triaged', 1))
+
+    rig.set_issues([])
+    canary, code, lines = run([])
+    expect(30, 'no open issue', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: no open issue', 0))
+
+    rig.set_issues([
+        issue(1, ['repo-ledger', 'triaged'], created='2026-12-01T00:00:00Z'),
+        issue(2, ['outbound-pending', 'triaged'], created='2026-12-01T00:00:00Z'),
+        issue(9, ['triaged'], created='2026-12-10T00:00:00Z'),
+        issue(10, ['triaged'], created='2026-12-11T00:00:00Z')])
+    canary, code, lines = run([{'FAKE_OPENCODE_RUN': insert}])
+    with open(os.path.join(canary.folder, 'brief.md'), encoding='utf-8') as f:
+        brief = f.read()
+    expect(30, 'the first kept ready issue is the seed',
+           (code, lines[0], len(canary.launched), 'o/r#9' in brief, 'o/r#10' in brief),
+           (0, 'canary ended', 1, True, False))
+
+    rig.set_issues([issue(2, ['triaged'])], fail_issue_list=True)
+    canary, code, lines = run([])
+    expect(30, 'an issue list that cannot be read', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: cannot read the issues of o/r', 0))
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     global START_SECONDS, GH_SECONDS
@@ -2565,7 +2685,8 @@ def selftest():
               check_reused, check_isolation, check_unreadable, check_killed, check_ends,
               check_guard, check_signal, check_person, check_busy, check_no_session,
               check_damaged, check_terminal, check_second_run, check_commit, check_settings,
-              check_chain, check_waited, check_host_refusals, check_outcome, check_record)
+              check_chain, check_waited, check_host_refusals, check_outcome, check_record,
+              check_issue)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))
@@ -2573,53 +2694,76 @@ def selftest():
             fleet_owner = load_file('fleet_owner',
                                     os.path.join(ROOT, 'script', 'fleet_owner.py'))
             fleet = fleet_owner.local_fleet()
-            nodes = ','.join('{"number":%d,"body":"","labels":{"nodes":[]}}' % number
-                             for number in range(1, 30))
-            issues_json = '[{"data":{"repository":{"issues":{"nodes":[%s]}}}}]' % nodes
-            gh = (f'#!/bin/sh\nprintf "%s" "$*" | tr "\\n" " " >> "{calls}"; '
-                  f'echo >> "{calls}"\n'
-                  'if [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
-                  '  printf \'%s\\n\' \'{"private": false}\'\n'
-                  '  exit 0\n'
-                  'fi\n'
-                  'if [ "$1" = api ] && [ "$2" = graphql ] && [ "$3" = --paginate ] '
-                  '&& [ "$4" = --slurp ]; then\n'
-                  f'  printf \'%s\\n\' {shlex.quote(issues_json)}\n'
-                  '  exit 0\n'
-                  'fi\n'
-                  'if [ "$1" = api ] && [ "$2" = graphql ]; then\n'
-                  '  printf \'%s\\n\' \'{"data":{"repository":{"pullRequest":{"state":"OPEN",'
-                  '"isDraft":true,"isCrossRepository":false,"body":"Security: no\\n",'
-                  '"lastEditedAt":null,"createdAt":"2026-01-01T00:00:00Z",'
-                  '"author":{"__typename":"User","login":"member"},'
-                  '"labels":{"totalCount":0,"nodes":[]},"files":{"totalCount":0,"nodes":[]},'
-                  '"closingIssuesReferences":{"totalCount":0,"nodes":[]},'
-                  '"comments":{"nodes":[]},"reviews":{"nodes":[]},'
-                  '"headRefOid":"0000000000000000000000000000000000000000",'
-                  '"changedFiles":0}}}}\'\n'
-                  '  exit 0\n'
-                  'fi\n'
-                  'if [ "$1" = api ] && [ "$2" = "-X" ] && [ "$3" = POST ]; then\n'
-                  '  case "$4" in\n'
-                  '    repos/o/r/issues/*/comments) printf \'{}\\n\'; exit 0;;\n'
-                  '  esac\n'
-                  'fi\n'
-                  'if [ "$1" = api ] && [ "$2" = "--paginate" ] && [ "$4" = "--jq" ] '
-                  '&& [ "$5" = ".[].login" ]; then\n'
-                  '  case "$3" in\n'
-                  '    orgs/*/members\\?per_page=100) printf \'member\\n\'; exit 0;;\n'
-                  '  esac\n'
-                  'fi\n'
-                  'if [ "$1" = api ] && [ "$2" = "--paginate" ] && [ "$3" = "--slurp" ]; then\n'
-                  '  case "$4" in\n'
-                  '    repos/o/r/issues/*/comments\\?per_page=100)\n'
-                  '      N=${4#repos/o/r/issues/}\n'
-                  '      N=${N%%/*}\n'
-                  f'      printf \'[[{{"id":1,"body":"<!-- fleet-claim: kind=issue target=o/r#%s fleet={fleet} -->","created_at":"%s","user":{{"login":"member","type":"User"}}}}]]\\n\' "$N" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"\n'
-                  '      exit 0;;\n'
-                  '  esac\n'
-                  'fi\n'
-                  '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
+            fixture = os.path.join(ROOT, 'script', 'fixtures', 'rehearsal', 'gh')
+            pull_request = json.dumps({'data': {'repository': {'pullRequest': {
+                'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': 'Security: no\n', 'lastEditedAt': None,
+                'createdAt': '2026-01-01T00:00:00Z',
+                'author': {'__typename': 'User', 'login': 'member'},
+                'labels': {'totalCount': 0, 'nodes': []},
+                'files': {'totalCount': 0, 'nodes': []},
+                'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+                'comments': {'nodes': []}, 'reviews': {'nodes': []},
+                'headRefOid': '0' * 40, 'changedFiles': 0}}}})
+            gh = f'''#!{sys.executable}
+import datetime, json, os, sys
+args = sys.argv[1:]
+with open({calls!r}, 'a', encoding='utf-8') as f:
+    f.write(' '.join(args).replace('\\n', ' ') + '\\n')
+
+
+def option(name):
+    if name not in args or args.index(name) + 1 >= len(args):
+        return None
+    return args[args.index(name) + 1]
+
+
+if args[:2] in (['pr', 'view'], ['pr', 'edit']) or (
+        args[:2] == ['pr', 'list'] and args[-2:] == ['--json', 'number,state,createdAt']):
+    fake = os.environ.get('FAKE_GH')
+    if not fake:
+        sys.exit(1)
+    os.execvp('sh', ['sh', fake, *args])
+
+if args[:2] == ['issue', 'list'] and option('-R') == 'o/r' and (
+        option('--json') == 'number,labels,createdAt'):
+    try:
+        with open(os.environ['REHEARSAL_GITHUB'], encoding='utf-8') as f:
+            state = json.load(f)
+    except (OSError, ValueError, TypeError):
+        sys.exit(1)
+    if state.get('fail_issue_list'):
+        sys.exit(1)
+    repo = state['repositories']['o/r']
+    print(json.dumps([{{'number': one['number'],
+                        'labels': [{{'name': label}} for label in one['labels']],
+                        'createdAt': one['created_at']}}
+                       for one in repo['items']
+                       if one['kind'] == 'issue' and one['state'] == 'OPEN']))
+    sys.exit(0)
+
+if args[:2] == ['api', 'graphql'] and any(
+        word.startswith('query=query($owner:String!,$name:String!,$number:Int!)'
+                        '{{repository(owner:$owner,name:$name){{pullRequest(number:$number)'
+                        '{{state isDraft') for word in args):
+    print({pull_request!r})
+    sys.exit(0)
+
+if args[:3] == ['api', '--paginate', '--slurp'] and args[3:4] in (
+        ['repos/o/r/issues/1/comments'], ['repos/o/r/issues/1/comments?per_page=100']):
+    moment = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    print(json.dumps([[{{'id': 1,
+                        'body': '<!-- fleet-claim: kind=issue target=o/r#1 fleet={fleet} -->',
+                        'created_at': moment,
+                        'user': {{'login': 'member', 'type': 'User'}}}}]]))
+    sys.exit(0)
+
+if args[:4] == ['api', '-X', 'POST', 'repos/o/r/issues/1/comments']:
+    print('{{}}')
+    sys.exit(0)
+
+os.execv({fixture!r}, [{fixture!r}, *args])
+'''
             for name, text in (('gh', gh),
                                ('claude', FAKE_CLAUDE)):
                 with open(os.path.join(tmp, 'bin', name), 'w', encoding='utf-8') as f:
@@ -2645,12 +2789,25 @@ def selftest():
             expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
                 if not re.match(
                     r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)'
+                    r'|issue list -R o/r --state open --limit 100 --json '
+                    r'number,labels,createdAt$'
+                    r'|issue list -R o/r --state open --json '
+                    r'number,body,blockedBy,author,labels --limit 1000$'
+                    r'|issue edit [0-9]+ -R o/r --add-label [a-z-]+$'
                     r'|api repos/o/r$'
-                    r'|api graphql -f owner=o -f name=r -F number=[0-9]+ -f query=query\(\$owner:String!.*$'
+                    r'|api repos/o/r/issues/[0-9]+( --jq .*)?$'
+                    r'|api repos/o/r/issues/[0-9]+/timeline\?per_page=100&page=1'
+                    r'( --jq .*)?$'
+                    r'|api repos/o/r/pulls/[0-9]+$'
+                    r'|api graphql -f owner=o -f name=r -F number=[0-9]+ -f query= *'
+                    r'query\(\$owner:String!.*$'
                     r'|api -X POST repos/o/r/issues/[0-9]+/comments -f body=Model choice for '
                     r'[a-z-]+: .* ran\.$'
+                    r'|api -X POST repos/o/r/issues/[0-9]+/comments -f body=Fleet .* claims the '
+                    r'issue .o/r#[0-9]+. for [0-9]+ minutes\..*$'
                     r'|api --paginate orgs/[^/]+/members\?per_page=100 --jq \.\[\]\.login$'
-                    r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments\?per_page=100$'
+                    r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments'
+                    r'(\?per_page=100)?$'
                     r'|api graphql --paginate --slurp -f owner=o -f name=r -f query='
                     r'query\(\$owner: String!, \$name: String!, \$endCursor: String\) \{.*$',
                     line)], [])

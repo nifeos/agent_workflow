@@ -4,7 +4,7 @@ The maintainers of nifeos/agent_workflow.
 
 ### Driver
 
-A live canary needs one small issue that an owner can triage and a lane can carry to a merge.
+A live canary needs one small issue that triage can accept and a lane can carry to a merge.
 
 ### Scope
 
