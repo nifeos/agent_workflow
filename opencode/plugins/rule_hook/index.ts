@@ -14,6 +14,9 @@
 // the child's session id from the result so the hook binds it. Nothing here decides an ID: the
 // hook and `script/agent_id` own the ledger.
 //
+// It also reads the time-limit warning marker on each context event and adds the warning to the
+// named session's messages, counting down the minutes left from its `at` (README, "Heavy commands").
+//
 // Provisional name, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 //
 // BUGS. It sees only the `shell`, `bash` and `subagent` tools, and the hook's own BUGS apply. It is
@@ -24,9 +27,11 @@
 // root row for a session whose parent it cannot name, and binds a child by its first message alone.
 // The token-ceiling warning reaches only the session that the launcher named, not a subagent below
 // it.
+// The time-limit warning reaches only the session the launcher named, not a subagent below it.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -116,9 +121,42 @@ function childSessionID(result: any): string | undefined {
   return undefined;
 }
 
+function timeLimitWarning(sessionID: string): string | undefined {
+  const cache = process.env.XDG_CACHE_HOME || join(process.env.HOME || homedir(), ".cache");
+  const markerPath = join(cache, "agent_workflow", "opencode", "sessions",
+    `${sessionID}.limit-warning`);
+  let marker: any;
+  try {
+    marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (marker === null || typeof marker !== "object" || Array.isArray(marker)) return undefined;
+  if (marker.session !== sessionID) return undefined;
+  if (!Number.isInteger(marker.minutes) || marker.minutes <= 0) return undefined;
+  if (typeof marker.at !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(marker.at) ||
+      Number.isNaN(Date.parse(marker.at))) return undefined;
+  const left = Math.max(1, marker.minutes -
+    Math.floor(Math.max(0, (Date.now() - Date.parse(marker.at)) / 1000) / 60));
+  const unit = left === 1 ? "minute" : "minutes";
+  return `This run reaches its time limit in about ${left} ${unit}. ` +
+    "Push what you have committed and report where you stand.";
+}
+
 export default {
   id: "rule_hook",
   async setup(ctx: any) {
+    ctx.session.hook("context", (event: any) => {
+      if (!Array.isArray(event.messages)) return;
+      const warning = timeLimitWarning(event.sessionID);
+      if (warning === undefined) return;
+      event.messages = [
+        ...event.messages,
+        { role: "user", content: [{ type: "text", text: warning }] },
+      ];
+    });
+
     ctx.tool.hook("execute.before", async (e: any) => {
       if (!isShell(e.tool) && !isSubagent(e.tool)) return;
       const extras = await sessionFacts(ctx, e.sessionID);

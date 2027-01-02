@@ -2,24 +2,25 @@
 // context opencode gives it. It holds no rule of its own: it prints what the plugin did.
 //
 //     driver.mjs <plugin path> <directory> <JSON list of [tool, input] pairs>
-//                [JSON list of {sessionID, messages} context events]
+//                [<JSON list of {sessionID, messages} context events>]
 //
 // A pair may have a third field, the agent that makes the call; without it the agent is `lane`.
 //
 // For each pair it runs the plugin's `execute.before` and prints one JSON object: `tool`, `ok`, the
 // input afterwards, and the message when the call was refused.
 //
-// After the pairs, for each context event it runs the plugin's context hook and prints one JSON
-// object: `context`, `sessionID`, the messages afterwards, and the message when the hook threw.
+// After the pairs, for each context event it calls every handler registered with
+// `ctx.session.hook("context", ...)` in order and prints one JSON object: `context`, `sessionID`,
+// the messages afterwards, `original` (the messages before), and `error` when a handler threw.
 //
 // Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
 
 import { pathToFileURL } from "node:url";
 
-const [pluginPath, directory, pairs, contextEvents] = process.argv.slice(2);
+const [pluginPath, directory, pairs, contexts] = process.argv.slice(2);
 const plugin = (await import(pathToFileURL(pluginPath).href)).default;
 const hooks = {};
-const sessionHooks = {};
+const contextHooks = [];
 const ctx = {
   location: { directory },
   session: {
@@ -28,7 +29,7 @@ const ctx = {
     },
     context: async () => [{ role: "user", content: "hello" }],
     hook: (name, run) => {
-      sessionHooks[name] = run;
+      if (name === "context") contextHooks.push(run);
     },
   },
   tool: {
@@ -49,13 +50,16 @@ for (const [index, [tool, input, agent = "lane"]] of JSON.parse(pairs).entries()
   }
 }
 
-for (const event of JSON.parse(contextEvents || "[]")) {
+for (const input of JSON.parse(contexts ?? "[]")) {
+  const event = { sessionID: input.sessionID, messages: input.messages };
+  const original = event.messages;
   try {
-    await sessionHooks["context"](event);
+    for (const handler of contextHooks) await handler(event);
     console.log(JSON.stringify({
       context: true,
       sessionID: event.sessionID,
       messages: event.messages,
+      original,
     }));
   } catch (error) {
     console.log(JSON.stringify({

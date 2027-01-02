@@ -7733,6 +7733,201 @@ def selftest_no_event(expect):
 
 
 
+def selftest_time_limit(expect):
+    """The time-limit warning (#1099): the launcher writes the marker before the limit and removes
+    it when the run ends, writes none before the lead, removes a stale marker before the run,
+    retries a failed write, and writes no marker for another role. No model, no network."""
+    saved = dict(os.environ)
+    names = ('TIME_LIMIT_WARNING_SECONDS', 'WATCH_SECONDS', 'WAIT_SLICE')
+    real = {name: globals()[name] for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=0o644):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.chmod(path, mode)
+                return path
+
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'OPENCODE_CONFIG_CONTENT')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       PATH=gh_stand_in(tmp) + os.pathsep + saved.get('PATH', ''),
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=write(
+                           'policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                           'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n'),
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_EXPORT_DIRECTORY=tmp,
+                       FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
+            os.environ.clear()
+            os.environ.update(env)
+            ids = load_agent_id()
+            globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+
+            def minted():
+                session = mint_session()
+                ids.mint(ids.default_ledger(), None, 'opencode', handle=session, model=FLASH,
+                         agent_type=AGENT)
+                return session
+
+            def quiet(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        return thunk(), out.getvalue(), err.getvalue()
+                    except Failure as story:
+                        return str(story), out.getvalue(), err.getvalue()
+
+            def fake(session):
+                ready = os.path.join(tmp, f'{session}.ready')
+                release = os.path.join(tmp, f'{session}.release')
+                os.environ.update(
+                    FAKE_OPENCODE_RUN=(f'touch {shlex.quote(ready)}; '
+                                       f'while [ ! -f {shlex.quote(release)} ]; do sleep 0.05; '
+                                       'done'),
+                    FAKE_OPENCODE_RUN_DONE=release,
+                    FAKE_OPENCODE_SAY='Outcome: done')
+                return ready, release
+
+            def one(warning_seconds, timeout, poll, before=None):
+                globals()['TIME_LIMIT_WARNING_SECONDS'] = warning_seconds
+                session = minted()
+                ready, release = fake(session)
+                if before is not None:
+                    before(session)
+                holder = {}
+                thread = threading.Thread(target=poll, args=(holder, session, ready, release))
+                thread.start()
+                try:
+                    code = quiet(lambda: run_start(parse(
+                        ['start', tmp, brief, '--session', session, '--timeout',
+                         str(timeout)])[1]))[0]
+                finally:
+                    thread.join()
+                return code, holder, session
+
+            def poll_warning(holder, session, ready, release):
+                marker = session_path(session, TIME_LIMIT_MARK)
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    state = read_state(marker)
+                    if state is not None:
+                        holder.update(state)
+                        break
+                    time.sleep(0.05)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            def poll_none(holder, session, ready, release):
+                time.sleep(2)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            def poll_stale(holder, session, ready, release):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not os.path.exists(ready):
+                    time.sleep(0.05)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            code, holder, session = one(599, 600, poll_warning)
+            at = holder.get('at')
+            expect('time limit the warning is written before the limit and removed after',
+                   (code, set(holder), holder.get('session'), holder.get('minutes'),
+                    isinstance(at, str) and re.fullmatch(
+                        r'\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z', at) is not None,
+                    os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {'session', 'minutes', 'at'}, session, 10, True, False))
+            code, holder, session = one(1, 60, poll_none)
+            expect('time limit no warning before the lead',
+                   (code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {}, False))
+
+            def stale(session):
+                write_state(session_path(session, TIME_LIMIT_MARK),
+                            {'session': session, 'minutes': 20, 'at': utc_now()})
+
+            code, holder, session = one(1, 60, poll_stale, before=stale)
+            expect('time limit a stale marker is removed before the run',
+                   (code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {}, False))
+
+            real_write_state = globals()['write_state']
+            failed_writes = []
+
+            def failing_write(path, state):
+                if path.endswith(TIME_LIMIT_MARK) and not failed_writes:
+                    failed_writes.append(path)
+                    raise OSError('write failed')
+                return real_write_state(path, state)
+
+            globals()['write_state'] = failing_write
+            try:
+                code, holder, session = one(599, 600, poll_warning)
+            finally:
+                globals()['write_state'] = real_write_state
+            at = holder.get('at')
+            expect('time limit a failed warning write is retried',
+                   (code, set(holder), holder.get('session'), holder.get('minutes'),
+                    isinstance(at, str) and re.fullmatch(
+                        r'\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z', at) is not None,
+                    os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {'session', 'minutes', 'at'}, session, 10, True, False))
+
+            globals()['TIME_LIMIT_WARNING_SECONDS'] = 1
+            session = minted()
+            ready, release = fake(session)
+            holder = {}
+
+            def poll_other_role(holder, session, ready, release):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not os.path.exists(ready):
+                    time.sleep(0.05)
+                time.sleep(2.2)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            thread = threading.Thread(target=poll_other_role,
+                                      args=(holder, session, ready, release))
+            thread.start()
+            try:
+                ran = quiet(lambda: run_junior(
+                    STAND_IN, tmp, ['--session', session], 3,
+                    agent='senior-engineer', ceiling=1000))[0]
+            finally:
+                thread.join()
+            exit_code = ran[1] if isinstance(ran, tuple) else ran
+            expect('time limit another role writes no warning marker',
+                   (exit_code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {}, False))
+    finally:
+        globals().update(real)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+
 def selftest_steps(expect):
     """The step, the subject and the reason of each run (#630): every brief that a pass or the
     canary writes gives them, a start without them is refused and leaves nothing, and the run
@@ -20315,6 +20510,8 @@ def selftest_parts_listed(expect):
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 # The part `task-file` and `selftest_task_file` are provisional, minted 2027-01-02 (UTC) by
 # lane/832-task-file-in-brief.
+# The part `time-limit` and `selftest_time_limit` are provisional, minted 2027-01-02 (UTC) in
+# nifeos/agent_workflow#1099.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),
@@ -20388,6 +20585,7 @@ SELFTEST_PARTS = (
     ('memory-limit', selftest_memory_limit),
     ('short-calls', selftest_short_calls),
     ('no-event', selftest_no_event),
+    ('time-limit', selftest_time_limit),
     ('reasoning', selftest_reasoning),
     ('steps', selftest_steps),
     ('task-file', selftest_task_file),

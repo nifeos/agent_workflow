@@ -20,7 +20,8 @@
 3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or Sonnet)
    can carry out without a design judgment: the files, functions and their changes; every new
    name, settled by the standing naming rules; the tests, proofs and falsification patches and what
-   each must print or refuse; the exact gates, in order; the commits and what each message explains;
+   each must print or refuse, and for a falsification the self-test part it runs, not the whole
+   self-test; the exact gates, in order; the commits and what each message explains;
    the `Changes:` line for each rule, setting, limit or default it changes
    (`skills/writing/SKILL.md`, "Changing a rule that is already set"); what the junior engineer must
    stop on; and which design files in the tree the change updates (below). The specification carries

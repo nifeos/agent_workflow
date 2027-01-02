@@ -63,8 +63,10 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   chained before or after it: a line in the commands file carries the exit of the whole call only,
   and a gate that is not alone cannot be read from it. When a falsification's case is in one part
   of `script/orchestrator --selftest` or `script/opencode_junior --selftest`, prove the
-  falsification with that part (`--selftest <part>`). When all the work is done, run each of those
-  self-tests whole once (`--selftest` with no part), as a gate.
+  falsification with that part (`--selftest <part>`), not the whole self-test. When all the work
+  is done, run each of those self-tests whole once (`--selftest` with no part), as a gate.
+- When the launcher warns that your run is near its time limit, push what you have committed and
+  report where you stand.
 - Carry out the whole specification in one run: every commit, gate and push it names, and the
   fixes your own gates call for within it. Nobody reviews you between items. Under opencode the
   senior that called you stays in its session when it has a helper server; without one it may have
@@ -164,7 +166,7 @@ your report with the file, the line and the evidence, and your senior engineer f
 (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Under opencode your last message is
 the report, and its first line is exactly `Outcome: done` when every part of the specification is
 done, its gates pass and the head is pushed, or `Outcome: stopped` for a stop. A junior warned near
-its token ceiling commits, pushes, reports what is left and opens its report with
+its token ceiling or its time limit commits, pushes, reports what is left and opens its report with
 `Outcome: stopped`, unless the whole specification is done. The rest of the report follows that
 line. `script/opencode_junior` reads the line to wake the right senior, and any other first line
 counts as a failed run.
