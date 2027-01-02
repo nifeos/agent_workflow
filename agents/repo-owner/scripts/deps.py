@@ -2163,6 +2163,20 @@ def selftest_body():
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
                   [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
+    kept_issues = {2: '', 5: 'Blocked-by: o/r#13\n', 42: 'Blocked-by: #2\n'}
+    saved_issues = migration_issues
+    try:
+        migration_issues = kept_issues
+        no_change_changed = []
+        no_change_code, no_change_lines, no_change_errors = run_migration(
+            changed=no_change_changed)
+    finally:
+        migration_issues = saved_issues
+    cases.append(('migrate reports no change when lines are kept or untrusted',
+                  (no_change_code, no_change_changed, no_change_lines,
+                   no_change_errors),
+                  (0, [], ['o/r#5 kept o/r#13', 'o/r#42 untrusted intake',
+                           'migrate: 0 native, 0 cleared, 1 kept'], [])))
 
     def author_field(author):
         if isinstance(author, dict) or author is None:
@@ -2949,10 +2963,11 @@ def selftest_body():
     saved_migrate = migrate
     try:
         migrated = []
+        changed_repos = {'o/r'}
 
         def migrate_stub(repo, _settings, dry_run=False, changed=None):
             migrated.append((repo, dry_run))
-            if repo == 'o/r' and changed is not None:
+            if repo in changed_repos and changed is not None:
                 changed.append(repo)
             return 0
 
@@ -2978,17 +2993,23 @@ def selftest_body():
         found = run_main(['migrate-pending'], search_gh(page))
         dry = run_main(['migrate-pending', '--dry-run'], search_gh(page))
         empty = run_main(['migrate-pending'], search_gh([]))
+        changed_repos.clear()
+        unchanged = run_main(
+            ['migrate-pending'],
+            search_gh([{'items': [search_item('k/r', 'Blocked on: #5')]}]))
         malformed = [run_main(['migrate-pending'], search_gh(value))[:3]
                      for value in ('not json', '{}', [{'items': {}}], [{'items': [1]}])]
     finally:
         globals()['migrate'] = saved_migrate
     cases.append((
         'migrate-pending runs only on repositories with a dependency line',
-        (found, dry, empty, migrated),
+        (found, dry, empty, unchanged, migrated),
         ((0, ['migrate-pending: 1 repositories'], []),
          (0, ['migrate-pending: 1 repositories'], []),
          (0, ['migrate-pending: 0 repositories'], []),
-         [('k/r', False), ('o/r', False), ('k/r', True), ('o/r', True)])))
+         (0, ['migrate-pending: 0 repositories'], []),
+         [('k/r', False), ('o/r', False), ('k/r', True), ('o/r', True),
+          ('k/r', False)])))
     cases.append((
         'migrate-pending refuses a malformed search answer',
         malformed,
