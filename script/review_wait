@@ -1214,7 +1214,8 @@ def refuse_odd_start(args):
 
 
 def _entry_with_model(capability, model, effort=None):
-    """The entry of `capability` with `model` and `effort`, else the first with `model`."""
+    """The entry of `capability` with `model` and `effort`, else the first with `model` and no
+    effort, else the first with `model`."""
     mc = load_model_capabilities()
     entries = mc.entries(capability)
     for entry in entries:
@@ -4452,6 +4453,33 @@ def selftest_choice(check, queue):
                f'Model choice for plan-review: {opus} ran. Earlier entries did not answer: '
                f'{sonnet}#high: its limit of 1 run(s) is reached'))
 
+    # A fallback to an effort entry passes its effort and stores it in the queue entry.
+    with config('[[models.capabilities.plan-review]]\n'
+                f'model = "{sonnet}"\nnon_public = true\n'
+                '[[models.capabilities.plan-review]]\n'
+                f'model = "{opus}"\nnon_public = true\neffort = "low"\n'):
+        fresh()
+        replies.extend([done, full])
+        states_of_review.append({})
+        code, _out, _err = run(unnamed(plan))
+        second = ran[1][0] if len(ran) > 1 else []
+        mine = entries()[0] if entries() else {}
+        check('a fallback to an effort entry passes and stores --effort',
+              (code, models(),
+               option_value(second, '--effort') if second else None,
+               mine.get('model'), mine.get('effort')),
+              (4, [sonnet, opus], 'low', opus, 'low'))
+
+    # add stores the chosen entry's effort in the queue entry.
+    with config('[[models.capabilities.plan-review]]\n'
+                f'model = "{sonnet}"\nnon_public = true\neffort = "high"\n'):
+        fresh()
+        code, _out, _err = add()
+        mine = entries()[0] if entries() else {}
+        check('add: stores the chosen entry effort',
+              (code, mine.get('model'), mine.get('effort')),
+              (4, sonnet, 'high'))
+
     made = review_request(pr, arguments(text=plan, effort='high'))
     plain = review_request(pr, arguments(text=plan))
     check('review_request stores effort and accepts no effort',
@@ -5011,7 +5039,11 @@ def selftest_choice(check, queue):
             ('a repeated --model',
              ['start', worktree, brief_path, '--agent', 'pull-request-reviewer',
               '--model', 'a', '--model', 'b'],
-             'review_wait: --model is given more than once')):
+             'review_wait: --model is given more than once'),
+            ('a repeated --effort',
+             ['start', worktree, brief_path, '--agent', 'pull-request-reviewer',
+              '--model', 'a', '--effort', 'low', '--effort', 'high'],
+             'review_wait: --effort is given more than once')):
         try:
             refuse_odd_start(odd)
             refused = 'no Failure'
@@ -5065,6 +5097,30 @@ def selftest_choice(check, queue):
            got_choice['entry']['model'] if got_choice.get('entry') else None,
            err.getvalue()),
           (expected_other, opus, opus, f'review_wait: {opus}: the brief cannot be read\n'))
+    with config('[[models.capabilities.code-review]]\n'
+                f'model = "{opus}"\nnon_public = true\neffort = "high"\n'):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            got_args, got_choice = with_model(pr, missing_no_model)
+        check('with_model: unreadable brief, no model, the entry effort is added',
+              (got_args, got_choice['model'], got_choice['effort'],
+               err.getvalue()),
+              ([*missing_no_model, '--model', opus, '--effort', 'high'], opus, 'high',
+               f'review_wait: {opus}: the brief cannot be read\n'))
+        named_low = [*missing_args, '--effort', 'low']
+        named_low[named_low.index('--model') + 1] = 'gateway/x'
+        expected_low = list(named_low)
+        expected_low[expected_low.index('--model') + 1] = opus
+        at = expected_low.index('--effort')
+        del expected_low[at:at + 2]
+        expected_low += ['--effort', 'high']
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            got_args, got_choice = with_model(pr, named_low)
+        check('with_model: unreadable brief, a named non-Claude model at an effort',
+              (got_args, got_choice['model'], got_choice['effort'], err.getvalue()),
+              (expected_low, opus, 'high',
+               f'review_wait: {opus}: the brief cannot be read\n'))
     with config('[models.capabilities]\ncode-review = []\n'):
         try:
             with_model(pr, missing_args)
