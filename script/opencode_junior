@@ -1215,16 +1215,17 @@ Names: `MEMORY_LIMIT`, `SCOPE_SECONDS`, `HEAVY_PATH`, `run_memory`, `run_scope`,
 minted 2026-12-28 (UTC) by lane/629-run-memory-limit. `drop_no_limit_line` is provisional, minted
 2026-12-29 (UTC) by lane/629-run-memory-limit.
 
-THE TIME LIMIT OF A JUNIOR. `TIME_LIMIT_WARNING` seconds (1200) before a junior run's `--timeout`
-the launcher writes the warning marker `<session>.limit-warning` beside the session's state
-(`session_path(named, TIME_LIMIT_MARK)`), holding `{"session", "minutes", "at"}`, with `minutes`
-how long the run has left and `at` in `utc_now` form, once per run. A write that fails with
-`OSError` is suppressed and retried on the next watch, so the run goes on and its exit is unchanged.
-The launcher removes the marker before the run starts and when it ends. `opencode/plugins/rule_hook`
-reads the marker on each context event and adds a user message warning that the run reaches its
-time limit in about `minutes` minutes, to push what it has committed and report where it stands.
-Names `TIME_LIMIT_WARNING` and `TIME_LIMIT_MARK` are provisional, minted 2027-01-02 (UTC) in
-nifeos/agent_workflow#1099.
+THE TIME LIMIT OF A JUNIOR. `TIME_LIMIT_WARNING_SECONDS` seconds (1200) before a junior run's
+`--timeout` the launcher writes the warning marker `<session>.limit-warning` beside the session's
+state (`session_path(named, TIME_LIMIT_MARK)`), holding `{"session", "minutes", "at"}`, with
+`minutes` how long the run had left when the marker was written and `at` in `utc_now` form, once
+per run. A write that fails with `OSError` is suppressed and retried on the next watch, so the run
+goes on and its exit is unchanged. The launcher removes the marker before the run starts and when
+it ends. `opencode/plugins/rule_hook` reads the marker on each context event and adds a user
+message warning that the run reaches its time limit in about `left` minutes, counting down the
+minutes left from `at`, to push what it has committed and report where it stands.
+Names `TIME_LIMIT_WARNING_SECONDS` and `TIME_LIMIT_MARK` are provisional, minted 2027-01-02 (UTC)
+in nifeos/agent_workflow#1099.
 
 With `[budget] call_seconds` above 0 (110 when absent), a run on the Flash snapshot (`is_flash`: the
 same trailer as `FLASH`, so a role on the host's gateway that runs the same snapshot counts) gets
@@ -1415,11 +1416,11 @@ warning marker is written once per run when the write succeeds, and a write that
 a session goes unwarned; the warning is added by the rule hook plugin on opencode context events, so
 a session that opencode gives no context event gets none; only a junior is warned, so another
 opencode role writes no marker and gets no warning.
-A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
-nobody, each run ends so, and a pass reads nothing of the provider from it.
 The time-limit warning is written on the first watch tick at or after the 1200-second mark, so it can
-be up to `WATCH_SECONDS` late, and when the timeout is at most `TIME_LIMIT_WARNING` it is written on
-the first watch tick; a session without `opencode/plugins/rule_hook` gets no warning. For up to
+be up to `WATCH_SECONDS` late, and when the timeout is at most `TIME_LIMIT_WARNING_SECONDS` it is
+written on the first watch tick; a session without `opencode/plugins/rule_hook` gets no warning.
+A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
+nobody, each run ends so, and a pass reads nothing of the provider from it. For up to
 `EVIDENCE_HOURS` after the last answered run the credit word stays `answers`, so an outage can take
 both ends of every lane that starts in it, and each is then held. A junior that is started once more
 runs on the model of its first start, but with the default title. When opencode stored nothing of a
@@ -1964,7 +1965,7 @@ DEFAULT_TIMEOUT = 7200
 # Seconds before a junior run's `--timeout` at which the launcher writes the warning marker, and
 # the suffix of the warning marker beside the session state. Names: provisional, minted
 # 2027-01-02 (UTC) in nifeos/agent_workflow#1099.
-TIME_LIMIT_WARNING = 1200
+TIME_LIMIT_WARNING_SECONDS = 1200
 TIME_LIMIT_MARK = '.limit-warning'
 # How often a run on a `vercel/` model is asked whether it waits at the provider's five-hour limit,
 # and what `probe` runs. Names: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
@@ -4311,7 +4312,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
 
         def watch():
             if (agent == AGENT and not warned_limit and timeout > 0
-                    and time.monotonic() - began_mono >= timeout - TIME_LIMIT_WARNING):
+                    and time.monotonic() - began_mono >= timeout - TIME_LIMIT_WARNING_SECONDS):
                 minutes = max(1, round(max(0.0, timeout - (time.monotonic() - began_mono)) / 60))
                 with contextlib.suppress(OSError):
                     write_state(session_path(named, TIME_LIMIT_MARK),

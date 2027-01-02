@@ -7735,9 +7735,10 @@ def selftest_no_event(expect):
 
 def selftest_time_limit(expect):
     """The time-limit warning (#1099): the launcher writes the marker before the limit and removes
-    it when the run ends, and writes none before the lead. No model, no network."""
+    it when the run ends, writes none before the lead, removes a stale marker before the run,
+    retries a failed write, and writes no marker for another role. No model, no network."""
     saved = dict(os.environ)
-    names = ('TIME_LIMIT_WARNING', 'WATCH_SECONDS', 'WAIT_SLICE')
+    names = ('TIME_LIMIT_WARNING_SECONDS', 'WATCH_SECONDS', 'WAIT_SLICE')
     real = {name: globals()[name] for name in names}
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -7789,9 +7790,7 @@ def selftest_time_limit(expect):
                     except Failure as story:
                         return str(story), out.getvalue(), err.getvalue()
 
-            def one(warning_seconds, timeout, poll):
-                globals()['TIME_LIMIT_WARNING'] = warning_seconds
-                session = minted()
+            def fake(session):
                 ready = os.path.join(tmp, f'{session}.ready')
                 release = os.path.join(tmp, f'{session}.release')
                 os.environ.update(
@@ -7800,8 +7799,16 @@ def selftest_time_limit(expect):
                                        'done'),
                     FAKE_OPENCODE_RUN_DONE=release,
                     FAKE_OPENCODE_SAY='Outcome: done')
+                return ready, release
+
+            def one(warning_seconds, timeout, poll, before=None):
+                globals()['TIME_LIMIT_WARNING_SECONDS'] = warning_seconds
+                session = minted()
+                ready, release = fake(session)
+                if before is not None:
+                    before(session)
                 holder = {}
-                thread = threading.Thread(target=poll, args=(holder, session, release))
+                thread = threading.Thread(target=poll, args=(holder, session, ready, release))
                 thread.start()
                 try:
                     code = quiet(lambda: run_start(parse(
@@ -7811,7 +7818,7 @@ def selftest_time_limit(expect):
                     thread.join()
                 return code, holder, session
 
-            def poll_warning(holder, session, release):
+            def poll_warning(holder, session, ready, release):
                 marker = session_path(session, TIME_LIMIT_MARK)
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
@@ -7823,8 +7830,21 @@ def selftest_time_limit(expect):
                 with open(release, 'w', encoding='utf-8'):
                     pass
 
-            def poll_none(holder, session, release):
+            def poll_none(holder, session, ready, release):
                 time.sleep(2)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            def poll_stale(holder, session, ready, release):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not os.path.exists(ready):
+                    time.sleep(0.05)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
                 with open(release, 'w', encoding='utf-8'):
                     pass
 
@@ -7839,6 +7859,67 @@ def selftest_time_limit(expect):
             code, holder, session = one(1, 60, poll_none)
             expect('time limit no warning before the lead',
                    (code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {}, False))
+
+            def stale(session):
+                write_state(session_path(session, TIME_LIMIT_MARK),
+                            {'session': session, 'minutes': 20, 'at': utc_now()})
+
+            code, holder, session = one(1, 60, poll_stale, before=stale)
+            expect('time limit a stale marker is removed before the run',
+                   (code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {}, False))
+
+            real_write_state = globals()['write_state']
+            failed_writes = []
+
+            def failing_write(path, state):
+                if path.endswith(TIME_LIMIT_MARK) and not failed_writes:
+                    failed_writes.append(path)
+                    raise OSError('write failed')
+                return real_write_state(path, state)
+
+            globals()['write_state'] = failing_write
+            try:
+                code, holder, session = one(599, 600, poll_warning)
+            finally:
+                globals()['write_state'] = real_write_state
+            at = holder.get('at')
+            expect('time limit a failed warning write is retried',
+                   (code, set(holder), holder.get('session'), holder.get('minutes'),
+                    isinstance(at, str) and re.fullmatch(
+                        r'\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z', at) is not None,
+                    os.path.exists(session_path(session, TIME_LIMIT_MARK))),
+                   (0, {'session', 'minutes', 'at'}, session, 10, True, False))
+
+            globals()['TIME_LIMIT_WARNING_SECONDS'] = 1
+            session = minted()
+            ready, release = fake(session)
+            holder = {}
+
+            def poll_other_role(holder, session, ready, release):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not os.path.exists(ready):
+                    time.sleep(0.05)
+                time.sleep(2.2)
+                state = read_state(session_path(session, TIME_LIMIT_MARK))
+                if state is not None:
+                    holder.update(state)
+                with open(release, 'w', encoding='utf-8'):
+                    pass
+
+            thread = threading.Thread(target=poll_other_role,
+                                      args=(holder, session, ready, release))
+            thread.start()
+            try:
+                ran = quiet(lambda: run_junior(
+                    STAND_IN, tmp, ['--session', session], 3,
+                    agent='senior-engineer', ceiling=1000))[0]
+            finally:
+                thread.join()
+            exit_code = ran[1] if isinstance(ran, tuple) else ran
+            expect('time limit another role writes no warning marker',
+                   (exit_code, holder, os.path.exists(session_path(session, TIME_LIMIT_MARK))),
                    (0, {}, False))
     finally:
         globals().update(real)

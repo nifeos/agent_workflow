@@ -1,2 +1,5 @@
 time limit the warning is written before the limit and removed after
 time limit no warning before the lead
+time limit a stale marker is removed before the run
+time limit a failed warning write is retried
+time limit another role writes no warning marker

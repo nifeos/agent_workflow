@@ -8,12 +8,13 @@ Each plugin stands between an opencode agent's calls and its script: the rule ho
 shell and subagent call, the executive guard before every tool call of the executive. These cases
 check that each refuses what its script refuses, and that a plugin which cannot run refuses the
 call. It also checks the time-limit warning context hook: a marker under the scratch cache, the
-warning appended on each context event, and an absent, malformed, wrong-session or wrong-type
-marker adding nothing. It also checks the token-ceiling warning context hook: a marker under the
-scratch cache, the warning appended on each context event, and an absent, malformed or
-other-session marker adding nothing. It runs the plugins through script/fixtures/rule_hook/driver.mjs,
-on this checkout's plugins and scripts, and on a copy of each plugin beside a stand-in script. The
-commands a case names are only text: nothing runs them.
+warning appended on each context event, the minutes counting down from `at`, and an absent,
+malformed, wrong-session, wrong-type, unparseable-`at` or old marker behaving as specified. It also
+checks the token-ceiling warning context hook: a marker under the scratch cache, the warning
+appended on each context event, and an absent, malformed or other-session marker adding nothing. It
+runs the plugins through script/fixtures/rule_hook/driver.mjs, on this checkout's plugins and
+scripts, and on a copy of each plugin beside a stand-in script. The commands a case names are only
+text: nothing runs them.
 
 The plugin is TypeScript and the test adds no dependency. It takes the first of these that runs a
 small TypeScript file it writes itself: `node` on PATH (22.18 or later strips the types by itself),
@@ -34,6 +35,7 @@ of both scripts is not tested, since that would take 15 seconds. The event's `pa
 Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
 """
 
+import datetime
 import json
 import os
 import re
@@ -193,21 +195,41 @@ def runs(tmp):
     folder = tmp / 'limit-warning'
     markers = folder / 'cache' / 'agent_workflow' / 'opencode' / 'sessions'
     markers.mkdir(parents=True)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+    def stamp(moment):
+        return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    now_text = stamp(now)
+    older_text = stamp(now - datetime.timedelta(minutes=10))
+    floor_text = stamp(now - datetime.timedelta(minutes=60))
     (markers / 'ses_limit.limit-warning').write_text(
-        json.dumps({'session': 'ses_limit', 'minutes': 20, 'at': '2027-01-02T00:00:00Z'}),
-        encoding='utf-8')
+        json.dumps({'session': 'ses_limit', 'minutes': 20, 'at': now_text}), encoding='utf-8')
+    (markers / 'ses_older.limit-warning').write_text(
+        json.dumps({'session': 'ses_older', 'minutes': 20, 'at': older_text}), encoding='utf-8')
+    (markers / 'ses_floor.limit-warning').write_text(
+        json.dumps({'session': 'ses_floor', 'minutes': 20, 'at': floor_text}), encoding='utf-8')
     (markers / 'ses_bad.limit-warning').write_text('not json', encoding='utf-8')
     (markers / 'ses_types.limit-warning').write_text(
-        json.dumps({'session': 'ses_types', 'minutes': '20'}), encoding='utf-8')
+        json.dumps({'session': 'ses_types', 'minutes': '20', 'at': now_text}), encoding='utf-8')
+    (markers / 'ses_bad_at.limit-warning').write_text(
+        json.dumps({'session': 'ses_bad_at', 'minutes': 20, 'at': 'not a time'}),
+        encoding='utf-8')
     (markers / 'ses_wrong.limit-warning').write_text(
-        json.dumps({'session': 'ses_other', 'minutes': 20}), encoding='utf-8')
+        json.dumps({'session': 'ses_other', 'minutes': 20, 'at': now_text}), encoding='utf-8')
     (markers / 'ses_other.limit-warning').write_text(
-        json.dumps({'session': 'ses_other', 'minutes': 20}), encoding='utf-8')
+        json.dumps({'session': 'ses_other', 'minutes': 20, 'at': now_text}), encoding='utf-8')
     base = [{'role': 'user', 'content': [{'type': 'text', 'text': 'base'}]}]
     base2 = [{'role': 'user', 'content': [{'type': 'text', 'text': 'base2'}]}]
-    warning = ('This run reaches its time limit in about 20 minutes. '
-               'Push what you have committed and report where you stand.')
-    appended = [{'role': 'user', 'content': [{'type': 'text', 'text': warning}]}]
+
+    def warning_for(minutes, unit='minutes'):
+        text = (f'This run reaches its time limit in about {minutes} {unit}. '
+                'Push what you have committed and report where you stand.')
+        return [{'role': 'user', 'content': [{'type': 'text', 'text': text}]}]
+
+    appended = warning_for(20)
+    older = warning_for(10)
+    floor = warning_for(1, 'minute')
     contexts = [
         {'sessionID': 'ses_none', 'messages': base},
         {'sessionID': 'ses_limit', 'messages': base},
@@ -216,6 +238,9 @@ def runs(tmp):
         {'sessionID': 'ses_types', 'messages': base},
         {'sessionID': 'ses_wrong', 'messages': base},
         {'sessionID': 'ses_missing', 'messages': base},
+        {'sessionID': 'ses_older', 'messages': base},
+        {'sessionID': 'ses_floor', 'messages': base},
+        {'sessionID': 'ses_bad_at', 'messages': base},
     ]
 
     def context_case(index, session, original, messages):
@@ -242,6 +267,12 @@ def runs(tmp):
          context_case(5, 'ses_wrong', base, base)),
         ('time limit another session marker adds nothing', 'the messages unchanged',
          context_case(6, 'ses_missing', base, base)),
+        ('time limit the warning counts down from an older at',
+         'the warning says about 10 minutes', context_case(7, 'ses_older', base, base + older)),
+        ('time limit the warning floors at one minute',
+         'the warning says about 1 minute', context_case(8, 'ses_floor', base, base + floor)),
+        ('time limit an unparseable at adds nothing', 'the messages unchanged',
+         context_case(9, 'ses_bad_at', base, base)),
     ])
     efolder = tmp / 'executive'
     config = efolder / 'config'

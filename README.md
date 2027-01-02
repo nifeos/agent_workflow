@@ -817,10 +817,11 @@ Under opencode the same script runs through `opencode/plugins/rule_hook`, before
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
 id, its parent session and its first message, and a `subagent` call is an Agent call. The plugin
 also reads the token-ceiling warning marker on each context event (below, "The token ceiling") and
-the time-limit warning marker, adding each warning to the named session's messages, not a subagent
-below it. `script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard
-plugin, covering the rule hook's refusals and the child's line, the token-ceiling and time-limit
-warnings, and the guard's refusals, with a stand-in for opencode's context. The hook binds the
+the time-limit warning marker, adding each warning to the named session's messages, with the
+time-limit warning counting down the minutes left from the marker's `at`, not a subagent below it.
+`script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
+covering the rule hook's refusals and the child's line, the token-ceiling and time-limit warnings,
+and the guard's refusals, with a stand-in for opencode's context. The hook binds the
 session's row to the line its brief names, or mints it under its parent session, and at a `subagent`
 call it mints the child and puts the child's line at the top of its prompt. An opencode junior's
 owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints for it
@@ -1072,11 +1073,12 @@ says otherwise, and the command ends with it. A detached opencode senior or lane
 server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
 seconds ahead, so a run that goes on working is not ended; the token ceiling still holds. A Claude
 Code run keeps the wall-clock limit, since it has no token ceiling. A junior run is warned
-`TIME_LIMIT_WARNING` seconds (20 minutes) before its limit: the launcher writes the marker
+`TIME_LIMIT_WARNING_SECONDS` seconds (20 minutes) before its limit: the launcher writes the marker
 `<cache>/agent_workflow/opencode/sessions/<session>.limit-warning` with `session`, `minutes` and
 `at` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`), and the rule hook plugin adds a user message
-on each context event telling the junior to push what it has committed and report where it stands.
-The run still ends at its time limit; the continuation at the limit is nifeos/agent_workflow#1235.
+on each context event telling the junior to push what it has committed and report where it stands,
+counting down the minutes left. The run still ends at its time limit; the continuation at the limit
+is nifeos/agent_workflow#1235.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.

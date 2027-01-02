@@ -160,7 +160,7 @@ your report with the file, the line and the evidence, and your senior engineer f
 (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Under opencode your last message is
 the report, and its first line is exactly `Outcome: done` when every part of the specification is
 done, its gates pass and the head is pushed, or `Outcome: stopped` for a stop. A junior warned near
-its token ceiling commits, pushes, reports what is left and opens its report with
+its token ceiling or its time limit commits, pushes, reports what is left and opens its report with
 `Outcome: stopped`, unless the whole specification is done. The rest of the report follows that
 line. `script/opencode_junior` reads the line to wake the right senior, and any other first line
 counts as a failed run.
