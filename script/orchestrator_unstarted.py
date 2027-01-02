@@ -67,7 +67,8 @@ A NAMED WAIT. `wait_state(items, step, open_now)` gives `('open', <the open item
 other is read with `step.round.item_state(item, stale.wait_author_trusted)`: not closed is open, and
 so is one whose read raises `passing.ReadFailed`; closed with the end None is dead; else its wait
 is over. The items are those of `fallback.body_items(body, repository, key, stale)`, for drafts and
-ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. A
+ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. The
+items include CI runs, as `named_items` gives them and `item_state` reads them. A
 body for which `body_items` gives None, or over `fallback.WAIT_ITEMS` items, names no item. A reason
 names the first three open items and then `and <n> more`. A ruling wait names its items with
 `ruling_reason`: `it waits for a ruling on <items>`, held, while `ruling_landed` is false
@@ -118,7 +119,9 @@ None. For these, `claude_reason` takes the place of `opus_reason`:
    `<kind>-held` gives `a pass
    holds its Claude senior; pass.log says why`; `<kind>-failed` gives `the launcher refused its
    Claude senior; pass.log says why`; `<kind>-rests` gives `a pass tried its Claude senior in the
-   last hour and the lane did not move`; all tasks. `<kind>-bound`, or none of these, gives `it
+   last hour and the lane did not move`, a task, when its detail is the pull request alone, and
+   `it rests until the limit of senior starts lifts`, held, when its detail starts with the pull
+   request and a space; all the others are tasks. `<kind>-bound`, or none of these, gives `it
    waits for a Claude Opus senior` or `Sonnet`, a `waits` row, save that it is a task for `opus`
    when `step.round.policy['claude_seniors']` is 0, since then no pass starts one. No text of a
    tally goes into a reason.
@@ -442,6 +445,9 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
         return step_reason(missing), 'task'
     pull_request = sonnets.pull_request_of(node)
     prefix = pull_request + ' '
+    if any(word == f'{kind}-rests' and detail.startswith(prefix)
+           for word, detail in step.round.tally):
+        return 'it rests until the limit of senior starts lifts', 'held'
     requested = {word for word, detail in step.round.tally
                  if detail == pull_request or detail.startswith(prefix)}
     for word, text in (

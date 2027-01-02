@@ -82,17 +82,28 @@ from the start until then.
 WHAT ENDS A WAIT. A `WAITING` line that names items and nothing else refuses no Claude senior once
 every item it names has ended and the body holds nothing that stands. `named_items` reads the text
 of the line, and of a body line after the colon of `BLOCKER`. An item is a link to a pull request
-or an issue of GitHub, `<owner>/<repo>#<N>` or `#<N>`. A run ID beside an item is left out. The
-text holds the lane whatever GitHub says when it has a word outside `WAIT_WORDS`, no item, more
-than `WAIT_ITEMS` or an item of another organization. The lane's own pull request beside other items
-is dropped from the items of an ordinary wait and kept for a ruling wait; a wait naming only the
-lane's own pull request is refused as `SELF_WAIT`. `body_items` reads the body, which holds the lane
-on such a blocker line, on a body line that waits for a ruling, and on any other `HOLD_LINE` of
-`script/stale_lanes`. Line and body name at most `WAIT_ITEMS` items together. `item_end` asks GitHub
-for one item, one REST request. A pull request is over when it merged, and an issue when it closed
-as completed by an account that `wait_trusted` accepts. A pull request closed without a merge, an
-issue closed as not planned and an issue that another account closed keep the hold, since what
-follows is a judgment. An item that cannot be read refuses too.
+or an issue of GitHub, `<owner>/<repo>#<N>` or `#<N>`, or a CI run `<owner>/<repo>:<id>` or a link
+`https://github.com/<owner>/<repo>/actions/runs/<id>`; a bare run ID takes the repository of the
+nearest run before it in the text, and the lane's repository when there is none. A run ends when
+GitHub says its `status` is `completed`, at its `updated_at`; one that is not completed holds, and
+one that cannot be read refuses. The words beside the runs are ignored only when the text opens
+with a run (`RUN_FIRST`), names no `<owner>/<repo>#<N>` item other than the lane's own pull
+request and has no word `ruling`; any other
+text holds the lane on a word outside `WAIT_WORDS`. A text with the word `ruling` and no
+`<owner>/<repo>#<N>` item gives None. A run is never ruled; in a ruling wait a run ends by its own
+end, whatever its time against the wait line. A run is an item of a `WAITING` line only; a
+`Blocked-by:` or `Blocked on:` line treats run IDs as today. A `WAITING` line names at most
+`WAIT_ITEMS` items and runs together; a body line names at most `WAIT_ITEMS` items. The text holds
+the lane whatever GitHub says when it has a word outside `WAIT_WORDS`, no item, more than
+`WAIT_ITEMS` or an item or run of another organization. The lane's own pull request beside other
+items is dropped from the items of an ordinary wait and kept for a ruling wait; a wait naming only
+the lane's own pull request is refused as `SELF_WAIT`. `body_items` reads the body, which holds the
+lane on such a blocker line, on a body line that waits for a ruling, and on any other `HOLD_LINE`
+of `script/stale_lanes`. Line and body name at most `WAIT_ITEMS` items together. `item_end` asks
+GitHub for one item, one REST request. A pull request is over when it merged, and an issue when it
+closed as completed by an account that `wait_trusted` accepts. A pull request closed without a
+merge, an issue closed as not planned and an issue that another account closed keep the hold, since
+what follows is a judgment. An item that cannot be read refuses too.
 
 A wait for a ruling, a `WAITING` line with the word `ruling` beside its items, ends when each item
 has a trusted comment newer than the wait line whose line starts `Ruling:` or is a `Ruling` heading.
@@ -113,7 +124,9 @@ two pages, but neither the head commit nor the count, is not seen. A renamed fil
 new path alone, so a listed file that a pull request renames to a path that is not listed is not
 seen. A labeler event older than the last 100 labeled events is not seen, so the hold stays. A
 ruling on an item is read from its issue comments alone, not from its reviews. A wait line in the
-body takes the time of the last body edit, so an edit after the ruling keeps the lane held.
+body takes the time of the last body edit, so an edit after the ruling keeps the lane held. A
+number of six or more digits that is not a run is read as one, and holds the lane when GitHub
+cannot read it.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
@@ -132,7 +145,9 @@ nifeos/agent_workflow#964. `SELF_WAIT`, `EDITORS_QUERY`, `is_ruling_wait`, `wait
 `ended_wait` and the `ruling` argument of `item_state` and `item_end`: provisional, minted
 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in nifeos/agent_workflow#1072.
 `FINAL_HEADER`, `VERDICT`, `AS_IS`, `review_commit` and `merge_as_is_head`: provisional, minted
-2027-01-02 (UTC) by lane/769-senior-start-limit in nifeos/agent_workflow#769.
+2027-01-02 (UTC) by lane/769-senior-start-limit in nifeos/agent_workflow#769. `RUN_ITEM`,
+`RUN_FIRST`, `with_runs` and the run items of `named_items`, `item_state`, `item_end` and
+`wait_ruling_end`: provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest.
 """
 
 import datetime
@@ -185,6 +200,13 @@ WAIT_WORDS = frozenset(
     'close closes closed closing pull request pr issue ruling'.split())
 # a WAITING line that waits only on its own pull request
 SELF_WAIT = 'a WAITING line waits on its own pull request'
+# a CI run item of a wait: `<owner>/<repo>:<id>`, lower case
+RUN_ITEM = re.compile(r'^[a-z0-9_.-]+/[a-z0-9_.-]+:[0-9]{6,}$')
+# a wait that opens with a run: a run link, `<owner>/<repo>:<id>` or a bare ID
+RUN_FIRST = re.compile(
+    r'^\s*(?:https://github\.com/[\w.-]+/[\w.-]+/actions/runs/[0-9]+'
+    r'|[\w.-]+/[\w.-]+:[0-9]{6,}(?![0-9A-Za-z])'
+    r'|[0-9]{6,}(?![0-9A-Za-z]))')
 # the author, last editor and text of each comment of an item
 EDITORS_QUERY = (
     'query($ids: [ID!]!) { nodes(ids: $ids) { id ... on Comment { body lastEditedAt '
@@ -285,28 +307,57 @@ def add_files(node, page_after):
         info = page['files']['pageInfo']
 
 
-def _items_and_words(text, repository):
-    """`(found, words)` of the wait `text`: the items as lower-case `<owner>/<repo>#<N>`, and the
-    lower-case words beside them after links, items and run IDs are removed."""
-    found = set()
+def _items_and_words(text, repository, with_runs=True):
+    """`(items, runs, words)` of the wait `text`: the items as lower-case `<owner>/<repo>#<N>`,
+    the runs as lower-case `<owner>/<repo>:<id>`, and the lower-case words beside them after
+    links, items and run IDs are removed. `with_runs` false takes no run form and leaves `runs`
+    empty."""
+    items, runs = set(), set()
 
     def take(match):
-        found.add(f'{match[1] or repository}#{match[2]}'.lower())
+        items.add(f'{match[1] or repository}#{match[2]}'.lower())
         return ' '
 
     for form in (r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([0-9]+)',
                  r'([\w.-]+/[\w.-]+)#([0-9]+)', r'()#([0-9]+)'):
         text = re.sub(form, take, text)
-    text = re.sub(r'(?:[\w.-]+/[\w.-]+:)?\b[0-9]{6,}\b', ' ', text)
-    return found, [word.lower() for word in re.split(r'\W+', text) if word]
+    if not with_runs:
+        text = re.sub(r'(?:[\w.-]+/[\w.-]+:)?\b[0-9]{6,}\b', ' ', text)
+        return items, runs, [word.lower() for word in re.split(r'\W+', text) if word]
+    last = []
+
+    def take_run(match):
+        url_repo, url_number, repo, number, _empty, bare = match.groups()
+        if url_repo is not None:
+            owner_repo, run_id = url_repo, url_number
+        elif repo is not None:
+            owner_repo, run_id = repo, number
+        else:
+            owner_repo, run_id = last[0] if last else repository, bare
+        owner_repo = owner_repo.lower()
+        last[:] = [owner_repo]
+        runs.add(f'{owner_repo}:{run_id}'.lower())
+        return ' '
+
+    text = re.sub(
+        r'https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/([0-9]+)'
+        r'|([\w.-]+/[\w.-]+):([0-9]{6,})(?![0-9A-Za-z])'
+        r'|(?<![\w./:-])()([0-9]{6,})(?![0-9A-Za-z])',
+        take_run, text)
+    return items, runs, [word.lower() for word in re.split(r'\W+', text) if word]
 
 
-def named_items(text, repository, key, stale):
-    """The items that `text` waits for, as a sorted tuple of `<owner>/<repo>#<N>` in lower case, or
-    None when `text` holds the lane whatever GitHub says. A bare `#<N>` is of `repository`, and
-    `key` is the lane itself ("WHAT ENDS A WAIT")."""
-    found, words = _items_and_words(text, repository)
+def named_items(text, repository, key, stale, with_runs=True):
+    """The items that `text` waits for, as a sorted tuple of `<owner>/<repo>#<N>` and
+    `<owner>/<repo>:<id>` in lower case, or None when `text` holds the lane whatever GitHub says.
+    A bare `#<N>` is of `repository`, and `key` is the lane itself ("WHAT ENDS A WAIT")."""
+    items, runs, words = _items_and_words(text, repository, with_runs)
+    found = items | runs
     if any(word not in WAIT_WORDS for word in words):
+        if not (with_runs and RUN_FIRST.match(text) and not items - {key}
+                and 'ruling' not in words):
+            return None
+    if 'ruling' in words and not items:
         return None
     if 'ruling' not in words:
         found.discard(key)
@@ -318,7 +369,7 @@ def named_items(text, repository, key, stale):
 
 def is_ruling_wait(text, repository):
     """True when the words of the wait `text` include `ruling`."""
-    return 'ruling' in _items_and_words(text, repository)[1]
+    return 'ruling' in _items_and_words(text, repository)[2]
 
 
 def waits_for_itself(text, repository, key, stale):
@@ -326,8 +377,8 @@ def waits_for_itself(text, repository, key, stale):
     names_itself = getattr(stale, 'names_itself', None)
     if names_itself is not None and names_itself(text, key):
         return True
-    found, words = _items_and_words(text, repository)
-    return (key in found and not (found - {key}) and 'ruling' not in words
+    items, runs, words = _items_and_words(text, repository)
+    return (key in items and not (items - {key}) and not runs and 'ruling' not in words
             and all(word in WAIT_WORDS for word in words))
 
 
@@ -361,7 +412,7 @@ def body_items(body, repository, key, stale):
         found = BLOCKER.match(line)
         if found is not None:
             if found[1].strip(' \t\r*_`.').lower() not in ('none', 'nothing'):
-                named = named_items(found[1], repository, key, stale)
+                named = named_items(found[1], repository, key, stale, False)
                 if named is None or is_ruling_wait(found[1], repository):
                     return None
                 items.update(named)
@@ -439,11 +490,26 @@ def item_ruling(run, item, wait_trusted):
 
 
 def item_state(run, item, wait_trusted, ruling=False):
-    """`(closed, end)` for `item`, `<owner>/<repo>#<N>`, from one REST request, or with `ruling`
-    the time of its newest trusted ruling from its issue comments ("WHAT ENDS A WAIT"): `closed`
-    is whether its state is `closed`, and `end` is the aware time at which it ended, or None
-    while it holds or when it closed without ending its wait. It raises what `run` and
-    `wait_trusted` raise, and KeyError, TypeError or ValueError on an answer of another shape."""
+    """`(closed, end)` for `item`, `<owner>/<repo>#<N>` or `<owner>/<repo>:<id>`, from one REST
+    request, or with `ruling` the time of its newest trusted ruling from its issue comments
+    ("WHAT ENDS A WAIT"): `closed` is whether its state is `closed`, and `end` is the aware time
+    at which it ended, or None while it holds or when it closed without ending its wait. It
+    raises what `run` and `wait_trusted` raise, and KeyError, TypeError or ValueError on an
+    answer of another shape."""
+    if '#' not in item and RUN_ITEM.fullmatch(item):
+        repository, _, number = item.partition(':')
+        answer = json.loads(run('api', f'repos/{repository}/actions/runs/{number}'))
+        if not isinstance(answer, dict) or not isinstance(answer.get('status'), str):
+            raise ValueError('the run is malformed')
+        if answer['status'] != 'completed':
+            return False, None
+        at = answer.get('updated_at')
+        if not isinstance(at, str):
+            raise ValueError('the run has no end time')
+        ended = parse_time(at)
+        if ended is None:
+            raise ValueError('the run has no end time')
+        return True, ended
     if ruling:
         return False, item_ruling(run, item, wait_trusted)
     repository, _, number = item.partition('#')
@@ -461,10 +527,10 @@ def item_state(run, item, wait_trusted, ruling=False):
 
 
 def item_end(run, item, wait_trusted, ruling=False):
-    """The aware time at which `item`, `<owner>/<repo>#<N>`, ended, or None while it holds, from
-    one REST request, or with `ruling` the time of its newest trusted ruling ("WHAT ENDS A
-    WAIT"). It raises what `run` and `wait_trusted` raise, and KeyError, TypeError or ValueError
-    on an answer of another shape."""
+    """The aware time at which `item`, `<owner>/<repo>#<N>` or `<owner>/<repo>:<id>`, ended, or
+    None while it holds, from one REST request, or with `ruling` the time of its newest trusted
+    ruling ("WHAT ENDS A WAIT"). It raises what `run` and `wait_trusted` raise, and KeyError,
+    TypeError or ValueError on an answer of another shape."""
     return item_state(run, item, wait_trusted, ruling)[1]
 
 
@@ -482,14 +548,15 @@ def wait_end(items, item_end, wait_trusted):
 
 def wait_ruling_end(items, item_end, wait_trusted, since):
     """The newest aware time at which one of `items` got a trusted ruling newer than `since`
-    (an ISO time string), or None when one has no newer ruling or `since` is no time."""
+    (an ISO time string), or the end of a run, or None when one has no newer ruling or `since`
+    is no time."""
     moment = parse_time(since)
     if moment is None or not items:
         return None
     newest = None
     for item in items:
         ruled = item_end(item, wait_trusted, True)
-        if ruled is None or ruled <= moment:
+        if ruled is None or ('#' in item and ruled <= moment):
             return None
         newest = ruled if newest is None else max(newest, ruled)
     return newest

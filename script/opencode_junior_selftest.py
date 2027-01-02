@@ -15101,6 +15101,44 @@ def selftest_sonnet_senior_2(expect):
                 'it waits on ruling on nifeos/r#2',
                 'a WAITING line waits on its own pull request', None])
 
+        f.put_repo('nifeos/r')
+        run_file = os.path.join(f.tmp, 'repos-nifeos-r-actions-runs-51882739607.json')
+        with open(run_file, 'w') as stream:
+            json.dump({'status': 'completed', 'updated_at': '2026-01-01T05:00:00Z'}, stream)
+        run_after = [
+            f.proof(f.pull(comments=[f.said(1, f.stop),
+                                     f.said(2, 'WAITING nifeos/r:51882739607 on coverage')]),
+                    'nifeos/r#2'),
+            f.proof(f.pull(comments=[f.said(1, f.stop),
+                                     f.said(2, 'WAITING 51882739607 on coverage')]),
+                    'nifeos/r#2'),
+            f.proof(f.pull(comments=[
+                f.said(1, f.stop),
+                f.said(2, 'WAITING https://github.com/nifeos/r/actions/runs/51882739607 on '
+                          'coverage')]), 'nifeos/r#2')]
+        with open(run_file, 'w') as stream:
+            json.dump({'status': 'in_progress', 'updated_at': '2026-01-01T05:00:00Z'}, stream)
+        run_after.append(f.proof(f.pull(comments=[
+            f.said(1, f.stop),
+            f.said(2, 'WAITING nifeos/r:51882739607 on coverage')]), 'nifeos/r#2'))
+        f.forget('repos-nifeos-r-actions-runs-51882739607.json', 'repos-nifeos-r.json')
+        expect('sonnet 6 a wait naming a CI run',
+               run_after, [None, None, None,
+                           'it waits on nifeos/r:51882739607 on coverage'])
+
+        f.put_repo('nifeos/r')
+        malformed_after = []
+        for answer in ([], {'status': 'completed'},
+                       {'status': 'completed', 'updated_at': 'soon'}):
+            with open(run_file, 'w') as stream:
+                json.dump(answer, stream)
+            malformed_after.append(f.proof(f.pull(comments=[
+                f.said(1, f.stop),
+                f.said(2, 'WAITING nifeos/r:51882739607 on coverage')]), 'nifeos/r#2'))
+        f.forget('repos-nifeos-r-actions-runs-51882739607.json', 'repos-nifeos-r.json')
+        expect('sonnet 6 a wait naming a malformed CI run', malformed_after,
+               ['the run is malformed', 'the run has no end time', 'the run has no end time'])
+
 
 def selftest_sonnet_senior_3(expect):
     """A second start, the start limit, a queued entry, and what cannot be read."""
@@ -15246,6 +15284,45 @@ def selftest_sonnet_senior_3(expect):
         expect('sonnet 8e merge as is head rules', heads,
                ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40,
                 None, None, None, None, None, None])
+
+        cut = ('sonnet senior refused: ' + limited('o/r#8'))
+        cut = cut[:cut.index(';')]
+        expect('sonnet 8e limit refusal read back',
+               (senior_limit_refusal('sonnet senior refused: ' + limited('o/r#8')),
+                senior_limit_refusal('senior-fallback senior refused: ' + limited('o/r#8')),
+                senior_limit_refusal('sonnet senior refused: ' + no_lift),
+                senior_limit_refusal('sonnet senior refused: it waits on x'),
+                senior_limit_refusal(''), senior_limit_refusal(cut),
+                senior_limit_refusal('sonnet senior refused: 10 Sonnet seniors started on o/r#8 '
+                                     'in 24 hours; the limit lifts at soon')),
+               (('o/r#8', parse_utc(lifts())), ('o/r#8', parse_utc(lifts())),
+                ('o/r#14', None), None, None, ('o/r#8', None), ('o/r#8', None)))
+
+        old_cache = os.environ.get('XDG_CACHE_HOME')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(f.tmp, 'high-cache')
+        try:
+            high_now = parse_utc(now)
+            high_old = utc_stamp(high_now - datetime.timedelta(hours=25))
+            for _ in range(7):
+                f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                               pull_request='o/r#20', started=now, status='ended', exit=0)
+            for _ in range(6):
+                f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                               pull_request='o/r#21', started=now, status='ended', exit=0)
+            f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                           pull_request='o/r#20', started=now, status='ended',
+                           exit='launcher error')
+            f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                           pull_request='o/r#20', started=high_old, status='ended', exit=0)
+            f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                           pull_request='o/r#20', started='unreadable', status='ended', exit=0)
+            high = senior_starts_high(24, CLAUDE_SONNET, 7, now=high_now)
+        finally:
+            if old_cache is None:
+                os.environ.pop('XDG_CACHE_HOME', None)
+            else:
+                os.environ['XDG_CACHE_HOME'] = old_cache
+        expect('sonnet 8e senior starts high', high, [('o/r#20', 8)])
 
         # 8f: a limit check whose proof read fails still refuses with the limit
         started(10, pull_request='o/r#16')

@@ -76,7 +76,7 @@ lock, second-senior test and 10-start count). The pass reads `senior-fallback` w
 first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
-end of a named wait, says that the items have merged or closed, to take the blocker lines that name
+end of a named wait, says that the items have ended, to take the blocker lines that name
 only them out of the body, and to go on with the lane. No other text of GitHub goes into a brief,
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
 counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried. The step tries
@@ -116,7 +116,12 @@ while limited (0 starts none), `claude_seniors` when over 0 and not limited, and
 `<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. A Sonnet senior at
 the ten-start limit of its pull request (`script/sonnet_fallback.py`, `START_LIMIT`) is counted
 `sonnet-bound` with the limit and the time at which it lifts, whether or not a place is free; one
-head with a `merge as is` final review may use its one start. The refusal rest of
+head with a `merge as is` final review may use its one start. A start the launcher refuses for the
+limit of starts uses up no try and asks nothing: the entry keeps `until`, the time at which the
+oldest counted start leaves the window, and `until_head`, the head the merge-as-is pre-check
+exempted before that refused start; the lane rests as `sonnet-rests` with the limit and that time
+until it passes, unless a new head has a new `merge as is` review, and the same event then starts
+the senior. The refusal rest of
 `Step.refused` applies when `claude_seniors` is over 0 or while the week limit applies.
 
 A REFUSAL BY THE SUBSCRIPTION. Over a `claude_seniors` of 0, while a run of a Claude senior on
@@ -170,7 +175,8 @@ provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, 
 and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
 provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft. `claude-week-wait`, `sonnet-bound`,
 `Round.claude_week` and `Round.week_allowed`: provisional, minted 2026-12-30 (UTC) by
-lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
+lane/1092-claude-usage-limit in nifeos/agent_workflow#1092. The keys `until` and `until_head` of a
+`sonnets` entry are provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest.
 """
 
 import datetime
@@ -558,8 +564,10 @@ class Step:
             lines = [f'{detail} {pull_request}']
         elif kind == 'ruling':
             watched, held = detail
+            ruling_text = ('a newer trusted ruling' if all('#' in item for item in watched)
+                           else 'a newer trusted ruling or is a CI run that has ended')
             first = (f'The event is the end of a wait on {pull_request}: each of '
-                     f"{', '.join(watched)} has a newer trusted ruling.")
+                     f"{', '.join(watched)} has {ruling_text}.")
             if held:
                 first += f" Its body waited for {', '.join(held)}, and each has ended."
             lines = [first, '']
@@ -573,7 +581,7 @@ class Step:
                 'waits on.']
         elif kind == 'wait':
             lines = [f'The event is the end of a wait on {pull_request}: each of '
-                     f"{', '.join(detail)} has merged or closed.",
+                     f"{', '.join(detail)} has ended.",
                      '',
                      'Take each `Blocked on:` or `Blocked-by:` line that names only these out of '
                      'the body.',
@@ -832,6 +840,23 @@ def candidates(round_, passing, free, limit, allowed):
                 if new:
                     now = passing.stamp(round_.clock())
                     entry = memory[key] = {'event': event, 'since': now, 'at': now}
+                elif (until := passing.parse_time(entry.get('until'))) is not None and round_.clock() < until:
+                    try:
+                        fresh = fallback.read(pull_request, round_.gh_read)
+                        head = fallback.merge_as_is_head(fresh, stale.review_author_trusted)
+                        moved = (head is not None and head != entry.get('until_head')
+                                 and not junior.merge_as_is_used(pull_request, head))
+                    except Exception:
+                        moved = False
+                    if moved:
+                        del entry['until'], entry['until_head']
+                        round_.save()
+                    else:
+                        text = junior.senior_limit_text(
+                            pull_request, 'Opus' if kind == 'opus' else 'Sonnet',
+                            fallback.START_HOURS, fallback.START_LIMIT, until)
+                        round_.count(f'{kind}-rests', f'{pull_request} {text}')
+                        return 'settled'
                 elif round_.clock() - passing.parse_time(entry['at']) < rest:
                     round_.count(f'{kind}-rests', pull_request)
                     return 'settled'
@@ -852,6 +877,7 @@ def candidates(round_, passing, free, limit, allowed):
                     skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
                     return 'settled'
                 limit_text = None
+                exempt_head = None
                 if kind == 'sonnet':
                     limit_count, limit_lift = junior.senior_starts_window(
                         pull_request, fallback.START_HOURS, junior.CLAUDE_SONNET,
@@ -866,6 +892,7 @@ def candidates(round_, passing, free, limit, allowed):
                                       and not junior.merge_as_is_used(pull_request, head))
                         except Exception:
                             exempt = False
+                        exempt_head = head if exempt else None
                         limit_text = junior.senior_limit_text(
                             pull_request, 'Sonnet', fallback.START_HOURS,
                             fallback.START_LIMIT, limit_lift)
@@ -962,6 +989,22 @@ def candidates(round_, passing, free, limit, allowed):
                     counters['live'] += 1
                 if said == 'failed':
                     message = start_refusal(round_, kind, pull_request)
+                    limit = junior.senior_limit_refusal(message)
+                    if limit is not None and limit[0].lower() == pull_request.lower():
+                        lift = limit[1]
+                        if lift is None:
+                            _, lift = junior.senior_starts_window(
+                                pull_request, fallback.START_HOURS, junior.CLAUDE_SONNET,
+                                now=round_.clock())
+                        if lift is not None:
+                            entry['until'] = passing.stamp(lift)
+                            entry['until_head'] = exempt_head
+                            round_.save()
+                        text = junior.senior_limit_text(
+                            pull_request, 'Opus' if kind == 'opus' else 'Sonnet',
+                            fallback.START_HOURS, fallback.START_LIMIT, lift)
+                        round_.count(f'{kind}-rests', f'{pull_request} {text}')
+                        return 'settled'
                     cause = asks.cause_of(message)
                     if cause is not None:
                         step.ask(kind, node, entry, cause, event)

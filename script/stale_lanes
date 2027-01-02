@@ -2677,6 +2677,14 @@ def selftest():
                  ends_at('nifeos/nife#9')), [])
     check(60, 'a Held on line with a merged item stays held',
           listed(ready(f'{none_body}\nHeld on nifeos/nife#9\n'), ends_at('nifeos/nife#9')), [])
+    check(60, 'a run beside a word in a Blocked-by line stays held',
+          listed(ready(f'{none_body}\nBlocked-by: nifeos/r:51882739607 and the architect\'s '
+                       'approval\n'),
+                 ends_at('nifeos/r:51882739607')), [])
+    check(60, 'a run link in a Blocked-by line stays held',
+          listed(ready(f'{none_body}\nBlocked-by: nifeos/r#2 and '
+                       'https://github.com/nifeos/r/actions/runs/51882739607\n'),
+                 ends_at('nifeos/r#2')), [])
 
     def broken_item(item, wait_trusted):
         raise RuntimeError('item read failed')

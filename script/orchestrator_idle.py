@@ -54,7 +54,8 @@ THE RULE. A pull request is due when every line below holds.
    every event when no run is known. `stale.waiting_state` gives the line, with no body: an
    answered review wait sets `review` (`<kind> <url>` of `Step.review_url`) instead of holding;
    a `WAITING junior` line whose session state is `ended` holds nothing, while `running` and
-   `unknown` still wait; any other line must name items and nothing else, at most `WAIT_ITEMS`
+   `unknown` still wait; any other line must name items and nothing else (a pull request, an issue
+   or a CI run, as `script/sonnet_fallback.py`, "WHAT ENDS A WAIT" says), at most `WAIT_ITEMS`
    together, and each item has ended, as "WHAT ENDS A WAIT" says, save a wait for a ruling, whose
    items have each got a newer trusted ruling; a line that names only the lane's own pull request
    is refused as `SELF_WAIT`. Each line of the body that is a hold by `BLOCKER` (unless it names
@@ -657,8 +658,10 @@ def brief(pull_request, last, owner, items, review, who, at, ruling=False, watch
                   f'from it (`script/pull_request_body owner {pull_request} --from {owner} --to '
                   '<your owner>`).\n\n')
     if ruling:
-        waited = (f". It waited for a ruling on {', '.join(watched)}, and each has a newer "
-                  'trusted ruling.')
+        ruling_text = ('a newer trusted ruling' if all('#' in item for item in watched)
+                       else 'a newer trusted ruling or is a CI run that has ended')
+        waited = (f". It waited for a ruling on {', '.join(watched)}, and each has "
+                  f'{ruling_text}.')
         if held:
             waited += f" Its body waited for {', '.join(held)}, and each has ended."
     if review is not None:
@@ -666,19 +669,19 @@ def brief(pull_request, last, owner, items, review, who, at, ruling=False, watch
         if owner != 'none':
             text += said_owner
         if items:
-            text += f"It waited for {', '.join(items)}, and each has merged or closed.\n\n"
+            text += f"It waited for {', '.join(items)}, and each has ended.\n\n"
             text += taken
         return text
     if last is None:
         left = (waited if ruling else
-                f'. It waited for {", ".join(items)}, and each has merged or closed.' if items
+                f'. It waited for {", ".join(items)}, and each has ended.' if items
                 else ', and it has no open WAITING, STOP or Ask: line.')
         text = (f'The event is idle-lane on {pull_request}: no run of it is known on this host, '
                 f'no edit, comment or review on it since {at}{left} No other session works on it '
                 'on this host.\n\n')
     else:
         left = (waited if ruling else
-                f". It waited for {', '.join(items)}, and each has merged or closed." if items
+                f". It waited for {', '.join(items)}, and each has ended." if items
                 else ' and left no open WAITING line, no STOP line and no open Ask:.')
         text = (f"The event is idle-lane on {pull_request}: its last {who}, {last['session']}, "
                 f"ended at {last['ended']}{left} No other session works on it on this host.\n\n")

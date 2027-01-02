@@ -30,7 +30,8 @@ junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim, and `seen`,
 true once a pass read that the owner line no longer names the junior; `sonnets`,
 per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`, `failed` once a
-start was refused, and `asked` once a pass asked
+start was refused, `asked` once a pass asked, `until`, the time until which a lane refused for the
+limit of starts rests, and `until_head`, the head that the pre-check exempted
 (`script/orchestrator_sonnets.py`); `opus_issues` holds per issue, in lower case, `at`, `since`,
 `failed` and `asked` of the issue starts (`script/orchestrator_opus_issues.py`), and the per Opus
 lane entries of `sonnets` stay for nifeos/agent_workflow#867; `seats`, per repository `at`, the time a
@@ -149,7 +150,9 @@ that cannot be read fails the pass before anything starts. Every pass that read 
 policy, one that ends early too, says on its line when starts come back, after `credit <word>` and
 `kept <n>`: `starts <n>/<limit>, back <time>` at the limit, `starts <n>/<limit>, seats back <time>`
 from the share at which seats stop ("THE SEATS"), and `starts <n>/0`, with no time, under a limit
-of 0. The time is the earliest one, since starts made in the meantime move it back. End on
+of 0. The time is the earliest one, since starts made in the meantime move it back. The line also
+names `starts-high <pull request> <n>/10` for each pull request with `HIGH_STARTS` (7) or more
+Sonnet starts in 24 hours on this host. End on
 `credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
 subscription, save the final review of a low-risk pull request (`script/review_wait`, "THE CLASS"),
 so the word of the fleet's provider does not stop the others. Between those ends and the daily
@@ -408,7 +411,9 @@ Sonnet senior of each lane that is due, or releases the lane for the next pass
 the STOP is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
 0 the step still rests its Sonnet starts after a refusal (`claude-rests`). A named wait that has
 ended makes the lane due too; an item of it that cannot be read leaves the lane, and the pass's
-line has `claude-wait-unread 1 (<pull request>)`. When only a person
+line has `claude-wait-unread 1 (<pull request>)`. A refusal for the limit of starts rests only that
+lane until the limit lifts, uses up no try and asks nothing (`script/orchestrator_sonnets.py`).
+When only a person
 or another agent can clear what stops a start, the step asks on the pull request
 (`script/orchestrator_asks.py`).
 
@@ -1273,7 +1278,8 @@ minted 2027-01-02 (UTC) in nifeos/agent_workflow#1208.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
 `READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
-`ready_login_query`, `Round.edges` and `edges_map`.
+`ready_login_query`, `Round.edges` and `edges_map`. `HIGH_STARTS` and the note `starts-high` are
+provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest.
 """
 
 import contextlib
@@ -1325,6 +1331,8 @@ RETURN_HOURS = 24
 # senior runs that may start on one pull request in 24 hours before a pass holds it: a lane that
 # sends its junior back again and again needs a person
 RETURN_LIMIT = 6
+# the Sonnet starts of the 24-hour window from which a pass's line names the pull request
+HIGH_STARTS = 7
 # failures of a release or a start after which a pass gives the owner back
 RETURN_TRIES = 3
 # how long an agent that ran `take` has to start the senior before a pass takes the end itself
@@ -3431,6 +3439,11 @@ class Round:
     def finish(self, ended=None):
         """Save what changed and write the pass's line; `ended` says why the pass ended."""
         self.drop_moved_standing()
+        fallback = self.junior.load_sonnet_fallback()
+        for pull_request, count in self.junior.senior_starts_high(
+                fallback.START_HOURS, self.junior.CLAUDE_SONNET, HIGH_STARTS,
+                now=self.clock()):
+            self.notes.append(f'starts-high {pull_request} {count}/{fallback.START_LIMIT}')
         if json.dumps(self.memory, sort_keys=True) != self.stored:
             self.save()
         self.write_order()
@@ -17873,6 +17886,14 @@ def selftest(junior, module, chosen_part):
                         if name not in self.items:
                             raise junior.Failure(f'gh: no item {name}')
                         return json.dumps(self.items[name])
+                    run = re.fullmatch(
+                        r'repos/([^/]+/[^/]+)/actions/runs/([0-9]+)', args[-1])
+                    if args[:1] == ('api',) and len(args) == 2 and run:
+                        name = f'{run[1]}:{run[2]}'
+                        self.item_reads.append(name)
+                        if name not in self.items:
+                            raise junior.Failure('gh: no run')
+                        return json.dumps(self.items[name])
                     said = self.sonnet_read(args)
                     return super().__call__(*args) if said is None else said
 
@@ -18561,6 +18582,122 @@ def selftest(junior, module, chosen_part):
                        (len(sonnet_starts_in(r)), sonnet_parts(r)),
                        (0, [f'sonnet-bound 1 ({sonnet_pr} {limit})']))
 
+                limit_refusal = ('sonnet senior refused: 10 Sonnet seniors started on '
+                                 f'{sonnet_pr} in 24 hours; the limit lifts at '
+                                 '2026-12-01T13:00:00Z')
+                rest_text = (f'{sonnet_pr} 10 Sonnet seniors started on {sonnet_pr} in 24 hours; '
+                             'the limit lifts at 2026-12-01T13:00:00Z')
+                limit_head = 'a' * 40
+
+                def limit_lane():
+                    node = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                          said('Ruling: this one.', 10, 30)])
+                    node['headRefOid'] = limit_head
+                    node['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=5), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': limit_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    return node
+
+                def limit_starts():
+                    for letter in 'abcdefghi':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 60, code=0)
+                    senior_ran('j', tree, junior.CLAUDE_SONNET, 23 * 60, code=0)
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    r = passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal rests the lane until the lift',
+                           (len(sonnet_starts_in(r)), 'pass: started 0' in r.parts[0], gh.posts,
+                            'failed' in entry, entry.get('until'), entry.get('until_head'),
+                            f'sonnet-rests 1 ({rest_text})' in r.parts,
+                            any(part.startswith('sonnet-failed') for part in r.parts)),
+                           (1, True, [], False, '2026-12-01T13:00:00Z', limit_head, True, True))
+                    r2 = passing(gh, Commands({('start', tree): refuse(limit_refusal)}),
+                                 at=later(1))
+                    entry2 = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal rests the next pass',
+                           (sonnet_starts_in(r2), gh.posts, 'failed' in entry2,
+                            f'sonnet-rests 1 ({rest_text})' in r2.parts),
+                           ([], [], False, True))
+                    r3 = passing(gh, Commands({('start', tree): seat_started}), at=later(61))
+                    expect('sonnet limit refusal starts after the window clears',
+                           (len(sonnet_starts_in(r3)),
+                            entries().get(sonnet_key, {}).get('event'), gh.posts),
+                           (1, 'stop 2026-12-01T10:00:00Z ruled 2026-12-01T10:30:00Z', []))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    r = passing(gh, Commands({('start', tree): refuse(
+                        f'sonnet senior refused: 10 Sonnet seniors started on {sonnet_pr} '
+                        'in 24 hours')}))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal without a lift rests until the window clears',
+                           (len(sonnet_starts_in(r)), gh.posts, 'failed' in entry,
+                            entry.get('until'), f'sonnet-rests 1 ({rest_text})' in r.parts),
+                           (1, [], False, '2026-12-01T13:00:00Z', True))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    new_head = 'b' * 40
+                    moved = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                           said('Ruling: this one.', 10, 30)])
+                    moved['headRefOid'] = new_head
+                    moved['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=4), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': new_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    gh.put(moved)
+                    r = passing(gh, Commands({('start', tree): seat_started}), at=later(1))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal drops the rest on a new head and review',
+                           (len(sonnet_starts_in(r)), 'until' in entry, 'until_head' in entry,
+                            any(part.startswith('sonnet-rests') for part in r.parts)),
+                           (1, False, False, False))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    new_head = 'b' * 40
+                    moved = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                           said('Ruling: this one.', 10, 30)])
+                    moved['headRefOid'] = new_head
+                    moved['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=4), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': new_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    r = passing(FailProof(moved), Commands({('start', tree): seat_started}),
+                                at=later(1))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal keeps the rest when the proof is unreadable',
+                           (len(sonnet_starts_in(r)), 'until' in entry,
+                            f'sonnet-rests 1 ({rest_text})' in r.parts),
+                           (0, True, True))
+
+                with lanes(seniors=False):
+                    for letter in 'lmnopqr':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    r = passing(Board(lane(comments=[])))
+                    expect('starts-high names a pull request at seven starts',
+                           f'starts-high {sonnet_pr} 7/10' in r.parts, True)
+
+                with lanes(seniors=False):
+                    for letter in 'lmnopq':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    senior_ran('g', tree, junior.CLAUDE_SONNET, 30, code=0,
+                               pull_request='nifeos/r#4')
+                    senior_ran('h', tree, junior.CLAUDE_SONNET, 30, code='launcher error')
+                    senior_ran('i', tree, junior.CLAUDE_SONNET, 25 * 60, code=0)
+                    r = passing(Board(lane(comments=[])))
+                    expect('starts-high ignores six, another pull request, errors and old starts',
+                           [part for part in r.parts if part.startswith('starts-high')], [])
+
                 with lanes(answered=False, swept=None):
                     r = passing(Board(lane()))
                     expect('sonnet unproven leaves the allowance',
@@ -18884,15 +19021,18 @@ def selftest(junior, module, chosen_part):
                     f'{owner} --to <your owner>`).\n\n')
                 waited = ''
                 if ruling:
-                    waited = (f". It waited for a ruling on {', '.join(watched)}, and each has a "
-                              'newer trusted ruling.')
+                    ruling_text = ('a newer trusted ruling'
+                                   if all('#' in item for item in watched)
+                                   else 'a newer trusted ruling or is a CI run that has ended')
+                    waited = (f". It waited for a ruling on {', '.join(watched)}, and each has "
+                              f'{ruling_text}.')
                     if held:
                         waited += f" Its body waited for {', '.join(held)}, and each has ended."
                 if ended is None:
                     left = (waited if ruling else
                             ', and it has no open WAITING, STOP or Ask: line.'
                             if items is None else
-                            f'. It waited for {items}, and each has merged or closed.')
+                            f'. It waited for {items}, and each has ended.')
                     head = (f'The event is idle-lane on {pull_request}: no run of it is known on '
                             f'this host, no edit, comment or review on it since {at}{left} '
                             'No other session works on it on this host.\n\n')
@@ -18900,7 +19040,7 @@ def selftest(junior, module, chosen_part):
                     left = (waited if ruling else
                             ' and left no open WAITING line, no STOP line and no open Ask:.'
                             if items is None else
-                            f'. It waited for {items}, and each has merged or closed.')
+                            f'. It waited for {items}, and each has ended.')
                     head = (f'The event is idle-lane on {pull_request}: its last {who}, '
                             f'{sid(name)}, ended at {ended}{left} No other session works on it on '
                             'this host.\n\n')
@@ -19197,9 +19337,19 @@ def selftest(junior, module, chosen_part):
                 two = {**one, 'nifeos/s#4': closed()}
                 aged = {'minutes': 25 * 60, 'began': 27 * 60}
                 link = 'https://github.com/nifeos/r/pull/2'
+                completed_run = {'status': 'completed',
+                                 'updated_at': '2026-12-01T11:00:00Z'}
+                open_run = {'status': 'in_progress', 'updated_at': '2026-12-01T11:00:00Z'}
+                run_item = 'nifeos/r:51882739607'
                 got = {
                     'on merging': idle_wait(one, 'nifeos/r#2 on merging into main'),
-                    'run id': idle_wait(one, 'nifeos/r:51882739607 on the merge of nifeos/r#2'),
+                    'run id': idle_wait({**one, run_item: completed_run},
+                                        f'{run_item} on the merge of nifeos/r#2'),
+                    'run only': idle_wait({run_item: completed_run}, f'{run_item} on coverage'),
+                    'bare run': idle_wait({run_item: completed_run},
+                                          '51882739607 on coverage'),
+                    'own run': idle_wait({run_item: completed_run},
+                                         '51882739607 on coverage of nifeos/r#3'),
                     'blocked-by': idle_wait(one, body='\nBlocked-by: nifeos/r#2\n'),
                     'bare number': idle_wait(one, body='\nBlocked-by: #2\n'),
                     'link': idle_wait(one, body=f'\n**Blocked on:** {link}\n'),
@@ -19212,6 +19362,18 @@ def selftest(junior, module, chosen_part):
                 }
                 expect('idle wait is over', {row: found[0] for row, found in got.items()},
                        dict.fromkeys(got, 1))
+                expect('idle run wait still holds',
+                       (idle_wait({run_item: open_run}, f'{run_item} on coverage'),
+                        idle_wait({**one, run_item: open_run},
+                                  f'{run_item} on the merge of nifeos/r#2'),
+                        idle_wait({'nifeos/r#2': open_item, run_item: completed_run},
+                                  f'{run_item} on the merge of nifeos/r#2')),
+                       ((0, 1), (0, 2), (0, 2)))
+                asks_events = junior.load_beside('orchestrator_asks', os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
+                expect('asks.event_of names a wait on a CI run',
+                       asks_events.event_of(f'wait {run_item} 2026-12-01T11:00:00Z'),
+                       f'wait {run_item} 2026-12-01T11:00:00Z')
 
                 eleven = [f'nifeos/r#{number}' for number in range(11, 22)]
                 unread = {
@@ -19478,7 +19640,7 @@ def selftest(junior, module, chosen_part):
                     r = passing(gh)
                     return (idle_starts_in(r), contents(idle_brief()), idle_argv(agent),
                             f'{kind} https://github.com/nifeos/r/pull/3#r9 {sonnet_pr}\n\n'
-                            'It waited for nifeos/r#2, and each has merged or closed.\n\n'
+                            'It waited for nifeos/r#2, and each has ended.\n\n'
                             'Take each `Blocked on:` or `Blocked-by:` line that names only these '
                             f'out of the body.\n\n{may_arm}\n')
 
@@ -19688,6 +19850,26 @@ def selftest(junior, module, chosen_part):
                            ([idle_argv(agent)],
                             idle_text(ago(minutes=30), ruling=True,
                                       watched=('nifeos/r#2',), held=('nifeos/s#4',))))
+
+                with lanes(seniors=False):
+                    agent, _owner = idle_senior()
+                    gh = Board(idle_lane_of(
+                        '\nBlocked-by: nifeos/s#4\n',
+                        comments=waiting(
+                            'WAITING ruling on nifeos/r#2 nifeos/r:51882739607')))
+                    gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': merged(),
+                                     'nifeos/r:51882739607': {
+                                         'status': 'completed',
+                                         'updated_at': '2026-12-01T11:30:00Z'}})
+                    gh.item_comments['nifeos/r#2'] = [ruling_comment()]
+                    gh.item_edits['C_1'] = edit_record()
+                    r = passing(gh)
+                    expect('idle ruling wait brief with a CI run',
+                           (idle_starts_in(r), contents(idle_brief())),
+                           ([idle_argv(agent)],
+                            idle_text(ago(minutes=30), ruling=True,
+                                      watched=('nifeos/r#2', 'nifeos/r:51882739607'),
+                                      held=('nifeos/s#4',))))
 
                 with lanes(seniors=False):
                     idle_senior()
@@ -22522,6 +22704,17 @@ def selftest(junior, module, chosen_part):
                     passing(gh, at=later(1))
                     return rows_of()
 
+            def claude_limit_rests(node, claude_seniors):
+                with lanes(seniors=False, claude_seniors=claude_seniors):
+                    other_senior()
+                    for letter in 'abcdefghij':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    message = ('sonnet senior refused: 10 Sonnet seniors started on nifeos/r#3 in '
+                               '24 hours; the limit lifts at 2026-12-02T11:30:00Z')
+                    gh = Board(node)
+                    passing(gh, Commands({('start', tree): refuse(message)}))
+                    return rows_of()
+
             def claude_none(node, claude_seniors):
                 def arrange():
                     other_senior()
@@ -22551,6 +22744,26 @@ def selftest(junior, module, chosen_part):
                     'sonnet none': [row_of('it waits for a Claude Sonnet senior', at='10:00',
                                            task=False)],
                 })
+
+                limit_head = 'a' * 40
+                limit_node = sonnet_lane()
+                limit_node['headRefOid'] = limit_head
+                limit_node['reviews'] = {'nodes': [{
+                    'submittedAt': '2026-12-01T11:00:00Z', 'author': member,
+                    'state': 'APPROVED', 'commit': {'oid': limit_head},
+                    'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                old_limit_node = sonnet_lane(comments=[said(stopped_line, 8, 0)])
+                old_limit_node['headRefOid'] = limit_head
+                old_limit_node['reviews'] = {'nodes': [{
+                    'submittedAt': '2026-12-01T08:30:00Z', 'author': member,
+                    'state': 'APPROVED', 'commit': {'oid': limit_head},
+                    'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                expect('standing claude: a limit rest is held',
+                       (claude_limit_rests(limit_node, 0), claude_rests(sonnet_plain, 0),
+                        claude_limit_rests(old_limit_node, 0)),
+                       ([], [row_of('a pass tried its Claude senior in the last hour and the lane '
+                                    'did not move', at='10:00')],
+                        [row_of('it rests until the limit of senior starts lifts', at='08:30')]))
 
                 # -- standing comes back --
                 with lanes(seniors=False, claude_seniors=0):
@@ -24530,11 +24743,34 @@ def selftest(junior, module, chosen_part):
                      'newer trusted ruling. Its body waited for nifeos/s#4, and each has '
                      'ended.', True)])
 
-            def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2'):
+            if chosen_part == 'sonnet':
+                with lanes():
+                    one = lane(comments=[
+                        stop_comment,
+                        said('WAITING ruling on nifeos/r#2 nifeos/r:51882739607', 10, 30)])
+                    gh = Board(one)
+                    gh.items['nifeos/r#2'] = open_item
+                    gh.items['nifeos/r:51882739607'] = {
+                        'status': 'completed', 'updated_at': '2026-12-01T11:30:00Z'}
+                    gh.item_comments['nifeos/r#2'] = [ruling_comment()]
+                    gh.item_edits['C_1'] = edit_record()
+                    r = passing(gh)
+                    text = contents(sonnet_brief()) or ''
+                    expect('sonnet ruling wait brief with a CI run',
+                           (len(sonnet_starts_in(r)), entries().get(sonnet_key, {}).get('event'),
+                            'has a newer trusted ruling or is a CI run that has ended' in text,
+                            text.split('\n')[0]),
+                           (1, 'wait nifeos/r#2 nifeos/r:51882739607 2026-12-01T11:30:00Z', True,
+                            'The event is the end of a wait on nifeos/r#3: each of nifeos/r#2, '
+                            'nifeos/r:51882739607 has a newer trusted ruling or is a CI run that '
+                            'has ended.'))
+
+            def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2', runs=None):
                 '''`(the answer of the Opus proof, of the Sonnet one, the reads of items)` on the
                 node that `read` gives over a stand-in `run`, without its reader if not
                 `reader`. `comments` is the answer to the comments read, `edits` the edit record
-                of each node ID, and `line` the wait line.'''
+                of each node ID, and `line` the wait line. `runs` is the answer of each CI run
+                read.'''
                 proof = junior.load_sonnet_fallback()
                 sweep = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
                 sweep.wait_author_trusted = sweep.review_author_trusted = (
@@ -24560,6 +24796,12 @@ def selftest(junior, module, chosen_part):
                             return json.dumps([(edits or {})[one_id] for one_id in ids])
                         if args[:2] == ('api', 'graphql'):
                             return json.dumps({'data': {'repository': {'pullRequest': one}}})
+                        if args[:1] == ('api',) and len(args) == 2 and re.fullmatch(
+                                r'repos/[\w.-]+/[\w.-]+/actions/runs/[0-9]+', args[-1]):
+                            reads.append(args[-1])
+                            if runs is not None and args[-1] in runs:
+                                return json.dumps(runs[args[-1]])
+                            raise junior.Failure('gh: no run')
                         reads.append(args[-1])
                         if item is None:
                             raise junior.Failure('gh: no item')
@@ -24618,6 +24860,61 @@ def selftest(junior, module, chosen_part):
                        [proofs(merged()), proofs(open_item), proofs(None), proofs(merged(), False)],
                        [(None, None, asked_for), (stands, stands, asked_for),
                         ('gh: no item', 'gh: no item', asked_for), (stands, stands, [])])
+
+                run_url = 'repos/nifeos/r/actions/runs/51882739607'
+                run_item = 'nifeos/r:51882739607'
+                completed_run = {'status': 'completed', 'updated_at': '2026-12-01T11:00:00Z'}
+                open_run = {'status': 'in_progress', 'updated_at': '2026-12-01T11:00:00Z'}
+                run_only = f'{run_item} on coverage'
+                two_runs = {
+                    'repos/nifeos/s/actions/runs/51882739607': completed_run,
+                    'repos/nifeos/s/actions/runs/51882739608': completed_run}
+                two_urls = ['repos/nifeos/s/actions/runs/51882739607',
+                            'repos/nifeos/s/actions/runs/51882739608']
+                run_and_item = f'{run_item} on the merge of nifeos/r#2'
+                own_run = '51882739607 on coverage of nifeos/r#3'
+                run_item_reads = ['repos/nifeos/r/issues/2', run_url,
+                                  'repos/nifeos/r/issues/2', run_url]
+                expect('launcher proofs of a wait naming a CI run',
+                       [proofs(None, line=run_only, runs={run_url: completed_run}),
+                        proofs(None, line=run_only, runs={run_url: open_run}),
+                        proofs(None, line=run_only, runs=None),
+                        proofs(None, line='51882739607 on coverage',
+                               runs={run_url: completed_run}),
+                        proofs(None, line='https://github.com/nifeos/r/actions/runs/'
+                                          '51882739607 on coverage',
+                               runs={run_url: completed_run}),
+                        proofs(merged(), line=run_and_item, runs={run_url: open_run}),
+                        proofs(merged(), line=run_and_item, runs={run_url: completed_run}),
+                        proofs(None, line='nifeos/s:51882739607 51882739608 on coverage',
+                               runs=two_runs),
+                        proofs(None, line=own_run, runs={run_url: completed_run}),
+                        proofs(None, line=own_run, runs={run_url: open_run}),
+                        proofs(None, line="the architect's ruling on run 51882739607",
+                               runs={run_url: completed_run}),
+                        proofs(None, line='ruling on 51882739607',
+                               runs={run_url: completed_run}),
+                        proofs(None, line='nifeos/r#2 and the bench, then run 51882739607',
+                               runs={run_url: completed_run})],
+                       [(None, None, [run_url, run_url]),
+                        (f'it waits on {run_only}', f'it waits on {run_only}',
+                         [run_url, run_url]),
+                        ('gh: no run', 'gh: no run', [run_url, run_url]),
+                        (None, None, [run_url, run_url]),
+                        (None, None, [run_url, run_url]),
+                        (f'it waits on {run_and_item}', f'it waits on {run_and_item}',
+                         run_item_reads),
+                        (None, None, run_item_reads),
+                        (None, None, [*two_urls, *two_urls]),
+                        (None, None, [run_url, run_url]),
+                        (f'it waits on {own_run}', f'it waits on {own_run}',
+                         [run_url, run_url]),
+                        ("it waits on the architect's ruling on run 51882739607",
+                         "it waits on the architect's ruling on run 51882739607", []),
+                        ('it waits on ruling on 51882739607',
+                         'it waits on ruling on 51882739607', []),
+                        ('it waits on nifeos/r#2 and the bench, then run 51882739607',
+                         'it waits on nifeos/r#2 and the bench, then run 51882739607', [])])
 
                 expect('launcher proofs without a reader',
                        [proof_without_reader('nifeos/r#2'),
