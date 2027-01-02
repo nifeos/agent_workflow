@@ -1869,6 +1869,18 @@ either label is read. The names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_ru
 `rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC) in
 nifeos/agent_workflow#821.
 
+A pass also runs `agents/repo-owner/scripts/deps.py migrate-pending` after the ask labeler: it
+searches both organizations for open issues whose bodies carry `Blocked-by:` or `Blocked-on:`,
+keeps the repositories with a valid dependency line, and runs `migrate` on each. The line of
+the pass notes `migrate-pending <n> repositories` when any repository changed, and a failed or
+timed-out run notes `migrate-pending-unread` with the exit status or timeout. A dry run runs
+nothing. It counts a repository only when `migrate` changed, or in a dry run would change, an
+issue. In one measured dry run with one repository and two issues, the job made 12 `gh` calls:
+two searches, the two member-list reads and `migrate`'s reads of that repository; a real run adds
+the writes of each migrated item. The names `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`,
+`Round.migrate_deps`, the note `migrate-pending <n> repositories` and the word
+`migrate-pending-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1956,9 +1968,11 @@ pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an 
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
 GraphQL points. The ruling job makes two `gh search issues` reads for `needs-architect` and
 `needs-owner`, plus the reads of every open item carrying either label: 117 `gh` calls in one
-measured pass with 35 such items and two pending rulings. Once a UTC day, when due, a pass
-also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A red
-repository
+measured pass with 35 such items and two pending rulings. The dependency migration job makes two
+`gh search issues` reads for `Blocked-by:` and `Blocked-on:`, plus `deps.py migrate` on each
+repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
+issues. Once a UTC day, when due, a pass also runs `script/app_installations report`, about 190
+JWT requests and five `gh` reads. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it

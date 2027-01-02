@@ -99,6 +99,10 @@ pass line names an old refusal
 pass line names no answer
 pass line names the refusal
 pass merged is withdrawn
+pass migrate-pending dry run writes nothing
+pass migrate-pending failure noted without stderr
+pass migrate-pending runs
+pass migrate-pending timeout noted
 pass not admitted stops
 pass nothing waits reads nothing
 pass oldest first
