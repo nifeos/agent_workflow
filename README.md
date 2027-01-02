@@ -176,9 +176,10 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `triage.py`, `trust.py` and `deps.py` (the last two loaded
 by `triage.py` and the launcher), `script/pr_wait`, `script/review_wait`, `script/helper`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
-a scratch home, state folder and cache, so no token or configuration of the host reaches it. The
-scenarios are in `script/rehearsal` and the role scripts are in `script/fixtures/rehearsal/`.
+`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each of the others runs as a
+process under a scratch home, state folder and cache, so no token or configuration of the host
+reaches it. The scenarios are in `script/rehearsal` and the role scripts are in
+`script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `triager.sh`,
@@ -198,8 +199,11 @@ commits a file. Of `script/orchestrator pass` only the dry run is run, in `provi
 started and a scenario must pass there; `reviewer-refused` runs `script/review_wait next` and
 `script/opencode_junior drain` in place of a pass. Its returning senior is a child process of the
 shepherd's script: the shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors`
-covers it. `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate` are not run;
-and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
+covers it. `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate` are not run. The issue-triager
+fills no missing field in any scenario: `filed-to-merged` starts it with no issue named, which a
+pass does not do, so that it runs `triage.py inbox`. `trust.py check`, `triage.py hold`,
+`triage.py security` and `triage.py set-priority` are not run; and the stand-in knows only what is
+written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 

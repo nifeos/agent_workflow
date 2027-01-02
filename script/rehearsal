@@ -7,9 +7,10 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`triage.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`, `script/helper`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
-`script/fixtures/opencode_junior/fake_opencode` in place of opencode,
+the repo-owner scripts `triage.py`, `trust.py` and `deps.py` (the last two loaded by `triage.py`
+and the launcher), `script/pr_wait`, `script/review_wait`, `script/helper`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`, each of the others as a
+process, with `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
 `triager.sh` for the issue-triager, `senior.sh` for one lane, `shepherd.sh` for the shepherd that a
@@ -86,6 +87,9 @@ BUGS.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script: the
   shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors` covers it.
 - `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate` are not run.
+- The issue-triager fills no missing field in any scenario: `filed-to-merged` starts it with no
+  issue named, which a pass does not do, so that it runs `triage.py inbox`. `trust.py check`,
+  `triage.py hold`, `triage.py security` and `triage.py set-priority` are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.
@@ -491,9 +495,8 @@ def triager_environment(tmp, name, repo):
 
 
 def start_triager(scenario, tmp, out, env, name, repo, references='none', revisit='none',
-                  extra=None, queued=None):
-    """Start the issue-triager `name` for `repo`, detached; its session, or None. With `queued`,
-    the start must be queued with that line, and None is returned."""
+                  extra=None):
+    """Start the issue-triager `name` for `repo`, detached; its session."""
     folder = os.path.join(out, name)
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(tmp, f'{name}-brief.md')
@@ -507,10 +510,6 @@ def start_triager(scenario, tmp, out, env, name, repo, references='none', revisi
                    '--parent', 'none', '--detach'], env,
                   extra={**triager_environment(tmp, name, repo), **(extra or {})})
     scenario.write(folder, 'triager-start', started.stdout + started.stderr)
-    if queued is not None:
-        scenario.expect(f'the start of the triager {name} is queued',
-                        (started.returncode, first_line(started.stdout)), (0, queued))
-        return None
     session = session_of(started.stdout)
     if session is None:
         scenario.failures.append(f'the triager {name} starts: got no session, want a session')
@@ -647,13 +646,6 @@ class Status:
                 row = dict(word.split('=', 1) for word in words[2:] if '=' in word)
                 row['session'] = words[1]
                 self.rows.append(row)
-
-    def lane(self, issue):
-        """`(session, pid, alive)` of the row that carries `issue`, or None."""
-        for row in self.rows:
-            if row.get('lane') == issue:
-                return row['session'], row.get('pid'), row.get('alive')
-        return None
 
 
 def wait_row_released(scenario, out, env, sessions, name='status-released'):
