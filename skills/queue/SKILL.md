@@ -989,7 +989,9 @@ short is read with `script/opencode_junior wait <session> --line --timeout 0`.
 ### Settings requests
 
 An issue titled `Settings request: ...` asks for a repository's settings to be applied. A repository
-owner opens it for drift that is not a label, and a sweep opens it for the `setting` row. The
+owner or the pass settings check opens it for drift that is not a label, and a sweep opens it for
+the `setting` row. For a `settings-labels` note in a pass line, follow `agents/repo-owner.md`,
+"The same label again". The
 session that runs the orchestrator answers it; no seat, lane or sweep does. At each check for a due
 sweep, that session lists the open requests with the search in step 8 of "The hourly sweep" and
 answers each one it has not answered yet.
@@ -1185,7 +1187,9 @@ test says: close it, or file the work that is left.
 
 `script/orchestrator pass` starts one `issue-triager` for each repository's incomplete untriaged issues (`needs_fields`) or old issues to revisit, instead of seating an owner for them.
 
-A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
+A pass files an issue in each repository of an unread finding of `findings.py` instead of seating a
+repository for it, and seats a repository for an unread finding of `security_findings.py`
+(`script/orchestrator_pass.py`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when

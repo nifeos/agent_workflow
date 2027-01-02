@@ -38,11 +38,15 @@ taking precedence over the build read from the model id, or `none` for a router 
 build), and `[models.capabilities]`: a table whose keys are capability names (`[a-z][a-z0-9-]*`)
 and whose values are ordered lists of entry tables. Each entry has `model` (a model id
 `provider/name` with one or more `/`) or `route` (a role of `ROLES`), exactly one of the two;
-`non_public` (a boolean, absent is false), whether the entry may see text that is not public; and
-`runs` (an integer at least 1, absent is 1), how many runs of this entry one work item may have.
-An unknown key in an entry, including `effort`, `panel` and `judge`, is refused. A host file
+`non_public` (a boolean, absent is false), whether the entry may see text that is not public;
+`runs` (an integer at least 1, absent is 1), how many runs of this entry one work item may have;
+and `effort` (one of `low`, `medium`, `high`, `xhigh` and `max`; absent means the model's default
+effort). An unknown key in an entry, including `panel` and `judge`, is refused. A host file
 replaces the whole list of a capability it names and leaves the other capabilities as in
 `DEFAULTS`.
+
+`EFFORTS` is the one home of the five effort levels. Name: provisional, minted 2027-01-02 (UTC)
+by lane/1011-effort in nifeos/agent_workflow#1011.
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes`, `budget`, `age_hours` and `host_days` are
@@ -80,6 +84,9 @@ LAUNCHER = Path(__file__).resolve().parents[3] / LAUNCHER_NAME
 # The bound in seconds on one `gh` call of triage.py, deps.py and trust.py. A call that writes may
 # have reached GitHub before the bound ended it.
 GH_TIMEOUT = 60
+# The effort levels a capability entry may name. Name: provisional, minted 2027-01-02 (UTC) by
+# lane/1011-effort in nifeos/agent_workflow#1011.
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 
 DEFAULTS = {
     'lease': {
@@ -359,7 +366,7 @@ def _overlay_capabilities(path, table, values):
                 raise Failure(f'{path}: entry {index} of capability {capability!r} in '
                               '[models.capabilities] must be a table')
             for field in entry:
-                if field not in ('model', 'route', 'non_public', 'runs'):
+                if field not in ('model', 'route', 'non_public', 'runs', 'effort'):
                     raise Failure(f'{path}: unknown key {field!r} in entry {index} of capability '
                                   f'{capability!r} in [models.capabilities]')
             if ('model' in entry) == ('route' in entry):
@@ -380,6 +387,13 @@ def _overlay_capabilities(path, table, values):
                                   f"{capability!r} in [models.capabilities] is not a role; "
                                   f"ROLES in {LAUNCHER_NAME} names {', '.join(roles)}")
                 normalised = {'route': route}
+            if 'effort' in entry:
+                effort = entry['effort']
+                if not isinstance(effort, str) or effort not in EFFORTS:
+                    raise Failure(f'{path}: effort of entry {index} of capability {capability!r} '
+                                  f'in [models.capabilities] must be one of '
+                                  f'{", ".join(EFFORTS)}')
+                normalised['effort'] = effort
             non_public = entry.get('non_public', False)
             if not isinstance(non_public, bool):
                 raise Failure(f'{path}: non_public of entry {index} of capability '
@@ -512,6 +526,9 @@ def selftest():
         ('shipped triage host days', shipped['triage']['host_days'], 7),
         ('shipped capabilities equal the defaults', shipped['models']['capabilities'],
          DEFAULTS['models']['capabilities']),
+        ('shipped defaults name no effort',
+         any('effort' in entry for entries in shipped['models']['capabilities'].values()
+             for entry in entries), False),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
@@ -537,6 +554,19 @@ def selftest():
             ('host capability leaves another list',
              changed['models']['capabilities']['plan-review'],
              DEFAULTS['models']['capabilities']['plan-review']),
+        ]
+
+        effort_path = os.path.join(tmp, 'capability-effort.toml')
+        with open(effort_path, 'w', encoding='utf-8') as f:
+            f.write('[[models.capabilities.code-review]]\n'
+                    'model = "gateway/deepseek-v4.1-flash"\n'
+                    'effort = "high"\n')
+        effort_changed = load(env={ENV: effort_path})
+        cases += [
+            ('host capability effort is kept',
+             effort_changed['models']['capabilities']['code-review'],
+             [{'model': 'gateway/deepseek-v4.1-flash', 'effort': 'high',
+               'non_public': False, 'runs': 1}]),
         ]
 
         def refusal(name, text):
@@ -572,12 +602,18 @@ def selftest():
             ('unknown key',
              '[[models.capabilities."plan-review"]]\nmodel = "a/b"\njudge = true\n',
              'judge', True),
-            ('unknown key effort',
-             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\neffort = "high"\n',
-             'effort', True),
             ('unknown key panel',
              '[[models.capabilities."plan-review"]]\nmodel = "a/b"\npanel = ["a/b"]\n',
              'panel', True),
+            ('effort extreme',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\neffort = "extreme"\n',
+             'effort', True),
+            ('effort capitalised',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\neffort = "High"\n',
+             'effort', True),
+            ('effort not a string',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\neffort = 3\n',
+             'effort', True),
             ('both model and route',
              '[[models.capabilities."plan-review"]]\nmodel = "a/b"\nroute = "lane"\n',
              'plan-review', True),

@@ -159,8 +159,9 @@ class Reads:
     """What the proofs of one pass read of a repository, each read once: the `reads` of
     `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. The edges
     are shared through `Round.edges`; `issues` and `refusals` keep their own caches. `together`
-    has per repository the numbers whose test 4 is read in one call, once; when that call fails,
-    and for another number, each is read alone, so that one issue cannot fail the others."""
+    has per repository the numbers whose test 4 is read in one query for every repository still in
+    it, once; when that query fails, and for another number, each is read alone, so that one issue
+    cannot fail the others."""
 
     def __init__(self, round_, scripts, lists, together):
         self.round_, self.scripts, self.lists, self.together = round_, scripts, lists, together
@@ -177,12 +178,14 @@ class Reads:
 
     def refusals(self, repository, number):
         deps, run = self.scripts.deps, self.round_.gh_read
-        numbers = self.together.pop(repository, ())
-        if len(numbers) > 1:
+        pending = self.together
+        self.together = {}
+        if sum(len(numbers) for numbers in pending.values()) > 1:
             with contextlib.suppress(deps.Failure, self.round_.junior.Failure):
-                for each, pairs in deps.read_refusals_of(repository, numbers, run,
-                                                         self.lists).items():
-                    self.found_refusals[repository, each] = [line for line, _merged in pairs]
+                found = deps.read_refusals_many(pending, run, self.lists)
+                for repo, numbers in found.items():
+                    for each, pairs in numbers.items():
+                        self.found_refusals[repo, each] = [line for line, _merged in pairs]
         if (repository, number) not in self.found_refusals:
             self.found_refusals[repository, number] = deps.refusals(repository, number, run,
                                                                     self.lists)

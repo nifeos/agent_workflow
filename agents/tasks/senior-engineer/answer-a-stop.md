@@ -19,6 +19,9 @@ run's parent ended it on purpose. Never continue or replace the run. Post who st
 (`skills/writing/SKILL.md`, "Asking for a ruling") that says what is left, release the owner line
 (`none`, with the time) and end reporting it.
 
+When `<cache>/agent_workflow/opencode/sessions/<session>.warn` exists, never continue the session;
+hand what is left to a freshly minted junior, as for `exit stopped: token ceiling`.
+
 - **Stopped.** When the specification, a ruling or a standing rule settles the stop, edit the
   specification in place. Write the answer as a message file. Take the lane for the junior's owner
   string. Run `continue ... --detach`, as step 5 of "Return" says, and end your turn with `WAITING
