@@ -12,16 +12,11 @@ THE COUNT. An open pull request in nifeos or partsfoundry, draft or ready, count
 starts with `**Lane:**`, the test `agents/repo-owner.md` uses for a lane pull request; its author is
 trusted (the caller's `trusted`, over the GraphQL author), since an outsider can write an owner line
 and could otherwise stop the fleet; and it carries neither `needs-architect` nor `needs-bench`.
-`blocked` counts. The pull requests are listed by REST search (`cap_rest_search`,
-`api -X GET search/issues` with `q=SEARCH`, 100 to a page, with no `--jq` argument, so it stays with
-the login and costs no GraphQL point), then their fields are read by two GraphQL queries over
-repository and pull-request aliases: an App query (`cap_app_query`) for the body, author,
-repository, labels and `comments(last: 30)`, and a login query (`cap_login_query`) for
-`closingIssuesReferences(first: 20)`. With an issue named, the issue's blocking chain is still read
-with `ISSUE_QUERY`, and the pull requests are read by the same REST search path. The count is
-unreadable when `gh` fails or times out, the answer is malformed, a node is null, the search reports
-more than 1000 results, the items read differ in number from `total_count`, or a trust list cannot
-be read. An unreadable count refuses a new lane and nothing else.
+`blocked` counts. One GraphQL search reads them, 100 to a page, and the same request reads the
+issue. The count is unreadable when `gh` fails or times out, the answer is malformed, a node is
+null, the search reports more than 1000 results, the nodes read differ in number from
+`issueCount`, or a trust list cannot be read. An unreadable count refuses a new lane and nothing
+else.
 
 WHEN A NEW LANE STARTS ANYWAY, in this order:
 
@@ -53,15 +48,10 @@ for; a chain with a text link or more than three links is still not seen at the 
 review, or before the last 30 comments, is not read. An issue past the first 20 at one level of
 `blocking` is not seen. The newest `WAITING` line still counts after a later comment that has none.
 A null node of `blocking` makes the count unreadable, so it refuses that issue's lane also under
-the limit. The REST search reads at most 1000 results, and the App query costs no login GraphQL
-point unless it is refused, when `gh_reads` runs it again with the login. With an issue named,
-`ISSUE_QUERY` is still sent as it was, so its search half is read and ignored while the pull
-requests come from the REST search.
+the limit.
 
 The names `waited_items`, `waiting_behind`, `WAIT_LINE`, `WAITING_LINE` and `NO_WAIT` are
-provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#859. `cap_rest_search`,
-`cap_app_query` and `cap_login_query` are provisional, minted 2026-12-31 (UTC) by
-lane/1115-seat-check-reads in nifeos/agent_workflow#1115.
+provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#859.
 """
 
 import json
@@ -181,170 +171,46 @@ def _check(node, pull):
         raise TypeError
 
 
-def _repo_name(item):
-    repo = item.get('repository')
-    if isinstance(repo, dict):
-        for key in ('full_name', 'nameWithOwner'):
-            if isinstance(repo.get(key), str):
-                return repo[key]
-    url = item.get('repository_url')
-    if isinstance(url, str):
-        marker = '/repos/'
-        at = url.rfind(marker)
-        if at >= 0:
-            rest = url[at + len(marker):].strip('/')
-            if rest.count('/') == 1:
-                return rest
-    return None
-
-
-def cap_rest_search(run):
-    """The REST search items of SEARCH, following pages of 100; `Unreadable` otherwise."""
-    items, total, page = [], None, 1
-    while True:
-        out = run('api', '-X', 'GET', 'search/issues', '-f', 'q=' + SEARCH,
-                  '-f', 'per_page=100', '-f', f'page={page}')
-        try:
-            answer = json.loads(out)
-        except ValueError:
-            raise Unreadable('malformed answer')
-        if not isinstance(answer, dict):
-            raise Unreadable('malformed answer')
-        count, found = answer.get('total_count'), answer.get('items')
-        if type(count) is not int or count < 0 or not isinstance(found, list):
-            raise Unreadable('malformed answer')
-        if total is None:
-            total = count
-        elif count != total:
-            raise Unreadable('malformed answer')
-        if total > SEARCH_LIMIT:
-            raise Unreadable(f'the search reports {total} results, over {SEARCH_LIMIT}')
-        for item in found:
-            if not isinstance(item, dict):
-                raise Unreadable('malformed answer')
-            items.append(item)
-        if len(found) < 100:
-            break
-        page += 1
-    if len(items) != total:
-        raise Unreadable(f'read {len(items)} of {total} results')
-    return items
-
-
-def _cap_aliases(by_repo, fields):
-    aliases = []
-    for index, repo in enumerate(sorted(by_repo)):
-        owner, _, name = repo.partition('/')
-        pulls = ' '.join(
-            f'p{int(number)}:pullRequest(number:{int(number)}) {{ {fields} }}'
-            for number in by_repo[repo])
-        aliases.append(
-            f'r{index}:repository(owner: "{owner}", name: "{name}") {{ {pulls} }}')
-    return 'query { ' + ' '.join(aliases) + ' }'
-
-
-def cap_app_query(by_repo):
-    """One App GraphQL query of the pull request fields of SEARCH for a mapping of repository to
-    numbers, each repository an alias `r<k>` and each pull request `p<N>`."""
-    return _cap_aliases(by_repo, (
-        'number body author{__typename login} repository{nameWithOwner} '
-        'labels(first:100){nodes{name}} '
-        'comments(last:30){nodes{createdAt body author{__typename login} lastEditedAt '
-        'editor{__typename login}}}'))
-
-
-def cap_login_query(by_repo):
-    """One login GraphQL query of the closing issues of SEARCH for a mapping of repository to
-    numbers, each repository an alias `r<k>` and each pull request `p<N>`."""
-    return _cap_aliases(by_repo, (
-        'number closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}'))
-
-
-def _cap_answer(out, by_repo):
-    try:
-        data = json.loads(out)['data']
-    except (ValueError, KeyError, TypeError):
-        raise Unreadable('malformed answer')
-    if not isinstance(data, dict):
-        raise Unreadable('malformed answer')
-    found = {}
-    for index, repo in enumerate(sorted(by_repo)):
-        repository = data.get(f'r{index}')
-        if not isinstance(repository, dict):
-            raise Unreadable('malformed answer')
-        for number in by_repo[repo]:
-            node = repository.get(f'p{int(number)}')
-            if not isinstance(node, dict):
-                raise Unreadable('malformed answer')
-            found[f'{repo}#{int(number)}'] = node
-    return found
-
-
-def _read_pulls(run):
-    items = cap_rest_search(run)
-    by_repo, order = {}, []
-    for item in items:
-        number, repo = item.get('number'), _repo_name(item)
-        if type(number) is not int or not isinstance(repo, str):
-            raise Unreadable('malformed answer')
-        by_repo.setdefault(repo, [])
-        if number not in by_repo[repo]:
-            by_repo[repo].append(number)
-        order.append((repo, number))
-    app = login = {}
-    if by_repo:
-        try:
-            _a = run('api', 'graphql', '-f', 'query=' + cap_app_query(by_repo))
-            _l = run('api', 'graphql', '-f', 'query=' + cap_login_query(by_repo))
-            app = _cap_answer(_a, by_repo)
-            login = _cap_answer(_l, by_repo)
-        except Unreadable:
-            raise
-        except Exception as err:
-            raise Unreadable(str(err))
-    pulls = []
-    for repo, number in order:
-        key = f'{repo}#{number}'
-        node = dict(app[key])
-        closing = login[key].get('closingIssuesReferences')
-        if not isinstance(closing, dict):
-            raise Unreadable('malformed answer')
-        node['closingIssuesReferences'] = closing
-        node['number'] = number
-        node['repository'] = {'nameWithOwner': repo}
-        try:
-            _check(node, True)
-        except (KeyError, TypeError):
-            raise Unreadable('malformed answer')
-        pulls.append(node)
-    return pulls
-
-
 def read(issue, run):
     """`(issue node or None, pull request nodes)`: the issue `<owner>/<repo>#<N>`, when one is
     named, and every pull request of SEARCH. Raises `Unreadable`."""
-    node = None
-    if issue is not None:
-        repository, _, number = issue.partition('#')
-        owner, _, name = repository.partition('/')
+    node, pulls, after = None, [], None
+    while True:
+        words = ['api', 'graphql', '-f', 'q=' + SEARCH]
+        query = SEARCH_QUERY
+        if issue is not None:
+            repository, _, number = issue.partition('#')
+            owner, _, name = repository.partition('/')
+            words += ['-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + number]
+            query = ISSUE_QUERY
+        if after is not None:
+            words += ['-f', 'after=' + after]
         try:
-            words = ['api', 'graphql', '-f', 'q=' + SEARCH,
-                     '-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + number]
-            data = json.loads(run(*words, '-f', 'query=' + ISSUE_QUERY))['data']
-            node = data['repository']['issue']
-            _check(node, False)
+            data = json.loads(run(*words, '-f', 'query=' + query))['data']
+            if issue is not None:
+                node = data['repository']['issue']
+                _check(node, False)
+            found = data['search']
+            total, page, more = found['issueCount'], found['nodes'], found['pageInfo']
+            for one in page:
+                _check(one, True)
+            pulls += page
+            if total > SEARCH_LIMIT:
+                raise Unreadable(f'the search reports {total} results, over {SEARCH_LIMIT}')
+            if not more['hasNextPage']:
+                break
+            after = more['endCursor']
+            if not page or len(pulls) > total or not isinstance(after, str):
+                raise Unreadable('the pages do not advance')
         except (KeyError, TypeError, ValueError):
             raise Unreadable('malformed answer')
         except Unreadable:
             raise
         except Exception as err:
             raise Unreadable(str(err))
-    try:
-        return node, _read_pulls(run)
-    except Unreadable:
-        raise
-    except Exception as err:
-        raise Unreadable(str(err))
+    if len(pulls) != total:
+        raise Unreadable(f'read {len(pulls)} of {total} results')
+    return node, pulls
 
 
 def _lane_pulls(pulls, trusted):
@@ -441,135 +307,33 @@ def selftest(expect):
             data['repository'] = {'issue': issue}
         return json.dumps({'data': data})
 
-    def reading(*answers, issue=None, full=False):
-        calls = []
-        texts = [a for a in answers]
-        parsed = []
-        for answer in texts:
-            try:
-                parsed.append(json.loads(answer))
-            except Exception:
-                parsed.append(answer)
-        nodes = []
-        total = None
-        for answer in parsed:
-            if isinstance(answer, dict):
-                search = (answer.get('data') or {}).get('search')
-                if isinstance(search, dict):
-                    if type(search.get('issueCount')) is int:
-                        total = search['issueCount']
-                    if isinstance(search.get('nodes'), list):
-                        nodes += search['nodes']
-
-        def rest_of(node):
-            if not isinstance(node, dict):
-                return node
-            repo = (node.get('repository') or {}).get('nameWithOwner', 'O/r')
-            author = node.get('author') or {}
-            login = author.get('login')
-            if author.get('__typename') == 'Bot' and isinstance(login, str) \
-                    and not login.endswith('[bot]'):
-                login += '[bot]'
-            return {'number': node.get('number'), 'body': node.get('body'),
-                    'user': {'login': login,
-                             'type': 'Bot' if author.get('__typename') == 'Bot' else 'User'},
-                    'labels': list(((node.get('labels') or {}).get('nodes') or [])),
-                    'repository_url': f'https://api.github.com/repos/{repo}',
-                    'repository': {'full_name': repo}, 'pull_request': {}}
-
-        by_ref = {}
-        for node in nodes:
-            if isinstance(node, dict):
-                repo = (node.get('repository') or {}).get('nameWithOwner', 'O/r')
-                by_ref[f"{repo}#{node.get('number')}"] = node
-        used_issue = []
+    def reading(*answers, issue=None):
+        calls, left = [], list(answers)
 
         def run(*words):
             calls.append(words)
-            if words[:2] == ('api', 'graphql') and any(
-                    w.startswith('owner=') for w in words):
-                if not used_issue:
-                    used_issue.append(1)
-                    answer = texts[0]
-                    if isinstance(answer, Exception):
-                        raise answer
-                    return answer
-            if words[:4] == ('api', '-X', 'GET', 'search/issues'):
-                first = parsed[0] if parsed else {}
-                if isinstance(first, Exception):
-                    raise first
-                if not isinstance(first, dict):
-                    return first if isinstance(first, str) else '{'
-                items = [rest_of(node) for node in nodes]
-                return json.dumps({'total_count': len(items) if total is None else total,
-                                   'items': items})
-            if words[:2] == ('api', 'graphql'):
-                query = next((w[len('query='):] for w in words
-                              if w.startswith('query=')), '')
-                data = {}
-                for alias, owner, name, text in re.findall(
-                        r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}',
-                        query):
-                    pass
-                position = 0
-                while True:
-                    found = re.search(
-                        r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
-                        query[position:])
-                    if not found:
-                        break
-                    alias, owner, name = found.groups()
-                    brace = position + found.end() - 1
-                    depth, end = 0, brace
-                    for index in range(brace, len(query)):
-                        if query[index] == '{':
-                            depth += 1
-                        elif query[index] == '}':
-                            depth -= 1
-                            if depth == 0:
-                                end = index
-                                break
-                    text = query[brace + 1:end]
-                    answer = data.setdefault(alias, {})
-                    for palias, number in re.findall(
-                            r'(p[0-9]+):pullRequest\(number:\s*([0-9]+)\)', text):
-                        node = by_ref.get(f'{owner}/{name}#{int(number)}')
-                        if node is None:
-                            answer[palias] = None
-                        elif 'comments(last:30)' in query:
-                            answer[palias] = {
-                                key: node[key] for key in
-                                ('number', 'body', 'author', 'repository', 'labels',
-                                 'comments') if key in node}
-                        else:
-                            answer[palias] = {
-                                'number': node.get('number'),
-                                'closingIssuesReferences':
-                                    node.get('closingIssuesReferences', {'nodes': []})}
-                    position = end + 1
-                return json.dumps({'data': data})
-            raise AssertionError(words)
+            answer = left.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
         try:
             node, pulls = read(issue, run)
         except Unreadable as err:
             return 'unreadable', str(err), calls
-        if full:
-            return node, pulls, calls
         return node, [p['number'] for p in pulls], calls
 
     node, numbers, calls = reading(page([pull(1)], total=2, more='c1'),
                                    page([pull(2)], total=2))
     expect('cap 10 two pages are followed and both count',
-           (node, numbers, calls[0][:4], 'q=' + SEARCH in calls[0],
-            '--jq' in [w for call in calls for w in call]),
-           (None, [1, 2], ('api', '-X', 'GET', 'search/issues'), True, False))
+           (node, numbers, ['after=c1' in words for words in calls],
+            calls[0][:4], calls[0][4] == '-f'),
+           (None, [1, 2], [False, True], ('api', 'graphql', '-f', 'q=' + SEARCH), True))
     issue = {'body': 'b', 'author': None, 'labels': {'nodes': []}}
     node, numbers, calls = reading(page([], issue=issue), issue='o/r#7')
     expect('cap 10 the issue is read with the pull requests',
-           (node, numbers, 'owner=o' in calls[0], 'name=r' in calls[0],
-            'number=7' in calls[0], calls[0][-1] == 'query=' + ISSUE_QUERY),
-           (issue, [], True, True, True, True))
+           (node, numbers, calls[0][4:10], calls[0][-1] == 'query=' + ISSUE_QUERY),
+           (issue, [], ('-f', 'owner=o', '-f', 'name=r', '-F', 'number=7'), True))
     unreadable = {
         'gh fails': reading(RuntimeError('gh: no')),
         'bad JSON': reading('{'),
@@ -639,15 +403,6 @@ def selftest(expect):
              pull(2, author='outsider', closes=(7,)), pull(2, closes=(8,)),
              pull(2, body='no owner line', closes=(7,)))],
            [True, True, False, False, False])
-    def severity_word(body):
-        return severity(body)
-    def refs_stand_in(body, repository):
-        return refs(body, repository)
-    _node, _pulls, _calls = reading(page([pull(2, closes=(7,))]), full=True)
-    expect('cap 23 a closing pull request is read from the login query',
-           (starts('o/r#7', None, _pulls, 1, trusted, severity_word, refs_stand_in),
-            any('closingIssuesReferences(first:20)' in ' '.join(call) for call in _calls)),
-           ((1, True), True))
 
     def comment(body, author='m', editor=None, created='2026-01-01T00:00:00Z'):
         return {'createdAt': created, 'body': body,

@@ -1781,9 +1781,7 @@ has `modes-restored <count>`. Nothing undoes a change of content.
 Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
 and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
 that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
-starts and the seniors it returns still use the checkout's code. A dry run of a pass that checks a
-repository for a seat costs the login 25 GraphQL points, measured on 2027-01-02 (UTC); a dry run in
-which every App read is refused prints the same starts.
+starts and the seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment

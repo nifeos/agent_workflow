@@ -53,9 +53,9 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '056388b5b788e7c556f853b3c771beb569912771d122941f2f200f3cac49ce2e'
+ISSUES_QUERY = '65fb2dd2e4573e4baca37ead4784d0ce3991dcc761184499d7319e2d8a59c3c7'
 # triage.ISSUES_BLOCKERS_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_BLOCKERS_QUERY = '75dade8f0d2736559657e3d58c71a10a02282991dd54906c33e5afa3c3493c02'
+ISSUES_BLOCKERS_QUERY = '9192bf26ae5e607ced5a665879212f569044d083dd35768a93241c407301fa63'
 # EDITORS_QUERY in agents/repo-owner/scripts/trust.py
 EDITORS_QUERY = '682d5944f15d9f083bdb5667cba45f4b5b05302759a8ef8aa166ff1d9143306a'
 # triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
@@ -269,22 +269,11 @@ def rest_item(name, found):
         'assignees': [{'login': login} for login in found['assignees']],
         'user': {'login': found['author'], 'type': 'User'},
         'created_at': found['created_at'],
-        'updated_at': found.get('updated_at') or found['created_at'],
-        'status': {'name': found.get('status', 'Backlog')},
-        'issue_field_values': [] if not found.get('priority') else [
-            {'issue_field_name': 'Priority',
-             'single_select_option': {'name': found['priority']}}],
-        'sub_issues_summary': {'total': 0, 'completed': 0},
-        'issue_dependencies_summary': {'blocked_by': len(found.get('blocked_by', []))},
-        'html_url': f'https://github.com/{name}/issues/{found["number"]}',
-        'repository_url': f'https://api.github.com/repos/{name}',
-        'repository': {'full_name': name},
     }
     if found['kind'] == 'pull_request':
         out['pull_request'] = {'url': f'https://github.com/{name}/pull/{found["number"]}',
                                'merged_at': found.get('closed_at')
                                if found['state'] == 'MERGED' else None}
-        out['draft'] = found.get('is_draft', False)
     return out
 
 
@@ -538,197 +527,11 @@ def parse_inputs(words):
     return flags, inputs
 
 
-def alias_blocks(query):
-    """`(alias, owner, name, text)` for each `r<k>:repository(owner: "...", name: "...")`."""
-    found, position = [], 0
-    while True:
-        match = re.search(
-            r'(r[0-9]+):repository\(owner: "([^"]*)", name: "([^"]*)"\)\s*\{',
-            query[position:])
-        if not match:
-            return found
-        alias, owner, name = match.groups()
-        brace = position + match.end() - 1
-        depth, end = 0, brace
-        for index in range(brace, len(query)):
-            if query[index] == '{':
-                depth += 1
-            elif query[index] == '}':
-                depth -= 1
-                if depth == 0:
-                    end = index
-                    break
-        found.append((alias, owner, name, query[brace + 1:end]))
-        position = end + 1
-
-
-def comment_nodes(found):
-    out = []
-    for one in found.get('comments', []) or []:
-        if not isinstance(one, dict):
-            continue
-        if 'author' in one and isinstance(one.get('author'), dict):
-            out.append({'author': one['author'], 'body': one.get('body'),
-                        'createdAt': one.get('createdAt') or one.get('created_at'),
-                        'lastEditedAt': one.get('lastEditedAt'),
-                        'editor': one.get('editor')})
-            continue
-        user = one.get('user') or {}
-        login = user.get('login') if isinstance(user, dict) else 'calef'
-        bot = isinstance(user, dict) and user.get('type') == 'Bot'
-        out.append({
-            'author': {'__typename': 'Bot' if bot else 'User',
-                       'login': login[:-5] if bot and isinstance(login, str)
-                       and login.endswith('[bot]') else login},
-            'body': one.get('body'), 'createdAt': one.get('created_at'),
-            'lastEditedAt': one.get('updated_at') if one.get('updated_at') != one.get(
-                'created_at') else None,
-            'editor': None})
-    return out
-
-
-def board_node(state, name, found):
-    author = {'__typename': 'User', 'login': found['author']}
-    labels = {'nodes': [{'name': label} for label in found['labels']]}
-    repo = repository(state, name)
-    closes = [{'number': int(number), 'repository': {'nameWithOwner': name}}
-              for number in CLOSES.findall(found['body'] or '')]
-    return {
-        'number': found['number'], 'isDraft': found.get('is_draft', False),
-        'isCrossRepository': False, 'createdAt': found['created_at'],
-        'lastEditedAt': None, 'body': found['body'], 'author': author,
-        'repository': {'nameWithOwner': name},
-        'headRefName': found.get('head') or '',
-        'mergeStateStatus': 'CLEAN', 'autoMergeRequest': None, 'mergeQueueEntry': None,
-        'labels': labels,
-        'comments': {'nodes': comment_nodes(found)},
-        'reviews': {'nodes': []},
-        'timelineItems': {'nodes': []},
-        'closingIssuesReferences': {'nodes': [
-            one for one in closes
-            if any(other['kind'] == 'issue' and other['number'] == one['number']
-                   for other in repo['items'])]},
-        'commits': {'nodes': [{'commit': {
-            'oid': '0' * 40,
-            'committedDate': found.get('updated_at') or found['created_at'],
-            'statusCheckRollup': {'contexts': {
-                'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': []}}}}]},
-    }
-
-
-def graphql_alias_answer(state, query, app):
-    data = {}
-    for alias, owner, name, text in alias_blocks(query):
-        answer = data.setdefault(alias, {})
-        repository(state, f'{owner}/{name}')
-        repo = repository(state, f'{owner}/{name}')
-        for palias, number in re.findall(
-                r'(p[0-9]+):pullRequest\(number:\s*([0-9]+)\)', text):
-            found = next((one for one in repo['items']
-                          if one['kind'] == 'pull_request'
-                          and one['number'] == int(number)), None)
-            if found is None:
-                answer[palias] = None
-            elif app:
-                node = board_node(state, f'{owner}/{name}', found)
-                if 'mergeStateStatus' in query:
-                    answer[palias] = {
-                        key: value for key, value in node.items()
-                        if key != 'closingIssuesReferences'}
-                else:
-                    answer[palias] = {
-                        key: node[key] for key in (
-                            'number', 'body', 'author', 'repository', 'labels', 'comments')
-                        if key in node}
-            else:
-                node = board_node(state, f'{owner}/{name}', found)
-                if 'number closingIssuesReferences' in query:
-                    answer[palias] = {
-                        'number': found['number'],
-                        'closingIssuesReferences': node['closingIssuesReferences']}
-                else:
-                    answer[palias] = {
-                        'closingIssuesReferences': node['closingIssuesReferences']}
-    return {'data': data}
-
-
-def graphql_extra(state, query, values):
-    """The new alias and REST-fed queries, or None for a digest-matched one."""
-    if 'blockedBy(first: 100)' in query and 'r0:repository(owner: "' in query:
-        data = {}
-        for alias, owner, name, text in alias_blocks(query):
-            repo = repository(state, f'{owner}/{name}')
-            answer = data.setdefault(alias, {})
-            for ialias, number in re.findall(
-                    r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text):
-                found = next((one for one in repo['items']
-                              if one['kind'] == 'issue' and one['number'] == int(number)), None)
-                blockers = []
-                if found is not None:
-                    for ref in found.get('blocked_by', []):
-                        blocker_name, _, blocker_number = ref.rpartition('#')
-                        _other, blocker = item(state, blocker_name, int(blocker_number))
-                        blockers.append({'number': blocker['number'],
-                                         'state': 'OPEN' if is_open(blocker) else 'CLOSED',
-                                         'repository': {'nameWithOwner': blocker_name}})
-                answer[ialias] = {'blockedBy': {
-                    'totalCount': len(blockers), 'nodes': blockers}}
-        return {'data': data}
-    if 'comments(first: 100)' in query and 'ASSIGNED_EVENT' in query:
-        name = f'{values["owner"]}/{values["name"]}'
-        repo = repository(state, name)
-        numbers = re.findall(r'i([0-9]+):issue\(number:\s*([0-9]+)\)', query)
-        data = {}
-        for alias, number in re.findall(
-                r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query):
-            found = next((one for one in repo['items']
-                          if one['kind'] == 'issue' and one['number'] == int(number)), None)
-            data[alias] = {
-                'comments': {'nodes': comment_nodes(found or {})},
-                'timelineItems': {'nodes': []}}
-        return {'data': {'repository': data}}
-    if ('closedByPullRequestsReferences(first: 20' in query
-            and 'nodes { state }' in query):
-        name = f'{values["owner"]}/{values["name"]}'
-        repo = repository(state, name)
-        data = {}
-        for alias, number in re.findall(
-                r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', query):
-            data[alias] = {'closedByPullRequestsReferences': {
-                'nodes': [{'state': one['state']}
-                          for one in closers(name, repo, int(number))]}}
-        return {'data': {'repository': data}}
-    if 'fragment refusals on Issue' in query and 'r0:repository(owner: "' in query:
-        data = {}
-        for alias, owner, name, text in alias_blocks(query):
-            answer = data.setdefault(alias, {})
-            for ialias, number in re.findall(
-                    r'(i[0-9]+):issue\(number:\s*([0-9]+)\)', text):
-                answer[ialias] = test_four(state, f'{owner}/{name}', int(
-                    number))['data']['repository']['issue']
-        return {'data': data}
-    if 'mergeStateStatus' in query and 'r0:repository(owner: "' in query:
-        return graphql_alias_answer(state, query, True)
-    if ('closingIssuesReferences(first:20)' in query
-            and 'r0:repository(owner: "' in query):
-        return graphql_alias_answer(state, query, False)
-    if ('closingIssuesReferences(first: 20)' in query
-            and 'r0:repository(owner: "' in query):
-        return graphql_alias_answer(state, query, False)
-    if 'comments(last:30)' in query and 'r0:repository(owner: "' in query:
-        return graphql_alias_answer(state, query, True)
-    return None
-
-
 def graphql(state, words, jq):
     flags, inputs = parse_inputs(words)
     query_flag, query = inputs.pop('query', (None, None))
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
-    extra = graphql_extra(state, query, {key: value for key, (_flag, value)
-                                         in inputs.items()})
-    if extra is not None:
-        return extra
     known = digest(ISSUES_RUN.sub('ISSUES', query))
     calls = {ISSUES_QUERY: ISSUES_CALL, ISSUES_BLOCKERS_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
@@ -983,12 +786,6 @@ def rest_list(state, words, jq):
     query = None
     if '?' in path:
         path, query = path.split('?', 1)
-    if tree_list := re.fullmatch(r'repos/([^/?]+/[^/?]+)/issues', path):
-        if query != 'state=open&per_page=100':
-            raise Unmatched('api ' + words[0])
-        name = tree_list.group(1)
-        repo = repository(state, name)
-        return [[rest_item(name, one) for one in repo['items'] if is_open(one)]]
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/(issues|pulls)/([0-9]+)/(comments|reviews)',
                          path)
     if not match or (match.group(2), match.group(4)) not in (('issues', 'comments'),
@@ -1033,15 +830,6 @@ def api(state, words):
             and words[2:] in (['orgs/nifeos/repos?per_page=100&type=all'],
                               ['orgs/partsfoundry/repos?per_page=100&type=all'])):
         return emit([[]])
-    if (words[:2] == ['--paginate', '--slurp'] and len(words) == 3
-            and re.fullmatch(r'orgs/([^/]+)/repos\?type=all&per_page=100', words[2])):
-        org = re.fullmatch(r'orgs/([^/]+)/repos\?type=all&per_page=100', words[2]).group(1)
-        if org not in state['members']:
-            raise Unmatched(f'unknown organization {org}')
-        return emit([[{'full_name': name, 'private': repo.get('private', False),
-                       'archived': False, 'has_issues': True, 'disabled': False}
-                      for name, repo in state['repositories'].items()
-                      if name.split('/', 1)[0] == org]])
     if words[:2] == ['--paginate', '--slurp']:
         return emit(rest_list(state, words[2:], jq))
     if words[:1] == ['--paginate']:
@@ -1064,41 +852,6 @@ def api(state, words):
                          for name in state['repositories']
                          if name.split('/', 1)[0] == org], jq)
         raise Unmatched('api ' + words[1])
-    if words[:3] == ['-X', 'GET', 'search/issues'] and jq is None:
-        rest = words[3:]
-        if len(rest) % 2 or any(rest[i] != '-f' for i in range(0, len(rest), 2)):
-            raise Unmatched('search issues call')
-        pairs = [rest[i + 1].partition('=') for i in range(0, len(rest), 2)]
-        params = {key: value for key, sep, value in pairs if sep}
-        q = params.get('q')
-        if (params.get('per_page') != '100' or q is None
-                or not params.get('page', '1').isdigit()):
-            raise Unmatched('search issues call')
-        page = int(params.get('page', '1'))
-        owners = ('nifeos', 'partsfoundry')
-        if q == UNFINISHED_SEARCH:
-            items = [rest_item(name, one)
-                     for name, repo in sorted(state['repositories'].items())
-                     if name.split('/', 1)[0] in owners
-                     for one in repo['items']
-                     if one['kind'] == 'pull_request' and is_open(one)]
-        elif q in (BOARD_SEARCH, OPEN_BOARD_SEARCH):
-            board(state, q == BOARD_SEARCH)
-            items = []
-        elif q.startswith('is:issue is:open '):
-            orgs = {part.split(':', 1)[1] for part in q.split()
-                    if part.startswith('org:')}
-            if q != 'is:issue is:open ' + ' '.join(f'org:{org}' for org in sorted(orgs)):
-                raise Unmatched('waiting graph search')
-            items = [rest_item(name, one)
-                     for name, repo in sorted(state['repositories'].items())
-                     if name.split('/', 1)[0] in orgs
-                     for one in repo['items']
-                     if one['kind'] == 'issue' and is_open(one)]
-        else:
-            raise Unmatched('search issues query ' + q)
-        start = (page - 1) * 100
-        return emit({'total_count': len(items), 'items': items[start:start + 100]})
     if (len(words) == 5 and words[:2] == ['-X', 'POST'] and words[2].endswith('/reviews')
             and words[3:] == ['--input', '-'] and jq is None):
         return emit(post_review(state, words))
@@ -1145,18 +898,6 @@ def api(state, words):
             name = f'{parts[0]}/{parts[1]}'
             repository(state, name)
             return emit({'total_count': 0, 'workflow_runs': []}, jq)
-        if len(parts) == 6 and parts[2] == 'issues' and parts[3].isdigit() \
-                and parts[4:] == ['dependencies', 'blocked_by'] and query is None:
-            name = f'{parts[0]}/{parts[1]}'
-            _repo, found = item(state, name, int(parts[3]))
-            nodes = []
-            for ref in found.get('blocked_by', []):
-                blocker_name, _, blocker_number = ref.rpartition('#')
-                _other, blocker = item(state, blocker_name, int(blocker_number))
-                nodes.append({'state': 'open' if is_open(blocker) else 'closed',
-                              'html_url': f'https://github.com/{blocker_name}/issues/'
-                                          f'{blocker_number}'})
-            return emit(nodes, jq)
         if len(parts) == 4 and parts[2] == 'issues' and parts[3].isdigit() and query is None:
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))
