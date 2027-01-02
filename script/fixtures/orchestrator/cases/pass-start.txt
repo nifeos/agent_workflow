@@ -117,6 +117,10 @@ pass queue does not hold it
 pass quoted refusal is not withdrawn
 pass reads the launcher's own refusal
 pass refused start is not counted
+pass rulings applies pending rulings
+pass rulings dry run writes nothing
+pass rulings failure noted without stderr
+pass rulings timeout noted
 pass scripts read fails notes issue-states-unread once and writes no state
 pass senior runs goes on
 pass senior runs goes on
