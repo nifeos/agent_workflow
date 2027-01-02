@@ -610,7 +610,7 @@ starts, and that sweep arms it.
 On a pull request that `read` judges, leave the label on: a push disarms it and needs a new review,
 which `read` reports as `older-head`. Arm a pull request with the label on only by this table. In
 partsfoundry/crate-workflows `arm-this-repository.yml` calls the reusable `arm.yml`, so the same
-test holds there.
+test holds.
 
 Dependabot answers a `@dependabot rebase` or `@dependabot recreate` comment by pushing a new head;
 no new head after 60 minutes is a stall. Before `script/dependency_verdict arm-run`, `read` or any
