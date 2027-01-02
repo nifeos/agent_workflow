@@ -1904,12 +1904,14 @@ pass notes `settings-check-unread (unfinished)` for a run that never finished, a
 `settings-unpinned <repo>, ...` when those lists are not empty. The job reads the active
 repositories of both organizations, each repository's `weekly.yml` pin and root `Cargo.toml`, runs
 `check-settings` from partsfoundry/crate-workflows at the pin and, when the pin reports a
-difference, at `main`, files a `Settings request:` issue held `needs-settings` or comments on an
-open trusted one for drift that both readings report and is not a label and not an unreadable line,
-runs `label_repair.py <repo> --no-lease --checkout <main clone> --dry-run` and repairs the
-difference with the same command without `--dry-run`, unless a label was repaired to the same color
-before, which it only names, and records the reading in `settings.json` after each repository. It
-takes no lease. A dry run runs nothing. The names `settings_check.py`, its subcommand `report` and
+difference, at `main`, files a `Settings request:` issue held `needs-settings` with medium
+priority or comments on an open trusted one for drift that both readings report and is not a label
+and not an unreadable line, runs `label_repair.py <repo> --no-lease --checkout <main clone>
+--dry-run` and repairs the difference with the same command without `--dry-run`, unless a label
+was repaired to the same color before, which it only names, and records the reading in
+`settings.json` after each repository, keeping only the active repositories in the last write. A
+labels reading whose repository `is unclassified` is `not judged: unclassified`. It takes no
+lease. A dry run runs nothing. The names `settings_check.py`, its subcommand `report` and
 options `--state` and `--limit`, the state file `settings.json` and its keys `summary` and `done`,
 `label_repair.py`'s options `--no-lease` and `--checkout`, `SETTINGS_CHECK_SECONDS`,
 `SETTINGS_CHECK_NAME`, `SETTINGS_CHECK_PATH`, `Round.settings_due`,

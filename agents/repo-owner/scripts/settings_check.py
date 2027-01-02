@@ -6,12 +6,15 @@
 
 `report` reads the active repositories of both organizations, each repository's `weekly.yml` pin
 and root `Cargo.toml`, runs `script/check-settings` from partsfoundry/crate-workflows at the pin
-and, when the pin reports a difference, at `main`, files a `Settings request:` issue or comments on
-an open trusted one for drift that both readings report and is not a label and not an unreadable
-line, runs `label_repair.py <repo> --no-lease --checkout <main clone> --dry-run` and repairs the
-difference with the same command without `--dry-run`, unless a label was repaired to the same color
-before, which it only names, and records the reading in the state file after each repository. It
-takes no lease and itself never runs `apply-settings` or `sync-labels`.
+and, when the pin reports a difference, at `main`, files a `Settings request:` issue held
+`needs-settings` with medium priority or comments on an open trusted one for drift that both
+readings report and is not a label and not an unreadable line, runs `label_repair.py <repo>
+--no-lease --checkout <main clone> --dry-run` and repairs the difference with the same command
+without `--dry-run`, unless a label was repaired to the same color before, which it only names, and
+records the reading in the state file after each repository. The last write keeps only the
+repositories of the active list. A label reading whose repository `is unclassified` is
+`not judged: unclassified`. It takes no lease and itself never runs `apply-settings` or
+`sync-labels`.
 
 Exit 0 when the job completed and wrote its state (or finished a dry run), 1 when the active
 repository list cannot be read, the state cannot be written, or an unexpected fault occurs, and 2
@@ -29,8 +32,10 @@ and a repair that fails partway records none. A repository whose clone fails is 
 run and the clone is not retried. A label difference never files a `Settings request:` issue and
 never takes a lease. A repository that keeps a second package outside its root `[workspace]
 members` gets no `--member`, so `check-settings` reports its live `check-<m>` required checks as
-missing or extra; such a reading is unread with message `member jobs without --member` and opens
-no request, because applying it would remove correct required checks.
+missing or extra, in either a `required check` line or a `required checks differ` line; such a
+reading is unread with message `member jobs without --member` and opens no request, because
+applying it would remove correct required checks. A failed priority write on a new issue leaves
+its `request` as `opened <repo>#<N>` with its digest and prints the failure.
 """
 
 import argparse
@@ -50,6 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config  # noqa: E402
 import palette  # noqa: E402
+import triage  # noqa: E402
 import trust  # noqa: E402
 
 Failure = config.Failure
@@ -60,6 +66,8 @@ PIN = re.compile(r'partsfoundry/crate-workflows/\.github/workflows/weekly\.yml@'
 MEMBER_JOBS = re.compile(
     r"required check '([^'/]+) / [^']+': no job in the most recent run of workflow "
     r"'[^']*' reports it; that run reports \1-[^ ]+ / ")
+REQUIRED_CHECKS_DIFFER = re.compile(
+    r'required checks differ; missing \[(.*?)\], extra \[(.*)\]\s*$')
 LABEL_ENTRY = re.compile(
     r'(.+?) \((?:created ([0-9A-Fa-f]{6})|(?:[0-9A-Fa-f]{6}|unknown) to '
     r'([0-9A-Fa-f]{6})|description)\)(?:, |$)')
@@ -130,6 +138,20 @@ def active_repositories():
     return sorted(names)
 
 
+def member_jobs_line(line):
+    """Whether one difference line reports per-member jobs without `--member`."""
+    if MEMBER_JOBS.search(line):
+        return True
+    match = REQUIRED_CHECKS_DIFFER.search(line)
+    if not match:
+        return False
+    missing = re.findall(r"'([^']*)'", match.group(1))
+    extra = re.findall(r"'([^']*)'", match.group(2))
+    jobs = {entry.split(' / ', 1)[0] for entry in missing if ' / ' in entry}
+    return any(' / ' in entry and entry.split(' / ', 1)[0].startswith(job + '-')
+               for entry in extra for job in jobs)
+
+
 def parse_check(code, stdout, stderr, members=False):
     profile = None
     for line in stdout.splitlines():
@@ -146,7 +168,7 @@ def parse_check(code, stdout, stderr, members=False):
         if not lines:
             reading['unread'] = 'unparsed output'
             return reading
-        if not members and any(MEMBER_JOBS.search(line) for line in lines):
+        if not members and any(member_jobs_line(line) for line in lines):
             reading['unread'] = 'member jobs without --member'
             return reading
         differences, unread = [], None
@@ -229,6 +251,8 @@ def labels_reading(repo, main_checkout, main_error, dry_run, previous_repairs):
     code, out, err = result.returncode, result.stdout or '', result.stderr or ''
     if code == 3 or 'needs a Linux host' in (out + '\n' + err):
         return {'code': 3, 'state': 'unread (not read)', 'repairs': repairs}
+    if code != 0 and 'is unclassified' in (out + '\n' + err):
+        return {'code': 0, 'state': 'not judged: unclassified', 'repairs': repairs}
     if code != 0:
         return {'code': code, 'state': f'unread ({code})', 'repairs': repairs}
     last = last_line(out)
@@ -267,6 +291,9 @@ def labels_reading(repo, main_checkout, main_error, dry_run, previous_repairs):
             return {'code': None, 'state': f'unread (repair: {message_of(str(err))})',
                     'repairs': repairs}
         repair_code, repair_out = fixed.returncode, fixed.stdout or ''
+        repair_err = fixed.stderr or ''
+        if repair_code != 0 and 'is unclassified' in (repair_out + '\n' + repair_err):
+            return {'code': 0, 'state': 'not judged: unclassified', 'repairs': repairs}
         if repair_code != 0:
             return {'code': repair_code, 'state': f'unread (repair: {repair_code})',
                     'repairs': repairs}
@@ -427,6 +454,12 @@ def handle_request(repo, drift, pin, pinned_stdout, main_code, main_stdout, prev
         return {'unread': message_of(str(err)) or 'issue write failed',
                 'request': previous_request, 'pinned_digest': previous_digest}
     print(f'open issue {repo}#{number}')
+    try:
+        triage.set_filed_priority(
+            repo, number, 'medium', 'Settings request opened by the pass settings check', run=gh)
+    except Failure as err:
+        print(f'priority not set {repo}#{number}: '
+              f'{message_of(str(err)) or "priority write failed"}')
     return {'unread': None, 'request': f'opened {repo}#{number}', 'pinned_digest': digest}
 
 
@@ -557,9 +590,14 @@ def report(state_file=None, dry_run=False, limit=3600):
     def write_after(done):
         if not state_file or dry_run:
             return True
+        entries = repositories_state
+        if done:
+            active = set(repositories)
+            entries = {name: entry for name, entry in repositories_state.items()
+                       if name in active}
         document = {'at': at_text, 'code': base_code, 'action': base_action,
                     'summary': summary_line(repositories, repositories_state),
-                    'done': done, 'repositories': repositories_state}
+                    'done': done, 'repositories': entries}
         try:
             write_state(state_file, document)
         except (OSError, TypeError, ValueError) as err:
@@ -808,6 +846,7 @@ def selftest():
             self.create_fail = None
             self.comment_fail = None
             self.label_fail = None
+            self.priority_fail = None
             self.label_dry = {}
             self.label_repair = {}
             self.git_fail_refs = set()
@@ -924,6 +963,31 @@ def selftest():
                     if self.label_fail:
                         raise Failure(self.label_fail)
                     self.writes.append(('label', args[2], args[3:]))
+                    return subprocess.CompletedProcess(command, 0, '', '')
+                if args[:2] == ('api', 'graphql'):
+                    if self.priority_fail:
+                        raise Failure(self.priority_fail)
+                    joined = ' '.join(str(part) for part in args)
+                    if 'issue=' in joined:
+                        values = {part.split('=', 1)[0]: part.split('=', 1)[1]
+                                  for part in args if isinstance(part, str) and '=' in part}
+                        self.writes.append(('priority', values.get('issue'),
+                                            values.get('field'), values.get('option')))
+                        return subprocess.CompletedProcess(command, 0, '{}', '')
+                    answer = {'data': {'repository': {
+                        'issue': {'id': 'ISSUE_ID', 'viewerCanSetFields': True,
+                                  'issueType': None,
+                                  'issueFieldValues': {'nodes': []}},
+                        'owner': {
+                            'issueFields': {'nodes': [
+                                {'name': 'Priority', 'id': 'FIELD_ID',
+                                 'options': [{'name': 'Medium', 'id': 'MEDIUM_ID'}]}]},
+                            'issueTypes': {'nodes': []}}}}}
+                    return subprocess.CompletedProcess(command, 0, json.dumps(answer), '')
+                if args[:2] == ('issue', 'comment'):
+                    if self.priority_fail:
+                        raise Failure(self.priority_fail)
+                    self.writes.append(('priority-comment', args[2], args[3:]))
                     return subprocess.CompletedProcess(command, 0, '', '')
                 raise AssertionError(('gh', args))
             if len(command) > 1 and os.path.basename(str(command[1])) == 'check-settings':
@@ -1073,6 +1137,36 @@ def selftest():
                 1, 'needs-settings', True, False, True, True, True,
                 '1 repositories, 1 settings differences, 1 requests opened, 0 requests named, '
                 '0 label repairs, 0 labels to repair, 0 unread'))
+
+        # a created issue gets medium priority
+        world = difference_world()
+        state_path = os.path.join(tmp, 'priority.json')
+        result = run_world(world, state_path)
+        state = read_state(state_path)
+        settings = state['repositories']['nifeos/r']['settings']
+        priority = [write for write in world.writes if write[0] == 'priority']
+        priority_comments = [write for write in world.writes
+                             if write[0] == 'priority-comment']
+        expect('a created issue gets medium priority',
+               (settings['request'], settings['pinned_digest'], priority,
+                len(priority_comments),
+                priority_comments[0][2][-1] if priority_comments else None),
+               ('opened nifeos/r#7', digest,
+                [('priority', 'ISSUE_ID', 'FIELD_ID', 'MEDIUM_ID')], 1,
+                'Priority set to medium: Settings request opened by the pass settings check'))
+
+        # a failed priority write keeps the opened request and prints it
+        world = difference_world()
+        world.priority_fail = 'priority write refused'
+        state_path = os.path.join(tmp, 'priority-fail.json')
+        result = run_world(world, state_path)
+        state = read_state(state_path)
+        settings = state['repositories']['nifeos/r']['settings']
+        expect('a failed priority write keeps the opened request and prints it',
+               (settings['request'], settings['pinned_digest'], settings['unread'],
+                'priority not set nifeos/r#7: priority write refused' in result['out'],
+                len([write for write in world.writes if write[0] == 'create'])),
+               ('opened nifeos/r#7', digest, None, True, 1))
 
         # 3. a difference with an open trusted issue comments on it
         world = difference_world()
@@ -1311,6 +1405,21 @@ def selftest():
                (labels['state'], labels['code'], labels['repairs']),
                ('unread (repair: 1)', 1,
                 {'old': {'color': keep_b, 'at': '2027-01-01'}}))
+
+        # an unclassified repository is not judged, not unread
+        world = World()
+        world.label_dry['nifeos/r'] = (
+            1, '', 'apply-settings: nifeos/r is unclassified: this template does not judge it\n')
+        state_path = os.path.join(tmp, 'labels-unclassified.json')
+        result = run_world(world, state_path)
+        state = read_state(state_path)
+        labels = state['repositories']['nifeos/r']['labels']
+        expect('an unclassified labels reading is not judged',
+               (labels['state'], labels['code'], labels['repairs'], len(world.label_calls),
+                world.writes, result['last']),
+               ('not judged: unclassified', 0, {}, 1, [],
+                '1 repositories, 0 settings differences, 0 requests opened, 0 requests named, '
+                '0 label repairs, 0 labels to repair, 0 unread'))
 
         # a dry-run answer starting labels repaired is unknown and changes no repairs
         world = World()
@@ -1618,6 +1727,43 @@ def selftest():
                 len([write for write in world.writes if write[0] == 'create'])),
                (None, [other_line], 'opened nifeos/r#7', 1))
 
+        # the live required checks differ line without --member is unread
+        live_line = ('ruleset "main": required checks differ; missing '
+                     "['check / fmt', 'check / clippy', 'check / test (32-bit)', "
+                     "'check / test [linux]'], extra ['check-ext4_server / fmt', "
+                     "'check-ext4_server / clippy', 'check-rsext4_volume / test (32-bit)', "
+                     "'check-rsext4_volume / test [linux]']")
+        live_out = (f'profile: published-crate\ncheck-settings: 1 difference(s):\n'
+                    f'  - {live_line}\n')
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.checks[('nifeos/r', pin)] = (1, live_out, '')
+        state_path = os.path.join(tmp, 'member-jobs-live.json')
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('the live required checks differ line without --member is unread',
+               (result['code'], settings['unread'], settings['differences'],
+                settings['request'], world.writes,
+                [call[1] for call in world.check_calls]),
+               (0, 'member jobs without --member', [], None, [], [pin]))
+
+        # a report with no jobs is an ordinary difference
+        no_jobs_line = ("required check 'check / fmt': no job in the most recent run of "
+                        "workflow 'ci.yml' reports it; that run reports no jobs")
+        no_jobs_out = (f'profile: published-crate\ncheck-settings: 1 difference(s):\n'
+                       f'  - {no_jobs_line}\n')
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.checks[('nifeos/r', pin)] = (1, no_jobs_out, '')
+        world.checks[('nifeos/r', main_sha)] = (1, no_jobs_out, '')
+        state_path = os.path.join(tmp, 'member-jobs-no-jobs.json')
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('a report with no jobs is an ordinary difference',
+               (settings['unread'], settings['differences'], settings['request'],
+                len([write for write in world.writes if write[0] == 'create'])),
+               (None, [no_jobs_line], 'opened nifeos/r#7', 1))
+
         # a failed clone is not retried in the same run
         world = World()
         world.org_repos['nifeos'] = ['nifeos/a\tfalse\ttrue\tfalse',
@@ -1634,6 +1780,36 @@ def selftest():
                 state['repositories']['nifeos/b']['settings']['unread'],
                 world.writes),
                (0, 3, 'network down', 'network down', []))
+
+        # the last write keeps only active repositories; earlier writes keep old entries
+        world = World()
+        world.org_repos['nifeos'] = ['nifeos/a\tfalse\ttrue\tfalse',
+                                     'nifeos/b\tfalse\ttrue\tfalse']
+        state_path = os.path.join(tmp, 'active-only.json')
+        write_initial(state_path, {
+            'at': '2027-01-02T10:00:00Z', 'code': 0, 'action': 'started', 'summary': None,
+            'done': False, 'repositories': {
+                'nifeos/a': {'weekly': 'none', 'settings': {}, 'labels': {}},
+                'nifeos/old': {'weekly': 'none',
+                               'settings': {'request': 'named nifeos/old#1',
+                                            'pinned_digest': 'old'},
+                               'labels': {'code': 0, 'state': 'clean', 'repairs': {}}}}})
+        mid = []
+
+        def active_hook(w, command, _kwargs):
+            if (not mid and len(command) > 1
+                    and os.path.basename(str(command[1])) == 'check-settings'
+                    and command[2] == 'nifeos/b'):
+                mid.append(read_state(state_path))
+
+        world.hook = active_hook
+        result = run_world(world, state_path)
+        state = read_state(state_path)
+        mid_state = mid[0] if mid else {}
+        expect('the last write keeps only active repositories',
+               (sorted(mid_state.get('repositories', {})),
+                sorted(state.get('repositories', {})), state.get('done')),
+               (['nifeos/a', 'nifeos/old'], ['nifeos/a', 'nifeos/b'], True))
 
         # a failed state write returns 1
         world = World()
