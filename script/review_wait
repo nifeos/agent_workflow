@@ -197,8 +197,9 @@ Name: provisional, the queue field `effort`, `keep_effort`, `_key` and `set_choi
    holds the first run's start and `added` is true when the first call created the entry and the
    review has not moved model or tried. The next identical call adopts that entry, reads the run's
    start time from its `begun` and the first run's start from `began`, so that the timeout counts
-   from the first run's start and the review is looked for from then, and returns to the same run
-   without deciding again or reading GitHub. Each short run in one call gets only the time left of
+   from the first run's start and the review is looked for from the run's start or the later
+   `requested` time of the parked entry, and returns to the same run without deciding again or
+   reading GitHub. Each short run in one call gets only the time left of
    the call's limit, so the call returns within that limit. When the caller's launcher is gone,
    `next` counts a failure and starts the review again. A `carry` and every session without the two
    variables keep today's behavior.
@@ -2025,13 +2026,19 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
     started_at = parsed
     if parsed_began is not None:
         since = parked_began
+        requested = parked.get('requested')
+        parsed_requested = _utc_time(requested) if isinstance(requested, str) else None
+        if parsed_requested is not None and parsed_requested > parsed_began:
+            since = requested
+        first_since = parked_began
         began -= (datetime.datetime.now(datetime.timezone.utc) - parsed_began).total_seconds()
     elif parsed is not None:
         since = record_since
+        first_since = since
         began -= (datetime.datetime.now(datetime.timezone.utc) - parsed).total_seconds()
     else:
         since = utc_now()
-    first_since = since
+        first_since = since
     first_run = True
     later = None
     current_choice = _choice_for_run(pr, launcher_args, choice, entry)
@@ -7459,6 +7466,42 @@ def selftest_short_wait(check, queue):
               (repeat_choice.get('effort'), option_value(repeat_args, '--effort'),
                option_value(repeat_args, '--model')),
               ('high', 'high', sonnet))
+
+        # a review that no longer counts is not found again by a repeated call
+        state = fresh_case()
+        flash = launcher.FLASH
+        with open(state['plan'], 'w', encoding='utf-8') as f:
+            json.dump([{'wait': False}, {'wait': True}, {'wait': False}, {'wait': False}], f)
+        prepare(state['calls'], release=state['release'], counter=state['counter'],
+                plan=state['plan'], seconds=2)
+        holder[0] = os.getpid()
+        args = arguments(model=flash, text='final https://github.com/o/r/pull/1\n')
+        saved_kind = globals()['kind']
+        saved_class = globals()['class_refusal']
+
+        def low_risk_class(_name, run=None, security_checked=False):
+            return None if security_checked else 'the pull request is not low-risk now'
+
+        globals()['kind'] = lambda _pr: f'short: since {"1" * 40} (https://r/1)'
+        globals()['class_refusal'] = low_risk_class
+        states_of_review.extend([reviewed, reviewed, reviewed])
+        try:
+            first_code, _out, _err = run(args)
+            parked = entries()
+            release_now(state['release'])
+            second_code, second_out, _err = run(args)
+        finally:
+            globals()['kind'] = saved_kind
+            globals()['class_refusal'] = saved_class
+        check('short wait: a review that no longer counts is not found again',
+              (first_code, len(parked),
+               parked[0].get('model') if parked else None,
+               bool(parked and parked[0].get('requested') > parked[0].get('began'))
+               if parked else None,
+               second_code,
+               any(line.startswith(f'event {pr} review-missing')
+                   for line in second_out)),
+              (76, 1, opus, True, 2, True))
     finally:
         globals()['run_launcher'] = old_run_launcher
         globals()['LAUNCHER'] = old_launcher
