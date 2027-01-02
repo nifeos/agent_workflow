@@ -7,6 +7,7 @@ return an owner line without backticks
 return beside a sweep
 return beside other work
 return brief may arm
+return brief of a ceiling end
 return changed under it
 return changed under it: released in the same minute
 return checkout behind
@@ -67,6 +68,7 @@ return started
 return started
 return started
 return started: a line with no time
+return takes a ceiling end at once
 return takes the slot kept for a seat
 return third failure ran
 return unknown to GitHub
