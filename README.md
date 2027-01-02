@@ -1825,9 +1825,16 @@ prints the issue states from `issue-states.json`: `issue states working <n> free
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
-an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
-records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once
+a UTC day, after the GitHub floor check and before the slot limits, records its findings in
+`findings.json` in the pass folder, and notes `findings <n>` on its line when it found any. For
+each pair of repository and finding kind that has a finding not handed to that repository, the
+pass files at most one issue there, titled and bodied with only the finding's kind and repository,
+sets its Priority `medium`, and marks the finding handed to that repository; it notes
+`findings-filed <n>` when it filed any. A failed write counts `finding-failed <kind> <repository>`
+and leaves the finding unhanded for the next pass, and a failed Priority write counts
+`finding-unprioritized <repository>#<number>`. A repository is not seated for a finding of this
+check. A pass that passes the GitHub floor reads the open issues, the open pull-request
 board, the comments of person-hold issues and of assigned issues with no live lane or open pull
 request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
