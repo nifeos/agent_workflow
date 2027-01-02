@@ -1352,10 +1352,14 @@ class Rig:
                  (session, parent, *tokens, cost))
 
     def canary(self, extra=None, pace=1, unreadable=600, **limits):
-        """A canary over the stand-ins, with limits no case reaches unless it names them."""
+        """A canary over the stand-ins, with limits no case reaches unless it names them. A new
+        canary removes the pid file an earlier canary in this `Rig` wrote, so that `child_pid`
+        waits for this run's stand-in and reads no stale file."""
         values = {'sessions': 9, 'opus_sessions': 9, 'flash_tokens': 1000000,
                   'flash_dollars': 100.0, 'opus_tokens': 1000000, 'seconds': 600}
         values.update(limits)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.pid_file)
         env = dict(self.env, FAKE_OPENCODE_PID_FILE=self.pid_file, **(extra or {}))
         canary = Canary(REPOSITORY, values, env=env, tick=0.05, unreadable=unreadable,
                         stop_seconds=WAIT_SECONDS)
@@ -1757,7 +1761,6 @@ def check_tokens(rig, expect):
             rig.row(f'{session}_sub_sub', parent=f'{session}_sub', cost=cost)
             rig.child_pid()
 
-        os.remove(rig.pid_file)
         return then
 
     canary = rig.canary(flash_dollars=1.0, pace=300)
@@ -1922,6 +1925,7 @@ def check_unreadable(rig, expect):
            (1, 'canary failed: cannot read flash tokens'))
 
     canary = rig.ending_engineer()
+    expect(11, 'a new canary clears the engineer pid file', os.path.exists(rig.pid_file), False)
     canary.unreadable = 3
     read, calls, started = canary.read, [], []
 
