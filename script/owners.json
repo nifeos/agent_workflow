@@ -108,7 +108,7 @@
   "dependency_verdict": {
     "script": "script/dependency_verdict",
     "owner": "pull-request-reviewer",
-    "description": "Print and read the verdict of a dependency review, read the arm workflow's judgment, and test a Dependabot stall and our own crates."
+    "description": "Print and read the verdict of a dependency review, read the arm workflow's judgment, test a Dependabot stall and our own crates, and answer the security-fix verdict and the age hold."
   },
   "gh_reads": {
     "script": "script/gh_reads",

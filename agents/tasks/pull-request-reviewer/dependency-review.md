@@ -9,6 +9,10 @@ of the run it names: a package is ours when its line says `commit <sha> on <repo
 branch` or `; published by`. Name it in the review and skip steps 2 and 3 for it. Otherwise cover
 all. Do steps 1 and 10 of "Method"; in place of steps 2 to 9:
 
+0. **Security fix.** The launcher's note gives whether this update is a security fix: `yes`, `no`
+   or `cannot be read`. That word is private: never write it, nor that an alert exists, nor an
+   advisory's name or its severity, in the review, a comment or anywhere. It changes none of the
+   steps below: a security fix's findings still flag it.
 1. **What changes.** Read the head and base once, `gh api repos/<o>/<r>/pulls/<N> --jq
    '.head.sha, .base.sha'`, and say both; everything below holds for that head. Read the diff at
    exactly those commits, never with `gh pr diff`, which follows a later push:

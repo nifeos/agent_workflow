@@ -523,19 +523,16 @@ the launcher started.
 ## Dependency reviews
 
 The arm workflow of partsfoundry/crate-workflows (`arm.yml`) labels a Dependabot pull request it
-cannot arm `dependency-review`, and never arms one while the label is on: it disarms it at each
-push. The shepherd moves every unarmed Dependabot pull request, labelled or not: a repository
-without the arm workflow, or one whose label is missing or was removed, has no other mover that
-reads the code.
+cannot arm `dependency-review` and disarms it at each push. The shepherd moves every unarmed
+Dependabot pull request, labelled or not: a repository without the arm workflow has no other mover
+that reads the code.
 
 An update that is all ours needs no review ([ruled on
 crate-workflows#205](https://github.com/partsfoundry/crate-workflows/issues/205)): the arm workflow
-judges that and arms it. A dependency review covers only packages its program does not judge as
-ours, and a commit author in our repositories raises no question. When such an update is unarmed,
-route its reason. From a nifeos/agent_workflow checkout, after `stall` (below) prints `clear`, run
-`script/dependency_verdict arm-run <owner>/<repo>#<N>`, the arm workflow's judgment at this head,
-and act on its first word. Never judge whether a package is ours by its name, and never arm on this
-table:
+arms it. A dependency review covers only packages its program does not judge as ours. When such an
+update is unarmed, route its reason. From a nifeos/agent_workflow checkout, after `stall` (below)
+prints `clear`, run `script/dependency_verdict arm-run <owner>/<repo>#<N>` and act on its first
+word. Never judge whether a package is ours by its name, and never arm on this table:
 
 | first word | action |
 |---|---|
@@ -555,9 +552,17 @@ On `none`, run `script/dependency_verdict read <owner>/<repo>#<N>` and act on th
 prints. Run `arm-run` again just before you act on that word: when it no longer prints `none`, act
 on its row instead, so that no review is started and no `Ask:` is posted for an update that is ours.
 
+Before a review, run `script/dependency_verdict security-fix <target>` and `age-hold <target>` from
+a nifeos/agent_workflow checkout. A security fix is never held for its age: start the reviews
+`security-fix` calls `yes` or `cannot-be-read` first. On `age-hold` printing `hold <target> <date>
+review`, comment `Not before: <date>; review` once, start none, and record `parked: sweep (age
+hold)`; a later sweep starts the review on `clear`. Never write the word, nor that an alert exists,
+nor an advisory or its severity, in a comment, label, ask or wait line; the launcher hands the
+reviewer only the word and records `yes` in `security.json` and `executive-message.md`.
+
 | first word | action |
 |---|---|
-| `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the orchestrator and launch no other |
+| `none`, with `no-review` or `older-head` | after `security-fix` and `age-hold` (above), start with `script/opencode_junior start` a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the orchestrator and launch no other |
 | `none`, with `malformed`: the newest review at the head has no verdict line, or another account edited it last | report the review's URL to the orchestrator; launch no second review |
 | `nothing-flagged` | first withdraw an overtaken ask, as below the table; then when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the orchestrator instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `needs-owner` (the owner reviews it and swaps to `needs-architect` if the reason holds, per `skills/writing/SKILL.md` step 2). When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `needs-owner` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says ("A draft waits one sweep", below). Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
@@ -568,9 +573,9 @@ on its row instead, so that no review is started and no `Ask:` is posted for an 
 
 A clean review does not clear a flagged item. When an `Ask:` about a flagged review, ruled or not
 but not withdrawn, names a dependency with a flagged item, and the new review names that dependency
-at the same new version and checksum or commit, act as the `flagged` row says, whatever word `read`
-prints: in that row's tests, the items flagged in the older review count as flagged in the new one.
-Once a ruling that covers the head accepts them, the row of the word `read` prints applies.
+at the same new version and checksum or commit, act as the `flagged` row says whatever word `read`
+prints: the older items count as flagged in the new review. Once a ruling that covers the head
+accepts them, the row of `read` applies.
 
 An `Ask:` is overtaken when it still waits for its ruling, `read` prints `nothing-flagged` or
 `needs-lane` at a newer head than the one it is about, and it is about a stalled command, or about a
@@ -581,9 +586,9 @@ with the URL exactly as GitHub gives it, since `ruling.py asks` reads this line 
 more. When no other ask waits, remove `needs-architect` unless it is a labeler hold
 (`agents/repo-owner.md`, "Asks"), and remove `needs-owner` when no other hold in "Arming" explains it.
 On `nothing-flagged`, then mark the pull request ready if it is a draft ("A draft waits one sweep",
-below), before arming it. An ask about anything else is not overtaken, and holds the pull request as
-before. A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is
-the repository owner's to carry out.
+below), before arming it. An ask about anything else holds the pull request as before. A withdrawn
+ask neither waits nor covers a head; a ruling after the withdrawal is the repository owner's to
+carry out.
 
 An ask that is already ruled is not withdrawn, and its hold still has to come off. This paragraph
 never applies while the first paragraph above holds a flagged item: the `flagged` row alone decides
@@ -592,26 +597,24 @@ flagged review or a stalled command has its ruling and is about an older head, a
 first. When it answers a flagged review and says to close the pull request, close it and stop. When
 it answers a flagged review and says neither to accept nor to close, it is the repository owner's to
 carry out: change no label, arm nothing and stop. A ruling to accept an older version, or about a
-stalled command, has nothing left to do at this head. Then, when no other ask waits, remove
+stalled command, does nothing at this head. Then, when no other ask waits, remove
 `needs-owner` when no other hold in "Arming" explains it and, on `nothing-flagged`, mark the pull
 request ready if it is a draft ("A draft waits one sweep", below), before arming it.
 
 **A draft waits one sweep.** Where the repository calls the arm workflow, never arm a pull request
 in the turn that marks it ready: the mark can start an arm run, which takes off an arm that is set
 before it ends. Finish the other steps, record `parked: sweep (arm run)` and stop. Start no watcher
-and ask for no watch run. The next sweep routes it from `stall` on, as one that is already ready, and
-parks it again on `wait`. Where the caller does not start on `ready_for_review`, do the same: no run
+and ask for no watch run. The next sweep routes it from `stall` on and parks it again on `wait`. Where the caller does not start on `ready_for_review`, do the same: no run
 starts, and that sweep arms it.
 
-On a pull request that `read` judges, leave the label on: a push disarms the pull request and needs
-a new review, which `read` reports as `older-head`. Arm a pull request with the label on only by
-this table. In partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
-`arm-this-repository.yml` calls it, so the same test holds there.
+On a pull request that `read` judges, leave the label on: a push disarms it and needs a new review,
+which `read` reports as `older-head`. Arm a pull request with the label on only by this table. In
+partsfoundry/crate-workflows `arm-this-repository.yml` calls the reusable `arm.yml`, so the same
+test holds there.
 
-Dependabot answers a `@dependabot rebase` or `@dependabot recreate` comment by pushing a new head. A
-command with no new head after 60 minutes is a stall. Before `script/dependency_verdict arm-run` and
-`read`, and before any new command, run `script/dependency_verdict stall <owner>/<repo>#<N>` and act
-on the first word it prints:
+Dependabot answers a `@dependabot rebase` or `@dependabot recreate` comment by pushing a new head;
+no new head after 60 minutes is a stall. Before `script/dependency_verdict arm-run`, `read` or any
+new command, run `script/dependency_verdict stall <owner>/<repo>#<N>` and act on its first word:
 
 | first word | action |
 |---|---|
@@ -633,10 +636,9 @@ session's memory:
 | pull request | owner | mover | since (UTC) |
 |---|---|---|---|
 
-The table lives in host-local state, never committed, at
+The table lives uncommitted at
 `$XDG_STATE_HOME/agent_workflow/ownership-table.json` (default
-`~/.local/state/agent_workflow/ownership-table.json`), and `script/ownership_table` in
-nifeos/agent_workflow renders it. The owner column copies the pull request's owner line ("The
+`~/.local/state/agent_workflow/ownership-table.json`); `script/ownership_table` renders it. The owner column copies the pull request's owner line ("The
 owner line"), `none` included. On a pull request that is not accepted it reads
 `untrusted intake` instead, with `-` as the time, and nothing from the body is printed. A pull
 request is accepted when its author is a member of either organization or a bot that `[trust]` in
@@ -650,7 +652,7 @@ may follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sw
 run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
 queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
 (dependabot command)`, `parked: sweep (main red)`, `parked: sweep (behind)`, `parked: sweep (arm
-run)`, `parked: sweep (setting issue)`, `parked: sweep (escaped defect)` or `parked: sweep (held)`);
+run)`, `parked: sweep (setting issue)`, `parked: sweep (escaped defect)`, `parked: sweep (age hold)` or `parked: sweep (held)`);
 `parked: architect <link>` (a decision waiting on its ruling); `parked: bench <issue>` (a
 `needs-bench` item); `none (unclaimed)` (no owner line, one that names `none`, or a pull request
 that is not accepted). A `parked: sweep` row keeps its owner line; only a pull request parked for
@@ -927,7 +929,7 @@ Each sweep runs these steps:
 6. List the open pull requests Dependabot opened
    (`gh search prs --owner nifeos --owner partsfoundry --state open --author app/dependabot`). Route
    each that is not armed, or that is armed and has a failed check, by "Dependency reviews",
-   `script/dependency_verdict stall` first, then `arm-run`, then on `none` `read`. One that `read`
+   `script/dependency_verdict stall` first, then `arm-run`, then on `none` `read`, its security-fix and age-hold steps included. One that `read`
    calls `nothing-flagged` and that has a failed check takes the `check-failed` row in "Routing"
    instead of being armed. Check each that is armed as follows; when a `gh` call or the script fails
    (exit 1 or 2), report the error line to the orchestrator and change nothing.
