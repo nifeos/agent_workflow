@@ -214,6 +214,13 @@ Opus tokens or the minutes. It has its own state and cache, so it counts only it
 closing its gate stops no run of the fleet. A run carries one seeded issue to a merge:
 `canary ended` means that a pull request made in the run was merged inside the limits.
 
+A run's own policy has helper servers on (`helpers_per_slot = 2`), so each senior the canary
+starts runs the helper path (`script/helper review plan`, `junior`, `fix`, `review final` and
+`watch`). The canary counts and stops the sessions a helper server starts, as well as the
+sessions it starts. A live run calls `junior` and `fix` only when the engineer hands work off,
+and its report does not say which calls ran; `--selftest` covers each call. A helper server and
+its `script/pr_wait` are not stopped and end by themselves.
+
 The repository is set in `script/canary.toml`. `script/canary run` is a live run: it starts real
 models and writes to that public repository. Each one needs its own ruling by calef on
 nifeos/agent_workflow#446, and nothing in the script checks for one. Before it, seed the repository

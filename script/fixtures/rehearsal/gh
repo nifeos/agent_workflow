@@ -31,7 +31,9 @@ and the final review runs on Claude. Any other compare range or a `--jq` filter 
 each repository of that organization, with `false`, `true` and `false` for its archived, issues and
 disabled fields.
 `api repos/<o>/<r>/actions/runs?branch=main&status=completed&event=push&per_page=30&page=1 --jq
-.workflow_runs` answers `{'total_count': 0, 'workflow_runs': []}`. Every call holds an exclusive `flock`
+.workflow_runs` answers `{'total_count': 0, 'workflow_runs': []}`.
+`pr list -R <o>/<r> --state all --limit 30 --json number,state,createdAt` answers each pull
+request's `number`, `state` and `createdAt` (the item's `created_at`). Every call holds an exclusive `flock`
 on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
@@ -1269,8 +1271,16 @@ def pr(state, words):
         save_state(state)
         return 0
     if words[:1] == ['list']:
-        if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[7] != '--limit':
+        if (len(words) == 9 and words[1] == '-R' and words[3] == '--state'
+                and words[4] == 'all' and words[5] == '--limit' and words[6] == '30'
+                and words[7] == '--json' and words[8] == 'number,state,createdAt'):
+            name = words[2]
+            repo = repository(state, name)
+            return emit([{'number': one['number'], 'state': one['state'],
+                          'createdAt': one['created_at']}
+                         for one in repo['items'] if one['kind'] == 'pull_request'])
+        if len(words) != 9 or words[1] != '-R' or words[3] != '--state' \
+                or words[4] != 'open' or words[5] != '--json' or words[7] != '--limit':
             raise Unmatched('pr list call')
         name = words[2]
         fields = words[6]
