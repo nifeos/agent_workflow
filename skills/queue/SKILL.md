@@ -504,7 +504,9 @@ orchestrator runs it at each check, before it seats or sweeps, and once more whe
 
 A plan or final reviewer starts under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, the waiter on its exit: the launcher's foreground `start` returns when the
-reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+reviewer ends (in a Flash session the call returns 76 at the limit and the same call returns to it;
+README, "Short calls"), and `review_wait` then reads the pull request for a review dated after the
+start.
 The model comes from the capability settings. It adds one line to the `final` brief,
 `Review kind: <line>`: whether the review is short or full, and for a short one the commit the
 last review read. Never write that line yourself; the reviewer still runs
@@ -989,7 +991,9 @@ short is read with `script/opencode_junior wait <session> --line --timeout 0`.
 ### Settings requests
 
 An issue titled `Settings request: ...` asks for a repository's settings to be applied. A repository
-owner opens it for drift that is not a label, and a sweep opens it for the `setting` row. The
+owner or the pass settings check opens it for drift that is not a label, and a sweep opens it for
+the `setting` row. For a `settings-labels` note in a pass line, follow `agents/repo-owner.md`,
+"The same label again". The
 session that runs the orchestrator answers it; no seat, lane or sweep does. At each check for a due
 sweep, that session lists the open requests with the search in step 8 of "The hourly sweep" and
 answers each one it has not answered yet.
