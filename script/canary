@@ -37,12 +37,17 @@ and the host has nothing more to start. A count that cannot be read is never zer
 cost of 0 are such a count. The part of a count that can be read is still compared with its limit,
 since the whole is no smaller.
 
-Between the first start and the merge the canary does the host's part, one session at a time: it
-starts the junior that a senior handed off; after a junior it releases the pull request's owner line
-and starts the returning senior; and it starts a senior for a plan or final review that an ended
-senior waits for. It also ends the run when one of those cannot be done, or a triage, junior or
-senior fails. Its `policy.toml` sets `starts_per_day = 0`, so that no launcher starts such a step
-itself (`script/orchestrator_pass.py`, "THE CHAIN"): `stop` ends only what the canary started.
+Between the first start and the merge the canary does the host's part, one session at a time, for
+a senior that ends earlier: it starts the junior that a senior handed off; after a junior it
+releases the pull request's owner line and starts the returning senior; and it starts a senior for
+a plan or final review that an ended senior waits for. A senior with a helper server keeps its
+session to the merge and runs those steps itself, so the host's part runs only for a senior that
+ends earlier. It also ends the run when one of those cannot be done, or a triage, junior or senior
+fails. Its `policy.toml` sets `starts_per_day = 0`, so that no launcher starts such a step itself
+(`script/orchestrator_pass.py`, "THE CHAIN"): `stop` ends only what the canary started. A `post`
+brief is not one plan or final line to `script/review_wait`, so the plan and final reviews of a
+helper path run as `code-review` on Claude Opus and count toward `opus_sessions`, which is 3 and
+holds both.
 
 THE SEED. Before a run a person closes every other open issue of the repository; the lease issue
 (label `repo-owners`) and the ledger issue (label `repo-ledger`) may stay open while they exist and
@@ -55,10 +60,12 @@ canary alone. A launcher that got the signal too would die before it named its s
 detached child went on to start a session that nothing records.
 
 However a run ends, it stops: it closes its own gate, and sends SIGTERM to each launcher it started
-itself, only while that process still has the start time recorded in `run.json`. Nothing is looked
-up by name, no process group is signaled and nothing gets SIGKILL: a killed launcher would leave its
-opencode running and spending. A session whose lock is still held is reported as `still runs`.
-`stop` does the same for the newest run folder, for a canary that was killed.
+itself, only while that process still has the start time recorded in `run.json`. A session a helper
+server started is signaled only while its lock is held, with the start time read at the stop.
+Nothing is looked up by name, no process group is signaled and nothing gets SIGKILL: a killed
+launcher would leave its opencode running and spending. A session whose lock is still held is
+reported as `still runs`. `stop` does the same for the newest run folder, for a canary that was
+killed.
 
 `run` prints its report and exits 0 for `canary ended`, else 1. `ended` means that a pull request
 made in the run was merged inside the limits. The report's `commit` line says `with uncommitted
@@ -114,6 +121,12 @@ BUGS.
 - A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
   in a canary starts a Sonnet senior.
 - The sessions read GitHub with the same login as the fleet, and use its hourly allowance.
+- A helper server and its `script/pr_wait` are not stopped; they end by themselves.
+- A live run calls `junior` and `fix` only when the engineer hands work off, and the report does
+  not say which helper calls ran; `--selftest` is what covers each call.
+- A replacement senior that a helper server starts for a lost one is counted but not stopped;
+  it is reported as still runs.
+- A helper that is still starting, and holds no lock yet, when the run stops can be missed.
 - It trusts the files in its own folder, which any process of the same user can write.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcommands,
@@ -123,6 +136,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcomma
 lane/504-canary-chain. `record` is provisional, minted 2026-12-23 (UTC) by
 lane/446-canary-evidence. `issue_and_watch`, `TIMEOUT_GRACE_SECONDS` and `triage.md` are
 provisional, minted 2027-01-02 (UTC) by lane/1210-seats-go.
+`check_helper`, `helper-run.sh`, `helper-role.sh` and `REHEARSAL_PULL` are provisional, minted
+2027-01-02 (UTC) by lane/1145-canary-helper-path.
 """
 
 import contextlib
@@ -198,8 +213,9 @@ WAITED_BRIEF = """\
 The event is the end of a wait on {pull_request}: take the lane as its returning senior. The senior
 before you ended waiting for a {kind} review, and in this run no sweep starts one. Read the pull
 request. When a review newer than that wait is there, answer it. Otherwise start the review
-yourself with `script/review_wait run`, as step 5 of "Work" in
-agents/tasks/senior-engineer/specify.md says, and answer it. Then go on with the lane.
+yourself, as step 5 of "Work" in agents/tasks/senior-engineer/specify.md says: with
+`script/helper review {kind} {pull_request} <worktree>` when this session has a helper server,
+else with `script/review_wait run`. Answer it, then go on with the lane.
 """
 # A subagent has no session lock and no ledger row, so its tokens are found through its parent.
 TOKENS_QUERY = (
@@ -461,8 +477,8 @@ class Canary:
         slots = self.limits['sessions'] + 1
         return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
                 f'disk_floor_gb = {self.disk_floor}\n'
-                # the canary starts and stops each session itself
-                'helpers_per_slot = 0\n'
+                # each senior the canary starts runs its helper calls through a server beside it
+                'helpers_per_slot = 2\n'
                 # no launcher starts the next step itself: this run counts and stops its own starts
                 '\n[pass]\nstarts_per_day = 0\n')
 
@@ -953,8 +969,9 @@ class Canary:
     # ---- the stop --------------------------------------------------------------------------
 
     def stop(self):
-        """Close the canary's gate and stop what the canary started. Return `(lines, still, error)`:
-        one line for each session, the sessions still running, and why the gate is not closed."""
+        """Close the canary's gate and stop what the canary started and what a helper server started.
+        Return `(lines, still, error)`: one line for each session, the sessions still running, and why
+        the gate is not closed."""
         junior, module = modules()
         error = None
         try:
@@ -965,24 +982,90 @@ class Canary:
         if not entries:
             record = junior.read_state(os.path.join(self.folder, 'run.json')) or {}
             entries = record.get('launched') or []
-        signaled = []
-        for entry in entries:
+        entries = [dict(entry) for entry in entries]
+        signaled = set()
+
+        def live(entry):
             pid, started = entry.get('pid'), entry.get('start')
-            # a pid of 1 or less would name init or a group
-            if (isinstance(pid, int) and pid > 1 and started is not None
-                    and process_start(pid) == started):
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.kill(pid, signal.SIGTERM)
-                    signaled.append(entry)
+            return (isinstance(pid, int) and pid > 1 and started is not None
+                    and process_start(pid) == started)
+
+        def key(entry):
+            return (entry.get('session'), entry.get('pid'), entry.get('start'))
+
+        def helper_rows():
+            try:
+                state = module.load_state(module.default_state_path(self.env))
+                return module.helpers(state)
+            except (module.Error, OSError):
+                return []
+
+        def take_rows():
+            """Add each helper session as an entry, take a changed pid from its row, and take the
+            launcher's pid of an entry whose lock is held and whose recorded process is gone. Return
+            whether any entry changed."""
+            rows = {row.get('session'): row for row in helper_rows()}
+            named = {entry.get('session'): entry for entry in entries}
+            changed = False
+            # a row outlives a launcher that was killed, and its pid can be another process's by now
+            locked = set(self.held())
+            for session, row in rows.items():
+                if session not in locked:
+                    continue
+                entry = named.get(session)
+                if entry is None:
+                    entry = {'session': session, 'pid': None, 'start': None}
+                    entries.append(entry)
+                    named[session] = entry
+                pid = row.get('pid')
+                if pid != entry.get('pid'):
+                    entry['pid'] = pid
+                    entry['start'] = process_start(pid) if isinstance(pid, int) else None
+                    changed = True
+            held = set(self.held())
+            for entry in entries:
+                if entry.get('session') not in held or live(entry):
+                    continue
+                state = junior.read_state(self.session_file(entry['session'], '.json')) or {}
+                pid = state.get('launcher_pid')
+                if pid != entry.get('pid'):
+                    entry['pid'] = pid
+                    entry['start'] = process_start(pid) if isinstance(pid, int) else None
+                    changed = True
+            return changed
+
         deadline = time.monotonic() + self.stop_seconds
-        while (any(process_start(e['pid']) == e['start'] for e in signaled)
-               and time.monotonic() < deadline):
+        while True:
+            take_rows()
+            for entry in entries:
+                if key(entry) in signaled or not live(entry):
+                    continue
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(entry['pid'], signal.SIGTERM)
+                    signaled.add(key(entry))
+            if any(key(entry) in signaled and live(entry) for entry in entries):
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+                continue
+            if time.monotonic() >= deadline:
+                break
+            rows = {row.get('session') for row in helper_rows()}
+            held = set(self.held())
+            if any(entry.get('session') in rows and entry.get('session') in held
+                   for entry in entries):
+                time.sleep(0.05)
+                continue
             time.sleep(0.05)
+            if take_rows() and any(live(entry) and key(entry) not in signaled
+                                   for entry in entries):
+                continue
+            break
         still = self.held()
         lines = []
         for entry in entries:
             word = ('still runs' if entry.get('session') in still
-                    else 'stopped' if entry in signaled else 'gone')
+                    else 'stopped' if key(entry) in signaled else 'gone')
             lines.append(f"{word} {entry.get('session')}")
         named = {entry.get('session') for entry in entries}
         lines += [f'still runs {session}' for session in still if session not in named]
@@ -1636,6 +1719,11 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
             for session in canary.held():
                 self.launcher_of(canary, session)
         end(self.recorded)
+        for canary in canaries:
+            sessions = os.path.join(canary.logs(), 'sessions')
+            wait_for(lambda sessions=sessions: not any(
+                name.endswith('.helper')
+                for name in (os.listdir(sessions) if os.path.isdir(sessions) else [])))
 
 
 def folder_files(env):
@@ -1889,6 +1977,86 @@ def check_reused(rig, expect):
                          WAIT_SECONDS if word == 'stopped' else 0.5)
         expect(9, f'an entry whose process is {word}', (lines, not alive),
                ([f'{word} ses_x'], word == 'gone'))
+
+    # a process that the test is not the parent of, so that an ended one leaves no zombie
+    def detached(code, *args):
+        out = subprocess.run(
+            ['sh', '-c', '"$@" > /dev/null 2>&1 & echo $!', 'sh', sys.executable, '-I', '-c',
+             code, *args], capture_output=True, text=True, timeout=WAIT_SECONDS).stdout
+        pid = int(out)
+        rig.recorded.append((pid, process_start(pid)))
+        return pid
+
+    lock = made.session_file('ses_x', '.lock')
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+
+    def holder():
+        ready = rig.path('holder.ready')
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(ready)
+        pid = detached('import fcntl, os, sys, time\n'
+                       'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n'
+                       'fcntl.flock(fd, fcntl.LOCK_EX)\n'
+                       'open(sys.argv[2], "w").close()\n'
+                       'time.sleep(600)\n', lock, ready)
+        wait_for(lambda: os.path.exists(ready))
+        return pid, process_start(pid)
+
+    def rows(*helpers):
+        os.makedirs(os.path.dirname(made.state_path()), exist_ok=True)
+        write_file(made.state_path(),
+                   json.dumps({'rows': [], 'queue': [], 'last_prune': None,
+                               'helpers': list(helpers)}))
+
+    def stop_of(entries):
+        made.launched = entries
+        made.save()
+        lines, _still, _error = Canary(
+            env=rig.env, stop_seconds=WAIT_SECONDS).attach(made.folder).stop()
+        return lines
+
+    def gone(pid, start):
+        return wait_for(lambda: process_start(pid) != start, WAIT_SECONDS)
+
+    # a helper row whose pid moves from the start process to the detached launcher
+    held_pid, held_start = holder()
+    ready = rig.path('starter.ready')
+    starter = detached('import json, os, signal, sys\n'
+                       'def handle(*_):\n'
+                       '    with open(sys.argv[1], encoding="utf-8") as f:\n'
+                       '        state = json.load(f)\n'
+                       '    state["helpers"][0]["pid"] = int(sys.argv[2])\n'
+                       '    with open(sys.argv[1] + ".new", "w", encoding="utf-8") as f:\n'
+                       '        json.dump(state, f)\n'
+                       '    os.replace(sys.argv[1] + ".new", sys.argv[1])\n'
+                       '    sys.exit(0)\n'
+                       'signal.signal(signal.SIGTERM, handle)\n'
+                       'open(sys.argv[3], "w").close()\n'
+                       'signal.pause()\n', made.state_path(), str(held_pid), ready)
+    starter_start = process_start(starter)
+    wait_for(lambda: os.path.exists(ready))
+    rows({'session': 'ses_x', 'pid': starter})
+    write_file(made.session_file('ses_x', '.json'), json.dumps({'launcher_pid': starter}))
+    lines = stop_of([])
+    expect(9, 'a helper whose pid changes',
+           (lines, gone(starter, starter_start), gone(held_pid, held_start)),
+           (['stopped ses_x'], True, True))
+
+    # an entry whose process is gone, whose session a new launcher holds
+    held_pid, held_start = holder()
+    rows()
+    write_file(made.session_file('ses_x', '.json'), json.dumps({'launcher_pid': held_pid}))
+    lines = stop_of([{'session': 'ses_x', 'pid': pid, 'start': '0'}])
+    expect(9, 'an entry that a new launcher holds', (lines, gone(held_pid, held_start)),
+           (['stopped ses_x'], True))
+
+    # a stale helper row: its pid is another process's now, and no lock is held
+    other = detached('import time\ntime.sleep(600)\n')
+    other_start = process_start(other)
+    rows({'session': 'ses_x', 'pid': other})
+    lines = stop_of([])
+    expect(9, 'a stale helper row',
+           (lines, wait_for(lambda: process_start(other) != other_start, 0.5)), ([], False))
 
 
 def check_isolation(rig, expect):
@@ -2335,8 +2503,8 @@ def check_settings(rig, expect):
     policy = module.load_policy(env=canary.env, announce=False)
     expect(24, 'the policy',
            tuple(policy[key] for key in (
-               'slots', 'per_owner', 'disk_floor_gb', 'reserve_usd')),
-           (4, 4, 0, module.DEFAULTS['reserve_usd']))
+               'slots', 'per_owner', 'helpers_per_slot', 'disk_floor_gb', 'reserve_usd')),
+           (4, 4, 2, 0, module.DEFAULTS['reserve_usd']))
     wanted = config.load(env={})
     wanted['lease']['repository'] = REPOSITORY
     wanted['claim']['command'] = ''
@@ -2714,6 +2882,178 @@ with open(path, 'w', encoding='utf-8') as f:
            (1, 'canary failed: cannot read the issues of o/r', 1))
 
 
+def check_helper(rig, expect):
+    """Case 31."""
+    junior, _module = modules()
+    run_text = r'''set -eu
+"<PY>" -I "<ROW>"
+exec sh "<ROLE>"
+'''
+    role_text = r'''set -eu
+REPO=o/r
+PR=1
+WORKTREE="$REHEARSAL_DIR/worktree"
+OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
+mkdir -p "$OUT"
+TYPE=$("$REHEARSAL_ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
+    awk '$1 == "type" { print $2; exit }')
+if [ "$TYPE" = junior-engineer ]; then
+    printf '%s\n' "$FAKE_OPENCODE_SESSION" > "$OUT/junior-session"
+    "<PY>" -c 'import json, os, sys
+p = os.path.join(os.environ["XDG_CACHE_HOME"], "agent_workflow", "opencode", "sessions",
+                 os.environ["FAKE_OPENCODE_SESSION"] + ".json")
+with open(p, encoding="utf-8") as f:
+    sys.stdout.write(str(json.load(f)["launcher_pid"]) + "\n")' > "$OUT/junior.pid"
+    "<PY>" -I "<ROW>"
+    if [ -n "${HELPER_STAY:-}" ]; then
+        sleep 300
+    fi
+    echo "helper junior" >> "$WORKTREE/helper-work"
+    git -C "$WORKTREE" add helper-work
+    git -C "$WORKTREE" -c user.name=rehearsal -c user.email=rehearsal@example.invalid \
+        commit -q -m "helper junior"
+    exit 0
+fi
+AGENT=$("$REHEARSAL_ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
+    awk '$1 == "agent" { print $2; exit }')
+HOST=$(hostname -s | tr 'A-Z' 'a-z')
+OWNER="opencode@$HOST/$AGENT"
+gh pr view "$PR" -R "$REPO" --json state,body |
+    "<PY>" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["body"])' > "$OUT/body"
+sed "1s|\*\*Owner:\*\* \`[^\`]*\` since .*|**Owner:** \`$OWNER\` since $(date -u +%Y-%m-%dT%H:%MZ)|" \
+    "$OUT/body" > "$OUT/body.owner"
+gh pr edit "$PR" -R "$REPO" --body-file "$OUT/body.owner"
+if [ "${HELPER_PLAN:-1}" = 1 ]; then
+    "$REHEARSAL_ROOT/script/helper" review plan "$REPO#$PR" "$WORKTREE" \
+        > "$OUT/plan.out" 2> "$OUT/plan.err"
+fi
+printf 'Carry out the work.\n' > "$OUT/junior.md"
+"$REHEARSAL_ROOT/script/helper" junior "$REPO#$PR" "$WORKTREE" "$OUT/junior.md" \
+    > "$OUT/junior.out" 2> "$OUT/junior.err"
+if [ "${HELPER_PLAN:-1}" = 1 ]; then
+    printf 'Apply the fix.\n' > "$OUT/fix.md"
+    "$REHEARSAL_ROOT/script/helper" fix "$REPO#$PR" "$WORKTREE" "$OUT/fix.md" \
+        > "$OUT/fix.out" 2> "$OUT/fix.err"
+    "$REHEARSAL_ROOT/script/helper" review final "$REPO#$PR" "$WORKTREE" \
+        > "$OUT/final.out" 2> "$OUT/final.err"
+    gh pr ready "$PR" -R "$REPO"
+    gh pr merge "$PR" -R "$REPO" --auto --merge
+    "$REHEARSAL_ROOT/script/helper" watch "$REPO#$PR" "$WORKTREE" \
+        > "$OUT/watch.out" 2> "$OUT/watch.err"
+    grep -q "^merged $REPO#$PR " "$OUT/watch.out"
+    gh pr view "$PR" -R "$REPO" --json state,body |
+        "<PY>" -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["body"])' > "$OUT/body"
+    sed "1s|\*\*Owner:\*\* \`[^\`]*\` since .*|**Owner:** \`none\` since $(date -u +%Y-%m-%dT%H:%MZ)|" \
+        "$OUT/body" > "$OUT/body.released"
+    gh pr edit "$PR" -R "$REPO" --body-file "$OUT/body.released"
+fi
+exit 0
+'''
+
+    def helper_pull_request():
+        fleet = load_file('fleet_owner',
+                          os.path.join(ROOT, 'script', 'fleet_owner.py')).local_fleet()
+        body = (f'**Lane:** `lane/helper` · **Fleet:** `{fleet}` · **Owner:** `none` since '
+                '2026-01-01T00:00Z\n\nText.\n\nSecurity: no\n')
+        return {'number': 1, 'kind': 'pull_request', 'title': 'a helper-path pull request',
+                'body': body, 'labels': [], 'state': 'OPEN', 'state_reason': None,
+                'closed_at': None, 'author': 'calef', 'assignees': [],
+                'created_at': '2999-01-01T00:00:00Z', 'updated_at': '2999-01-01T00:00:00Z',
+                'comments': [], 'blocked_by': [], 'is_draft': True, 'head': 'lane/helper',
+                'merge_commit': None}
+
+    def part(active, rehearsal, limits, extra_extra):
+        state = active.github_state()
+        issue = next(one for one in state['repositories']['o/r']['items']
+                     if one['number'] == 2)
+        active.set_issues([issue, helper_pull_request()])
+        os.makedirs(os.path.join(rehearsal, 'go'), exist_ok=True)
+        with open(os.path.join(rehearsal, 'go', 'review'), 'w', encoding='utf-8'):
+            pass
+        os.makedirs(os.path.join(rehearsal, 'out', 'helper'), exist_ok=True)
+        worktree = os.path.join(rehearsal, 'worktree')
+        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=WAIT_SECONDS)
+        subprocess.run(['git', '-C', worktree, 'remote', 'add', 'origin',
+                        'https://github.com/o/r.git'], check=True, timeout=WAIT_SECONDS)
+        subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
+                        'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
+                        'one'], check=True, timeout=WAIT_SECONDS)
+        row = active.row_script()
+        py = shlex.quote(sys.executable)
+        role = active.write('helper-role.sh', role_text.replace('<PY>', py).replace(
+            '<ROW>', shlex.quote(row)))
+        run = active.write('helper-run.sh', run_text.replace('<PY>', py).replace(
+            '<ROW>', shlex.quote(row)).replace('<ROLE>', shlex.quote(role)))
+        extra = {
+            'REHEARSAL_PULL': '1', 'REHEARSAL_ROOT': ROOT, 'REHEARSAL_DIR': rehearsal,
+            'REHEARSAL_SEAT': 'helper',
+            'CLAUDE_BIN': os.path.join(ROOT, 'script', 'fixtures', 'rehearsal', 'claude'),
+            'FAKE_OPENCODE_EXPORT': '1',
+            **extra_extra,
+        }
+        canary = active.canary(dict(FAKE_OPENCODE_RUN_DONE=row, **extra), **limits)
+        active.stepping(canary, [{'FAKE_OPENCODE_RUN': f'sh "{run}"'}])
+        return canary, worktree
+
+    rehearsal = rig.path('rehearsal')
+    canary, worktree = part(rig, rehearsal, {}, {})
+    code, lines, sessions = run_of(canary)
+    state = rig.github_state()
+    pull = next(one for one in state['repositories']['o/r']['items'] if one['number'] == 1)
+    reviews = pull.get('reviews') or []
+    out = os.path.join(rehearsal, 'out', 'helper')
+    with open(os.path.join(out, 'junior-session'), encoding='utf-8') as f:
+        junior_session = f.read().strip()
+    with open(os.path.join(out, 'junior.pid'), encoding='utf-8') as f:
+        junior_pid = f.read().strip()
+    with open(os.path.join(worktree, 'helper-work'), encoding='utf-8') as f:
+        work_lines = f.read().splitlines()
+    log = subprocess.run(['git', '-C', worktree, 'log', '--oneline'],
+                         capture_output=True, text=True, timeout=WAIT_SECONDS)
+    junior_state = junior.read_state(canary.session_file(junior_session, '.json')) or {}
+    expect(31, 'the helper path ends with a merge',
+           (code, lines[0], 'pull request o/r#1 MERGED' in lines,
+            'opus sessions 2 of 9' in lines, len(sessions),
+            'flash tokens 30 of 1000000 input=2 output=4 reasoning=6 cache_read=8 '
+            'cache_write=10' in lines),
+           (0, 'canary ended', True, True, 4, True))
+    expect(31, 'the stand-in refuses nothing', state['refused'], [])
+    expect(31, 'the pull request and its reviews',
+           (pull.get('state'), '**Owner:** `none` ' in first(pull.get('body', '')),
+            len(reviews),
+            [first(one.get('body', '')).startswith(prefix)
+             for one, prefix in zip(reviews, ('# Plan review of', '# Review of'))]),
+           ('MERGED', True, 2, [True, True]))
+    expect(31, 'the worktree commits', (len(work_lines), len(log.stdout.splitlines())),
+           (2, 3))
+    expect(31, 'the junior and its pid',
+           (junior_session in sessions, junior_pid.isdigit(),
+            junior.state_role(junior_state) if junior_state else None),
+           (True, True, 'junior-engineer'))
+
+    other = Rig(os.path.dirname(rig.tmp), f'{rig.name}-stop')
+    try:
+        rehearsal = other.path('rehearsal')
+        canary, _worktree = part(other, rehearsal, {'flash_tokens': 20},
+                                 {'HELPER_PLAN': '0', 'HELPER_STAY': '1'})
+        code, lines, _sessions = run_of(canary)
+        out = os.path.join(rehearsal, 'out', 'helper')
+        with open(os.path.join(out, 'junior-session'), encoding='utf-8') as f:
+            junior_session = f.read().strip()
+        with open(os.path.join(out, 'junior.pid'), encoding='utf-8') as f:
+            junior_pid = f.read().strip()
+        expect(31, 'the stop ends the helper junior',
+               (code, lines[0], bool(junior_session),
+                junior.gone(int(junior_pid)) if junior_pid.isdigit() else None,
+                junior_session in canary.held(),
+                any(line.startswith('still runs ') for line in lines),
+                other.github_state()['refused']),
+               (1, 'canary failed: flash tokens 30 over 20', True, True, False, False, []))
+    finally:
+        other.cleanup()
+        os.environ.update(rig.env)
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     global START_SECONDS, GH_SECONDS
@@ -2733,7 +3073,7 @@ def selftest():
               check_guard, check_signal, check_person, check_busy, check_no_session,
               check_damaged, check_terminal, check_second_run, check_commit, check_settings,
               check_chain, check_waited, check_host_refusals, check_outcome, check_record,
-              check_issue)
+              check_issue, check_helper)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))
@@ -2755,8 +3095,6 @@ def selftest():
             gh = f'''#!{sys.executable}
 import datetime, json, os, sys
 args = sys.argv[1:]
-with open({calls!r}, 'a', encoding='utf-8') as f:
-    f.write(' '.join(args).replace('\\n', ' ') + '\\n')
 
 
 def option(name):
@@ -2764,13 +3102,6 @@ def option(name):
         return None
     return args[args.index(name) + 1]
 
-
-if args[:2] in (['pr', 'view'], ['pr', 'edit']) or (
-        args[:2] == ['pr', 'list'] and args[-2:] == ['--json', 'number,state,createdAt']):
-    fake = os.environ.get('FAKE_GH')
-    if not fake:
-        sys.exit(1)
-    os.execvp('sh', ['sh', fake, *args])
 
 if args[:2] == ['issue', 'list'] and option('-R') == 'o/r' and (
         option('--json') == 'number,labels,createdAt'):
@@ -2791,6 +3122,19 @@ if args[:2] == ['issue', 'list'] and option('-R') == 'o/r' and (
                        for one in repo['items']
                        if one['kind'] == 'issue' and one['state'] == 'OPEN']))
     sys.exit(0)
+
+if os.environ.get('REHEARSAL_PULL'):
+    os.execv({fixture!r}, [{fixture!r}, *args])
+
+with open({calls!r}, 'a', encoding='utf-8') as f:
+    f.write(' '.join(args).replace('\\n', ' ') + '\\n')
+
+if args[:2] in (['pr', 'view'], ['pr', 'edit']) or (
+        args[:2] == ['pr', 'list'] and args[-2:] == ['--json', 'number,state,createdAt']):
+    fake = os.environ.get('FAKE_GH')
+    if not fake:
+        sys.exit(1)
+    os.execvp('sh', ['sh', fake, *args])
 
 if args[:2] == ['api', 'graphql'] and any(
         word.startswith('query=query($owner:String!,$name:String!,$number:Int!)'
