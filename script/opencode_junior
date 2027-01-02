@@ -122,9 +122,9 @@ the row of `TRAILERS` for the model it runs (`--model`, else the role's route in
 A senior, lane or reviewer start also gets the task note (`task_note`), which names the task file
 of its step and reason in this launcher's own checkout, or the core and its `## Tasks` list when
 the reason has none; a short final review's note names `repeat-review.md`. A read-only role, one
-whose generated definition denies `edit` and `shell`, gets one note in its
-place that says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since
-its last message is its report. A Claude Code reviewer gets the trailer note and the task note,
+whose generated definition denies `edit` and `shell`, gets one note in place of all of these that
+says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since its last
+message is its report. A Claude Code reviewer gets the trailer note and the task note,
 since it takes no lane and so has no owner string. Then a blank line and
 the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1214`), never the floating alias
@@ -1351,7 +1351,9 @@ Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief: `TASK
 `TASK_FILES`, `TASK_NOTE`, `REPEAT_NOTE`, `NO_TASK_NOTE`, `task_file`, `task_note` and the `task`
 argument of `launcher_notes`.
 
-BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
+BUGS. A senior session that goes on with `continue` after a rollback keeps the task note of its
+first start, so its task files can be of another commit than its core. A clone that a run makes in
+its scratch folder goes with the run, with any commit that was not
 pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
 started. While a queued start
 with its own `--model vercel/…` waits, a hold on the host of `flash_host`
@@ -1781,6 +1783,7 @@ TASK_FILES = {
     ('senior-engineer', 'repair', 'junior-failed'): 'answer-a-stop.md',
     ('senior-engineer', 'repair', 'junior-refused'): 'answer-a-stop.md',
     ('senior-engineer', 'plan-answer', 'plan-review'): 'answer-a-review.md',
+    ('senior-engineer', 'plan-answer', 'sonnet-fallback'): 'answer-a-review.md',
     ('senior-engineer', 'final-review', 'final-review'): 'answer-a-review.md',
     ('senior-engineer', 'repair', 'check-failed'): 'ready-and-arm.md',
     ('senior-engineer', 'repair', 'behind'): 'ready-and-arm.md',

@@ -7806,6 +7806,9 @@ def selftest_task_file(expect):
               'plan-answer', 'plan-review', 'answer-a-review.md')
     task_case('task-file senior final review landed', senior, f'final-review {url} o/r#7\n',
               'final-review', 'final-review', 'answer-a-review.md')
+    task_case('task-file senior sonnet fallback', senior,
+              'The event is STOP sonnet-fallback on o/r#7\n', 'plan-answer', 'sonnet-fallback',
+              'answer-a-review.md')
     for word in ('check-failed', 'behind', 'dirty', 'queue-unmergeable', 'ejected',
                  'threads-open'):
         task_case(f'task-file senior watch run {word}', senior, f'{word} o/r#7\n',
@@ -7813,10 +7816,8 @@ def selftest_task_file(expect):
     for label, brief in (
             ('idle-lane', 'The event is idle-lane on o/r#7\n'),
             ('lost-session', 'The event is the loss of the session of o/r#7\n'),
-            ('wait-ended', 'The event is the end of a wait on o/r#7\n'),
-            ('sonnet-fallback', 'The event is STOP sonnet-fallback on o/r#7\n')):
-        step = 'plan-answer' if label == 'sonnet-fallback' else 'pick-up'
-        no_task_case(f'task-file senior no task file {label}', senior, brief, step, label)
+            ('wait-ended', 'The event is the end of a wait on o/r#7\n')):
+        no_task_case(f'task-file senior no task file {label}', senior, brief, 'pick-up', label)
     no_task_case('task-file lane no task file names the lane core', 'lane',
                  'The event is idle-lane on o/r#7\n', 'pick-up', 'idle-lane')
     task_case('task-file lane start names the senior task file', 'lane',
