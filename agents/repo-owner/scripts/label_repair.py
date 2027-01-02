@@ -224,7 +224,7 @@ def selftest():
     real = f'profile: p\n{APPLIED}\n'
 
     def case(argv=('o/r', '--owner', 'me'), body=None, dry=(0, clean), wet=(0, real),
-             platform='linux', issue=True, labels=None, said='', errors=None):
+             platform='linux', issue=True, labels=None, said='', errors=None, rev=None):
         """Run `main` with fakes: `(exit code, output, requests, runs, clone still there)`."""
         requests, runs, clones = [], [], []
 
@@ -245,6 +245,10 @@ def selftest():
                 clones.append(command[-1])
                 return subprocess.CompletedProcess(command, 0, '', '')
             if 'rev-parse' in command:
+                if isinstance(rev, BaseException):
+                    raise rev
+                if rev is not None:
+                    return subprocess.CompletedProcess(command, rev[0], rev[1], rev[2])
                 return subprocess.CompletedProcess(command, 0, sha + '\n', '')
             result = dry if '--dry-run' in command else wet
             if isinstance(result, OSError):
@@ -280,6 +284,7 @@ def selftest():
         ('one side ..', {'argv': ('o/..', '--owner', 'me')}, 2),
         ('leading -', {'argv': ('o/-r', '--owner', 'me')}, 2),
         ('no --owner', {'argv': ('o/r',)}, 2),
+        ('unknown option', {'argv': ('o/r', '--owner', 'me', '--bogus')}, 2),
         ('--owner with --no-lease',
          {'argv': ('o/r', '--owner', 'me', '--no-lease')}, 2),
         ('--checkout without --no-lease',
@@ -362,6 +367,30 @@ def selftest():
                 True, True, []))
         expect('--checkout rev-parse limit',
                [limit for command, limit in runs if 'rev-parse' in command], [60])
+
+        missing = os.path.join(checkout_dir, 'missing')
+        code, output, requests, runs, _there = case(
+            argv=('o/r', '--no-lease', '--checkout', missing, '--dry-run'),
+            dry=(0, plan))
+        expect('--checkout that is not a directory',
+               (code, [command for command, _limit in runs if command[0] != 'git'],
+                'not a directory' in output,
+                [request for request in requests if '/issues?' in request[1]]),
+               (1, [], True, []))
+
+        for label, value, wanted in [
+                ('--checkout rev-parse failure', (128, '', 'fatal: not a repository\n'),
+                 'rev-parse HEAD failed: fatal: not a repository'),
+                ('--checkout rev-parse timeout', subprocess.TimeoutExpired(['git'], 60),
+                 'rev-parse HEAD timed out after 60 s')]:
+            code, output, requests, runs, _there = case(
+                argv=('o/r', '--no-lease', '--checkout', checkout_dir, '--dry-run'),
+                dry=(0, plan), rev=value)
+            expect(label,
+                   (code, [command for command, _limit in runs if command[0] != 'git'],
+                    wanted in output,
+                    [request for request in requests if '/issues?' in request[1]]),
+                   (1, [], True, []))
 
     absent = f'profile: p\n{line(f"absent (PATCH color {new})")}{DRY_COMPLETE}\n'
     code, output, *_rest = case(argv=dry_argv, dry=(0, absent))
