@@ -198,7 +198,11 @@ resume: the lock of a pass
 resume: the look after the slot finds nothing else
 resume: the look after the slot finds the program of a killed foreground launcher
 return_review keeps the stored order fields
+return_review parks a review with a detached holder
 review_item reads the stored level and created time
+hold_review adopts its own detached review
+hold_review refuses another process's detached review
+start_reviews starts a review whose detached holder is gone
 run_command limits
 selftest: the lists of cases are those of the parts
 set_order_fields ignores an entry without a ref
@@ -271,6 +275,8 @@ stop inside a session: a launched environment
 stop inside a session: a launcher
 stop usage
 stopped_reason
+store_review copies effort
+store_review removes effort when the model has none
 store_review sets and removes week_reason
 take runs inside a launched session
 take usage

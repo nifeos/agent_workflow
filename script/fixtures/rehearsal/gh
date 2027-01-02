@@ -96,6 +96,9 @@ REFUSALS_QUERY = 'af371cadf6fd01fc8bd4834d925637b9bd956a1f2aed02b19d9e96b663ab48
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = '1e1810ccbc58625ba59188e798a59e0f1fbf6e844330db684680b8c24b28dbd6'
 REFUSALS_OF_QUERY = '0ed6ba679f251620f311a64c448fd31296f4bc7f7b2e96982a989436e6cbaba1'
+# the text of refusals_multi_query in agents/repo-owner/scripts/deps.py with its repository blocks
+# replaced by REFUSALS_REPOSITORIES
+REFUSALS_MANY_QUERY = 'da746cb883840f04704e48850205d0a28ef9c5affb8fc3bb736adb4cadc5defe'
 # UNTRIAGED_QUERY in agents/repo-owner/scripts/triage.py
 UNTRIAGED_QUERY = 'ffb43ce78001a16f360f957a9638040e5d94065cf62c72ca9f8294802b8070c5'
 # untriaged_search_text in agents/repo-owner/scripts/triage.py, for the shipped settings
@@ -125,6 +128,7 @@ REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refu
 WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
 UNTRIAGED_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # triage.untriaged_search
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
+REFUSALS_MANY_CALL = ([], {})  # deps.read_refusals_many
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 ISSUE_STATUS_PR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # issue_status
 POST_REVIEW_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # post_review.read
@@ -164,6 +168,14 @@ def normalize(text):
 ISSUE_ALIAS = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}')
 ISSUES_RUN = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}'
                         r'(?:\s+i(\d+):issue\(number:\2\)\{\.\.\.refusals\})*')
+REFUSALS_REPOSITORY = (
+    r'r\d+:repository\(owner:\s*"(?:[^"\\]|\\.)*",\s*name:\s*"(?:[^"\\]|\\.)*"\)'
+    r'\s*\{\s*(?:i\d+:issue\(number:\d+\)\{\.\.\.refusals\}\s*)*\}')
+REFUSALS_REPOSITORY_RUN = re.compile(
+    REFUSALS_REPOSITORY + r'(?:\s*' + REFUSALS_REPOSITORY + r')*')
+REFUSALS_REPOSITORY_ONE = re.compile(
+    r'(r\d+):repository\(owner:\s*("(?:[^"\\]|\\.)*"),\s*name:\s*("(?:[^"\\]|\\.)*")\)'
+    r'\s*\{\s*((?:i\d+:issue\(number:\d+\)\{\.\.\.refusals\}\s*)*)\}')
 
 
 def digest(text):
@@ -341,6 +353,18 @@ def test_four(state, name, number):
         'closedByPullRequestsReferences': {'nodes': closers(name, repo, number)},
         'timelineItems': {'nodes': []},
     }}}}
+
+
+def refusals_many(state, query):
+    data = {}
+    for match in REFUSALS_REPOSITORY_ONE.finditer(query):
+        alias, owner, name, body = match.groups()
+        repo_name = f'{json.loads(owner)}/{json.loads(name)}'
+        data[alias] = {}
+        for number in re.findall(r'i\d+:issue\(number:(\d+)\)\{\.\.\.refusals\}', body):
+            data[alias][f'i{int(number)}'] = test_four(
+                state, repo_name, int(number))['data']['repository']['issue']
+    return {'data': data}
 
 
 def pull_request(state, name, number):
@@ -551,12 +575,14 @@ def graphql(state, words, jq):
     query_flag, query = inputs.pop('query', (None, None))
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
-    known = digest(ISSUES_RUN.sub('ISSUES', query))
+    known = digest(ISSUES_RUN.sub(
+        'ISSUES', REFUSALS_REPOSITORY_RUN.sub('REFUSALS_REPOSITORIES', query)))
     calls = {ISSUES_QUERY: ISSUES_CALL, ISSUES_BLOCKERS_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
              DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
+             REFUSALS_MANY_QUERY: REFUSALS_MANY_CALL,
              WAITING_QUERY: WAITING_CALL, UNTRIAGED_QUERY: UNTRIAGED_CALL,
              ASK_QUERY: ASK_CALL,
              NATIVE_QUERY: NATIVE_CALL,
@@ -623,6 +649,8 @@ def graphql(state, words, jq):
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:
         return set_type(state, values['issue'], values['type'])
+    if known == REFUSALS_MANY_QUERY:
+        return refusals_many(state, query)
     name = f'{values["owner"]}/{values["name"]}'
     if known == NATIVE_QUERY:
         return native(state, name, int(values['number']))

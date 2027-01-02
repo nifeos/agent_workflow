@@ -4356,6 +4356,72 @@ def review_selftest(expect, module, scratch, empty):
         after = 'week_reason' in module.reviews(module.load_state(path))[0]
         expect('store_review sets and removes week_reason',
                (set_it, kept, removed, after), (True, 'Claude week limit', True, False))
+        copied = module.store_review('o/r#1', pid, {'effort': 'high'}, path)
+        kept_effort = module.reviews(module.load_state(path))[0].get('effort')
+        expect('store_review copies effort',
+               (copied, kept_effort), (True, 'high'))
+        removed_effort = module.store_review('o/r#1', pid, {'model': 'x'}, path)
+        after_effort = 'effort' in module.reviews(module.load_state(path))[0]
+        expect('store_review removes effort when the model has none',
+               (removed_effort, after_effort), (True, False))
+
+    with scratch():
+        path = module.default_state_path()
+        caller, holder = 999999, os.getpid()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=caller, held=module.utc_now())]))
+        new = review('o/r#1', '2026-12-01T00:01:00Z', accepted=False)
+        position = module.return_review('o/r#1', caller, entry=new, path=path, holder=holder)
+        state = module.load_state(path)
+        after = module.reviews(state)[0]
+        waiting = [entry.get('pull_request') for entry in module.waiting_reviews(state)]
+        expect('return_review parks a review with a detached holder',
+               (position, after.get('accepted'), after.get('pid'), after.get('detached'),
+                isinstance(after.get('held'), str) and after['held'].endswith('Z'), waiting),
+               (None, True, holder, True, True, []))
+
+    with scratch():
+        path = module.default_state_path()
+        holder, caller = os.getpid(), 4242
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=holder, held=module.utc_now(),
+                   detached=True)]))
+        new = review('o/r#1', '2026-12-01T00:01:00Z', accepted=False)
+        word = module.hold_review(new, caller, path=path, adopt=holder)
+        after = module.reviews(module.load_state(path))[0]
+        expect('hold_review adopts its own detached review',
+               (word, after.get('pid'), 'detached' in after),
+               ('waiting', caller, False))
+
+    with scratch():
+        path = module.default_state_path()
+        holder = os.getpid()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=holder, held=module.utc_now(),
+                   detached=True)]))
+        before = module.reviews(module.load_state(path))[0]
+        new = review('o/r#1', '2026-12-01T00:01:00Z', accepted=False)
+        word = module.hold_review(new, 4242, path=path, adopt=holder + 1)
+        after = module.reviews(module.load_state(path))[0]
+        expect("hold_review refuses another process's detached review",
+               (word, after), ('running', before))
+
+    with scratch():
+        path = module.default_state_path()
+        dead = subprocess.Popen(['true'])
+        dead.wait()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=dead.pid, held=module.utc_now(),
+                   detached=True)]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 4, 'per_owner': 1},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        after = module.reviews(module.load_state(path))[0]
+        expect('start_reviews starts a review whose detached holder is gone',
+               (result, started, after.get('failures'), after.get('pid'),
+                'detached' in after),
+               ((['o/r#1'], [], 0, None), ['o/r#1'], 1, 4242, False))
 
 
 def prune_selftest(expect, module, scratch, empty, row):

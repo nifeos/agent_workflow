@@ -111,11 +111,26 @@ def now_stamp():
 
 if args[:2] == ['api', 'graphql']:
     if 'fragment refusals on Issue' in query:
-        repository = {f'i{n}': {'blockedBy': {'nodes': []},
-                                'closedByPullRequestsReferences': {'nodes': []},
-                                'timelineItems': {'nodes': []}}
-                      for n in range(1, 30) if f'i{n}:issue' in query}
-        print(json.dumps({'data': {'repository': repository}}))
+        empty = {'blockedBy': {'nodes': []},
+                 'closedByPullRequestsReferences': {'nodes': []},
+                 'timelineItems': {'nodes': []}}
+        matches = list(re.finditer(r'(r\\d+):repository\\(', query))
+        if matches:
+            data = {}
+            for index, match in enumerate(matches):
+                alias = match.group(1)
+                end = matches[index + 1].start() if index + 1 < len(matches) else len(query)
+                text = query[match.end():end]
+                data[alias] = {f'i{n}': dict(empty)
+                               for n in re.findall(
+                                   r'i(\\d+):issue\\(number:\\d+\\)', text)}
+            print(json.dumps({'data': data}))
+        else:
+            repository = {f'i{n}': {'blockedBy': {'nodes': []},
+                                    'closedByPullRequestsReferences': {'nodes': []},
+                                    'timelineItems': {'nodes': []}}
+                          for n in range(1, 30) if f'i{n}:issue' in query}
+            print(json.dumps({'data': {'repository': repository}}))
     elif 'issues(first: 100' in query:
         write_state()
         nodes = [{'number': number, 'title': 't',
@@ -2299,6 +2314,35 @@ def selftest_nested_reviewers(expect):
                     f.write('\n'.join(lines) + '\n')
                 return path
 
+            short_wait_path = os.path.join(os.path.dirname(script), 'short_wait.py')
+            short_calls = os.path.join(tmp, 'short-calls')
+            short_junior_calls = os.path.join(tmp, 'short-junior-calls')
+            short_release = os.path.join(tmp, 'short-release')
+            short_runner = write_script('short-runner.py', [
+                'import importlib.util, sys',
+                "spec = importlib.util.spec_from_file_location('short_wait', sys.argv[1])",
+                'module = importlib.util.module_from_spec(spec)',
+                'spec.loader.exec_module(module)',
+                "sys.exit(module.run(sys.argv[3:], 'review_wait', 'label', sys.argv[2]))"])
+            short_key = 'c' * 32
+
+            def short_reviewer_start(name, parent, prefix, *more):
+                words = [q(sys.executable), q(short_runner), q(short_wait_path), short_key,
+                         q(script), 'start', q(tmp), q(brief), '--agent',
+                         'pull-request-reviewer', '--parent', parent, *more]
+                call = ' '.join([prefix, *words])
+                return (f'{call} > {mark(name + ".out")} 2> {mark(name + ".err")}; '
+                        f'echo $? > {mark(name + ".code")}')
+
+            short_senior_env = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN=true '
+                                f'FAKE_OPENCODE_RUN_DONE={q(short_release)} '
+                                f'OPENCODE_JUNIOR_CALL_SECONDS=5 '
+                                f'OPENCODE_JUNIOR_CALLS={q(short_calls)}')
+            short_junior_env = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN=true '
+                                f'FAKE_OPENCODE_RUN_DONE={q(short_release)} '
+                                f'OPENCODE_JUNIOR_CALL_SECONDS=5 '
+                                f'OPENCODE_JUNIOR_CALLS={q(short_junior_calls)}')
+
             unset = 'env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_SAY -u FAKE_OPENCODE_RUN_DONE'
             who = '"$FAKE_OPENCODE_SESSION"'
             self_line = (f"ME=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')")
@@ -2329,6 +2373,9 @@ def selftest_nested_reviewers(expect):
                         f'FAKE_OPENCODE_RUN="sh {q(inner)}; touch {q(up)}"')
             quick = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN_DONE={q(ready)} '
                      f'FAKE_OPENCODE_RUN=true')
+            only_senior = (f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
+                           f'allowed only to the senior-engineer, lane or shepherd that the '
+                           f'launcher started, which waits for it')
             senior_done = os.path.join(tmp, 'senior.done')
             senior = write_script('senior.sh', [
                 self_line, f'echo "$ME" > {mark("me")}',
@@ -2342,10 +2389,16 @@ def selftest_nested_reviewers(expect):
                 reviewer_start('wrong', other, quick),
                 reviewer_start('detached', '"$ME"', quick, '--detach'),
                 status('end'),
+                short_reviewer_start('short', '"$ME"', short_senior_env),
+                status('shortduring'),
+                f'touch {q(short_release)}',
+                short_reviewer_start('short2', '"$ME"', short_senior_env),
                 f'touch {q(senior_done)}'])
             junior_done = os.path.join(tmp, 'junior.done')
             junior = write_script('junior.sh', [
                 self_line, reviewer_start('byjunior', '"$ME"', quick),
+                short_reviewer_start('shortjunior', '"$ME"', short_junior_env),
+                status('shortjuniorstatus'),
                 f'touch {q(junior_done)}'])
             seat_done = os.path.join(tmp, 'seat.done')
             seat_call = nested(unset, 'secure', 'start', q(tmp), q(brief), '--agent',
@@ -2443,6 +2496,7 @@ def selftest_nested_reviewers(expect):
                        ('1', f'opencode_junior: a {REVIEW_ROLE} started inside a lane session '
                              f'runs in the foreground with --parent; drop --detach and --session'))
 
+                before_junior_agents = set(ids.agents(ids.read_rows(ledger)))
                 r = run('start', tmp, brief, '--agent', 'junior-engineer', '--parent', 'none',
                         '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(junior)}',
@@ -2451,6 +2505,10 @@ def selftest_nested_reviewers(expect):
                 watched.append(junior_session)
                 if junior_session:
                     run('wait', junior_session, '--timeout', '30')
+                new_junior_agents = [record for agent, record in ids.agents(
+                    ids.read_rows(ledger)).items()
+                    if agent not in before_junior_agents
+                    and record.get('agent_type') == REVIEW_ROLE]
                 r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/r',
                         '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(seat)}', FAKE_OPENCODE_RUN_DONE=seat_done)
@@ -2485,9 +2543,6 @@ def selftest_nested_reviewers(expect):
                        (first('byshep.code'), first('shepwrong.code'), first('shepwrong.err')),
                        ('0', '1', f"opencode_junior: a reviewer needs --parent {first('shep.me')}, "
                                   f"the caller's own agent"))
-                only_senior = (f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
-                               f'allowed only to the senior-engineer, lane or shepherd that the '
-                               f'launcher started, which waits for it')
                 expect('nested reviewer 8 a junior may not start a reviewer',
                        (first('byjunior.code'), first('byjunior.err')), ('1', only_senior))
 
@@ -2512,6 +2567,23 @@ def selftest_nested_reviewers(expect):
                        (answer('juniorown'), answer('juniorshep')), (('1', only_senior),) * 2)
                 expect('nested reviewer 15 a session not under the launched one is refused',
                        (answer('outside'), answer('unknown')), (('1', needs('unknown')),) * 2)
+                short_rows = [line.split()[1] for line in text('shortduring').splitlines()
+                              if line.startswith('row ')
+                              and ' agent=pull-request-reviewer ' in line
+                              and f' owner={owner} ' in line]
+                short_session = short_rows[0] if short_rows else None
+                short_record = ids.by_handle(ids.agents(ids.read_rows(ledger)), short_session)
+                expect('nested reviewer 16 a short-wait run of a senior starts its reviewer',
+                       (first('short.code'), first('short2.code'), bool(short_rows),
+                        short_record is not None and short_record.get('parent') == me,
+                        short_record is not None
+                        and short_record.get('agent_type') == REVIEW_ROLE),
+                       ('76', '0', True, True, True))
+                expect('nested reviewer 17 a short-wait run of a junior is refused',
+                       (first('shortjunior.code'), first('shortjunior.err'),
+                        'agent=pull-request-reviewer' in text('shortjuniorstatus'),
+                        len(new_junior_agents)),
+                       ('1', only_senior, False, 0))
             finally:
                 for session in watched:
                     pid = launcher_of(session)
@@ -6236,7 +6308,9 @@ def selftest_provider_5(expect):
 def selftest_token_ceiling(expect):
     """The token ceiling (#375): a stopped run and its child and gateway route, the runs that are
     not stopped, a waiting run, a signal, a detached run, the refusals of `continue` and
-    `hand-off`, the policy key and the `policy` line. No model, no network."""
+    `hand-off`, the policy key and the `policy` line. It also checks the warning marker: at 80
+    percent once, none below it, a stale marker removed, another role writing none, and a failed
+    write changing nothing. No model, no network."""
     window = 'Your Vercel Token Pass 5-hour limit is used up. Try again later.'
     saved = dict(os.environ)
     names = ('WATCH_SECONDS', 'WAIT_SLICE')
@@ -6516,6 +6590,84 @@ def selftest_token_ceiling(expect):
                        (1, True, True, True, ''))
             finally:
                 set_policy()
+
+            real_write_state = globals()['write_state']
+            marker_calls = []
+
+            def recording_write_state(path, state):
+                if path.endswith(CEILING_WARN):
+                    marker_calls.append((path, state))
+                return real_write_state(path, state)
+
+            globals()['write_state'] = recording_write_state
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 800})], seconds=0.8)
+            finally:
+                globals()['write_state'] = real_write_state
+            marker = read_state(session_path(session, CEILING_WARN))
+            at = marker.get('at') if isinstance(marker, dict) else None
+            expect('token ceiling at 80 percent writes the warning marker once',
+                   (code, 'exit timeout' in out.split('\n'), len(marker_calls),
+                    isinstance(marker, dict)
+                    and set(marker) == {'session', 'total', 'ceiling', 'at'}
+                    and marker.get('session') == session and marker.get('total') == 800
+                    and marker.get('ceiling') == 1000
+                    and isinstance(at, str)
+                    and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z',
+                                     at) is not None),
+                   (1, True, 1, True))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {'input': 799})], seconds=0.8)
+            expect('token ceiling below 80 percent writes no warning marker',
+                   (code, 'exit timeout' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            session = 'ses_' + f'{next(counts[0]):026x}'
+            mint(session)
+            clear_pid()
+            clear_record()
+            build_store([(session, None, {'input': 799})])
+            write_state(session_path(session, CEILING_WARN),
+                        {'session': session, 'total': 800, 'ceiling': 1000, 'at': utc_now()})
+            args = parse(['start', tmp, brief, '--session', session, '--timeout', '0.8',
+                          '--chosen'])[1]
+            code, out, err = capture(lambda: run_start(args))
+            expect('token ceiling a run at 799 removes a stale marker',
+                   (code, 'exit timeout' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            session = 'ses_' + f'{next(counts[0]):026x}'
+            mint(session)
+            clear_pid()
+            clear_record()
+            build_store([(session, None, {'input': 800})])
+            text, exit_code, run_code = run_junior(
+                STAND_IN, tmp, ['--session', session], 0.8, agent='senior-engineer', ceiling=1000)
+            expect('token ceiling another opencode role writes no warning marker',
+                   (exit_code, 'exit timeout' in text.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False))
+
+            def failing_write_state(path, state):
+                if path.endswith(CEILING_WARN):
+                    raise OSError('no marker')
+                return real_write_state(path, state)
+
+            globals()['write_state'] = failing_write_state
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 800})], seconds=0.8)
+            finally:
+                globals()['write_state'] = real_write_state
+            expect('token ceiling a failed warning marker write changes nothing',
+                   (code, 'exit timeout' in out.split('\n'),
+                    'exit stopped: token ceiling' in out.split('\n'),
+                    os.path.exists(session_path(session, CEILING_WARN))),
+                   (1, True, False, False))
 
             code, out, err, free, _taken, session = foreground(
                 lambda s: [], no_store=True, seconds=0.8)
@@ -11628,10 +11780,15 @@ sys.exit(1)
 
         def config_for(name, capability, entries):
             lines = []
-            for model, non_public in entries:
-                lines.append(f'[[models.capabilities.{capability}]]\n'
-                             f'model = "{model}"\n'
-                             f'non_public = {"true" if non_public else "false"}\n')
+            for entry in entries:
+                model, non_public = entry[0], entry[1]
+                effort = entry[2] if len(entry) > 2 else None
+                text = (f'[[models.capabilities.{capability}]]\n'
+                        f'model = "{model}"\n'
+                        f'non_public = {"true" if non_public else "false"}\n')
+                if effort is not None:
+                    text += f'effort = "{effort}"\n'
+                lines.append(text)
             return config(name, ''.join(lines))
 
         @contextlib.contextmanager
@@ -12101,12 +12258,15 @@ sys.exit(1)
             if name.endswith(WAITING_START_MARK):
                 os.unlink(os.path.join(sessions, name))
 
-        # 24: the shipped defaults give each role the same model
+        # 24: the shipped defaults give each role the same model and no effort
         mc = load_model_capabilities()
         routes = resolve_models(env={})[0]
-        defaults = {role: mc.entries(role, env={})[0]['model'] for role in ROLES}
+        defaults = {}
+        for role in ROLES:
+            entry = mc.entries(role, env={})[0]
+            defaults[role] = (entry['model'], entry['effort'])
         expect('capabilities: the shipped defaults give each role the same model',
-               defaults, {role: routes[role] for role in ROLES})
+               defaults, {role: (routes[role], None) for role in ROLES})
 
         # 25: a capability read failure refuses before admission
         reset_outputs()
@@ -12404,6 +12564,144 @@ sys.exit(1)
                     'orchestrator: queued 1 (the pull request could not be read: '),
                 [entry['args']['session'] for entry in after.get('queue', [])]),
                (0, True, 0, True, [queued_session]))
+
+        # 33: an effort entry gives opencode #<effort> and records it
+        reset_outputs()
+        write(os.path.join(state_home, 'orchestrator.json'),
+              json.dumps({'rows': [], 'queue': [], 'last_prune': None}))
+        write_pr(33)
+        cfg = config_for('effort-opencode.toml', AGENT, [(FLASH, True, 'high')])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#33', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: an effort entry gives opencode the model and effort',
+               (r.returncode, model_word(at), read_session(session).get('effort'),
+                read_tmp('comments.log').strip()),
+               (0, f'{FLASH}#high', 'high',
+                f'Model choice for {AGENT}: {FLASH}#high ran.'))
+
+        # 34: a reviewer entry's effort reaches Claude Code and the choice comment
+        reset_outputs()
+        write_pr(34)
+        cfg = config_for('effort-claude.toml', 'plan-review', [(CLAUDE_OPUS, True, 'high')])
+        plan34 = brief('plan34.md', 'plan https://github.com/o/r/pull/34\n')
+        with temp_env(dict(env, REPO_OWNER_CONFIG=cfg)):
+            args = parse(['start', tree, plan34, '--parent', 'none',
+                          '--agent', REVIEW_ROLE])[1]
+            args.pull_request = 'o/r#34'
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                err = raised(lambda: run_start(args))
+        claude_args = read_tmp('claude-args').splitlines()
+        effort_at = claude_args.index('--effort') if '--effort' in claude_args else None
+        expect('capabilities: a Claude reviewer entry runs at its effort',
+               (err is None, effort_at is not None and
+                claude_args[effort_at + 1] == 'high',
+                read_tmp('comments.log').strip()),
+               (True, True,
+                f'Model choice for plan-review: {CLAUDE_OPUS}#high ran.'))
+
+        # 35: a continue --detach reads the recorded effort
+        reset_outputs()
+        session = mint_session(FLASH)
+        write_session(session, worktree=os.path.realpath(tree), agent=AGENT, model=FLASH,
+                      effort='high', runs=1, status='ended', exit=0,
+                      pull_request='o/r#35', started=utc_now())
+        r = run('continue', tree, session, brief_agent, '--detach')
+        run('wait', session, '--timeout', '30')
+        at, _prompt, _config = words()
+        expect('capabilities: a continue --detach reads back the recorded effort',
+               (r.returncode, model_word(at), read_session(session).get('effort')),
+               (0, f'{FLASH}#high', 'high'))
+
+        # 36: a refused run at an effort uses up only that entry key
+        reset_outputs()
+        write_session(session_id(36), pull_request='o/r#36', model=FLASH, effort='high',
+                      started=utc_now(), exit='launcher error', status='ended', agent=AGENT)
+        cfg = config_for('effort-tried.toml', AGENT,
+                         [(FLASH, True, 'high'), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#36', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a refused run at an effort uses up its entry key',
+               (r.returncode, model_word(at), '#' not in (model_word(at) or ''),
+                read_session(session).get('effort')),
+               (0, FLASH_EARLIER, True, None))
+
+        # 37: a bad --effort is refused before admission
+        reset_outputs()
+        before_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
+        r = run('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                '--detach', '--pull-request', 'o/r#37', '--effort', 'extreme')
+        after_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
+        expect('capabilities: a bad --effort is refused before admission',
+               (r.returncode, 'bad --effort extreme' in r.stderr,
+                'one of low, medium, high, xhigh, max' in r.stderr,
+                read_tmp('capture.args'), after_states == before_states),
+               (1, True, True, '', True))
+
+        # 38: an explicit --effort wins over the entry's effort
+        reset_outputs()
+        write(os.path.join(state_home, 'orchestrator.json'),
+              json.dumps({'rows': [], 'queue': [], 'last_prune': None}))
+        write_pr(38)
+        cfg = config_for('effort-override.toml', AGENT, [(FLASH, True, 'high')])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#38', '--effort', 'low',
+                           REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: an explicit --effort wins over the entry effort',
+               (r.returncode, model_word(at), read_session(session).get('effort')),
+               (0, f'{FLASH}#low', 'low'))
+
+        # 39: --model with --effort passes both
+        reset_outputs()
+        write(os.path.join(state_home, 'orchestrator.json'),
+              json.dumps({'rows': [], 'queue': [], 'last_prune': None}))
+        write_pr(39)
+        cfg = config_for('effort-model.toml', AGENT,
+                         [(FLASH, True, 'high'), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#39',
+                           '--model', FLASH_EARLIER, '--effort', 'max', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a start with --model and --effort passes both',
+               (r.returncode, model_word(at), read_session(session).get('model'),
+                read_session(session).get('effort')),
+               (0, f'{FLASH_EARLIER}#max', FLASH_EARLIER, 'max'))
+
+        # 40: continue --detach --effort overrides the recorded effort
+        reset_outputs()
+        session = mint_session(FLASH)
+        write_session(session, worktree=os.path.realpath(tree), agent=AGENT, model=FLASH,
+                      effort='high', runs=1, status='ended', exit=0,
+                      pull_request='o/r#40', started=utc_now())
+        r = run('continue', tree, session, brief_agent, '--detach', '--effort', 'low')
+        run('wait', session, '--timeout', '30')
+        at, _prompt, _config = words()
+        expect('capabilities: a continue --detach --effort overrides the recorded effort',
+               (r.returncode, model_word(at), read_session(session).get('effort')),
+               (0, f'{FLASH}#low', 'low'))
+
+        # 41: a queued start keeps its --effort when drain starts it
+        reset_outputs()
+        hold_slot()
+        write_pr(41)
+        cfg = config_for('effort-queued.toml', AGENT, [(FLASH, True, 'high')])
+        r, _session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                            '--detach', '--pull-request', 'o/r#41', '--effort', 'low',
+                            REPO_OWNER_CONFIG=cfg, AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        queued_state = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        queued_entry = queued_state['queue'][0]
+        queued_session = queued_entry['args']['session']
+        drained = run('drain', REPO_OWNER_CONFIG=cfg)
+        run('wait', queued_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a queued start keeps its --effort when drain starts it',
+               (r.returncode, r.stdout.startswith('orchestrator: queued 1'),
+                queued_entry['args'].get('effort'), drained.returncode,
+                model_word(at), read_session(queued_session).get('effort')),
+               (0, True, 'low', 0, f'{FLASH}#low', 'low'))
 
 
 def selftest_reap(expect):

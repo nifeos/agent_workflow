@@ -121,12 +121,14 @@ request> in <worktree>; call junior first`; the target is the newest record's ju
 undelivered `fix` for the same target and text answers its id. A running target refuses `the
 junior <session> still runs; wait for its result first`; another running junior in the worktree
 refuses `junior <other> already writes in <worktree>`. A stopped target refuses `the junior
-<session> was stopped by <agent>`, and two records of the pull request and worktree with
-`state_exit` `stopped: token ceiling` refuse `the juniors of <pull request> reached the token
-ceiling twice; put how to split the work as an ask`. Otherwise a fresh junior starts when the
-newest record of the target with a `state_exit` has `stopped: token ceiling` or `stopped: no
-event`, or two or more records of the target ended `failed` or `refused`; else the same junior
-continues with the message.
+<session> was stopped by <agent>`, and two or more distinct juniors of the pull request and
+worktree, each with a record whose `state_exit` is `stopped: token ceiling` or whose `word` is
+`stopped` and whose `junior.session_path(<junior>, CEILING_WARN)` exists, refuse `the juniors of
+<pull request> reached the token ceiling twice; put how to split the work as an ask`. Otherwise a
+fresh junior starts when the newest record of the target with a `state_exit` has `stopped: token
+ceiling`, when `junior.session_path(target, junior.CEILING_WARN)` exists, when that record has
+`stopped: no event`, or when two or more records of the target ended `failed` or `refused`; else the
+same junior continues with the message.
 
 Starting a junior writes `<id>.md` (mode 0600) and the record `{"id", "kind", "pull_request",
 "worktree", "base", "text", "delivered": false, "started"}`, with `"replaced"` and its cause for
@@ -149,7 +151,8 @@ record is reaped under its own guard: an exception while its result is built or 
 on standard error, and the record ends with `exit` 1, `word` `failed` and the reason in its
 `<id>.out` when that can be written, so the server goes on. The first line is `junior
 <session> <word> <pull request>`, an optional `Fresh junior: the junior <replaced> <failed twice
-| reached the token ceiling | gave no event>, so a fresh junior ran.`, the pull request URL, the
+| reached the token ceiling | came near the token ceiling | gave no event>, so a fresh junior ran.`,
+the pull request URL, the
 worktree, branch, the lane line (with `, stopped by <agent>` when it has one), the commits
 `<base>..<head>`, the commands file's lines and counts, the launcher summary header, and the
 junior's last message. A state that is absent or not ended gives `failed`, the record's worktree
@@ -998,8 +1001,17 @@ def handle_junior_call(conn, session, junior, state, request):
             answer_client(conn, {
                 'refused': f'the junior {target} was stopped by {stopped_by}'})
             return
-        if sum(1 for _number, _path, record in records
-               if record.get('state_exit') == 'stopped: token ceiling') >= 2:
+        ceiling_juniors = set()
+        for _number, _path, record in records:
+            who = record.get('junior')
+            if not isinstance(who, str) or not who:
+                continue
+            if record.get('state_exit') == 'stopped: token ceiling':
+                ceiling_juniors.add(who)
+            elif (record.get('word') == 'stopped'
+                  and os.path.exists(junior.session_path(who, junior.CEILING_WARN))):
+                ceiling_juniors.add(who)
+        if len(ceiling_juniors) >= 2:
             answer_client(conn, {
                 'refused': f'the juniors of {pull_request} reached the token ceiling twice; put '
                            f'how to split the work as an ask'})
@@ -1013,6 +1025,8 @@ def handle_junior_call(conn, session, junior, state, request):
                        and record.get('word') in ('failed', 'refused'))
         if latest_exit == 'stopped: token ceiling':
             fresh, cause = True, 'reached the token ceiling'
+        elif os.path.exists(junior.session_path(target, junior.CEILING_WARN)):
+            fresh, cause = True, 'came near the token ceiling'
         elif latest_exit == 'stopped: no event':
             fresh, cause = True, 'gave no event'
         elif failures >= 2:
@@ -1518,10 +1532,12 @@ def handle_call(conn, session, junior, children):
         os.close(out_fd)
         answer_client(conn, {'refused': f'the review could not start: {err}'})
         return
+    env = {name: value for name, value in os.environ.items()
+           if name not in ('OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS')}
     try:
         save_record(record_path, record)
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
-                                 stderr=err_fd, start_new_session=True)
+                                 stderr=err_fd, start_new_session=True, env=env)
     except OSError as err:
         record['delivered'] = True
         record['exit'] = 1
@@ -2466,7 +2482,10 @@ try:
 except Exception:
     pass
 with open(log, 'a', encoding='utf-8') as f:
-    f.write(json.dumps({'args': args, 'brief': brief}) + '\n')
+    f.write(json.dumps({'args': args, 'brief': brief,
+                        'short_env': [name for name in (
+                            'OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS')
+                            if name in os.environ]}) + '\n')
 try:
     with open(os.environ['HELPER_TEST_REVIEW_PLAN'], encoding='utf-8') as f:
         plans = json.load(f)
@@ -3086,6 +3105,23 @@ def selftest():
                        and args[5].endswith('.md'),
                        [(r.get('delivered'), r.get('exit'), r.get('head')) for r in world.records()]),
                       (True, [(True, 7, 'a' * 40)]))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.env['OPENCODE_JUNIOR_CALL_SECONDS'] = '110'
+                world.env['OPENCODE_JUNIOR_CALLS'] = os.path.join(world.home, 'calls')
+                world.set_reviews([{'out': 'review out\n', 'code': 0}])
+                world.start_server()
+                code, out, err = world.call(kind='plan', pull_request='o/r#1')
+                world.wait_delivered()
+                reviews = world.reviews()
+                got = reviews[0] if reviews else {}
+                check(failures, 'helper 1 the review does not get the short-call variables',
+                      (code, out, got.get('short_env')), (0, 'review out\n', []))
             finally:
                 world.close()
 
@@ -3808,6 +3844,97 @@ def selftest():
                       (one[0], two[0], refused[0], refused[2].split('\n')[0],
                        len(world.juniors())),
                       (1, 1, 3,
+                       'helper: the juniors of o/r#1 reached the token ceiling twice; put how '
+                       'to split the work as an ask', 2))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: stopped\n\nnear ceiling'},
+                    {'exit': 0, 'report': 'Outcome: done\n\nfresh'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief')
+                target = (world.records() or [{}])[0].get('junior')
+                if isinstance(target, str):
+                    with open(os.path.join(world.sessions, target + '.warn'), 'w',
+                              encoding='utf-8') as f:
+                        json.dump({'session': target, 'total': 800, 'ceiling': 1000,
+                                   'at': '2027-01-02T00:00:00Z'}, f)
+                two = world.call(action='fix', kind='fix', pull_request='o/r#1', text='fix')
+                juniors = world.juniors()
+                fresh_session = (world.records() or [{}, {}])[1].get('junior')
+                check(failures, 'helper 17 a warned stopped junior is replaced by a fresh junior',
+                      (one[0], two[0], isinstance(target, str),
+                       [call.get('args', [''])[0] for call in juniors],
+                       f'Fresh junior: the junior {target} came near the token ceiling, so a fresh '
+                       'junior ran.' in two[1],
+                       two[1].startswith(f'junior {fresh_session} done o/r#1\n'),
+                       fresh_session != target),
+                      (0, 0, True, ['start', 'start'], True, True, True))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: stopped\n\nstopped'},
+                    {'exit': 0, 'report': 'Outcome: done\n\nfixed'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief')
+                target = (world.records() or [{}])[0].get('junior')
+                two = world.call(action='fix', kind='fix', pull_request='o/r#1', text='fix')
+                juniors = world.juniors()
+                cont = juniors[1] if len(juniors) > 1 else {}
+                cont_args = cont.get('args') or []
+                check(failures, 'helper 17 an unwarned stopped junior is continued',
+                      (one[0], two[0], len(juniors),
+                       len(cont_args) > 3 and cont_args[:3] ==
+                       ['continue', world.worktree, target],
+                       cont.get('message')),
+                      (0, 0, 2, True, 'fix'))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: stopped\n\nfirst'},
+                    {'exit': 0, 'report': 'Outcome: stopped\n\nsecond'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief')
+                first_target = (world.records() or [{}])[0].get('junior')
+                if isinstance(first_target, str):
+                    with open(os.path.join(world.sessions, first_target + '.warn'), 'w',
+                              encoding='utf-8') as f:
+                        json.dump({'session': first_target, 'total': 800, 'ceiling': 1000,
+                                   'at': '2027-01-02T00:00:00Z'}, f)
+                two = world.call(action='fix', kind='fix', pull_request='o/r#1', text='fix one')
+                second_target = (world.records() or [{}, {}])[1].get('junior')
+                if isinstance(second_target, str):
+                    with open(os.path.join(world.sessions, second_target + '.warn'), 'w',
+                              encoding='utf-8') as f:
+                        json.dump({'session': second_target, 'total': 800, 'ceiling': 1000,
+                                   'at': '2027-01-02T00:00:00Z'}, f)
+                refused = world.call(action='fix', kind='fix', pull_request='o/r#1',
+                                     text='fix two')
+                check(failures, 'helper 17 two warned juniors refuse a third fix',
+                      (one[0], two[0], refused[0], refused[2].split('\n')[0],
+                       len(world.juniors())),
+                      (0, 0, 3,
                        'helper: the juniors of o/r#1 reached the token ceiling twice; put how '
                        'to split the work as an ask', 2))
             finally:

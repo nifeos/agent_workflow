@@ -271,13 +271,20 @@ THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `q
 found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
 it, and `admit` does not change. `script/review_wait` writes it.
 An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `worktree`
-(absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
-(the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
+(absolute), `parent` and `owner` (the agent that asked and its owner string), `model`, `effort`
+(one of the five levels; absent means the model's default effort) and `timeout` (the start's
+`--model`, `--effort` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list), `level`, `status`, `created`, `red` and `started` (the order fields a pass
 writes for the one order of work), `accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
-runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
+runs it and since when, both null while it waits), `detached` (true while a short-wait run of the
+review goes on, with `pid` the launcher of the session that waits for it), `resume` (the session id
+the first call continues), `why` (the reason of the first call's model decision), `kind_line` (the
+`Review kind:` line of a final brief's first call), `said` (the fallback line that the delivered
+review must hold), `added` (true when the first call created the entry and the review has not moved
+model or tried, so a refusal drops it), `began` (a UTC time string: the start of the first short
+run, from which the timeout and review search count), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
 the capability, a non-empty string while the review waits for a model; `model` is null then),
 `tried` (the list of entry keys already run for this review), `rest_until` (a UTC time string
@@ -289,16 +296,21 @@ less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that 
 hold it for ever. One that is not held and is accepted waits. `waiting_reviews` orders the waiting
 entries ascending by `order_of_work.place(review_item(entry))`; `review_item` builds the plain
 item from a review entry, with the ref `''` when `pull_request` is missing or damaged.
-`hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
+`hold_review` takes an entry for a direct run; with `adopt` (a pid), when another entry holds that
+pull request's review and it has `detached` true, its `pid` equals `adopt` and it is held, it
+takes that entry for `pid` and returns `waiting` instead of `running`. `return_review` puts it
+back; with `holder` (a pid), the entry stays held by `holder` with `detached` true instead of
+waiting. `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds and sets or removes its `week_reason`. `set_order_fields` writes the stored order fields of
+holds, copies `effort` when the new entry has it and removes it when the entry names a model with
+none, and sets or removes its `week_reason`. `set_order_fields` writes the stored order fields of
 the matching queue and review entries under the lock, once, and returns how many changed;
 `set_week_reasons` sets or removes each matching entry's `week_reason` and `clear_week_reasons`
 removes every `week_reason`, each saving once when any entry changed and returning how many
 changed; `return_review` keeps a stored `level`, `status`, `created`, `red` or `started` when its
 new entry has none. `start_reviews`
 removes the damaged and the never accepted, counts a failure for a holder
-that is gone, and starts the waiting entries without a `waiting` text first and those with one
+that is gone (and removes its `detached`), and starts the waiting entries without a `waiting` text first and those with one
 after, each group in the order `waiting_reviews` gives, while `slots` and `per_owner` allow,
 counting the live rows and what it has started. With `only`, it starts only the entry whose
 `pull_request` equals it without case when that entry is startable, and starts nothing when it
@@ -320,7 +332,11 @@ Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` an
 minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
 lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
 (UTC) by lane/858-capability-models; `week_reason`, `set_week_reasons` and `clear_week_reasons`,
-minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
+minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092; `effort`,
+minted 2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
+Name: provisional, `detached`, `resume`, `why`, `kind_line`, `said`, `added` and `began`, the
+`adopt` parameter of `hold_review` and the `holder` parameter of `return_review`, minted
+2027-01-02 (UTC) by lane/835-review-wait-short-wait in nifeos/agent_workflow#835.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -1561,15 +1577,26 @@ def _same_review(entries, pull_request):
     return [entry for entry in entries if entry.get('pull_request') == pull_request]
 
 
-def hold_review(entry, pid, path=None):
+def hold_review(entry, pid, path=None, adopt=None):
     """Take `entry` for a direct run by `pid`: `running` when another holds that pull request's
-    review, `waiting` when it was waiting already, and `new` when it was added."""
+    review, `waiting` when it was waiting already, and `new` when it was added. With `adopt` (a
+    pid), a held entry with `detached` true and that pid is adopted for `pid` and returns
+    `waiting`."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
         entries = reviews(state)
         found = _same_review(entries, entry['pull_request'])
-        if any(review_held(other) for other in found):
+        for other in found:
+            if not review_held(other):
+                continue
+            if adopt is not None and other.get('detached') is True \
+                    and other.get('pid') == adopt:
+                other.update(pid=pid, held=utc_now())
+                other.pop('detached', None)
+                state['reviews'] = entries
+                save_state(path, state)
+                return 'waiting'
             return 'running'
         waiting = [other for other in found if other.get('accepted') is True]
         if waiting:
@@ -1584,10 +1611,12 @@ def hold_review(entry, pid, path=None):
         return word
 
 
-def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_until=None):
+def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_until=None,
+                  holder=None):
     """Make the review that `pid` holds wait again, and give its position among those that wait,
     or None when it is gone. `entry` replaces it as an accepted one that keeps its place. A
-    `rest_until` time with no `failed` sets `rest_until` and `failed_at` and counts no failure."""
+    `rest_until` time with no `failed` sets `rest_until` and `failed_at` and counts no failure.
+    With `holder` (a pid), the entry stays held by `holder` with `detached` true."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
@@ -1613,7 +1642,11 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
                     and not (isinstance(waiting_text, str) and waiting_text):
                 new['rest_until'] = held['rest_until']
             held = entries[index] = new
-        held.update(pid=None, held=None)
+        if holder is not None:
+            held.update(pid=holder, held=utc_now(), detached=True)
+        else:
+            held.update(pid=None, held=None)
+            held.pop('detached', None)
         if failed:
             held['failures'] = _failures(held) + 1
             held['failed_at'] = utc_now()
@@ -1721,8 +1754,9 @@ def clear_week_reasons(path=None):
 
 
 def store_review(pull_request, pid, entry, path=None):
-    """Replace the model, capability, tried and waiting fields of the entry `pid` holds, and set
-    or remove its `week_reason`."""
+    """Replace the model, capability, tried and waiting fields of the entry `pid` holds, copy
+    `effort` when the entry has it, remove it when the entry names a model with none, and set or
+    remove its `week_reason`."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
@@ -1732,6 +1766,10 @@ def store_review(pull_request, pid, entry, path=None):
                 for field in ('model', 'capability', 'tried'):
                     if field in entry:
                         held[field] = entry[field]
+                if 'effort' in entry:
+                    held['effort'] = entry['effort']
+                elif 'model' in entry:
+                    held.pop('effort', None)
                 if 'week_reason' in entry:
                     held['week_reason'] = entry['week_reason']
                 else:
@@ -1782,6 +1820,7 @@ def start_reviews(policy, spawn, path=None, only=None):
                     continue
                 if entry.get('pid') is not None:
                     entry.update(pid=None, held=None, failures=entry['failures'] + 1)
+                    entry.pop('detached', None)
                     if entry['failures'] >= REVIEW_TRIES:
                         dropped.append((name, f'{entry["failures"]} failures'))
                         continue
