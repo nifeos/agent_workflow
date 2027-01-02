@@ -2003,32 +2003,6 @@ def instructions_reordered(scenario, tmp, out, env):
                     (0, True, [], [worktree_rules, home_rules]))
 
 
-def selftest_at_limit(scenario, tmp, out, env):
-    """The capability selftest passes with a fresh at-limit record under the home state dir."""
-    state = os.path.join(env['HOME'], '.local', 'state', 'agent_workflow')
-    os.makedirs(state, exist_ok=True)
-    usage = os.path.join(state, 'claude-usage.json')
-    script = os.path.join(ROOT, 'script', 'model_capabilities')
-    runs = (
-        ('a fresh rejected Claude usage record under the home state directory',
-         {'status': 'rejected', 'week': None}, 'selftest-rejected'),
-        ('a fresh full-week Claude usage record under the home state directory',
-         {'status': 'allowed', 'week': 1}, 'selftest-week'),
-        ('no Claude usage record', None, 'selftest-missing'),
-    )
-    for what, record, name in runs:
-        if record is None:
-            if os.path.exists(usage):
-                os.remove(usage)
-        else:
-            with open(usage, 'w', encoding='utf-8') as f:
-                json.dump({**record, 'read': time.strftime('%Y-%m-%dT%H:%M:%SZ',
-                                                            time.gmtime())}, f)
-        done = run([script, '--selftest'], env)
-        scenario.write(out, name, done.stdout + done.stderr)
-        scenario.expect(f'the capability selftest passes with {what}', done.returncode, 0)
-
-
 def helper_path(scenario, tmp, out, env):
     repo = 'nifeos/example'
     go = os.path.join(tmp, 'go')
@@ -2117,6 +2091,32 @@ def helper_path(scenario, tmp, out, env):
                      'queue 0' in final.lines,
                      [line for line in final.lines if line.startswith('review ')]),
                     ('slots 0/1', [], True, []))
+
+
+def selftest_at_limit(scenario, tmp, out, env):
+    """The capability selftest passes with a fresh at-limit record under the home state dir."""
+    state = os.path.join(env['HOME'], '.local', 'state', 'agent_workflow')
+    os.makedirs(state, exist_ok=True)
+    usage = os.path.join(state, 'claude-usage.json')
+    script = os.path.join(ROOT, 'script', 'model_capabilities')
+    runs = (
+        ('a fresh rejected Claude usage record under the home state directory',
+         {'status': 'rejected', 'week': None}, 'selftest-rejected'),
+        ('a fresh full-week Claude usage record under the home state directory',
+         {'status': 'allowed', 'week': 1}, 'selftest-week'),
+        ('no Claude usage record', None, 'selftest-missing'),
+    )
+    for what, record, name in runs:
+        if record is None:
+            if os.path.exists(usage):
+                os.remove(usage)
+        else:
+            with open(usage, 'w', encoding='utf-8') as f:
+                json.dump({**record, 'read': time.strftime('%Y-%m-%dT%H:%M:%SZ',
+                                                            time.gmtime())}, f)
+        done = run([script, '--selftest'], env)
+        scenario.write(out, name, done.stdout + done.stderr)
+        scenario.expect(f'the capability selftest passes with {what}', done.returncode, 0)
 
 
 # name: (function, orchestrator policy, first GitHub state)
