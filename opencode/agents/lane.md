@@ -83,12 +83,13 @@ opencode; a security lane's first plan review and final reviews run on Claude Op
 plan review on Claude Sonnet 5.6. A standard senior starts with `script/opencode_junior start
 <worktree> <brief> --agent senior-engineer --parent <uuid> --detach --pull-request
 <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs `script/opencode_junior wait
-<session>` and routes its exit. A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line.
-`script/orchestrator pass` starts the Sonnet senior, or, where no timer runs, the session that runs
-the waiter does, and it takes the lane, makes its own empty `claim:` commit with its trailer,
-revises the specification, and gets the reviews that step 5 and step 8 give a Flash lane
-(`skills/queue/SKILL.md`, "The Sonnet senior").
+<session>` and routes its exit. A lane that two reviews of the same kind rejected moves to the stronger
+engineer of the `stronger-engineer` capability (`script/sonnet_fallback.py`), which
+`script/orchestrator pass` starts, or, where no timer runs, the session that runs the waiter
+does; it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
+specification, and gets the reviews that step 5 and step 8 give a Flash lane
+(`skills/queue/SKILL.md`, "The stronger engineer"). A stronger engineer rejected twice goes to
+calef as an `Ask:`.
 
 ## Hard limits
 
@@ -207,7 +208,7 @@ then, for each opencode session, the cost line of its last `script/opencode_juni
 is cumulative over `start` and `continue`), and anything a reader of the row needs; each reviewer's tokens go to
 `script/trial_cost --reviewer`, not to `notes`. `kind` and `arm` are as
 your brief gives them: `kernel`, `crates` or `tooling`, and `flash`, `opus` or `sonnet` (not
-`excluded`); a Sonnet senior that took over from a Flash lane adds `notes+=fallback_from=flash`.
+`excluded`); a stronger engineer that took over from a Flash lane adds `notes+=fallback_from=flash`.
 Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end, with `script/trial_cost`, which keeps the raw count in the row's

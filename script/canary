@@ -111,8 +111,8 @@ BUGS.
   first), does not read Priority, and leaves the other open issues alone.
 - A review that ended without posting is not run again; the run then ends as
   `no pull request merged`.
-- A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
-  in a canary starts a Sonnet senior.
+- A senior that ends because its work was rejected twice ends the run as `no pull request merged`:
+  nothing in a canary starts a stronger engineer.
 - The sessions read GitHub with the same login as the fleet, and use its hourly allowance.
 - It trusts the files in its own folder, which any process of the same user can write.
 

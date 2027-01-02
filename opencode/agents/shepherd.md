@@ -140,9 +140,9 @@ the `fleet idle` route, which runs `script/orchestrator handover --to <this host
   event, as `script/agent_id` ("THE STEP") lists them, and links the pull request. A brief that has
   the agent claim says to set `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash
   1214 <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
-  of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet senior"
-  (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as `STOP
-  sonnet-fallback on <owner>/<repo>#<N>`. A junior through `script/opencode_junior` takes its
+  of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The stronger
+  engineer" (`skills/queue/SKILL.md`), or, when the launcher started you, report `due for its
+  stronger engineer on <owner>/<repo>#<N>`. A junior through `script/opencode_junior` takes its
   trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
   follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
@@ -238,11 +238,11 @@ session, since `here` means that session. Act on each line by its route:
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the orchestrator, whose session holds it.
-- `sonnet`: the owner is `none` and the pull request proves a Sonnet senior due, by the rule that
-  the launcher applies. Start it as "The Sonnet senior" (`skills/queue/SKILL.md`) says and act on
+- `sonnet`: the owner is `none` and the pull request proves a stronger engineer due, by the
+  launcher's rule. Start it as "The stronger engineer" (`skills/queue/SKILL.md`) says and act on
   the outcome by its table, its row `parked: sweep (sonnet start)` included, or, when the launcher
-  started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>`. Write that line in your report
-  still when `script/orchestrator pass` runs on a timer: the pass acts on it from the pull request.
+  started you, report `due for its stronger engineer on <owner>/<repo>#<N>`. Write it still when
+  `script/orchestrator pass` runs on a timer: the pass acts on it from the pull request.
   Change no owner line. Do none of this while `script/opencode_junior status` prints
   `held <pull request> (no event twice)` for it (the `new-lane` route below).
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
@@ -299,7 +299,7 @@ session, since `here` means that session. Act on each line by its route:
   when it names an owner. The senior that you start takes the line. When the line shows
   an answered review wait (`answered waiting plan-review ...` or
   `answered waiting final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the
-  pull request carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/senior.md`,
+  two reviews of one kind rejected it, by a trusted author (`skills/queue/senior.md`,
   "Trusted authors"), else `flash`) with the URL of the newest comment
   or review
   that opens a review and is by a trusted author (a member of nifeos or partsfoundry, or the
@@ -310,12 +310,12 @@ session, since `here` means that session. Act on each line by its route:
   brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or
   `final-review <review URL> <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work
   section says, and a start that is queued or finds the worktree busy is recorded as "The junior
-  waiter" (`skills/queue/SKILL.md`) says. A `sonnet` arm starts as "The Sonnet senior"
+  waiter" (`skills/queue/SKILL.md`) says. A `sonnet` arm starts as "The stronger engineer"
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
-  the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
-  sweep (sonnet start)`. Record `parked: sweep`, so that the next sweep names it again while no
-  senior has the line. Record the same row when the line shows no answered review wait, as when a
-  junior ended, and you release the line but can only report the start.
+  the launcher started you, report `due for its stronger engineer on <owner>/<repo>#<N>` and
+  record `parked: sweep (sonnet start)`. Record `parked: sweep`, so that the next sweep names it
+  again while no senior has the line. Record the same row when the line shows no answered review
+  wait, as when a junior ended, and you release the line but can only report the start.
 - `orchestrator`: report it to the orchestrator with its cause, and route it as the orchestrator
   says; when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`,
   "Asking for a ruling"). When the cause is `owner unknown`, you launched the owner in this session

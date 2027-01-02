@@ -118,7 +118,7 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `h
    `gh pr view <N> -R <owner>/<repo> --json mergeCommit --jq .mergeCommit.oid`.
 4. The senior model: the model that the `Co-Authored-By:` trailer of the pull request's claim
    commit names. When a lane has several claim commits, read the **last** one, because a Flash
-   lane whose plan is sent back twice moves to a Sonnet senior that makes its own empty `claim:`
+   lane that two reviews of one kind rejected moves to a stronger engineer that makes its own empty `claim:`
    commit with its trailer:
    `gh pr view <N> -R <owner>/<repo> --json commits --jq '[.commits[] | select(.messageHeadline | test("^[Cc]laim[: ]"))] | last | .messageHeadline, .messageBody'`,
    and read the commit whose headline begins `Claim ` or `claim:`. Write the model as the trailer

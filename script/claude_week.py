@@ -1,10 +1,10 @@
 """The Claude week limit: whether Claude work starts, from a share of the Claude week on.
 
 From `claude_week_limit` (default 0.90) of the Claude week on, a pass and `script/review_wait`
-start a Claude review or a Claude Sonnet senior only for urgent work, a repair of a red `main`,
+start a Claude review or the stronger engineer only for urgent work, a repair of a red `main`,
 and security work whose issue is urgent or high; everything else waits until the reset. A
 review stays on the review queue with `week_reason`, spends no try and starts in the order of
-work after the reset; a Sonnet senior lane is counted on the pass line and retried next pass.
+work after the reset; a lane's stronger engineer is counted on the pass line and retried next pass.
 The pass notes when `claude-usage.json` is unreadable or old, which counts as below the limit.
 
 The settings are `[host]` `claude_week_limit` (0.90), `claude_week_reset` (a UTC time such as

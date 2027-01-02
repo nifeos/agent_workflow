@@ -14,7 +14,7 @@ reserve_usd = 1.0
 # checkout on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
 # From this share of the Claude week on (0.90 when absent), a pass and review_wait start a Claude
-# review or a Sonnet senior only for urgent work, a red main repair, and security work whose issue
+# review or the stronger engineer only for urgent work, a red main repair, and security work whose issue
 # is urgent or high; everything else waits until the reset. README.md, "The Claude week limit",
 # has it. A checkout older than this key refuses the file ("unknown key"), so add it only once
 # every checkout on the host that starts runs has it, and take it out before one goes back.

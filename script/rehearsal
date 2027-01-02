@@ -865,7 +865,7 @@ If `line_editor` is published to crates.io, consider an `embedded-io` integratio
 - `flash` in the attention log;
 - `script/trial_cost` as the settled conversion (not nifeos/agent_workflow#87 as unsettled);
 - the plan and final review waits (`WAITING plan-review on <owner>/<repo>#<N>` and `WAITING final-review on <owner>/<repo>#<N>`) with no fallback reviewer when the Claude week is exhausted;
-- the send-back and Sonnet takeover: a send-back is a plan review whose verdict is `hand off after the blocking items`; on the second, the senior posts `STOP sonnet-fallback` and a Claude Code `senior-engineer` with `model: sonnet` takes the lane, makes its own `claim:` commit, revises the specification and gets the same Opus reviews; record `arm=sonnet` and `notes+=fallback_from=flash`.
+- the send-back and stronger-engineer takeover: two rejections of the same kind bring the stronger engineer: two plan reviews whose verdict is `hand off after the blocking items`, or two final reviews whose verdict is `do not merge until the blocking items are fixed`. The senior releases the owner line and stops, with no STOP line; the stronger engineer of the `stronger-engineer` capability makes its own `claim:` commit, revises the specification and gets the same reviews; record `arm=sonnet` and `notes+=fallback_from=flash`.
 
 The `script/senior_model <class>` item may land earlier, citing nifeos/agent_workflow#184's merge commit, so the launcher's procedure stops naming the refused interface while #185 is open.
 

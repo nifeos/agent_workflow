@@ -70,7 +70,7 @@
    without a helper server. After a send-back of `n = 1`, it edits the specification and calls
    `script/helper review plan` again instead of posting `WAITING plan-review`; `n = 2` and the
    rules for `n = 3` or more stay as they are.
-   For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
+   For a Flash lane, or a stronger engineer that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and not a security
    lane. Name no `--model`: the model is from the capability settings (`[models.capabilities]` in the
    repo-owner configuration), whose defaults: Claude Sonnet 5.6 for a
@@ -101,7 +101,7 @@
    it started and `--parent` is yours. A bare `claude -p` or `opencode run` is refused by
    the rule hook (`refuse-rule-breaks`, `bare-session`).
    - The plan review reads the specification before the first handoff. For a Flash lane (or a
-     Sonnet senior that took one over) it is always due unless the work is mechanical and not a
+     stronger engineer that took one over) it is always due unless the work is mechanical and not a
      security lane; otherwise it is due only when the work touches the kernel, a wire format, a
      published crate's interface or a trust, permission or
      acceptance boundary, such as `trust.py`, `role_permissions`, `installation_token`,

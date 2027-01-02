@@ -963,9 +963,9 @@ Launch a senior lane on the model `script/senior_model <class>` prints; its docs
 four-condition security test. The class picks its reviewers. Start a standard
 senior with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
 --pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`). A Flash lane's
-plan and final reviews are as `agents/senior-engineer.md` step 5 says; a Flash senior whose plan is sent back
-twice moves to a Claude Sonnet senior, which `script/opencode_junior` starts from `STOP sonnet-fallback` as
-`skills/queue/SKILL.md` ("The Sonnet senior") says.
+plan and final reviews are as `agents/senior-engineer.md` step 5 says; a lane that two reviews of the same
+kind rejected moves to the stronger engineer of the `stronger-engineer` capability, which
+`script/opencode_junior` starts as `skills/queue/SKILL.md` ("The stronger engineer") says.
 
 `<worktree>` is the worktree of the pull request's branch on this host. When there is none, make one
 with `git worktree add` from a clone of the repository, outside every checkout. Start none while
