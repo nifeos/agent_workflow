@@ -14949,6 +14949,17 @@ def selftest_sonnet_senior_3(expect):
                ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40,
                 None, None, None, None, None, None])
 
+        cut = ('sonnet senior refused: ' + limited('o/r#8'))
+        cut = cut[:cut.index(';')]
+        expect('sonnet 8e limit refusal read back',
+               (senior_limit_refusal('sonnet senior refused: ' + limited('o/r#8')),
+                senior_limit_refusal('senior-fallback senior refused: ' + limited('o/r#8')),
+                senior_limit_refusal('sonnet senior refused: ' + no_lift),
+                senior_limit_refusal('sonnet senior refused: it waits on x'),
+                senior_limit_refusal(''), senior_limit_refusal(cut)),
+               (('o/r#8', parse_utc(lifts())), ('o/r#8', parse_utc(lifts())),
+                ('o/r#14', None), None, None, ('o/r#8', None)))
+
         # 8f: a limit check whose proof read fails still refuses with the limit
         started(10, pull_request='o/r#16')
         open(os.path.join(f.tmp, 'gh-fails'), 'w').close()

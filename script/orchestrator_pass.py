@@ -30,7 +30,8 @@ junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim, and `seen`,
 true once a pass read that the owner line no longer names the junior; `sonnets`,
 per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`, `failed` once a
-start was refused, and `asked` once a pass asked
+start was refused, `asked` once a pass asked, `until`, the time until which a lane refused for the
+limit of starts rests, and `until_head`, the head that the pre-check exempted
 (`script/orchestrator_sonnets.py`); `opus_issues` holds per issue, in lower case, `at`, `since`,
 `failed` and `asked` of the issue starts (`script/orchestrator_opus_issues.py`), and the per Opus
 lane entries of `sonnets` stay for nifeos/agent_workflow#867; `seats`, per repository `at`, the time a
@@ -406,7 +407,9 @@ Sonnet senior of each lane that is due, or releases the lane for the next pass
 the STOP is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
 0 the step still rests its Sonnet starts after a refusal (`claude-rests`). A named wait that has
 ended makes the lane due too; an item of it that cannot be read leaves the lane, and the pass's
-line has `claude-wait-unread 1 (<pull request>)`. When only a person
+line has `claude-wait-unread 1 (<pull request>)`. A refusal for the limit of starts rests only that
+lane until the limit lifts, uses up no try and asks nothing (`script/orchestrator_sonnets.py`).
+When only a person
 or another agent can clear what stops a start, the step asks on the pull request
 (`script/orchestrator_asks.py`).
 
@@ -17705,6 +17708,92 @@ def selftest(junior, module, chosen_part):
                        (len(sonnet_starts_in(r)), sonnet_parts(r)),
                        (0, [f'sonnet-bound 1 ({sonnet_pr} {limit})']))
 
+                limit_refusal = ('sonnet senior refused: 10 Sonnet seniors started on '
+                                 f'{sonnet_pr} in 24 hours; the limit lifts at '
+                                 '2026-12-01T13:00:00Z')
+                rest_text = (f'{sonnet_pr} 10 Sonnet seniors started on {sonnet_pr} in 24 hours; '
+                             'the limit lifts at 2026-12-01T13:00:00Z')
+                limit_head = 'a' * 40
+
+                def limit_lane():
+                    node = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                          said('Ruling: this one.', 10, 30)])
+                    node['headRefOid'] = limit_head
+                    node['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=5), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': limit_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    return node
+
+                def limit_starts():
+                    for letter in 'abcdefghi':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 60, code=0)
+                    senior_ran('j', tree, junior.CLAUDE_SONNET, 23 * 60, code=0)
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    r = passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal rests the lane until the lift',
+                           (len(sonnet_starts_in(r)), 'pass: started 0' in r.parts[0], gh.posts,
+                            'failed' in entry, entry.get('until'), entry.get('until_head'),
+                            f'sonnet-rests 1 ({rest_text})' in r.parts,
+                            any(part.startswith('sonnet-failed') for part in r.parts)),
+                           (1, True, [], False, '2026-12-01T13:00:00Z', limit_head, True, True))
+                    r2 = passing(gh, Commands({('start', tree): refuse(limit_refusal)}),
+                                 at=later(1))
+                    entry2 = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal rests the next pass',
+                           (sonnet_starts_in(r2), gh.posts, 'failed' in entry2,
+                            f'sonnet-rests 1 ({rest_text})' in r2.parts),
+                           ([], [], False, True))
+                    r3 = passing(gh, Commands({('start', tree): seat_started}), at=later(61))
+                    expect('sonnet limit refusal starts after the window clears',
+                           (len(sonnet_starts_in(r3)),
+                            entries().get(sonnet_key, {}).get('event'), gh.posts),
+                           (1, 'stop 2026-12-01T10:00:00Z ruled 2026-12-01T10:30:00Z', []))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    new_head = 'b' * 40
+                    moved = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                           said('Ruling: this one.', 10, 30)])
+                    moved['headRefOid'] = new_head
+                    moved['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=4), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': new_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    gh.put(moved)
+                    r = passing(gh, Commands({('start', tree): seat_started}), at=later(1))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal drops the rest on a new head and review',
+                           (len(sonnet_starts_in(r)), 'until' in entry, 'until_head' in entry,
+                            any(part.startswith('sonnet-rests') for part in r.parts)),
+                           (1, False, False, False))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
+                    passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
+                    new_head = 'b' * 40
+                    moved = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
+                                           said('Ruling: this one.', 10, 30)])
+                    moved['headRefOid'] = new_head
+                    moved['reviews'] = {'nodes': [{
+                        'submittedAt': ago(minutes=4), 'author': member,
+                        'state': 'APPROVED', 'commit': {'oid': new_head},
+                        'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                    r = passing(FailProof(moved), Commands({('start', tree): seat_started}),
+                                at=later(1))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal keeps the rest when the proof is unreadable',
+                           (len(sonnet_starts_in(r)), 'until' in entry,
+                            f'sonnet-rests 1 ({rest_text})' in r.parts),
+                           (0, True, True))
+
                 with lanes(answered=False, swept=None):
                     r = passing(Board(lane()))
                     expect('sonnet unproven leaves the allowance',
@@ -21666,6 +21755,17 @@ def selftest(junior, module, chosen_part):
                     passing(gh, at=later(1))
                     return rows_of()
 
+            def claude_limit_rests(node, claude_seniors):
+                with lanes(seniors=False, claude_seniors=claude_seniors):
+                    other_senior()
+                    for letter in 'abcdefghij':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    message = ('sonnet senior refused: 10 Sonnet seniors started on nifeos/r#3 in '
+                               '24 hours; the limit lifts at 2026-12-02T11:30:00Z')
+                    gh = Board(node)
+                    passing(gh, Commands({('start', tree): refuse(message)}))
+                    return rows_of()
+
             def claude_none(node, claude_seniors):
                 def arrange():
                     other_senior()
@@ -21695,6 +21795,26 @@ def selftest(junior, module, chosen_part):
                     'sonnet none': [row_of('it waits for a Claude Sonnet senior', at='10:00',
                                            task=False)],
                 })
+
+                limit_head = 'a' * 40
+                limit_node = sonnet_lane()
+                limit_node['headRefOid'] = limit_head
+                limit_node['reviews'] = {'nodes': [{
+                    'submittedAt': '2026-12-01T11:00:00Z', 'author': member,
+                    'state': 'APPROVED', 'commit': {'oid': limit_head},
+                    'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                old_limit_node = sonnet_lane(comments=[said(stopped_line, 8, 0)])
+                old_limit_node['headRefOid'] = limit_head
+                old_limit_node['reviews'] = {'nodes': [{
+                    'submittedAt': '2026-12-01T08:30:00Z', 'author': member,
+                    'state': 'APPROVED', 'commit': {'oid': limit_head},
+                    'body': ('# Review of nifeos/r#3\n\n**Verdict:** merge as is\n')}]}
+                expect('standing claude: a limit rest is held',
+                       (claude_limit_rests(limit_node, 0), claude_rests(sonnet_plain, 0),
+                        claude_limit_rests(old_limit_node, 0)),
+                       ([], [row_of('a pass tried its Claude senior in the last hour and the lane '
+                                    'did not move', at='10:00')],
+                        [row_of('it rests until the limit of senior starts lifts', at='08:30')]))
 
                 # -- standing comes back --
                 with lanes(seniors=False, claude_seniors=0):

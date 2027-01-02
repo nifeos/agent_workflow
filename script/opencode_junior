@@ -920,6 +920,8 @@ the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12
 lane/876-capability-launcher. `senior_starts_window`, `senior_limit_text`, `merge_as_is_mark`,
 `merge_as_is_owner`, `merge_as_is_used`, `merge_as_is_claim`, `merge_as_is_release` and
 `SeniorLock` are provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit.
+`LIMIT_REFUSAL` and `senior_limit_refusal` are provisional, minted 2027-01-02 (UTC) by
+lane/1098-senior-start-rest.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -5437,6 +5439,33 @@ def senior_limit_text(lane, name, hours, limit, lift):
     if lift is None:
         return said
     return f'{said}; the limit lifts at {utc_stamp(lift)}'
+
+
+# the refusal that `senior_limit_text` builds, with its prefix, read back by
+# `senior_limit_refusal`
+LIMIT_REFUSAL = re.compile(
+    r'^(?:sonnet|opus|senior-fallback) senior refused: '
+    r'([0-9]+) \S+ seniors started on (\S+) in ([0-9]+) hours'
+    r'(?:; the limit lifts at (\S+))?')
+
+
+def senior_limit_refusal(message):
+    """`(lane, lift)` when `message` is the refusal that `senior_limit_text` builds for a start
+    the limit refuses: the lane and the aware time at which the limit lifts, or None when the
+    message names no time or one that cannot be read; None when `message` is no such refusal.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest."""
+    if not isinstance(message, str):
+        return None
+    found = LIMIT_REFUSAL.match(message)
+    if found is None:
+        return None
+    lift = None
+    if found[4] is not None:
+        try:
+            lift = parse_utc(found[4])
+        except (TypeError, ValueError):
+            lift = None
+    return found.group(2), lift
 
 
 def merge_as_is_mark(lane, head):

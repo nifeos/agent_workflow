@@ -118,7 +118,9 @@ None. For these, `claude_reason` takes the place of `opus_reason`:
    `<kind>-held` gives `a pass
    holds its Claude senior; pass.log says why`; `<kind>-failed` gives `the launcher refused its
    Claude senior; pass.log says why`; `<kind>-rests` gives `a pass tried its Claude senior in the
-   last hour and the lane did not move`; all tasks. `<kind>-bound`, or none of these, gives `it
+   last hour and the lane did not move`, a task, when its detail is the pull request alone, and
+   `it rests until the limit of senior starts lifts`, held, when its detail starts with the pull
+   request and a space; all the others are tasks. `<kind>-bound`, or none of these, gives `it
    waits for a Claude Opus senior` or `Sonnet`, a `waits` row, save that it is a task for `opus`
    when `step.round.policy['claude_seniors']` is 0, since then no pass starts one. No text of a
    tally goes into a reason.
@@ -442,6 +444,9 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
         return step_reason(missing), 'task'
     pull_request = sonnets.pull_request_of(node)
     prefix = pull_request + ' '
+    if any(word == f'{kind}-rests' and detail.startswith(prefix)
+           for word, detail in step.round.tally):
+        return 'it rests until the limit of senior starts lifts', 'held'
     requested = {word for word, detail in step.round.tally
                  if detail == pull_request or detail.startswith(prefix)}
     for word, text in (
