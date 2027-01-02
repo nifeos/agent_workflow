@@ -2979,11 +2979,25 @@ exit 0
                         'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
                         'one'], check=True, timeout=WAIT_SECONDS)
         row = active.row_script()
+        run_row = active.write('helper-run-row.py', f'''import json, os, sqlite3
+session = os.environ['FAKE_OPENCODE_SESSION']
+state = {{}}
+try:
+    with open(os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                           'sessions', session + '.json'), encoding='utf-8') as f:
+        state = json.load(f)
+except (OSError, ValueError):
+    pass
+if state.get('agent') != 'junior-engineer':
+    with sqlite3.connect({active.store!r}, timeout={WAIT_SECONDS}) as store:
+        store.execute('insert or ignore into session_v2 values (?, null, 1, 2, 3, 4, 5, 0.01)',
+                      (session,))
+''')
         py = shlex.quote(sys.executable)
         role = active.write('helper-role.sh', role_text.replace('<PY>', py).replace(
             '<ROW>', shlex.quote(row)))
         run = active.write('helper-run.sh', run_text.replace('<PY>', py).replace(
-            '<ROW>', shlex.quote(row)).replace('<ROLE>', shlex.quote(role)))
+            '<ROW>', shlex.quote(run_row)).replace('<ROLE>', shlex.quote(role)))
         extra = {
             'REHEARSAL_PULL': '1', 'REHEARSAL_ROOT': ROOT, 'REHEARSAL_DIR': rehearsal,
             'REHEARSAL_SEAT': 'helper',
