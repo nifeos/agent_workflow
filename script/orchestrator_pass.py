@@ -623,6 +623,13 @@ each. The line of the pass notes `migrate-pending <n> repositories` when any rep
 and a failed or timed-out run notes `migrate-pending-unread` with the exit status or timeout. A
 dry run runs nothing.
 
+A pass also runs `agents/repo-owner/scripts/triage.py release-over` after the dependency migration
+job: it releases a `batching` hold on a cleanup list whose repository has no other ready issue,
+and a `needs-owner` hold whose valid `Not before:` date has begun or whose every `Waits for:` line
+names a release whose tag is cut. The line of the pass notes `holds <n> released` when any label
+was released, and a failed or timed-out run notes `holds-unread` with the exit status or timeout.
+A dry run runs nothing.
+
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
@@ -1204,7 +1211,9 @@ the notes `app-installations` and `app-installations-unread` are provisional, mi
 note `rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC)
 in nifeos/agent_workflow#821; `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`, `Round.migrate_deps`, the note
 `migrate-pending <n> repositories` and the word `migrate-pending-unread` are provisional, minted
-2027-01-02 (UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
+2027-01-02 (UTC) in nifeos/agent_workflow#821; `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`,
+`Round.release_holds`, the note `holds <n> released` and the word `holds-unread` are provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `Round.issue_states`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
@@ -1365,6 +1374,8 @@ APP_INSTALLATIONS_NAME = 'app-installations.json'
 RULING_SECONDS = 600
 # how long the pending-dependency-migration pass job may run
 DEPS_MIGRATE_SECONDS = 600
+# how long the hold-release pass job may run
+RELEASE_HOLDS_SECONDS = 600
 # how many pages of the ask search one pass reads, 100 items each
 ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
@@ -1526,6 +1537,8 @@ RULING_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                            'agents', 'repo-owner', 'scripts', 'ruling.py')
 DEPS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
                          'agents', 'repo-owner', 'scripts', 'deps.py')
+TRIAGE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                           'agents', 'repo-owner', 'scripts', 'triage.py')
 ORDER_NAME = 'order.json'
 
 
@@ -3611,6 +3624,7 @@ class Round:
         self.apply_rulings()
         self.architect_asks()
         self.migrate_deps()
+        self.release_holds()
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -4156,6 +4170,26 @@ class Round:
             match = re.fullmatch(r'migrate-pending: ([0-9]+) repositories', lines[-1])
             if match and int(match[1]) > 0:
                 self.notes.append(f'migrate-pending {match[1]} repositories')
+
+    def release_holds(self):
+        """Run `triage.py release-over` to release holds whose wait is over."""
+        if self.dry:
+            return
+        if self.github_word() is not None:
+            return
+        code, out, _err, timed_out = self.command(
+            [sys.executable, TRIAGE_PATH, 'release-over'], RELEASE_HOLDS_SECONDS, STOP_SECONDS)
+        if timed_out:
+            self.notes.append('holds-unread (timeout)')
+            return
+        if code != 0:
+            self.notes.append(f'holds-unread (exit {code})')
+            return
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        if lines:
+            match = re.fullmatch(r'release-over: ([0-9]+) holds', lines[-1])
+            if match and int(match[1]) > 0:
+                self.notes.append(f'holds {match[1]} released')
 
     def architect_asks(self):
         """Label open items whose newest trusted `Ask:` is a whole one-way ask and lacks
@@ -7480,6 +7514,7 @@ def selftest(junior, module, chosen_part):
             self.app_installations = []
             self.rulings = []
             self.deps_migrate = []
+            self.holds_release = []
 
         def __call__(self, argv, seconds, stop_seconds):
             if argv[0] == 'git':
@@ -7503,6 +7538,11 @@ def selftest(junior, module, chosen_part):
                 return self.answers.get(
                     ('deps-migrate',),
                     lambda _a: (0, 'migrate-pending: 0 repositories\n', '', False))(argv)
+            if os.path.basename(argv[1]) == 'triage.py':
+                self.holds_release.append(argv)
+                return self.answers.get(
+                    ('holds-release',),
+                    lambda _a: (0, 'release-over: 0 holds\n', '', False))(argv)
             if os.path.basename(argv[1]) == 'stable_worktree':
                 if argv[2] == 'make':
                     self.makes.append(argv)
@@ -10306,6 +10346,47 @@ def selftest(junior, module, chosen_part):
                     r = once(commands, Allowance(world=world), dry=True)
                     expect('pass migrate-pending dry run writes nothing',
                            (r.code, len(commands.deps_migrate)), (0, 0))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('holds-release',): lambda _a: (
+                        0, 'o/r#1: release batching\nrelease-over: 1 holds\n',
+                        '', False)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass release-over runs',
+                           (r.code, 'holds 1 released' in r.parts,
+                            commands.holds_release),
+                           (0, True,
+                            [[sys.executable, TRIAGE_PATH, 'release-over']]))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('holds-release',): lambda _a: (
+                        1, '', 'triage.py: secret /private/key\n', False)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass release-over failure noted without stderr',
+                           (r.code, 'holds-unread (exit 1)' in r.parts,
+                            '/private/key' in r.line,
+                            commands.holds_release[0][-1] == 'release-over'),
+                           (0, True, False, True))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('holds-release',): lambda _a: (
+                        1, '', '', True)})
+                    r = once(commands, Allowance(world=world))
+                    expect('pass release-over timeout noted',
+                           (r.code, 'holds-unread (timeout)' in r.parts,
+                            commands.holds_release[0][-1] == 'release-over'),
+                           (0, True, True))
+
+                with scratch():
+                    world = World().add('o/r', ready=[])
+                    commands = Commands({('holds-release',): lambda _a: (
+                        0, 'release-over: 1 holds\n', '', False)})
+                    r = once(commands, Allowance(world=world), dry=True)
+                    expect('pass release-over dry run writes nothing',
+                           (r.code, len(commands.holds_release)), (0, 0))
 
             if chosen_part == 'seats':
                 with scratch():

@@ -74,8 +74,8 @@ STATE_NAME = 'findings.json'
 REPORT_DAYS = 2
 WAIT_DAYS = 7
 NAMED_WAIT_LABELS = ('needs-architect', 'needs-bench')
-WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
-RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
+WAIT_LINE = triage.WAIT_LINE
+RELEASE_WAIT = triage.RELEASE_WAIT
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 USAGE = 'findings.py: usage: findings.py check | findings.py --selftest'
 

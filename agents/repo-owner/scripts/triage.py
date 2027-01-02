@@ -9,6 +9,7 @@
     triage.py security <owner>/<repo> <N>      state that its lane is security work
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
+    triage.py release-over [--dry-run]         release holds whose wait is over
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
@@ -371,6 +372,15 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
+`release-over` scans the accepted open issues of the waiting graph and releases a hold label whose
+wait is over: `batching` on a cleanup list when its repository has no other ready issue;
+`needs-owner` on an issue whose valid `Not before:` date has begun; and `needs-owner` when every
+`Waits for:` line of the issue is a `release <owner>/<repo> <tag>` wait whose tag exists. It prints
+`<ref>: release <label>` for each release and ends with `release-over: <n> holds`; `--dry-run`
+prints `would release <ref> <label>` for each and writes nothing. A hold is left alone when the
+body has a future or malformed date, a wait line of another form, or a release tag read that
+fails.
+
 `for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
 for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
 issues included, and the pass starts one `issue-triager` for the issues its triage step read with
@@ -442,6 +452,13 @@ BUGS.
     next pass retries.
 30. A merged closing pull request that left the issue open holds the claim.
 31. A claim with no pull request names no fleet, so any fleet's pass may release it.
+32. `release-over` reads each release target's tags once; a failed tag read leaves that wait's hold
+    in place. It releases only the waits named above, so `needs-bench`, `needs-settings`,
+    `needs-architect` and other `needs-owner` holds are left alone.
+33. `release-over` acts on the labels and bodies of the waiting graph read, so a label added or
+    removed after that read is not seen, and removing a label that was already removed fails the
+    command.
+34. The waiting graph search reads at most 1000 open issues.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -478,7 +495,10 @@ and the field `sub_issue_count` are provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_red_priority` are
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 `release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
-nifeos/agent_workflow#1136; `_load_fleet_owner` is private.
+nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over`,
+`release_over` and `wait_lines` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821; `WAIT_LINE` and `RELEASE_WAIT` keep the provisional names minted
+2026-12-28 (UTC) by lane/852-daily-waits-check and are shared with `findings.py`.
 """
 
 import argparse
@@ -538,6 +558,8 @@ CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
+WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
+RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
 AFTER_MERGE = re.compile(
     r'\b(?:after (?:the |its |this |it )?(?:merge|merges|last part lands|last part|last one|[0-9]+)'
     r'|once (?:merged|it merges|this merges|this lands)'
@@ -2304,10 +2326,110 @@ def blockers(repo, settings):
     return 0
 
 
+def wait_lines(body):
+    """A list of `(what, who)` for each `Waits for:` line of `body`."""
+    found = []
+    for line in (body or '').split('\n'):
+        match = WAIT_LINE.match(line)
+        if match:
+            found.append((match.group(1).strip(), match.group(2).strip()))
+    return found
+
+
+def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
+    """Release hold labels whose wait is over, and print each release."""
+    import deps  # here, since deps imports this module
+    run = run or gh
+    if current is None:
+        current = now()
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=run)
+    labels = settings['labels']
+    waiting = deps.waiting_graph(settings, trusted=trusted, run=run)
+    issues = waiting['issues']
+    accepted = sorted((issue for issue in issues.values() if issue.get('accepted')),
+                      key=lambda issue: str(issue.get('ref') or '').lower())
+    hold_labels = set(labels['holds'])
+    ignored = (set(labels['closed']) | set(labels.get('ignore', ()))
+               | {labels['ledger']})
+    groups = {}
+    for issue in accepted:
+        groups.setdefault(issue['repository'].lower(), []).append(issue)
+    ready_repositories = {repository: bool(ready(items, labels, current=current))
+                          for repository, items in groups.items()}
+    tags = {}
+    for issue in accepted:
+        if 'needs-owner' not in names(issue):
+            continue
+        for what, _who in wait_lines(issue.get('body') or ''):
+            match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
+            if not match or match.group(1) in tags:
+                continue
+            target = match.group(1)
+            try:
+                out = run('api', '--paginate', f'repos/{target}/tags?per_page=100',
+                          '--jq', '.[].name')
+            except Failure:
+                tags[target] = set()
+            else:
+                tags[target] = {line.strip() for line in out.splitlines() if line.strip()}
+    released = []
+    for issue in accepted:
+        found = names(issue)
+        holds = found & hold_labels
+        if not holds:
+            continue
+        repository = issue['repository']
+        number = issue['number']
+        ref = issue.get('ref') or f'{repository}#{number}'
+        body = issue.get('body') or ''
+        to_release = []
+        if ('batching' in found and not (found & ignored)
+                and not ready_repositories[repository.lower()]):
+            to_release.append('batching')
+        if 'needs-owner' in found:
+            _held, day, bad = not_before(body, current)
+            date_holds = bad is not None or (day is not None and day > current.date())
+            if not date_holds:
+                waits = wait_lines(body)
+                if waits:
+                    targets = []
+                    for what, _who in waits:
+                        match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
+                        if not match:
+                            targets = None
+                            break
+                        targets.append((match.group(1), match.group(2)))
+                    if targets and all(tag in tags.get(target, set())
+                                       for target, tag in targets):
+                        to_release.append('needs-owner')
+                elif day is not None and day <= current.date():
+                    to_release.append('needs-owner')
+        for label in sorted(to_release):
+            released.append((ref, repository, number, label))
+    for ref, repository, number, label in released:
+        if dry_run:
+            print(f'would release {ref} {label}')
+            continue
+        run('issue', 'edit', str(number), '-R', repository, '--remove-label', label)
+        print(f'{ref}: release {label}')
+    print(f'release-over: {len(released)} holds')
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
     usage = __doc__.split('\n\n')[1]
+    if argv[:1] == ['release-over']:
+        if argv not in (['release-over'], ['release-over', '--dry-run']):
+            print(usage, file=sys.stderr)
+            return 2
+        try:
+            return release_over(config.load(), dry_run='--dry-run' in argv)
+        except Failure as err:
+            print(f'triage.py: {err}', file=sys.stderr)
+            return 1
     if argv[:1] in (['stale'], ['text-priority']):
         command = argv[0]
         repos = argv[1:]
@@ -7016,6 +7138,117 @@ def selftest():
             trust.acceptance = saved_acceptance
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
+    current = datetime.datetime(2026, 12, 21, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    trusted = trust.Trust(members=frozenset({'calef'}), bots=frozenset(),
+                          settings=settings['trust'])
+
+    def release_issue(repo, number, labels_, body='', accepted=True):
+        return {'ref': f'{repo}#{number}', 'repository': repo, 'number': number,
+                'title': f'issue {number}', 'labels': [{'name': name} for name in labels_],
+                'body': body, 'assignees': [], 'accepted': accepted}
+
+    release_graph = {'issues': {
+        'o/a#1': release_issue('o/a', 1, ('triaged', 'batching')),
+        'o/b#1': release_issue('o/b', 1, ('triaged', 'batching')),
+        'o/b#2': release_issue('o/b', 2, ('triaged',)),
+        'o/c#1': release_issue('o/c', 1, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; next weekly run'),
+        'o/c#2': release_issue('o/c', 2, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-25; next weekly run'),
+        'o/c#3': release_issue('o/c', 3, ('triaged', 'needs-owner'),
+                               'Not before: 2026-02-30; next weekly run'),
+        'o/d#1': release_issue('o/d', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#2': release_issue('o/d', 2, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v2.0; calef looks again Monday'),
+        'o/d#3': release_issue('o/d', 3, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday\n'
+                               'Waits for: calef at the bench; calef looks again Monday'),
+        'o/d#4': release_issue('o/d', 4, ('triaged', 'needs-owner'),
+                               'Waits for: `release o/t v1.0`; calef looks again Monday'),
+        'o/d#5': release_issue('o/d', 5, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-25; later\n'
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/e#1': release_issue('o/e', 1, ('triaged', 'needs-bench')),
+        'o/f#1': release_issue('o/f', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/fail v1; calef looks again Monday'),
+        'o/g#1': release_issue('o/g', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday',
+                               accepted=False),
+    }, 'edges': [], 'cycles': [], 'order': {}}
+    release_calls = []
+
+    def release_gh(*args, input_text=None):
+        release_calls.append(args)
+        if (args[:2] == ('api', '--paginate') and len(args) > 2
+                and args[2].startswith('repos/')):
+            if args[2].startswith('repos/o/fail/'):
+                raise Failure('tags unread')
+            return 'v1.0\n'
+        if args[:2] == ('issue', 'edit'):
+            return ''
+        raise Failure(f'unexpected gh call: {args}')
+
+    saved_waiting = deps.waiting_graph
+    saved_load = trust.load_trust
+    saved_now = globals()['now']
+    saved_gh = globals()['gh']
+    try:
+        deps.waiting_graph = lambda _settings, trusted=None, run=None: release_graph
+        trust.load_trust = lambda _settings, run=None: trusted
+        globals()['now'] = lambda: current
+        globals()['gh'] = release_gh
+        dry_out = io.StringIO()
+        with contextlib.redirect_stdout(dry_out):
+            dry_rc = main(['release-over', '--dry-run'])
+        dry_lines = dry_out.getvalue().splitlines()
+        dry_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
+        dry_tag_reads = [call[2] for call in release_calls if call[:1] == ('api',)]
+        release_calls.clear()
+        real_out = io.StringIO()
+        with contextlib.redirect_stdout(real_out):
+            real_rc = main(['release-over'])
+        real_lines = real_out.getvalue().splitlines()
+        real_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
+        usage_err = io.StringIO()
+        with contextlib.redirect_stderr(usage_err):
+            usage_rc = main(['release-over', 'o/r'])
+        deps.waiting_graph = lambda _settings, trusted=None, run=None: (_ for _ in ()).throw(
+            Failure('graph down'))
+        failure_err = io.StringIO()
+        with contextlib.redirect_stderr(failure_err):
+            failure_rc = main(['release-over'])
+    finally:
+        deps.waiting_graph = saved_waiting
+        trust.load_trust = saved_load
+        globals()['now'] = saved_now
+        globals()['gh'] = saved_gh
+    cases.append((
+        'release-over dry run lists the over holds and writes nothing',
+        (dry_rc, dry_lines, dry_writes,
+         dry_tag_reads),
+        (0, ['would release o/a#1 batching',
+             'would release o/c#1 needs-owner',
+             'would release o/d#1 needs-owner',
+             'would release o/d#4 needs-owner',
+             'release-over: 4 holds'], [],
+         ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'])))
+    cases.append((
+        'release-over releases only over holds',
+        (real_rc, real_lines, real_writes),
+        (0, ['o/a#1: release batching',
+             'o/c#1: release needs-owner',
+             'o/d#1: release needs-owner',
+             'o/d#4: release needs-owner',
+             'release-over: 4 holds'],
+         [('issue', 'edit', '1', '-R', 'o/a', '--remove-label', 'batching'),
+          ('issue', 'edit', '1', '-R', 'o/c', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '1', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner')])))
+    cases.append((
+        'release-over refuses extra arguments and reports an unread graph',
+        (usage_rc, failure_rc, failure_err.getvalue().strip()),
+        (2, 1, 'triage.py: graph down')))
     cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
     cases.append(('selftest restores trust acceptance',
                   trust.acceptance is real_acceptance, True))

@@ -121,6 +121,10 @@ pass queue does not hold it
 pass quoted refusal is not withdrawn
 pass reads the launcher's own refusal
 pass refused start is not counted
+pass release-over dry run writes nothing
+pass release-over failure noted without stderr
+pass release-over runs
+pass release-over timeout noted
 pass rulings applies pending rulings
 pass rulings dry run writes nothing
 pass rulings failure noted without stderr
