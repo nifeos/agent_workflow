@@ -2299,6 +2299,35 @@ def selftest_nested_reviewers(expect):
                     f.write('\n'.join(lines) + '\n')
                 return path
 
+            short_wait_path = os.path.join(os.path.dirname(script), 'short_wait.py')
+            short_calls = os.path.join(tmp, 'short-calls')
+            short_junior_calls = os.path.join(tmp, 'short-junior-calls')
+            short_release = os.path.join(tmp, 'short-release')
+            short_runner = write_script('short-runner.py', [
+                'import importlib.util, sys',
+                "spec = importlib.util.spec_from_file_location('short_wait', sys.argv[1])",
+                'module = importlib.util.module_from_spec(spec)',
+                'spec.loader.exec_module(module)',
+                "sys.exit(module.run(sys.argv[3:], 'review_wait', 'label', sys.argv[2]))"])
+            short_key = 'c' * 32
+
+            def short_reviewer_start(name, parent, prefix, *more):
+                words = [q(sys.executable), q(short_runner), q(short_wait_path), short_key,
+                         q(script), 'start', q(tmp), q(brief), '--agent',
+                         'pull-request-reviewer', '--parent', parent, *more]
+                call = ' '.join([prefix, *words])
+                return (f'{call} > {mark(name + ".out")} 2> {mark(name + ".err")}; '
+                        f'echo $? > {mark(name + ".code")}')
+
+            short_senior_env = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN=true '
+                                f'FAKE_OPENCODE_RUN_DONE={q(short_release)} '
+                                f'OPENCODE_JUNIOR_CALL_SECONDS=5 '
+                                f'OPENCODE_JUNIOR_CALLS={q(short_calls)}')
+            short_junior_env = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN=true '
+                                f'FAKE_OPENCODE_RUN_DONE={q(short_release)} '
+                                f'OPENCODE_JUNIOR_CALL_SECONDS=5 '
+                                f'OPENCODE_JUNIOR_CALLS={q(short_junior_calls)}')
+
             unset = 'env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_SAY -u FAKE_OPENCODE_RUN_DONE'
             who = '"$FAKE_OPENCODE_SESSION"'
             self_line = (f"ME=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')")
@@ -2329,6 +2358,9 @@ def selftest_nested_reviewers(expect):
                         f'FAKE_OPENCODE_RUN="sh {q(inner)}; touch {q(up)}"')
             quick = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN_DONE={q(ready)} '
                      f'FAKE_OPENCODE_RUN=true')
+            only_senior = (f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
+                           f'allowed only to the senior-engineer, lane or shepherd that the '
+                           f'launcher started, which waits for it')
             senior_done = os.path.join(tmp, 'senior.done')
             senior = write_script('senior.sh', [
                 self_line, f'echo "$ME" > {mark("me")}',
@@ -2342,10 +2374,16 @@ def selftest_nested_reviewers(expect):
                 reviewer_start('wrong', other, quick),
                 reviewer_start('detached', '"$ME"', quick, '--detach'),
                 status('end'),
+                short_reviewer_start('short', '"$ME"', short_senior_env),
+                status('shortduring'),
+                f'touch {q(short_release)}',
+                short_reviewer_start('short2', '"$ME"', short_senior_env),
                 f'touch {q(senior_done)}'])
             junior_done = os.path.join(tmp, 'junior.done')
             junior = write_script('junior.sh', [
                 self_line, reviewer_start('byjunior', '"$ME"', quick),
+                short_reviewer_start('shortjunior', '"$ME"', short_junior_env),
+                status('shortjuniorstatus'),
                 f'touch {q(junior_done)}'])
             seat_done = os.path.join(tmp, 'seat.done')
             seat_call = nested(unset, 'secure', 'start', q(tmp), q(brief), '--agent',
@@ -2443,6 +2481,7 @@ def selftest_nested_reviewers(expect):
                        ('1', f'opencode_junior: a {REVIEW_ROLE} started inside a lane session '
                              f'runs in the foreground with --parent; drop --detach and --session'))
 
+                before_junior_agents = set(ids.agents(ids.read_rows(ledger)))
                 r = run('start', tmp, brief, '--agent', 'junior-engineer', '--parent', 'none',
                         '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(junior)}',
@@ -2485,9 +2524,6 @@ def selftest_nested_reviewers(expect):
                        (first('byshep.code'), first('shepwrong.code'), first('shepwrong.err')),
                        ('0', '1', f"opencode_junior: a reviewer needs --parent {first('shep.me')}, "
                                   f"the caller's own agent"))
-                only_senior = (f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
-                               f'allowed only to the senior-engineer, lane or shepherd that the '
-                               f'launcher started, which waits for it')
                 expect('nested reviewer 8 a junior may not start a reviewer',
                        (first('byjunior.code'), first('byjunior.err')), ('1', only_senior))
 
@@ -2512,6 +2548,25 @@ def selftest_nested_reviewers(expect):
                        (answer('juniorown'), answer('juniorshep')), (('1', only_senior),) * 2)
                 expect('nested reviewer 15 a session not under the launched one is refused',
                        (answer('outside'), answer('unknown')), (('1', needs('unknown')),) * 2)
+                short_rows = [line.split()[1] for line in text('shortduring').splitlines()
+                              if line.startswith('row ')
+                              and ' agent=pull-request-reviewer ' in line
+                              and f' owner={owner} ' in line]
+                short_session = short_rows[0] if short_rows else None
+                short_record = ids.by_handle(ids.agents(ids.read_rows(ledger)), short_session)
+                expect('nested reviewer 16 a short-wait run of a senior starts its reviewer',
+                       (first('short.code'), first('short2.code'), bool(short_rows),
+                        short_record is not None and short_record.get('parent') == me,
+                        short_record is not None
+                        and short_record.get('agent_type') == REVIEW_ROLE),
+                       ('76', '0', True, True, True))
+                new_junior_agents = (set(ids.agents(ids.read_rows(ledger)))
+                                     - before_junior_agents)
+                expect('nested reviewer 17 a short-wait run of a junior is refused',
+                       (first('shortjunior.code'), first('shortjunior.err'),
+                        'agent=pull-request-reviewer' in text('shortjuniorstatus'),
+                        len(new_junior_agents)),
+                       ('1', only_senior, False, 0))
             finally:
                 for session in watched:
                     pid = launcher_of(session)

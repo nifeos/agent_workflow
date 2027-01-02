@@ -15,3 +15,5 @@ nested reviewer 12 a subagent senior may not name the shepherd's agent
 nested reviewer 13 a shepherd names itself, not its subagent
 nested reviewer 14 a subagent junior may not start a reviewer
 nested reviewer 15 a session not under the launched one is refused
+nested reviewer 16 a short-wait run of a senior starts its reviewer
+nested reviewer 17 a short-wait run of a junior is refused
