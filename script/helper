@@ -232,6 +232,8 @@ Names: `JUNIOR_LAUNCHER`, `LAUNCH_SECONDS`, `call_helper`, `handle_junior_call`,
 Names: the `watch` call, the constants `PR_WAIT` and `PR_WAIT_TIMEOUT`, `handle_watch_call`, and
 the self-test names `HELPER_TEST_PR_WAIT`, `FAKE_WATCH`, `set_watches` and `watches` are
 provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
+Names: the self-test names `call_in_thread` and `wait_reviews`, and the fake review plan field
+`gate`, are provisional, minted 2027-01-02 (UTC) by lane/1190-helper-selftest-case-3.
 """
 
 import contextlib
@@ -251,6 +253,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2451,6 +2454,13 @@ try:
 except (OSError, ValueError):
     plans = [{}]
 plan = plans[min(count, len(plans) - 1)] if plans else {}
+gate = plan.get('gate')
+if gate:
+    gate_deadline = time.monotonic() + 120
+    gate_folder = os.path.dirname(gate) or '.'
+    while (not os.path.exists(gate) and os.path.isdir(gate_folder)
+           and time.monotonic() < gate_deadline):
+        time.sleep(0.02)
 if plan.get('sleep'):
     time.sleep(float(plan['sleep']))
 if plan.get('out'):
@@ -2655,6 +2665,15 @@ class World:
         except FileNotFoundError:
             return []
 
+    def wait_reviews(self, count=1, timeout=20):
+        """Wait until the fake review has logged `count` calls, and return the log."""
+        deadline = time.monotonic() + timeout
+        reviews = self.reviews()
+        while len(reviews) < count and time.monotonic() < deadline:
+            time.sleep(0.02)
+            reviews = self.reviews()
+        return reviews
+
     def set_juniors(self, plans):
         with open(self.junior_plan, 'w', encoding='utf-8') as f:
             json.dump(plans, f)
@@ -2754,10 +2773,12 @@ class World:
                 env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
                 code_timeout=20, kind='plan', pull_request='o/r#1', text=None,
                 wait_kind='architect', issue='o/r#1', target=None, date=None, reason=None,
-                item='o/r#1', release=False):
+                item='o/r#1', release=False, paths=None):
         number = next(self.counter)
         prefix = os.path.join(self.home, f'call-{number}')
         out_path, err_path = prefix + '.out', prefix + '.err'
+        if paths is not None:
+            paths['err'] = err_path
         code_path, start_path = prefix + '.code', prefix + '.start'
         self.start_files.append(start_path)
         harness = self.scripts['harness']
@@ -2830,6 +2851,19 @@ class World:
 
     def call(self, **options):
         return self._launch(**options)
+
+    def call_in_thread(self, **options):
+        """Start a call in a background thread; return the thread, its result box and its path
+        box."""
+        result = {}
+        paths = {}
+
+        def run():
+            result['call'] = self._launch(paths=paths, **options)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread, result, paths
 
     def raw(self, data, timeout=5):
         number = next(self.counter)
@@ -3119,16 +3153,30 @@ def selftest():
             try:
                 world.hold_lock()
                 world.write_state()
-                world.set_reviews([{'sleep': 2.0, 'out': 'running out\n', 'code': 3}])
+                gate = os.path.join(world.home, 'review-gate')
+                world.set_reviews([{'gate': gate, 'out': 'running out\n', 'code': 3}])
                 world.start_server()
                 first = world.call(call_seconds='0.4')
+                started = world.wait_reviews(1, 20)
                 world.set_gh(headRefOid='b' * 40)
-                second = world.call(call_seconds='3.0')
+                thread, result, paths = world.call_in_thread(call_seconds='10.0')
+                deadline = time.monotonic() + 20
+                warning = ''
+                while time.monotonic() < deadline:
+                    err_path = paths.get('err')
+                    warning = world._read(err_path) if err_path else ''
+                    if 'this review began at' in warning:
+                        break
+                    time.sleep(0.02)
+                with open(gate, 'w', encoding='utf-8'):
+                    pass
+                thread.join(timeout=20)
+                second = result.get('call')
                 check(failures, 'helper 3 a running review answers after a change, and says so',
-                      (first[0], second, len(world.reviews())),
-                      (76, (3, 'running out\n',
-                            f'helper: this review began at {"a" * 40}, before the last change\n'),
-                       1))
+                      (first[0], len(started), second, len(world.reviews())),
+                      (76, 1, (3, 'running out\n',
+                               f'helper: this review began at {"a" * 40}, '
+                               'before the last change\n'), 1))
             finally:
                 world.close()
 
