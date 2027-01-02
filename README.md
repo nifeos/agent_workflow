@@ -1821,11 +1821,11 @@ for each label, and applies each trusted ruling on the repositories that have on
 `needs-architect` and gains `architect-ruled`, or loses the `needs-owner` hold that its ruling
 answers; the pass line notes `rulings <n> applied` when any changed, and a failed or timed-out run
 notes `rulings-unread` with the exit status or timeout. A dry run runs nothing. In one measured
-pass with 8 open items carrying either label and a `Ruling` mention in their comments and no
-pending ruling, the job made 28 `gh` calls: two searches (one per label, with pull requests),
-two member-list reads, and for each of the 8 items one read of its events, one of its comments and
-one GraphQL edit check; each pending ruling adds the reads of `apply`. It reads no repository
-without either label. The names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the note
+pass with 35 open items carrying either label and two pending rulings, the job made 117 `gh`
+calls: two searches (one per label, with pull requests), two member-list reads, 37 reads of
+events, 37 of comments, 37 GraphQL edit checks and two item reads. It reads every open item
+carrying either label because a trusted ruling can arrive at any time; no repository without
+either label is read. The names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the note
 `rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC) in
 nifeos/agent_workflow#821.
 
@@ -1914,8 +1914,8 @@ pays for both queries of that batch. The login query costs 4 GraphQL points on a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
 GraphQL points. The ruling job makes two `gh search issues` reads for `needs-architect` and
-`needs-owner`, plus the reads of the open items carrying either label whose comments mention
-`Ruling`: 28 `gh` calls in one measured pass with 8 such items. Once a UTC day, when due, a pass
+`needs-owner`, plus the reads of every open item carrying either label: 117 `gh` calls in one
+measured pass with 35 such items and two pending rulings. Once a UTC day, when due, a pass
 also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A red
 repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author

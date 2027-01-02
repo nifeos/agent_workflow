@@ -23,10 +23,10 @@ newer than its newest `needs-architect` label event, or, for a `needs-owner` ite
 newest trusted `Ask:` and its newest `needs-owner` label event. It changes nothing.
 
 `apply-pending` finds the open issues and pull requests carrying `needs-architect` or
-`needs-owner` whose comments mention `Ruling`, across the trusted organizations, with one
-`gh search issues` for each label, and applies each item with a trusted ruling, printing the lines
-of `apply` and a last line `rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`).
-A failed search or read exits 1 and leaves the item's label as it was.
+`needs-owner` across the trusted organizations with one `gh search issues` for each label, and
+applies each item with a trusted ruling, printing the lines of `apply` and a last line
+`rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`). A failed search or read exits
+1 and leaves the item's label as it was.
 
 `apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect or
 needs-owner` and returns 0 when the item carries neither label; it prints
@@ -934,8 +934,7 @@ def apply_pending(settings, dry_run=False):
     items = {}
     for label in (LABEL, OWNER_HOLD):
         out = gh('search', 'issues', *owners, '--label', label, '--state', 'open',
-                 '--include-prs', '--limit', '200', '--json', 'number,repository,labels',
-                 'Ruling in:comments')
+                 '--include-prs', '--limit', '200', '--json', 'number,repository,labels')
         try:
             listed = json.loads(out or '[]')
         except (ValueError, TypeError):
