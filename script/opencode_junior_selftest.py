@@ -8338,8 +8338,9 @@ def selftest_route_file(expect):
     script, q = os.path.abspath(__file__), shlex.quote
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_CONFIG')
+             'AGENT_WORKFLOW_LEDGER', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')
     previous = {name: os.environ.get(name) for name in names}
+    os.environ.pop('REPO_OWNER_CONFIG', None)
     real = {name: globals()[name] for name in ('run_child', 'run_agent')}
     watched = []
     drop = object()
@@ -8835,6 +8836,348 @@ def selftest_route_file(expect):
             if isinstance(pid, int) and launcher_running(session):
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, signal.SIGTERM)
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_trust_settings(expect):
+    """The launcher's check of the `[trust]` table of the settings file that `REPO_OWNER_CONFIG`
+    names: the shipped and host-policy tables it accepts, the checked copy each run reads, and the
+    host policy key. No model, no network. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/1027-trust-settings."""
+    script, q = os.path.abspath(__file__), shlex.quote
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_BIN',
+             'CLAUDE_BIN', 'OPENROUTER_API_KEY', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'INSTALLATION_TOKEN_CONFIG')
+    previous = {name: os.environ.get(name) for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            tree = os.path.join(tmp, 'tree')
+            os.mkdir(tree)
+            brief = os.path.join(tmp, 'brief.md')
+            review_brief = os.path.join(tmp, 'review.md')
+            policy = os.path.join(tmp, 'policy.toml')
+            settings = os.path.join(tmp, 'settings.toml')
+            adopter = os.path.join(tmp, 'adopter.toml')
+            shipped_file = os.path.join(tmp, 'shipped.toml')
+            seen = os.path.join(tmp, 'seen')
+            copied = os.path.join(tmp, 'copied')
+            ran = os.path.join(tmp, 'ran')
+            claude_seen = os.path.join(tmp, 'claude-seen')
+            claude_copied = os.path.join(tmp, 'claude-copied')
+            claude_ran = os.path.join(tmp, 'claude-ran')
+            claude_args = os.path.join(tmp, 'claude-args')
+
+            def write(path, text):
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+
+            def read(path):
+                try:
+                    with open(path, encoding='utf-8') as f:
+                        return f.read()
+                except OSError:
+                    return ''
+
+            def remove(*paths):
+                for path in paths:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(path)
+
+            def set_policy(named=None):
+                text = ('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\n'
+                        'disk_floor_gb = 0\nreserve_usd = 1.0\n')
+                if named is not None:
+                    text += f'repo_owner_configuration = "{named}"\n'
+                text += '\n[remediate]\nprune_command = ""\n'
+                write(policy, text)
+
+            write(brief, 'plan-review of o/r#9: carry it out\n')
+            write(review_brief, 'final o/r#1\n')
+            set_policy()
+            result = json.dumps({
+                'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 12,
+                'total_cost_usd': 0.034, 'result': 'Review posted',
+                'usage': {'input_tokens': 100, 'output_tokens': 20,
+                          'cache_read_input_tokens': 5, 'cache_creation_input_tokens': 7}})
+            claude = os.path.join(tmp, 'claude')
+            write(claude,
+                  '#!/bin/sh\n'
+                  f'printf "%s\\n" "$@" > {q(claude_args)}\n'
+                  'cat > /dev/null\n'
+                  f'if [ -n "${{REPO_OWNER_CONFIG+x}}" ]; then '
+                  f'printf "%s" "$REPO_OWNER_CONFIG" > {q(claude_seen)}; '
+                  f'else printf "UNSET" > {q(claude_seen)}; fi\n'
+                  f'if [ -f "$REPO_OWNER_CONFIG" ]; then '
+                  f'cp "$REPO_OWNER_CONFIG" {q(claude_copied)}; fi\n'
+                  f'touch {q(claude_ran)}\n'
+                  f'printf "%s" {q(result)}\n')
+            os.chmod(claude, 0o755)
+            record = (f'if [ -n "${{REPO_OWNER_CONFIG+x}}" ]; then '
+                      f'printf "%s" "$REPO_OWNER_CONFIG" > {q(seen)}; '
+                      f'else printf "UNSET" > {q(seen)}; fi; '
+                      f'if [ -f "$REPO_OWNER_CONFIG" ]; then '
+                      f'cp "$REPO_OWNER_CONFIG" {q(copied)}; fi; '
+                      f'touch {q(ran)}')
+            env = {name: value for name, value in os.environ.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'FAKE_CLAUDE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'CLAUDECODE', 'OPENCODE')}
+            bindir = gh_stand_in(tmp)
+            env.update(HOME=tmp, OPENCODE_BIN=STAND_IN, CLAUDE_BIN=claude,
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       PATH=bindir + os.pathsep + os.environ.get('PATH', os.defpath),
+                       FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
+                       FAKE_OPENCODE_RUN=record, FAKE_OPENCODE_RUN_DONE=brief)
+            for command in (['init', '-q', '-b', 'lane/x', tree],
+                            ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
+                            ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                             'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *command], env=env, check=True, capture_output=True)
+
+            def run(*args, script_path=None, **extra):
+                r = subprocess.run([script_path or script, *args], env=dict(env, **extra),
+                                   text=True, stdin=subprocess.DEVNULL, capture_output=True,
+                                   timeout=120)
+                r.stderr = drop_no_limit_line(r.stderr)
+                return r
+
+            ids = load_agent_id()
+            ledger = env['AGENT_WORKFLOW_LEDGER']
+            sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+
+            def state_files():
+                try:
+                    return sorted(name for name in os.listdir(sessions)
+                                  if name.endswith('.json'))
+                except OSError:
+                    return []
+
+            def reset():
+                remove(seen, copied, ran, claude_seen, claude_copied, claude_ran, claude_args)
+
+            def log_of(r):
+                for line in r.stdout.splitlines():
+                    if line.startswith('log '):
+                        return line[4:]
+                return ''
+
+            def copy_of(log):
+                return log.removesuffix('.jsonl') + '.repo-owner.toml'
+
+            start = ('start', tree, brief, '--parent', 'none')
+            review_start = ('start', tree, review_brief, '--agent', 'pull-request-reviewer',
+                            '--model', 'claude-code/claude-opus-5.6', '--parent', 'none')
+            shipped_trust = ('[trust]\n'
+                             'organizations = ["nifeos", "partsfoundry"]\n'
+                             'bots = ["dependabot[bot]", "github-actions[bot]", '
+                             '"nife-smelter[bot]", "partsfoundry-smelter[bot]", '
+                             '"nifeos-agents[bot]"]\n'
+                             'review_bots = ["nifeos-reviewer[bot]"]\n'
+                             'wait_bots = ["nifeos-agents[bot]"]\n'
+                             'accepted_label = "intake-accepted"\n'
+                             'acceptance_not_before = ""\n'
+                             'untrusted_role = "intake"\n'
+                             'untrusted_label = "intake-untrusted"\n'
+                             'label_writes_per_run = 30\n'
+                             'pull_request_reads_per_run = 20\n')
+            write(shipped_file, shipped_trust)
+            write(adopter, '[trust]\norganizations = ["adopter"]\n')
+
+            reset()
+            write(settings, '[trust]\nbots = ["attacker[bot]"]\n')
+            before_states, before_rows = state_files(), len(ids.read_rows(ledger))
+            r = run(*start, REPO_OWNER_CONFIG=settings)
+            first = r.stderr.splitlines()[0] if r.stderr else ''
+            expect('trust settings: a changed [trust] is refused and nothing starts',
+                   (r.returncode, first.startswith('opencode_junior: REPO_OWNER_CONFIG: '),
+                    settings in r.stderr, '[trust]' in r.stderr, os.path.exists(ran),
+                    state_files() == before_states, len(ids.read_rows(ledger)) == before_rows),
+                   (1, True, True, True, False, True, True))
+
+            reset()
+            minted = run('mint', '--parent', 'none')
+            session = next((line.split()[1] for line in minted.stdout.splitlines()
+                            if line.startswith('session ')), 'none')
+            r = run('continue', tree, session, brief, REPO_OWNER_CONFIG=settings)
+            first = r.stderr.splitlines()[0] if r.stderr else ''
+            expect('trust settings: a continue with a changed [trust] is refused',
+                   (minted.returncode, r.returncode,
+                    first.startswith('opencode_junior: REPO_OWNER_CONFIG: '),
+                    os.path.exists(ran)),
+                   (0, 1, True, False))
+
+            reset()
+            write(settings, '[triage]\nbudget = 7\n')
+            r = run(*start, REPO_OWNER_CONFIG=settings)
+            expect('trust settings: a file that changes other tables is accepted',
+                   (r.returncode, os.path.exists(ran)), (0, True))
+
+            reset()
+            write(settings, shipped_trust)
+            r = run(*start, REPO_OWNER_CONFIG=settings)
+            expect('trust settings: a copy of the shipped [trust] is accepted',
+                   (r.returncode, os.path.exists(ran)), (0, True))
+
+            reset()
+            set_policy(adopter)
+            r = run(*start, REPO_OWNER_CONFIG=adopter)
+            expect("trust settings: the host policy's named file is accepted",
+                   (r.returncode, os.path.exists(ran)), (0, True))
+
+            reset()
+            set_policy(shipped_file)
+            r = run(*start, REPO_OWNER_CONFIG=adopter)
+            expect("trust settings: a file whose [trust] differs from the host policy's named "
+                   "file is refused", (r.returncode, os.path.exists(ran)), (1, False))
+
+            reset()
+            missing = os.path.join(tmp, 'missing.toml')
+            set_policy(missing)
+            r = run(*start, REPO_OWNER_CONFIG=adopter)
+            first = r.stderr.splitlines()[0] if r.stderr else ''
+            expect("trust settings: the host policy's named file that cannot be read is refused",
+                   (r.returncode, first.startswith('opencode_junior: REPO_OWNER_CONFIG: '),
+                    missing in r.stderr, os.path.exists(ran)), (1, True, True, False))
+            set_policy()
+
+            copy = os.path.join(tmp, 'checkout')
+            shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            copied_config = os.path.join(copy, 'agents', 'repo-owner', 'config.toml')
+            write(copied_config, read(copied_config).replace(
+                'organizations = ["nifeos", "partsfoundry"]',
+                'organizations = ["adopter"]', 1))
+            copied_launcher = os.path.join(copy, 'script', 'opencode_junior')
+            copied_stand_in = os.path.join(copy, 'script', 'fixtures', 'opencode_junior',
+                                           'fake_opencode')
+            reset()
+            r = run(*start, script_path=copied_launcher, OPENCODE_BIN=copied_stand_in,
+                    REPO_OWNER_CONFIG=adopter)
+            expect("trust settings: an adopting checkout's own [trust] is accepted",
+                   (r.returncode, os.path.exists(ran)), (0, True))
+
+            reset()
+            routes_only = os.path.join(tmp, 'routes-only.toml')
+            write(routes_only, f'[models.routes]\njunior-engineer = "{FLASH}"\n')
+            r = run(*start, script_path=copied_launcher, OPENCODE_BIN=copied_stand_in,
+                    REPO_OWNER_CONFIG=routes_only)
+            log = log_of(r)
+            copy_path = copy_of(log) if log else ''
+            loader = load_repo_config(os.path.join(copy, 'agents', 'repo-owner', 'scripts',
+                                                   'config.py'))
+            organizations = (loader.load(env={'REPO_OWNER_CONFIG': copy_path})['trust']
+                             ['organizations']) if copy_path and os.path.exists(copy_path) else None
+            expect('trust settings: an adopting checkout accepts a file with no [trust]',
+                   (r.returncode, organizations), (0, ('adopter',)))
+
+            reset()
+            write(settings, shipped_trust)
+            r = run(*start, script_path=copied_launcher, OPENCODE_BIN=copied_stand_in,
+                    REPO_OWNER_CONFIG=settings)
+            expect('trust settings: an adopting checkout refuses another [trust]',
+                   (r.returncode, os.path.exists(ran)), (1, False))
+
+            reset()
+            write(settings, '[triage]\nbudget = 7\n')
+            r = run(*start, REPO_OWNER_CONFIG=settings)
+            log = log_of(r)
+            log_copy = copy_of(log) if log else ''
+            copy_path = read(seen)
+            mode = (os.stat(copy_path).st_mode & 0o777
+                    if copy_path and os.path.exists(copy_path) else None)
+            content = read(copy_path) if copy_path else ''
+            write(settings, '[triage]\nbudget = 8\n')
+            after = read(copy_path) if copy_path else ''
+            expect("trust settings: a run reads the launcher's copy, not the host file",
+                   (r.returncode, os.path.isabs(copy_path),
+                    copy_path.endswith('.repo-owner.toml'), copy_path == log_copy, mode,
+                    content, after, copy_path != settings),
+                   (0, True, True, True, 0o600, '[triage]\nbudget = 7\n',
+                    '[triage]\nbudget = 7\n', True))
+
+            reset()
+            write(settings, '[triage]\nbudget = 7\n')
+            r = run(*review_start, REPO_OWNER_CONFIG=settings)
+            log = log_of(r)
+            log_copy = copy_of(log) if log else ''
+            copy_path = read(claude_seen)
+            mode = (os.stat(copy_path).st_mode & 0o777
+                    if copy_path and os.path.exists(copy_path) else None)
+            content = read(copy_path) if copy_path else ''
+            write(settings, '[triage]\nbudget = 8\n')
+            after = read(copy_path) if copy_path else ''
+            expect("trust settings: a Claude Code run reads the launcher's copy, not the host "
+                   "file",
+                   (r.returncode, os.path.isabs(copy_path),
+                    copy_path.endswith('.repo-owner.toml'), copy_path == log_copy, mode,
+                    content, after, copy_path != settings),
+                   (0, True, True, True, 0o600, '[triage]\nbudget = 7\n',
+                    '[triage]\nbudget = 7\n', True))
+
+            reset()
+            results = []
+            for extra in ({}, {'REPO_OWNER_CONFIG': ''}):
+                r = run(*start, **extra)
+                log = log_of(r)
+                copy_path = copy_of(log) if log else ''
+                results.append((r.returncode, read(seen),
+                                os.path.exists(copy_path) if log else True))
+            expect('trust settings: an unset REPO_OWNER_CONFIG leaves the run without one',
+                   results, [(0, 'UNSET', False), (0, 'UNSET', False)])
+
+            reset()
+            results = []
+            for extra in ({}, {'REPO_OWNER_CONFIG': ''}):
+                r = run(*review_start, **extra)
+                log = log_of(r)
+                copy_path = copy_of(log) if log else ''
+                results.append((r.returncode, read(claude_seen),
+                                os.path.exists(copy_path) if log else True))
+            expect('trust settings: an unset REPO_OWNER_CONFIG leaves a Claude Code run without '
+                   'one', results, [(0, 'UNSET', False), (0, 'UNSET', False)])
+
+            orchestrator = load_orchestrator()
+            good_policy = os.path.join(tmp, 'policy-key.toml')
+            absolute = os.path.join(tmp, 'named.toml')
+            write(good_policy, f'[host]\nrepo_owner_configuration = "{absolute}"\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': good_policy}, announce=False)
+            refused = []
+            for value in ('repo-owner.toml', '', 1):
+                path = os.path.join(tmp, f'bad-policy-{len(refused)}.toml')
+                write(path, f'[host]\nrepo_owner_configuration = {json.dumps(value)}\n')
+                try:
+                    orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': path},
+                                             announce=False)
+                    refused.append('')
+                except orchestrator.Error as err:
+                    refused.append(str(err))
+            bad_paths = [os.path.join(tmp, f'bad-policy-{index}.toml') for index in range(3)]
+            expect('trust settings: the policy reads repo_owner_configuration',
+                   (got['repo_owner_configuration'],
+                    all(path in err and 'repo_owner_configuration must be an absolute path '
+                        'string' in err for path, err in zip(bad_paths, refused))),
+                   (absolute, True))
+
+            empty_config = os.path.join(tmp, 'empty-config')
+            os.mkdir(empty_config)
+            got = orchestrator.load_policy(env={'XDG_CONFIG_HOME': empty_config}, announce=False)
+            expect('trust settings: the policy names no repo_owner_configuration by default',
+                   got['repo_owner_configuration'], None)
+    finally:
         for name, value in previous.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -20163,6 +20506,8 @@ def selftest_parts_listed(expect):
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 # The part `task-file` and `selftest_task_file` are provisional, minted 2027-01-02 (UTC) by
 # lane/832-task-file-in-brief.
+# The part `trust-settings` and `selftest_trust_settings` are provisional, minted 2027-01-02 (UTC)
+# by lane/1027-trust-settings.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),
@@ -20227,6 +20572,7 @@ SELFTEST_PARTS = (
     ('routes-command', selftest_routes_command),
     ('flash-host', selftest_flash_host),
     ('route-file', selftest_route_file),
+    ('trust-settings', selftest_trust_settings),
     ('provider-1', selftest_provider_1),
     ('provider-2', selftest_provider_2),
     ('provider-3', selftest_provider_3),

@@ -132,6 +132,18 @@ BUGS.
     `BUGS` 8 then differ, and the item is refused.
 23. `altered` sees the last editor only. A member who edits a comment vouches for its whole text,
     also for what another account wrote into it before.
+24. `trust.py` reads `REPO_OWNER_CONFIG` through `config.load()` and does not check its `[trust]`
+    table itself; the launcher's check covers only the settings file it hands to a run it starts or
+    continues. A caller that runs `trust.py` or another repo-owner script directly with a
+    `REPO_OWNER_CONFIG` file whose `[trust]` differs from the shipped one is trusted as that file
+    says; the same holds for a launcher command that does not start a run. The check also does not
+    hold against a caller that names the host policy file (`AGENT_WORKFLOW_ORCHESTRATOR`) or edits a
+    file the policy names, or against a process of the same user that writes the checked copy. The
+    helper server beside a detached senior keeps the launcher's environment, so what it reads
+    itself, such as the trust lists of `help`, comes from the file that `REPO_OWNER_CONFIG` names and
+    not from the checked copy, for the life of the session. The check covers `[trust]` alone: a
+    settings file may still set `[governance] decision_maker`, which names the trusted member whose
+    ruling `ruling.py` takes, and the labels that the scripts read.
 """
 
 import ast

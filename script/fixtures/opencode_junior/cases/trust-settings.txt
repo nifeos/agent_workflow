@@ -1,0 +1,16 @@
+trust settings: a changed [trust] is refused and nothing starts
+trust settings: a continue with a changed [trust] is refused
+trust settings: a file that changes other tables is accepted
+trust settings: a copy of the shipped [trust] is accepted
+trust settings: the host policy's named file is accepted
+trust settings: a file whose [trust] differs from the host policy's named file is refused
+trust settings: the host policy's named file that cannot be read is refused
+trust settings: an adopting checkout's own [trust] is accepted
+trust settings: an adopting checkout accepts a file with no [trust]
+trust settings: an adopting checkout refuses another [trust]
+trust settings: a run reads the launcher's copy, not the host file
+trust settings: a Claude Code run reads the launcher's copy, not the host file
+trust settings: an unset REPO_OWNER_CONFIG leaves the run without one
+trust settings: an unset REPO_OWNER_CONFIG leaves a Claude Code run without one
+trust settings: the policy reads repo_owner_configuration
+trust settings: the policy names no repo_owner_configuration by default

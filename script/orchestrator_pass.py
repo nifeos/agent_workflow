@@ -1960,9 +1960,10 @@ def classify(message, record):
     A waiting message whose reason is a provider hold (`provider_waiting`) is `host-refused`.
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued entry stops it (`behind-queue`), a pause ends it
-    (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
-    refusal, or a hold on the provider unless no role runs on `vercel/` (THE HAND-OFFS), stops it
-    and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
+    (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `) or
+    settings file (`REPO_OWNER_CONFIG: `) refusal, or a hold on the provider unless no role runs on
+    `vercel/` (THE HAND-OFFS), stops it and rests nothing (`host-refused`), a senior that runs
+    (`senior-runs`) and a
     record already taken (`taken`) wait, a pull request that is closed, merged or owned by another
     is `withdrawn`, one that does not exist is `set-aside`, since the launcher keeps the record
     where no pass starts it, and anything else is `failed`.
@@ -1991,7 +1992,7 @@ def classify(message, record):
                       f'aside: .*'),
         ('host-refused', r'gh timed out after .*|gh cannot run: .*|error connecting to .*|'
                          f'{pull_request}: gh gave no state and body|.*rate limit.*|'
-                         r'opencode not found|OPENCODE_CONFIG: .*'),
+                         r'opencode not found|OPENCODE_CONFIG: .*|REPO_OWNER_CONFIG: .*'),
     )
     for reason, form in table:
         if re.fullmatch(form, message):
@@ -8871,6 +8872,9 @@ def selftest(junior, module, chosen_part):
                               'opencode not found'))
                 host_refused('pass bad route file rests nothing',
                              ('OPENCODE_CONFIG: agents.junior-engineer.color is not allowed',))
+                host_refused('pass bad settings file rests nothing',
+                             ('REPO_OWNER_CONFIG: /a/repo-owner.toml: its [trust] table is not the '
+                              'shipped one',))
                 host_refused('pass github failed midway rests nothing',
                              ('gh timed out after 60 s', 'gh cannot run: no such file',
                               'error connecting to api.github.com', 'o/r#3: gh gave no state and body',

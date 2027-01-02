@@ -529,6 +529,14 @@ snapshot = "<the snapshot that the gateway serves, such as 1214, or none>"
 Every other setting follows the checkout. Never copy the shipped file: a copy keeps old `[trust]`
 settings when main changes them.
 
+A repository that adopts the scripts sets its own `[trust]` in its own
+`agents/repo-owner/config.toml`, and `repo-owner.toml` needs no `[trust]`. A host that needs another
+table writes it in the file that `REPO_OWNER_CONFIG` names, and also names a file with the same
+table, which may be that same file, in `[host] repo_owner_configuration` of its policy. The policy
+key alone changes no run: it only permits the table. `script/opencode_junior routes` reports such a
+file's `[trust]` section and exits 1; that one line is expected there. The docstring of
+`script/opencode_junior` gives the rule.
+
 `environment`, plain `NAME=value` lines with no quotes, no `~` and no variable:
 
 ```
