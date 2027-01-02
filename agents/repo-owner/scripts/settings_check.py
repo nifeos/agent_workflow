@@ -27,7 +27,10 @@ options `--no-lease` and `--checkout` of `label_repair.py`.
 BUGS. A script that fails after a repair and before the state write loses that repair's record,
 and a repair that fails partway records none. A repository whose clone fails is unread for that
 run and the clone is not retried. A label difference never files a `Settings request:` issue and
-never takes a lease.
+never takes a lease. A repository that keeps a second package outside its root `[workspace]
+members` gets no `--member`, so `check-settings` reports its live `check-<m>` required checks as
+missing or extra; such a reading is unread with message `member jobs without --member` and opens
+no request, because applying it would remove correct required checks.
 """
 
 import argparse
@@ -54,6 +57,9 @@ LABEL_REPAIR = os.path.join(HERE, 'label_repair.py')
 SOURCE_URL = 'https://github.com/partsfoundry/crate-workflows.git'
 PIN = re.compile(r'partsfoundry/crate-workflows/\.github/workflows/weekly\.yml@'
                  r'([0-9a-fA-F]{40})')
+MEMBER_JOBS = re.compile(
+    r"required check '([^'/]+) / [^']+': no job in the most recent run of workflow "
+    r"'[^']*' reports it; that run reports \1-[^ ]+ / ")
 LABEL_ENTRY = re.compile(
     r'(.+?) \((?:created ([0-9A-Fa-f]{6})|(?:[0-9A-Fa-f]{6}|unknown) to '
     r'([0-9A-Fa-f]{6})|description)\)(?:, |$)')
@@ -124,7 +130,7 @@ def active_repositories():
     return sorted(names)
 
 
-def parse_check(code, stdout, stderr):
+def parse_check(code, stdout, stderr, members=False):
     profile = None
     for line in stdout.splitlines():
         if line.startswith('profile: '):
@@ -139,6 +145,9 @@ def parse_check(code, stdout, stderr):
         lines = [line[4:] for line in stdout.splitlines() if line.startswith('  - ')]
         if not lines:
             reading['unread'] = 'unparsed output'
+            return reading
+        if not members and any(MEMBER_JOBS.search(line) for line in lines):
+            reading['unread'] = 'member jobs without --member'
             return reading
         differences, unread = [], None
         for line in lines:
@@ -184,7 +193,8 @@ def run_check(checkout, repo, members):
         return {'code': None, 'profile': None, 'differences': [],
                 'unread': message_of(str(err)) or 'not started', 'not_judged': False,
                 'stdout': '', 'stderr': ''}
-    return parse_check(result.returncode, result.stdout or '', result.stderr or '')
+    return parse_check(result.returncode, result.stdout or '', result.stderr or '',
+                       bool(members))
 
 
 def parse_label_entries(text):
@@ -275,18 +285,6 @@ def labels_reading(repo, main_checkout, main_error, dry_run, previous_repairs):
                 repairs[entry['name']] = {'color': entry['color'], 'at': today}
         print(f'label repair {repo}: {repaired_text}')
         return {'code': 0, 'state': f'repaired: {repaired_text}', 'repairs': repairs}
-    match = re.fullmatch(r'labels repaired \S+: (.*)', last)
-    if match:
-        entries_text = match.group(1)
-        parsed = parse_label_entries(entries_text)
-        if parsed is None:
-            return {'code': code, 'state': 'unread (unknown answer)', 'repairs': repairs}
-        today = now().strftime('%Y-%m-%d')
-        for entry in parsed:
-            if entry['color'] is not None:
-                repairs[entry['name']] = {'color': entry['color'], 'at': today}
-        print(f'label repair {repo}: {entries_text}')
-        return {'code': 0, 'state': f'repaired: {entries_text}', 'repairs': repairs}
     return {'code': code, 'state': 'unread (unknown answer)', 'repairs': repairs}
 
 
@@ -1314,6 +1312,25 @@ def selftest():
                ('unread (repair: 1)', 1,
                 {'old': {'color': keep_b, 'at': '2027-01-01'}}))
 
+        # a dry-run answer starting labels repaired is unknown and changes no repairs
+        world = World()
+        world.label_dry['nifeos/r'] = 'labels repaired 2027-01-02T12:00Z: x (created 111111)\n'
+        state_path = os.path.join(tmp, 'labels-dry-repaired.json')
+        write_initial(state_path, {
+            'at': '2027-01-02T10:00:00Z', 'code': 0, 'action': 'started', 'summary': None,
+            'done': False, 'repositories': {'nifeos/r': {
+                'weekly': 'none', 'settings': {'request': None, 'pinned_digest': None},
+                'labels': {'code': 0, 'state': 'clean',
+                           'repairs': {'old': {'color': keep_b, 'at': '2027-01-01'}}}}}})
+        result = run_world(world, state_path)
+        state = read_state(state_path)
+        labels = state['repositories']['nifeos/r']['labels']
+        expect('a dry run answering labels repaired is unknown and changes no repairs',
+               (labels['state'], labels['code'], labels['repairs'], len(world.label_calls),
+                'label repair nifeos/r' in result['out']),
+               ('unread (unknown answer)', 0,
+                {'old': {'color': keep_b, 'at': '2027-01-01'}}, 1, False))
+
         # 8. workspace members and a glob
         world = World()
         world.cargo['nifeos/r'] = (
@@ -1545,6 +1562,61 @@ def selftest():
                 'named nifeos/b#2', True, '2027-01-02T10:00:00Z',
                 {'keep': {'color': keep_a, 'at': '2027-01-01'}},
                 {'keepb': {'color': keep_b, 'at': '2027-01-01'}}, True))
+
+        # 16. per-member jobs without --member are unread and open nothing
+        member_line = ("required check 'check / fmt': no job in the most recent run of workflow "
+                       "'ci.yml' reports it; that run reports check-linux / fmt")
+        member_out = (f'profile: published-crate\ncheck-settings: 1 difference(s):\n'
+                      f'  - {member_line}\n')
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.checks[('nifeos/r', pin)] = (1, member_out, '')
+        state_path = os.path.join(tmp, 'member-jobs.json')
+        write_initial(state_path, {
+            'at': '2027-01-02T10:00:00Z', 'code': 0, 'action': 'started', 'summary': None,
+            'done': False, 'repositories': {'nifeos/r': {
+                'weekly': f'pin {pin}',
+                'settings': {'request': 'named nifeos/r#5', 'pinned_digest': 'old'},
+                'labels': {'code': 0, 'state': 'clean', 'repairs': {}}}}})
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('per-member jobs without --member are unread and open nothing',
+               (result['code'], settings['unread'], settings['differences'],
+                settings['request'], settings['pinned_digest'], world.writes,
+                [call[1] for call in world.check_calls]),
+               (0, 'member jobs without --member', [], 'named nifeos/r#5', 'old', [], [pin]))
+
+        # the same line with --member passed is an ordinary difference
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.cargo['nifeos/r'] = '[workspace]\nmembers = ["pkg_a", "pkg_b"]\n'
+        world.checks[('nifeos/r', pin)] = (1, member_out, '')
+        world.checks[('nifeos/r', main_sha)] = (1, member_out, '')
+        state_path = os.path.join(tmp, 'member-jobs-member.json')
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('per-member jobs line with --member is an ordinary difference',
+               (settings['unread'], settings['differences'], settings['request'],
+                len([write for write in world.writes if write[0] == 'create']),
+                all('--member' in call[2] for call in world.check_calls)),
+               (None, [member_line], 'opened nifeos/r#7', 1, True))
+
+        # a report naming other jobs is an ordinary difference
+        other_line = ("required check 'check / fmt': no job in the most recent run of workflow "
+                      "'ci.yml' reports it; that run reports other-linux / fmt")
+        other_out = (f'profile: published-crate\ncheck-settings: 1 difference(s):\n'
+                     f'  - {other_line}\n')
+        world = World()
+        world.weekly['nifeos/r'] = weekly_pin
+        world.checks[('nifeos/r', pin)] = (1, other_out, '')
+        world.checks[('nifeos/r', main_sha)] = (1, other_out, '')
+        state_path = os.path.join(tmp, 'member-jobs-other.json')
+        result = run_world(world, state_path)
+        settings = read_state(state_path)['repositories']['nifeos/r']['settings']
+        expect('a report naming other jobs is an ordinary difference',
+               (settings['unread'], settings['differences'], settings['request'],
+                len([write for write in world.writes if write[0] == 'create'])),
+               (None, [other_line], 'opened nifeos/r#7', 1))
 
         # a failed clone is not retried in the same run
         world = World()
