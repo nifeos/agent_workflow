@@ -1,0 +1,32 @@
+task-file senior issue start
+task-file senior new lane
+task-file senior junior done
+task-file senior junior stopped
+task-file senior junior failed
+task-file senior junior refused
+task-file senior plan review landed
+task-file senior final review landed
+task-file senior watch run check-failed
+task-file senior watch run behind
+task-file senior watch run dirty
+task-file senior watch run queue-unmergeable
+task-file senior watch run ejected
+task-file senior watch run threads-open
+task-file senior no task file idle-lane
+task-file senior no task file lost-session
+task-file senior no task file wait-ended
+task-file senior sonnet fallback
+task-file lane no task file names the lane core
+task-file lane start names the senior task file
+task-file reviewer plan review
+task-file reviewer final review
+task-file reviewer repeat review
+task-file reviewer dependency review
+task-file reviewer no task file
+task-file every task file exists
+task-file a role with no task files has no note
+task-file launcher_notes places the task note
+task-file launcher_notes without a task is unchanged
+task-file fake opencode senior watch run
+task-file fake opencode reviewer repeat review
+task-file fake opencode senior no task file
