@@ -5001,7 +5001,8 @@ def selftest():
                           'body': ask_text,
                           'author': {'login': 'calef', 'type': 'User'},
                           'createdAt': '2027-01-01T00:00:00Z'}]}},
-                          lambda login: login == 'calef'),
+                          lambda author: (isinstance(author, dict)
+                                          and author.get('login') == 'calef')),
                       True)
                 manual_slot = dict(slot, ref='o/r#7', loss='manual-1',
                                    session='ses_' + '7' * 26)
