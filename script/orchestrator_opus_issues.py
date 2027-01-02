@@ -21,8 +21,8 @@ fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`
 `HAND_OFF_MINUTES` after it was tried or refused by the proof, and is left while a senior runs or
 waits on it. An issue with
 `ISSUE_RUNS` runs since its ready label was set, none of them `launcher error`, or with
-`START_TRIES` refused starts, is held, and the pass asks on the issue and adds `needs-owner`
-(`script/orchestrator_asks.py`). Setting the ready label anew frees it.
+`START_TRIES` refused starts, is held, and the pass asks on the issue and holds it with a
+`Waits for:` line (`script/orchestrator_asks.py`). Setting the ready label anew frees it.
 
 An issue that an open pull request waits for, as `Round.waited_for` gives it, goes before every
 other new issue, after a `main-red` issue. Its start names `--waited`, uses a brief that applies the
@@ -102,7 +102,6 @@ def brief_text(issue, may_arm, waited=False):
     `waited` the issue is one that an open pull request waits for. No text of GitHub goes into
     it."""
     repository, _, number = issue.partition('#')
-    reference = f'{repository} {number}'
     security_line = (
         f'- Apply the security test in script/senior_model first. If {issue} is security work, run '
         f'`agents/repo-owner/scripts/triage.py security {repository} {number}`, say so in a '
@@ -126,10 +125,10 @@ def brief_text(issue, may_arm, waited=False):
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
         f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
         '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
-        f'comment on the issue, and end. Where it closes none, run '
-        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, link the '
-        'pull request in a comment on the issue, and end: the repository\'s owner files the issue '
-        'that is missing.',
+        f'comment on the issue, and end. Where it closes none, add the line '
+        "`Waits for: an issue for the pull request's work; the repository owner looks again after "
+        'it is filed` to the issue body, link the pull request in a comment on the issue, and end: '
+        'the repository\'s owner files the issue that is missing.',
         f"- Claim as the repository's `AGENTS.md` says, on `lane/{number}-<slug>`, in a new "
         'worktree of a clone of that repository on this host. The directory you start in is the '
         "launcher's: write nothing there.",
@@ -145,8 +144,9 @@ def brief_text(issue, may_arm, waited=False):
         'backticks on its lane line from the start, a line that closes the issue you filed, and '
         f'the line `Part of {issue}`. `hand-off` takes a junior for a pull request there only when '
         'that first owner line shows that you opened it.',
-        '- If something stops you before the draft exists, say why in a comment on the issue, run '
-        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
+        '- If something stops you before the draft exists, say why in a comment on the issue, add '
+        'the line `Waits for: a person to take the issue again; the repository owner looks again '
+        'after a person answers` to the issue body, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),
         '- Take this lane until its pull request is armed, and with a helper server until it is '
         'merged. If something stops you after the draft '

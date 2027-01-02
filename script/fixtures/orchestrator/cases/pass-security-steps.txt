@@ -7,6 +7,7 @@ idle loose worktree put back, no run
 idle owner cap
 issue ask names and causes
 issue ask text
+issue ask: body edit refused
 issue claim
 issue claim: a claim read failure settles the issue and goes on
 issue claim: another fleet's claim counts issue-claimed and starts nothing

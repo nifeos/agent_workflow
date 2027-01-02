@@ -744,7 +744,7 @@ def selftest():
             ('agents/repo-owner/scripts/triage.py set-priority nifeos/agent_workflow 931 '
              '--priority high --reason because'),
             ('python3 agents/repo-owner/scripts/triage.py hold nifeos/agent_workflow 1 '
-             '--label needs-owner'),
+             '--label needs-settings'),
             'python3 agents/repo-owner/scripts/triage.py list nifeos/agent_workflow',
         ]
         for command in allowed_shells:

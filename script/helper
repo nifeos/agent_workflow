@@ -4946,27 +4946,63 @@ def selftest():
                 check(failures, 'helper 49 a held loss waits for its retry time',
                       early, (False, False))
                 notify_calls = []
-                fail_label = [True]
+                fail_body = [True]
+                body = ''
+
+                def fake_read(_ref):
+                    return None, body, {'login': 'calef', 'is_bot': False}
 
                 def fake_gh(args):
                     notify_calls.append(list(args))
-                    if '--add-label' in args and fail_label[0]:
-                        return 'label missing'
+                    if args[:2] == ['issue', 'edit'] and fail_body[0]:
+                        return 'body missing'
                     return None
 
                 notify_slot = dict(slot, ref='o/r#6', pull_request='o/r#6',
                                    issue='o/r#6')
                 failed_note = lost.default_notify(
-                    junior, notify_slot, 3, 'body', gh=fake_gh)
+                    junior, notify_slot, 3, 'body', gh=fake_gh, read=fake_read,
+                    trusted=lambda login: login == 'calef')
                 failed_calls = list(notify_calls)
-                fail_label[0] = False
+                fail_body[0] = False
                 notify_calls.clear()
-                ok_note = lost.default_notify(junior, notify_slot, 3, 'body', gh=fake_gh)
-                check(failures, 'helper 49 the maintainer notice labels first with needs-owner',
+                ok_note = lost.default_notify(
+                    junior, notify_slot, 3, 'body', gh=fake_gh, read=fake_read,
+                    trusted=lambda login: login == 'calef')
+                check(failures, 'helper 49 the maintainer notice edits the issue body first',
                       (failed_note, len(failed_calls), '--add-label' in failed_calls[0],
-                       'needs-owner' in failed_calls[0], ok_note,
-                       [call[1] for call in notify_calls]),
-                      ('label missing', 1, True, True, None, ['edit', 'comment']))
+                       'needs-owner' in failed_calls[0],
+                       lost.LOST_WAIT_LINE in failed_calls[0][-1], ok_note,
+                       [call[1] for call in notify_calls],
+                       lost.LOST_WAIT_LINE in notify_calls[0][-1]),
+                      ('body missing', 1, False, False, True, None,
+                       ['edit', 'comment'], True))
+                untrusted_calls = []
+                untrusted_out = io.StringIO()
+
+                def untrusted_gh(args):
+                    untrusted_calls.append(list(args))
+                    return None
+
+                with contextlib.redirect_stdout(untrusted_out):
+                    untrusted_note = lost.default_notify(
+                        junior, notify_slot, 3, 'body', gh=untrusted_gh,
+                        read=fake_read, trusted=lambda login: False)
+                check(failures, 'helper 49 an untrusted author leaves the issue body alone',
+                      (untrusted_note, untrusted_out.getvalue().strip(),
+                       [call[1] for call in untrusted_calls],
+                       any('--body' in call and call[1] == 'edit' for call in untrusted_calls)),
+                      (None, 'o/r#6: body not edited: author is not trusted',
+                       ['comment'], False))
+                fallback = junior.load_sonnet_fallback()
+                ask_text = lost.notify_text(notify_slot, 3)
+                check(failures, 'helper 49 a lost pull request notify text is an Ask',
+                      fallback.open_ask({'comments': {'nodes': [{
+                          'body': ask_text,
+                          'author': {'login': 'calef', 'type': 'User'},
+                          'createdAt': '2027-01-01T00:00:00Z'}]}},
+                          lambda login: login == 'calef'),
+                      True)
                 manual_slot = dict(slot, ref='o/r#7', loss='manual-1',
                                    session='ses_' + '7' * 26)
                 lost.mark_manual(orchestrator, state_path, manual_slot,

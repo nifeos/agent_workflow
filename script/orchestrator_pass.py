@@ -611,9 +611,10 @@ run runs nothing.
 
 A pass also runs `agents/repo-owner/scripts/ruling.py apply-pending` before the ask labeler: it
 searches the trusted organizations for open items carrying `needs-architect` or `needs-owner`, one
-search for each label, and applies each trusted ruling on the repositories that have one. The item
-loses `needs-architect` and gains `architect-ruled`, or loses the `needs-owner` hold that its
-ruling answers; the line of the pass notes `rulings <n> applied` when any changed, and a failed or
+search for each label, and open items whose body has the ask's `Waits for:` line, and applies each
+trusted ruling on the repositories that have one. The item loses `needs-architect` and gains
+`architect-ruled`, or loses the `needs-owner` hold or the ask's `Waits for:` line that its ruling
+answers; the line of the pass notes `rulings <n> applied` when any changed, and a failed or
 timed-out run notes `rulings-unread` with the exit status or timeout. A dry run runs nothing.
 
 A pass also runs `agents/repo-owner/scripts/deps.py migrate-pending` after the ask labeler: it
@@ -626,11 +627,12 @@ dry run runs nothing.
 A pass also runs `agents/repo-owner/scripts/triage.py release-over` after the dependency migration
 job: it releases a `batching` hold on a cleanup list whose repository has no other ready issue,
 and a `needs-owner` hold whose valid `Not before:` date has begun or whose every `Waits for:` line
-names a release whose tag is cut, unless the body has another wait line or a trusted comment has a
-first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that `WAIT_LINE`
-matches. The line of the pass notes `holds <n> released` when any
-label was released, and a failed or timed-out run notes `holds-unread` with the exit status or
-timeout. A dry run runs nothing.
+names a release whose tag is cut, and removes a release wait line whose tag exists from the body
+of an accepted issue, read again before the edit, unless the body has another wait line or a
+trusted comment has a first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced
+code that `WAIT_LINE` matches. The line of the pass notes `holds <n> released` when any label was
+released or wait line removed, and a failed or timed-out run notes `holds-unread` with the exit
+status or timeout. A dry run runs nothing.
 
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
@@ -4140,7 +4142,8 @@ class Round:
         return self.github_answer
 
     def apply_rulings(self):
-        """Apply trusted rulings pending on `needs-architect` or `needs-owner` items."""
+        """Apply trusted rulings pending on `needs-architect` or `needs-owner` items and on open
+        items whose body has the ask's `Waits for:` line."""
         if self.dry:
             return
         if self.github_word() is not None:
@@ -16869,7 +16872,7 @@ def selftest(junior, module, chosen_part):
                     super().__init__(**fields)
                     # each write of an ask that was made or refused, and each other call with `-X`
                     self.posts, self.unexpected = [], []
-                    self.refuse_comment = self.refuse_label = None
+                    self.refuse_comment = self.refuse_label = self.refuse_body = None
                     self.unlabel_missing = False
                     self.refuse_unlabel = None
                     self.interrupt = False
@@ -16949,6 +16952,21 @@ def selftest(junior, module, chosen_part):
                                         *one['labels']['nodes'],
                                         *({'name': label} for label in labels)]}
                                     return '[]'
+                    if (args[:3] == ('api', '-X', 'PATCH') and len(args) == 6
+                            and args[4] == '-f' and args[5].startswith('body=')):
+                        found = re.fullmatch(
+                            r'repos/nifeos/([rs])/issues/([0-9]+)', args[3])
+                        if found is not None:
+                            number = int(found[2])
+                            name = f'nifeos/{found[1]}#{number}'
+                            new_body = args[5].removeprefix('body=')
+                            self.posts.append(('body', name, new_body))
+                            if self.refuse_body:
+                                raise junior.Failure(self.refuse_body)
+                            if found[1] == 's':
+                                fields = self.world.repos['nifeos/s']['fields'][number]
+                                fields['body'] = new_body
+                            return '{}'
                     if args[:3] == ('api', '-X', 'DELETE') and len(args) == 4:
                         found = re.fullmatch(
                             r'repos/nifeos/([rs])/issues/([0-9]+)/labels/architect-ruled',
@@ -17033,9 +17051,19 @@ def selftest(junior, module, chosen_part):
                     if args[:1] == ('api',) and len(args) == 2 and item:
                         name = f'{item[1]}#{item[2]}'
                         self.item_reads.append(name)
-                        if name not in self.items:
-                            raise junior.Failure(f'gh: no item {name}')
-                        return json.dumps(self.items[name])
+                        if name in self.items:
+                            return json.dumps(self.items[name])
+                        repo = self.world.repos.get(item[1])
+                        number = int(item[2])
+                        fields = (repo or {}).get('fields', {}).get(number)
+                        if fields is not None:
+                            user = fields.get('user')
+                            if not isinstance(user, dict):
+                                login = fields.get('author', 'm')
+                                user = {'login': login, 'type': 'User'}
+                            return json.dumps({'body': fields.get('body', ''),
+                                               'user': user})
+                        raise junior.Failure(f'gh: no item {name}')
                     said = self.sonnet_read(args)
                     return super().__call__(*args) if said is None else said
 
@@ -23935,7 +23963,7 @@ def selftest(junior, module, chosen_part):
                 if asks.architect_ask(text):
                     return [('comment', name, text), ('label', name, 'needs-architect'),
                             ('unlabel', name, 'architect-ruled')]
-                return [('comment', name, text), ('label', name, 'needs-owner')]
+                return [('comment', name, text)]
 
             def told(gh):
                 """The causes of the asks that `gh` was sent, by their `Cause:` lines; a text
@@ -24193,7 +24221,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     expect('ask with the comment refused',
                            (first, early, [one[0] for one in gh.posts], gh.unexpected),
                            ((f'ask-failed 1 ({sonnet_pr} boom)', ['comment'], False), 1,
-                            ['comment', 'comment', 'label'], []))
+                            ['comment', 'comment'], []))
 
                 with lanes(seniors=False):
                     senior_ran(worktree=gone)
@@ -24212,20 +24240,19 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
                 got = []
                 for poster in (member, stranger):
-                    with lanes(seniors=False):
-                        senior_ran(worktree=gone)
+                    with lanes():
                         gh = Board(lane())
                         gh.poster = poster
                         gh.refuse_label = 'boom'
-                        r = passing(gh)
+                        r = passing(gh, refused_for('security-file'))
                         first = (r.code, 'ask labels not set: boom' in r.err,
                                  'pass: failed' in (read('pass.log') or ''),
                                  entries()[sonnet_key].get('asked'))
                         for minutes in (61, 122):
-                            passing(gh, at=later(minutes))
+                            passing(gh, refused_for('security-file'), at=later(minutes))
                         got.append((first, [one[0] for one in gh.posts], gh.unexpected))
                 expect('ask with the label refused', got,
-                       [((1, True, True, 'worktree'), ['comment', 'label'], [])] * 2)
+                       [((1, True, True, 'security-file'), ['comment', 'label'], [])] * 2)
 
                 text = asks.sonnet_text('security-file', stop_event, False)
                 normal = missing = refused = proxied = None
@@ -25005,16 +25032,17 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         text.split('\n')[0] == asks.ISSUE_ASK,
                         f'Cause: {asks.cause_text("issue", key)}.' in text,
                         'Event: `label 2026-12-01T09:00:00Z`.' in text,
-                        'Background: the issue is open, ready and has no pull request. The label '
-                    '`needs-owner` keeps it out of the ready list until this is ruled.' in text,
+                        "Background: the issue is open, ready and has no pull request. "
+                    "`Waits for: a ruling on this issue's ask` keeps the issue out of the ready "
+                    'list until this is ruled.' in text,
                         '- A. Clear the cause (read the reports of two ended engineers, or the pass '
                     'log for three refused starts), then remove and set again the ready label '
                     '(the label `triaged` in the shipped configuration), post the ruling, and '
-                    'remove `needs-owner`: a pass starts the ordinary engineer again. Cost to '
-                    'reverse: nothing outside this issue.' in text,
+                    'remove the `Waits for:` line: a pass starts the ordinary engineer again. '
+                    'Cost to reverse: nothing outside this issue.' in text,
                         '- B. A person starts the lane in the foreground (`start` with `--issue` and '
-                    'no `--detach`), and leaves `needs-owner` on the issue until its draft is '
-                    'open. Cost to reverse: nothing outside this issue.' in text,
+                    'no `--detach`), and leaves the `Waits for:` line on the issue until its draft '
+                    'is open. Cost to reverse: nothing outside this issue.' in text,
                         '- C. Close the issue. Cost to reverse: reopening it.' in text,
                         'Recommendation: A, because only this cause holds the issue.' in text,
                         text.endswith('\n'))
@@ -25387,9 +25415,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     expect('issue start: a launcher claim refusal is not a refused start',
                            (not any(part.startswith('issue ses_') for part in r.parts),
                             entry.get('failed'), gh.posts,
-                            'needs-owner' in (labels or ()),
+                            'needs-owner' not in (labels or ()),
+                            world.repos['nifeos/s']['fields'][1].get('body') or '',
                             'issue-free 1 (start-failed)' in r.parts),
-                           (True, 2, [], False, True))
+                           (True, 2, [], True, '', True))
 
                 with lanes(seniors=False):
                     world = issue_world([1], repository='o/r')
@@ -25531,18 +25560,22 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         f'Cause: {asks.cause_text("issue", "runs")}.' in text,
                         'Event: `label 2026-12-01T09:00:00Z`.' in text,
                         'Background: the issue is open, ready and has no pull request.' in text,
-                        'needs-owner' in (labels or ()),
-                        [one[0] for one in posts] == ['comment', 'label'],
+                        'needs-owner' not in (labels or ()),
+                        [one[0] for one in posts] == ['comment', 'body'],
+                        posts[1] == ('body', 'nifeos/s#1', asks.ASK_WAIT_LINE + '\n')
+                        if len(posts) > 1 else False,
+                        asks.ASK_WAIT_LINE in (
+                            world.repos['nifeos/s']['fields'][1].get('body') or ''),
                         entry.get('asked'), entry.get('since'),
                         'issue-held 1 (nifeos/s#1 2 runs left no pull request)' in r.parts,
                         'asked 1 (nifeos/s#1 runs)' in r.parts)
                     r2 = issue_pass(gh, minutes=61)
-                    world.repos['nifeos/s']['fields'][1]['labels'] = ()
+                    world.repos['nifeos/s']['fields'][1]['body'] = ''
                     r3 = issue_pass(gh, minutes=122)
                     expect('issue start: run and refused-start limits',
                            (first, issue_refs(r2), len(gh.posts), issue_refs(r3),
                             'issue-held 1 (nifeos/s#1 2 runs left no pull request)' in r3.parts),
-                           (([], True, True, True, True, True, True, 'runs',
+                           (([], True, True, True, True, True, True, True, True, 'runs',
                              '2026-12-01T09:00:00Z', True, True),
                             [], 2, [], True))
 
@@ -25563,18 +25596,41 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         text.split('\n')[0] == asks.ISSUE_ASK,
                         f'Cause: {asks.cause_text("issue", "starts")}.' in text,
                         'Event: `label 2026-12-01T09:00:00Z`.' in text,
-                        [one[0] for one in gh.posts] == ['comment', 'label'],
-                        'needs-owner' in (world.repos['nifeos/s']['fields'][1].get('labels') or ()),
+                        [one[0] for one in gh.posts] == ['comment', 'body'],
+                        gh.posts[1] == ('body', 'nifeos/s#1', asks.ASK_WAIT_LINE + '\n')
+                        if len(gh.posts) > 1 else False,
+                        'needs-owner' not in (
+                            world.repos['nifeos/s']['fields'][1].get('labels') or ()),
+                        asks.ASK_WAIT_LINE in (
+                            world.repos['nifeos/s']['fields'][1].get('body') or ''),
                         entry.get('failed'), entry.get('asked'),
                         'asked 1 (nifeos/s#1 starts)' in r.parts)
-                    world.repos['nifeos/s']['fields'][1]['labels'] = ()
+                    world.repos['nifeos/s']['fields'][1]['body'] = ''
                     r2 = issue_pass(gh, minutes=61)
                     expect('issue start: three refused starts hold the issue',
                            (first, issue_refs(r2),
                             'issue-held 1 (nifeos/s#1 3 starts were refused)' in r2.parts,
                             len(gh.posts)),
-                           ((True, True, True, True, True, True, True, 3, 'starts', True),
-                            [], True, 2))
+                           ((True, True, True, True, True, True, True, True, True, 3, 'starts',
+                             True), [], True, 2))
+
+                with lanes(seniors=False):
+                    world = issue_world({1: {'labels': (), 'status': 'Todo'}})
+                    issue_policy(world, slots=1)
+                    remember(opus_issues={'nifeos/s#1': {
+                        'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                    gh = issue_board(world=world)
+                    gh.refuse_body = 'boom'
+                    commands = Commands({('start', detached): refuse('nope')})
+                    r = issue_pass(gh, commands=commands)
+                    first = (r.code, 'ask hold not set: boom' in r.err,
+                             world.repos['nifeos/s']['fields'][1].get('body') or '',
+                             [one[0] for one in gh.posts])
+                    gh.refuse_body = None
+                    r2 = issue_pass(gh, minutes=61)
+                    expect('issue ask: body edit refused',
+                           (first, [one[0] for one in gh.posts], issue_refs(r2)),
+                           ((1, True, '', ['comment', 'body']), ['comment', 'body'], []))
 
                 with lanes(seniors=False):
                     world = issue_world({1: {'labels': (), 'status': 'Todo',
