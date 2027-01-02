@@ -12,7 +12,7 @@
    `needs-architect`, compare each finding that the labeler printed with the rulings that the pull
    request or its issue links, as `agents/repo-owner.md`, "Rulings that name the change", says. Link
    in the body each ruling that names one, and leave the label on. For a Flash lane, or a Sonnet
-   senior that took one over, unless step 5 makes the work mechanical, a `pull-request-reviewer`
+   stronger engineer that took one over, unless step 5 makes the work mechanical, a `pull-request-reviewer`
    on the model that step 5 gives reads the head before the pull request is marked ready (later
    commits:
    "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait

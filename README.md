@@ -1348,7 +1348,7 @@ and `ROUTES` disagree, so the definition and the routing table cannot drift apar
 specifies, the junior carries the work out, and a fresh senior judges, all three on DeepSeek V4.1
 Flash 1214; a senior with a helper server carries out the same three phases in its own session.
 
-A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
+A Flash lane's plan and final reviews, its review waits and the send-back and stronger-engineer takeover are
 in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
 `agents/tasks/senior-engineer/answer-a-review.md`, "Review wait and send-back"; the `review` route is
 in `skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".

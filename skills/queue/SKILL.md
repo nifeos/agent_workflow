@@ -292,17 +292,16 @@ trusted as the launcher's queue is.
 
 ## The stronger engineer
 
-A lane that two reviews of the same kind rejected (two plan reviews `hand off after the blocking
-items`, or two final reviews `do not merge until the blocking items are fixed`) goes to the `stronger-engineer`
-capability's first answering entry. The second rejection
-makes the lane due; the oldest `Model choice for stronger-engineer:` comment after it is the
-takeover; two rejections of one kind after it are exhausted, with no third engineer: the pass posts
-an `Ask:` for calef (cause `stronger-rejected`). A posted, unanswered trusted review on the head
-allows one more start at the limit, once per head. When no entry can answer, or a
-`claude-code/` model meets the login hold, the ordinary engineer goes on for a due or
-taken lane, the pull request says so, the run gets `ORDINARY_NOTE`, and `script/orchestrator
-status` prints the wait; a stronger-engineer run gets `STRONGER_NOTE`. `script/orchestrator pass`
-starts it, or an orchestrator session, or a host shell from a checkout:
+A lane that two reviews of one kind rejected (two plan reviews, or two final reviews) goes to the
+first answering entry of the `stronger-engineer` capability. The second makes it due; the oldest
+`Model choice for stronger-engineer:` comment after it is the takeover; two more rejections of one
+kind after it are exhausted, with no third engineer: the pass posts an `Ask:` for calef (cause
+`stronger-rejected`). A posted, unanswered trusted review on the head allows one more start
+at the limit, once per head. When no entry can answer, or a `claude-code/` model meets the login
+hold, the ordinary engineer goes on for a due or taken lane (the pull request says so, the run
+gets `ORDINARY_NOTE`, `script/orchestrator status` prints the wait); a stronger-engineer run gets
+`STRONGER_NOTE`. `script/orchestrator pass` starts it, or an orchestrator session, or a host shell
+from a checkout:
 
 ```
 script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> \
@@ -310,21 +309,21 @@ script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 ```
 
 The brief gives the event and the two rejections' URLs. The starter reads the newest trusted
-review (a member, or `nifeos-reviewer[bot]`); when it answers the wait, the brief's first line is
-`plan-review` or `final-review <review URL> <owner>/<repo>#<N>`. The launcher starts it only when
-`script/sonnet_fallback.py` proves it due, and refuses while another senior runs or waits. A session
-the launcher started cannot start it: it reports `due for its stronger engineer on
-<owner>/<repo>#<N>`. If the first event was lost, `script/stale_lanes` finds it at each sweep.
+review; when it answers the wait, the brief's first line is `plan-review` or `final-review
+<review URL> <owner>/<repo>#<N>`. The launcher starts it only when `script/sonnet_fallback.py`
+proves it due, and refuses while another senior runs or waits. A session the launcher started
+reports `due for its stronger engineer on <owner>/<repo>#<N>` instead. If the first event was
+lost, `script/stale_lanes` finds it at each sweep.
 
-A pass starts it on the second rejection, after an answered review, after its
-junior's end and after the end of a named wait (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"),
-releasing an ended junior's owner line first (`script/orchestrator_sonnets.py`, "THE STRONGER
-ENGINEER"). After a refusal, a run Claude Code did not start, or a held lane, is tried again in 60
-minutes; `pass.log` has the reason. When only a person or another agent can clear it, a pass posts
-one `Ask:` with its reason label (`needs-architect` on failing the two-way test, else `needs-owner`;
-`script/orchestrator_asks.py`), and the lane waits for a ruling. The repository owner reads it as
-any other ask, clearing a cause an agent can clear (a missing worktree) and posting the ruling. A
-pass records no row. The table is for a session, shell or shepherd start:
+A pass starts it on the second rejection, an answered review, its junior's end or the end of a
+named wait (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), releasing an ended junior's owner
+line first (`script/orchestrator_sonnets.py`, "THE STRONGER ENGINEER"). After a refusal, a run
+Claude Code did not start, or a held lane, is tried again in 60 minutes; `pass.log` has the reason.
+When only a person or another agent can clear it, a pass posts one `Ask:` with its reason label
+(`needs-architect` on failing the two-way test, else `needs-owner`; `script/orchestrator_asks.py`),
+and the lane waits for a ruling. The repository owner reads it as
+any other ask, clearing a cause an agent can clear and posting the ruling. A pass records no row.
+The table is for a session, shell or shepherd start:
 
 | outcome | next |
 |---|---|
@@ -379,9 +378,9 @@ or `needs-bench` (nifeos/agent_workflow#489). These returns start only a Flash s
 Flash or a Claude Opus engineer specified.
 It holds, with the owner line as it is, or with the junior's owner written back where a pass had
 released it, a lane whose junior a Claude agent or an unknown one launched, one with two rejections
-of the same kind, a junior whose worktree is gone, and a pull request on which six seniors
-started in 24 hours. The pass's next step releases and starts a lane with those rejections ("The
-stronger engineer"), and the next sweep routes any other held lane. The sweep does not route a lane
+of one kind, a junior whose worktree is gone, and a pull request on which six seniors started in
+24 hours. The pass's next step releases and starts such a lane ("The stronger engineer"), and the
+next sweep routes any other held lane. The sweep does not route a lane
 held as `no event twice`, as `held <pull request> (no event twice)` in `script/opencode_junior
 status` names it, and neither does a pass's stronger engineer step: only a person clears that hold
 (README, "A run with no event"). A lane whose
@@ -762,7 +761,7 @@ A draft is stalled when all of these hold:
   into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
 - no other rule gives it a next agent: the newest of its `WAITING` and `Plan send-back`
   lines by a trusted author ("Trusted authors") is not a review wait, answered or not, a junior wait,
-  and the pull request does not carry two rejections of the same kind; it has no `Ask:` waiting for its ruling, and no ruling by a trusted
+  and it carries no two rejections of one kind; it has no `Ask:` waiting for its ruling, and no ruling by a trusted
   person newer than its newest `Ask:` (a line that starts `Ruling:`, or a heading that starts
   `Ruling`).
 
