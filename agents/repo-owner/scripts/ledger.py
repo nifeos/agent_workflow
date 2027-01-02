@@ -17,12 +17,10 @@ leaves out an issue in `Backlog` when `triage.backlog_gate()` is true, while Hea
 still counts ready issues. A Next line appends ` [<priority_text>]` only when the waiting graph
 raises the issue's Priority. When the waiting graph cannot be read, the order is still
 `order_of_work.place` from each issue's own level and status, with `triage: waiting graph not read`
-on standard error. The script
-fills what GitHub records. Blocked and
-Dependencies render the active graph from `deps.py` (native and text edges, cleared edges omitted);
-a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
-record, such as a refusal reason or the settings state, in the issue itself. An issue a
-`Not before:` line holds is listed under Blocked as `- #<N> <title>: Not before <day>` (with the
+on standard error. The script fills what GitHub records. Blocked and Dependencies render the
+active graph from `deps.py` (native and text edges, cleared edges omitted); a still-blocking closed
+target is named in Blocked. An issue a `Not before:` line holds is listed under Blocked as
+`- #<N> <title>: Not before <day>` (with the
 ISO date) or `- #<N> <title>: Not before line has no valid date`, and is not in Next or in
 Health's `ready` count. Issues carrying the
 configured ledger label (`labels.ledger`) are not counted or listed, and neither are issues

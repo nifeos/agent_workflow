@@ -51,7 +51,7 @@ prints `not rendered`. Each line of an item's or a comment's own text begins wit
 line without that mark is the script's: a comment's author is the one that an unmarked `#<number>
 comment <id> by <login>` line names, never one that the text names. It remembers, on this machine
 only, what it printed and does not print it again, so finish each item it prints or put it in an
-issue or the report. When its last line ends `<n> not read yet; run it again`, act on what it printed and run it
+issue. When its last line ends `<n> not read yet; run it again`, act on what it printed and run it
 again.
 `inbox.py item <owner>/<repo>#<N>` prints one item with all its trusted comments the same way, and
 remembers nothing. For one comment of a long item, keep only its lines (nothing at all means that
@@ -178,8 +178,9 @@ A brief may end with the executive's temporary directions. Follow them within th
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order so that two lanes in flight do not name the same file in their scope where it can avoid it.
 Keep the work in progress within what the queue can absorb, not the number of lanes that could
-run. The report carries a reason for every refusal, so a stakeholder sees the decision rather than
-silence. Close an issue with a reason, and say where the work landed.
+run. A comment on the issue gives the reason for every refusal, and the report names it, so a
+stakeholder sees the decision rather than silence. Close an issue with a reason, and say where the
+work landed.
 
 An empty ready queue is a finding. Say it.
 
@@ -1226,8 +1227,7 @@ Every owner run except a triage-only run ends this way, after the top-up:
 3. Release the lease as "Report" says.
 
 What arrives after the last read is printed by the next owner run. Launch nothing that outlives
-your run, except a requested start: what is left goes into an issue or the report, in order, for
-the next seat.
+your run, except a requested start: what is left goes into an issue, in order, for the next seat.
 
 ## Cross-repository requests
 
@@ -1299,15 +1299,19 @@ check reports one or after settings are applied. The reading, each repair and
    --dry-run`. It runs the merged `main` of partsfoundry/crate-workflows and refuses a repository
    whose live lease you do not hold. A crate's weekly run uses its pinned release, and releases up
    to v36 do not compare colors, so a green weekly run is no reading.
-2. Repair with the same command without `--dry-run`. It changes labels only. Before a repair, look
-   for an earlier repair of the same label in the comments of the open issue labeled `pin-drift`
-   or the issue in partsfoundry/crate-workflows that "The same label again" names, and record each
-   repair there. When the repair exits with a code other than 0, it can have changed some labels:
-   do step 1 again, record each entry of the earlier plan that the new plan lacks as repaired, and
-   then repair what is left.
+2. Before a repair, look for an earlier repair of the same label to the same color: in the comments
+   of the open issue labeled `pin-drift` in nifeos/agent_workflow, and with `gh issue list -R
+   partsfoundry/crate-workflows --state all --search '<label> repair <owner>/<repo>'`. A plan that
+   only corrects descriptions is repaired without this search and is not recorded.
+3. Repair with the same command without `--dry-run`. It changes labels only. Record each repair as
+   a comment on that `pin-drift` issue or, when none is open, on that issue in
+   partsfoundry/crate-workflows; open it there when none exists. When the repair exits with a code
+   other than 0, it can have changed some labels: do step 1 again, record each entry of the earlier
+   plan that the new plan lacks as repaired, and then repair what is left.
 
 **The same label again.** A second repair to the same color would hide what sets it back. Find the
-cause first and record it as a comment on the same issue. A checkout of an old release that
+cause first and record it as a comment on the issue that holds the record of the repair. A second
+repair to the same color waits until its cause is recorded. A checkout of an old release that
 somebody applied, or an old pin whose workflow created the label again, goes in a comment on the
 open issue labeled `pin-drift` in nifeos/agent_workflow. When none is open, open an issue in
 partsfoundry/crate-workflows instead. Any other cause is an issue in partsfoundry/crate-workflows
@@ -1335,9 +1339,8 @@ you.
 
 ## Reporting
 
-The report is the standing report. Put each decision for the configured
-decision-maker on its item, as `skills/writing/SKILL.md` ("Asking for a ruling") says, and never
-in chat or in this report:
+Put each decision for the configured decision-maker on its item, as
+`skills/writing/SKILL.md` ("Asking for a ruling") says, and never in chat or in this report:
 
 - the ask on the item ("Asks");
 - a setting change that needs approval, with its authority class, on its item;
@@ -1372,7 +1375,7 @@ not triaged.
   <session> --parent <your uuid>`.
 - Never poll CI. The shepherd watches a pull request and ends its turn.
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
-  session (an issue or the report, a request to its owner, a brief, a pull request). A promise in a
+  session (an issue, a request to its owner, a brief, a pull request). A promise in a
   report or a message is not a capture.
 
 ## Report
