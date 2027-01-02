@@ -2490,6 +2490,10 @@ def selftest_nested_reviewers(expect):
                 watched.append(junior_session)
                 if junior_session:
                     run('wait', junior_session, '--timeout', '30')
+                new_junior_agents = [record for agent, record in ids.agents(
+                    ids.read_rows(ledger)).items()
+                    if agent not in before_junior_agents
+                    and record.get('agent_type') == REVIEW_ROLE]
                 r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/r',
                         '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(seat)}', FAKE_OPENCODE_RUN_DONE=seat_done)
@@ -2560,8 +2564,6 @@ def selftest_nested_reviewers(expect):
                         short_record is not None
                         and short_record.get('agent_type') == REVIEW_ROLE),
                        ('76', '0', True, True, True))
-                new_junior_agents = (set(ids.agents(ids.read_rows(ledger)))
-                                     - before_junior_agents)
                 expect('nested reviewer 17 a short-wait run of a junior is refused',
                        (first('shortjunior.code'), first('shortjunior.err'),
                         'agent=pull-request-reviewer' in text('shortjuniorstatus'),
