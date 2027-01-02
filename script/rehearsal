@@ -963,7 +963,7 @@ def issues_revisited(scenario, tmp, out, env):
     rewritten = issue_of('nifeos/nife', 5109)
     before5109 = snapshot(rewritten, ('title', 'body'))
 
-    seats = (
+    triagers = (
         ('line-editor-1', 'partsfoundry/line_editor',
          {'REHEARSAL_CLOSE': '32'},
          ['#32 Consider an embedded-io adapter for Sink if the crate publishes']),
@@ -978,7 +978,7 @@ def issues_revisited(scenario, tmp, out, env):
          ['#752 Request from partsfoundry/jh7110_audio_output#24: Release review of '
           'jh7110_audio_output under milestone 1129']),
     )
-    for name, repo, extra, listed in seats:
+    for name, repo, extra, listed in triagers:
         folder = os.path.join(out, name)
         os.makedirs(folder, exist_ok=True)
         # rehearsal: the pass gives the triager the old issues that triage.py revisit lists
@@ -1446,15 +1446,14 @@ def reviewer_refused(scenario, tmp, out, env):
 
 
 def kill_run(scenario, env, session):
-    """End the run `session`, of a seat or of a lane, as a crash does; True when it was killed. Its
-    launcher gets SIGKILL first, so that it cannot run its own handling of the end of opencode."""
+    """End the run `session`, of a lane, as a crash does; True when it was killed. Its launcher gets
+    SIGKILL first, so that it cannot run its own handling of the end of opencode."""
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
     launcher = load_json(os.path.join(sessions, f'{session}.json'))['launcher_pid']
     listed = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,pgid='], capture_output=True,
                             text=True, check=True, timeout=60).stdout
     table = [[int(word) for word in line.split()] for line in listed.splitlines()]
-    # The launcher starts opencode as the leader of a new group. The launcher of a detached lane,
-    # which the seat's launcher adopts on Linux, leads no group.
+    # The launcher starts opencode as the leader of a new group.
     groups = [pid for pid, parent, group in table if parent == launcher and pid == group]
     if len(groups) != 1:
         scenario.give_up(f'one opencode of the run {session}, to kill it; found {len(groups)}')
@@ -1867,9 +1866,9 @@ def hand_off_number(scenario, tmp, out, env):
                 f'--pull-request {repo}#{number} > {at} 2>&1 || code=$?; echo "exit $code" >> {at}')
 
     # rehearsal: the state of a lane from the list, which names its issue and no pull request
-    seat_lane = ('import json, sys; path = sys.argv[1]; state = json.load(open(path)); '
-                 f'state.update(pull_request=None, issue="{repo}#2"); '
-                 'json.dump(state, open(path, "w"))')
+    lane_state = ('import json, sys; path = sys.argv[1]; state = json.load(open(path)); '
+                  f'state.update(pull_request=None, issue="{repo}#2"); '
+                  'json.dump(state, open(path, "w"))')
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
     senior = os.path.join(tmp, 'senior.sh')
     done = os.path.join(tmp, 'senior.done')
@@ -1877,7 +1876,7 @@ def hand_off_number(scenario, tmp, out, env):
         f.write('\n'.join((
             f'AGENT=$({q(agent_id)} show "$FAKE_OPENCODE_SESSION" | '
             "awk '$1 == \"agent\" { print $2; exit }')",
-            f'{q(sys.executable)} -I -c {q(seat_lane)} {q(sessions)}/"$FAKE_OPENCODE_SESSION".json',
+            f'{q(sys.executable)} -I -c {q(lane_state)} {q(sessions)}/"$FAKE_OPENCODE_SESSION".json',
             f'gh pr create -R {repo} --draft --head lane/2-example --title Example '
             f'--body-file {q(brief)} > {q(out)}/pr-create 2>&1',
             # from agents/tasks/senior-engineer/hand-off.md: script/opencode_junior mint --parent <uuid>
