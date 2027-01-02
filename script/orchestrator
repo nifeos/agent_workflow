@@ -4356,6 +4356,14 @@ def review_selftest(expect, module, scratch, empty):
         after = 'week_reason' in module.reviews(module.load_state(path))[0]
         expect('store_review sets and removes week_reason',
                (set_it, kept, removed, after), (True, 'Claude week limit', True, False))
+        copied = module.store_review('o/r#1', pid, {'effort': 'high'}, path)
+        kept_effort = module.reviews(module.load_state(path))[0].get('effort')
+        expect('store_review copies effort',
+               (copied, kept_effort), (True, 'high'))
+        removed_effort = module.store_review('o/r#1', pid, {'model': 'x'}, path)
+        after_effort = 'effort' in module.reviews(module.load_state(path))[0]
+        expect('store_review removes effort when the model has none',
+               (removed_effort, after_effort), (True, False))
 
     with scratch():
         path = module.default_state_path()

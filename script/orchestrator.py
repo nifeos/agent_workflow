@@ -270,8 +270,9 @@ THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `q
 found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
 it, and `admit` does not change. `script/review_wait` writes it.
 An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `worktree`
-(absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
-(the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
+(absolute), `parent` and `owner` (the agent that asked and its owner string), `model`, `effort`
+(one of the five levels; absent means the model's default effort) and `timeout` (the start's
+`--model`, `--effort` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list), `level`, `status`, `created`, `red` and `started` (the order fields a pass
 writes for the one order of work), `accepted` (true once a start that found no slot (the
@@ -300,7 +301,8 @@ takes that entry for `pid` and returns `waiting` instead of `running`. `return_r
 back; with `holder` (a pid), the entry stays held by `holder` with `detached` true instead of
 waiting. `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds and sets or removes its `week_reason`. `set_order_fields` writes the stored order fields of
+holds, copies `effort` when the new entry has it and removes it when the entry names a model with
+none, and sets or removes its `week_reason`. `set_order_fields` writes the stored order fields of
 the matching queue and review entries under the lock, once, and returns how many changed;
 `set_week_reasons` sets or removes each matching entry's `week_reason` and `clear_week_reasons`
 removes every `week_reason`, each saving once when any entry changed and returning how many
@@ -329,7 +331,8 @@ Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` an
 minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
 lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
 (UTC) by lane/858-capability-models; `week_reason`, `set_week_reasons` and `clear_week_reasons`,
-minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
+minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092; `effort`,
+minted 2027-01-02 (UTC) by lane/1011-effort in nifeos/agent_workflow#1011.
 Name: provisional, `detached`, `resume`, `why`, `kind_line`, `said`, `added` and `began`, the
 `adopt` parameter of `hold_review` and the `holder` parameter of `return_review`, minted
 2027-01-02 (UTC) by lane/835-review-wait-short-wait in nifeos/agent_workflow#835.
@@ -1750,8 +1753,9 @@ def clear_week_reasons(path=None):
 
 
 def store_review(pull_request, pid, entry, path=None):
-    """Replace the model, capability, tried and waiting fields of the entry `pid` holds, and set
-    or remove its `week_reason`."""
+    """Replace the model, capability, tried and waiting fields of the entry `pid` holds, copy
+    `effort` when the entry has it, remove it when the entry names a model with none, and set or
+    remove its `week_reason`."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
@@ -1761,6 +1765,10 @@ def store_review(pull_request, pid, entry, path=None):
                 for field in ('model', 'capability', 'tried'):
                     if field in entry:
                         held[field] = entry[field]
+                if 'effort' in entry:
+                    held['effort'] = entry['effort']
+                elif 'model' in entry:
+                    held.pop('effort', None)
                 if 'week_reason' in entry:
                     held['week_reason'] = entry['week_reason']
                 else:
