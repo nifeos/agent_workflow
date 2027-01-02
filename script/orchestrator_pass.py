@@ -640,7 +640,8 @@ calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`i
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
 `orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
 person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
-and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+and `not-triaged` do not settle, all repositories in one `deps.read_refusals_many` call per 100
+issue aliases. The module's docstring states the rule: every accepted issue of
 the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
@@ -8207,6 +8208,7 @@ def selftest(junior, module, chosen_part):
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
+            self.test_4_many = []
             self.edge_reads = []
             for name in names:
                 self.add(name)
@@ -8434,6 +8436,12 @@ def selftest(junior, module, chosen_part):
                 found[number] = pairs
             return found
 
+        def read_refusals_many(self, by_repo, _run, trusted=None):
+            self.test_4_many.append(
+                {name: sorted(numbers) for name, numbers in by_repo.items()})
+            return {name: self.read_refusals_of(name, list(numbers), _run, trusted)
+                    for name, numbers in by_repo.items()}
+
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
             if name in self.hooks:
@@ -8558,7 +8566,9 @@ def selftest(junior, module, chosen_part):
                 deps=types.SimpleNamespace(
                     refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
-                    read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
+                    read_refusals_of=self.read_refusals_of,
+                    read_refusals_many=self.read_refusals_many,
+                    Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
                     waiting_order=shipped.deps.waiting_order,
@@ -12953,8 +12963,8 @@ def selftest(junior, module, chosen_part):
                                        'severity_word', 'LEVELS', 'priority_for', 'not_before',
                                        'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                            ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
-                                     'read_refusals_of', 'edges_and_withheld', 'Failure',
-                                     'waiting_graph')),
+                                     'read_refusals_of', 'read_refusals_many',
+                                     'edges_and_withheld', 'Failure', 'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
                            ('ruling', ('asks', 'LABEL', 'OWNER_HOLD')),
@@ -25321,6 +25331,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             [line for line in dry.lines if line.startswith('skip issue ')]),
                            ([], {}, ['skip issue nifeos/s#1 it is not ready: it is not triaged, '
                                      'is held, or is claimed']))
+
+                with lanes(seniors=False):
+                    world = issue_world([1]).add(
+                        'nifeos/t', ready=[1],
+                        fields={1: {'status': 'Todo',
+                                    'createdAt': '2026-11-30T00:00:00Z'}})
+                    issue_policy(world)
+                    r = issue_pass(issue_board(world=world))
+                    expect('issue start: test 4 of two repositories is one read',
+                           (issue_refs(r), world.test_4_many,
+                            all(set(entry) == {'nifeos/s', 'nifeos/t'}
+                                for entry in world.test_4_many),
+                            len(world.test_4_many)),
+                           (['nifeos/s#1', 'nifeos/t#1'],
+                            [{'nifeos/s': [1], 'nifeos/t': [1]}] * 2, True, 2))
 
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'
