@@ -106,6 +106,16 @@ false and a lane with the STOP is a `sonnet` lane whatever its class. The Opus f
 `opus` path of `Step` stay with the Opus senior for nifeos/agent_workflow#867, and no pass reaches
 them now.
 
+THE CLAUDE WEEK LIMIT. `Round.claude_week` gives the reading of `script/claude_week.py` for the
+pass clock. While it is `limited`, a lane is held before its state is read and no `sonnets` entry
+is made: the step counts `claude-week-wait` with the reason and prints
+`skip sonnet <pull request> <reason>` in a dry run, unless `Round.week_allowed` allows it (urgent,
+a red `main` repair, or high security). The most live Claude seniors is `claude_seniors_at_limit`
+while limited (0 starts none), `claude_seniors` when over 0 and not limited, and no cap at a
+`claude_seniors` of 0; a Sonnet senior beyond the cap is counted `sonnet-bound` with
+`<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. The refusal rest of
+`Step.refused` applies when `claude_seniors` is over 0 or while the week limit applies.
+
 A REFUSAL BY THE SUBSCRIPTION. Over a `claude_seniors` of 0, while a run of a Claude senior on
 this host ended `launcher error` less than `HAND_OFF_MINUTES` ago, whatever its message, the step
 starts and releases nothing, counts `claude-rests` with the reason, and the pass goes on. After
@@ -155,7 +165,9 @@ provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, 
 (UTC) in nifeos/agent_workflow#820: `SCRATCH`, `Step.clones`, `Step.loose_worktree`,
 `Step.switch_words`, `Step.put_back`, `Step.on_no_branch`, `Step.lane_worktree`, `Step.settle`,
 and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
-provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
+provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft. `claude-week-wait`, `sonnet-bound`,
+`Round.claude_week` and `Round.week_allowed`: provisional, minted 2026-12-30 (UTC) by
+lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
 """
 
 import datetime
@@ -701,6 +713,9 @@ def candidates(round_, passing, free, limit, allowed):
     stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
     classes = security = None
+    week = round_.claude_week()
+    claude_week = round_.load_step('claude_week')
+    cap = claude_week.senior_cap(round_.policy, week['limited'])
     asks = junior.load_beside('orchestrator_asks', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
     try:
@@ -750,6 +765,10 @@ def candidates(round_, passing, free, limit, allowed):
                 if reason is not None:
                     skip(kind, pull_request, reason)
                     return 'settled'
+                if week['limited'] and not round_.week_allowed(node):
+                    round_.count('claude-week-wait', week['reason'])
+                    skip(kind, pull_request, week['reason'])
+                    return 'settled'
                 if step.states is None:
                     try:
                         step.states = passing.session_states(junior)
@@ -758,14 +777,18 @@ def candidates(round_, passing, free, limit, allowed):
                         round_.count('sonnet-ledger-unread')
                         counters['closed'] = True
                         return 'stop'
-                    if seniors > 0:
+                    if seniors > 0 or week['limited']:
                         reason = step.refused()
                         if reason is not None:
                             round_.count('claude-rests', reason)
                             counters['closed'] = True
                             return 'settled'
-                        counters['live'] = step.live()
-                        counters['probing'] = step.probing()
+                        if seniors > 0:
+                            counters['live'] = step.live()
+                            counters['probing'] = step.probing()
+                        else:
+                            counters['live'] = step.live()
+                            counters['probing'] = False
                 known = [state for state in step.states
                          if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                          and str(state.get('pull_request')).lower() == key]
@@ -824,6 +847,13 @@ def candidates(round_, passing, free, limit, allowed):
                     if new:
                         del memory[key]
                     skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
+                    return 'settled'
+                if kind == 'sonnet' and cap is not None and counters['live'] >= cap:
+                    round_.count(
+                        'sonnet-bound',
+                        f'{pull_request} {counters["live"]} of {cap} Claude seniors run')
+                    if new:
+                        del memory[key]
                     return 'settled'
                 # this only saves a start that the launcher would refuse, which would then rest
                 if kind == 'opus' and counters['live'] >= seniors:

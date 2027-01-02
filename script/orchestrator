@@ -745,10 +745,11 @@ def use_session_gh(junior):
 def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
     """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line
     and its `start wait <target> <waiting>` lines, one `slot` line for each row, one `waiting`
-    line for each outside wait, one `taken` line for each item a slot holds, a line for each review waiting for a model (`review wait <pull
-    request> <waiting>`), when the next sweep is due, each run going and each run that was cut
-    short. The `slot` and `waiting` lines use `junior.slot_line` and `module.wait_text` and read
-    no GitHub."""
+    line for each outside wait, one `taken` line for each item a slot holds, a line for each
+    review waiting for a model (`review wait <pull request> <waiting>`) or for the Claude week
+    limit (`review wait <pull request> <week_reason>`), when the next sweep is due, each run going
+    and each run that was cut short. The `slot` and `waiting` lines use `junior.slot_line` and
+    `module.wait_text` and read no GitHub."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -791,8 +792,11 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
         print(f"taken {record.get('item')} owner={record.get('owner')} "
               f"since={record.get('since')} session={record.get('session')}")
     for entry in module.reviews(state):
+        week = entry.get('week_reason')
         waiting = entry.get('waiting')
-        if isinstance(waiting, str) and waiting:
+        if isinstance(week, str) and week:
+            print(f"review wait {entry.get('pull_request')} {week}")
+        elif isinstance(waiting, str) and waiting:
             print(f"review wait {entry.get('pull_request')} {waiting}")
     held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
     if held is not None:
@@ -1317,6 +1321,74 @@ def selftest_cases(part):
             waits = [line for line in told[1].split('\n') if line.startswith('start wait ')]
             expect('status names a waiting start', (told[0], waits),
                    (0, ['start wait o/r#1 no entry for code-review can answer: x']))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(reviews=[{
+                'pull_request': 'o/r#1',
+                'week_reason': 'Claude week limit 0.90 reached (week 0.90); reset x'}]))
+            told = say('status', count=lambda: 0, **person)
+            waits = [line for line in told[1].split('\n') if line.startswith('review wait ')]
+            expect('status names a week reason', (told[0], waits),
+                   (0, ['review wait o/r#1 Claude week limit 0.90 reached (week 0.90); reset x']))
+
+        with scratch() as home:
+            policy_path = os.path.join(home, 'week-policy.toml')
+            defaults = module.load_policy(
+                {'XDG_CONFIG_HOME': os.path.join(home, 'absent')}, announce=False)
+            expect('claude week policy defaults',
+                   (defaults['claude_week_limit'], defaults['claude_week_reset'],
+                    defaults['claude_seniors_at_limit']),
+                   (0.90, None, 1))
+
+            def check_text(text):
+                with open(policy_path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                try:
+                    module.load_policy({'AGENT_WORKFLOW_ORCHESTRATOR': policy_path},
+                                       announce=False)
+                    return 'loaded'
+                except module.Error as err:
+                    return str(err).split(': ', 1)[1]
+
+            limit_message = 'claude_week_limit must be a number at least 0'
+            reset_message = ('claude_week_reset must be a UTC time such as '
+                             '"2027-01-02T00:00:00Z"')
+            at_limit_message = 'claude_seniors_at_limit must be an integer at least 0'
+            got = {
+                'limit negative': check_text('[host]\nclaude_week_limit = -0.01\n'),
+                'limit text': check_text('[host]\nclaude_week_limit = "0.9"\n'),
+                'limit bool': check_text('[host]\nclaude_week_limit = true\n'),
+                'reset date only': check_text('[host]\nclaude_week_reset = "2027-01-02"\n'),
+                'reset offset': check_text(
+                    '[host]\nclaude_week_reset = "2027-01-02T00:00:00+01:00"\n'),
+                'reset no zone': check_text(
+                    '[host]\nclaude_week_reset = "2027-01-02T00:00:00"\n'),
+                'reset no such day': check_text(
+                    '[host]\nclaude_week_reset = "2027-02-30T00:00:00Z"\n'),
+                'reset TOML time': check_text(
+                    '[host]\nclaude_week_reset = 2027-01-02T00:00:00Z\n'),
+                'reset bool': check_text('[host]\nclaude_week_reset = true\n'),
+                'reset empty': check_text('[host]\nclaude_week_reset = ""\n'),
+                'at limit negative': check_text('[host]\nclaude_seniors_at_limit = -1\n'),
+                'at limit bool': check_text('[host]\nclaude_seniors_at_limit = true\n'),
+                'at limit text': check_text('[host]\nclaude_seniors_at_limit = "1"\n'),
+                'at limit float': check_text('[host]\nclaude_seniors_at_limit = 1.0\n'),
+            }
+            expect('claude week policy refusals', got, {
+                name: (limit_message if name.startswith('limit') else
+                       reset_message if name.startswith('reset') else at_limit_message)
+                for name in got})
+            with open(policy_path, 'w', encoding='utf-8') as f:
+                f.write('[host]\nclaude_week_limit = 0.5\n'
+                        'claude_week_reset = "2027-01-02T00:00:00Z"\n'
+                        'claude_seniors_at_limit = 0\n')
+            read = module.load_policy({'AGENT_WORKFLOW_ORCHESTRATOR': policy_path},
+                                      announce=False)
+            expect('claude week policy values',
+                   (read['claude_week_limit'], read['claude_week_reset'],
+                    read['claude_seniors_at_limit']),
+                   (0.5, '2027-01-02T00:00:00Z', 0))
 
         with scratch():
             path = module.default_state_path()
@@ -4218,6 +4290,72 @@ def review_selftest(expect, module, scratch, empty):
             reviews=[]))
         expect('set_order_fields ignores an entry without a ref',
                module.set_order_fields({'': {'level': 'urgent'}}, {}, path), 0)
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', week_reason='Claude week limit'),
+            review('o/r#2', '2026-12-01T00:01:00Z'),
+        ]))
+        expect('startable_reviews skips a week reason',
+               ([entry['pull_request'] for entry in module.startable_reviews(
+                   module.load_state(path))],
+                module.review_rests({'week_reason': 'Claude week limit'}),
+                module.review_rests({'week_reason': ''})),
+               (['o/r#2'], True, False))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', week_reason='Claude week limit')]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 4, 'per_owner': 1},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews names the Claude week limit',
+               (result, started), (([], [], 1, 'the Claude week limit'), []))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('O/R#1', '2026-12-01T00:00:00Z'),
+            review('o/r#2', '2026-12-01T00:01:00Z'),
+        ]))
+        first = module.set_week_reasons({'o/r#1': 'Claude week limit', 'o/r#2': None}, path)
+        entries = module.reviews(module.load_state(path))
+        before = os.stat(path).st_ino
+        second = module.set_week_reasons({'o/r#1': 'Claude week limit'}, path)
+        after = os.stat(path).st_ino
+        expect('set_week_reasons sets and removes and writes once',
+               (first, [entry.get('week_reason') for entry in entries], second, before == after),
+               (1, ['Claude week limit', None], 0, True))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', week_reason='one'),
+            review('o/r#2', '2026-12-01T00:01:00Z'),
+        ]))
+        first = module.clear_week_reasons(path)
+        entries = module.reviews(module.load_state(path))
+        before = os.stat(path).st_ino
+        second = module.clear_week_reasons(path)
+        after = os.stat(path).st_ino
+        expect('clear_week_reasons clears and writes once',
+               (first, ['week_reason' in entry for entry in entries], second, before == after),
+               (1, [False, False], 0, True))
+
+    with scratch():
+        path = module.default_state_path()
+        pid = os.getpid()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', pid=pid, held=module.utc_now())]))
+        set_it = module.store_review('o/r#1', pid, {'week_reason': 'Claude week limit'}, path)
+        kept = module.reviews(module.load_state(path))[0].get('week_reason')
+        removed = module.store_review('o/r#1', pid, {'model': 'x'}, path)
+        after = 'week_reason' in module.reviews(module.load_state(path))[0]
+        expect('store_review sets and removes week_reason',
+               (set_it, kept, removed, after), (True, 'Claude week limit', True, False))
 
 
 def prune_selftest(expect, module, scratch, empty, row):

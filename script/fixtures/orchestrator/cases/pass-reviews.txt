@@ -39,6 +39,14 @@ pass one waiting review reads the graph and board once
 pass then chain
 pass waiting reviews go by the one order
 pass waiting reviews of one level start the older served issue first
+pass week allowed malformed node is false
+pass week reviews after reset clear and start
+pass week reviews dry run prints and counts
+pass week reviews ignore a non-Claude entry
+pass week reviews mark and clear
+pass week reviews old clears and starts
+pass week reviews skip a non-string pull request
+pass week reviews unreadable clears and starts
 pull level
 pull level guards
 pull level missing number and cache

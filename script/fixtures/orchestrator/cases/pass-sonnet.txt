@@ -42,3 +42,20 @@ sonnet two runs, a new event
 sonnet unproven leaves the allowance
 sonnet untrusted review does not answer
 sonnet usage limit does not count
+week sonnet 0.89 all four start
+week sonnet 0.90 high security closing issue label starts
+week sonnet 0.90 holds it next pass
+week sonnet 0.90 holds medium security
+week sonnet 0.90 holds the medium lane
+week sonnet 0.90 red main starts
+week sonnet after reset all four start
+week sonnet cap at limit
+week sonnet claude_seniors 0 does not cap
+week sonnet claude_seniors cap
+week sonnet dry run
+week sonnet fresh record after reset limits again
+week sonnet usage future starts all
+week sonnet usage invalid starts all
+week sonnet usage missing starts all
+week sonnet usage old starts all
+week sonnet usage unreadable starts all

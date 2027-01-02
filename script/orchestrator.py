@@ -9,7 +9,8 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `claude_seniors`,
-`claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
+`claude_standard_until`, `claude_week_limit`, `claude_week_reset`,
+`claude_seniors_at_limit`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
 `start_backlog`, `start_blockers_in_seat_skip`, `help_waits` and `session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
@@ -22,12 +23,28 @@ whatever their value, and named in one line on stderr when `announce` is true: t
 the work.
 
 `[host]` `claude_seniors` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`. Over
-0 a pass rests its Claude Sonnet starts for 60 minutes after the Claude subscription refused one
-(`script/orchestrator_sonnets.py`, "A REFUSAL BY THE SUBSCRIPTION"). It bounds nothing until
-nifeos/agent_workflow#867. A checkout older than the key refuses a whole policy file that holds
+0 it bounds the live Claude seniors (Sonnet and Opus together) on the host, and a pass rests its
+Claude Sonnet starts for 60 minutes after the Claude subscription refused one
+(`script/orchestrator_sonnets.py`, "A REFUSAL BY THE SUBSCRIPTION"); 0 (absent) leaves Sonnet
+starts unbounded as today and no Opus senior runs. While the Claude week limit applies the bound
+is `claude_seniors_at_limit` instead, and the refusal rest applies over a `claude_seniors` of 0
+too. A checkout older than the key refuses a whole policy file that holds
 it (`unknown key`), so a person adds it only once every checkout on the host that starts runs has
 this code, and takes it out before one goes back behind it. The name `claude_seniors` is
 provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
+
+`[host]` `claude_week_limit` is a number at least 0 and is `0.90` when absent, from
+`CAP_DEFAULTS`. From that share of the Claude week on, a pass and `script/review_wait` start a
+Claude review or a Claude Sonnet senior only for urgent work, a repair of a red `main`, and
+security work whose issue is urgent or high (`script/claude_week.py`). `claude_week_reset` is the
+UTC time of the reset, of the form `2027-01-02T00:00:00Z`, or None when absent; a usage record
+read before a reset that has passed counts as old. `claude_seniors_at_limit` is an integer at
+least 0 and is 1 when absent: the most live Claude seniors while the week limit applies, 0
+starting none while limited. A checkout older than one of these keys refuses a whole policy file
+that holds it (`unknown key`), so a person adds it only once every checkout on the host that
+starts runs has this code, and takes it out before one goes back behind it. The names
+`claude_week_limit`, `claude_week_reset` and `claude_seniors_at_limit` are provisional, minted
+2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
 
 `[host]` `claude_standard_until` is a UTC time of the form `2027-01-03T23:00:00Z`, and it is None
 when absent, from `CAP_DEFAULTS`. Absent is off, and a time in the past means off. It is read and
@@ -262,18 +279,23 @@ launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (
 runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
 the capability, a non-empty string while the review waits for a model; `model` is null then),
-`tried` (the list of entry keys already run for this review) and `rest_until` (a UTC time string
+`tried` (the list of entry keys already run for this review), `rest_until` (a UTC time string
 (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit refusal or while it waits for
-a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
+a model, instead of counting a failure) and `week_reason` (a non-empty string while the Claude week
+limit holds the review, naming the limit and the reset; it rests the review without a failure and
+clears after the reset). An entry is held while its `pid` is alive and `held` is
 less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
 hold it for ever. One that is not held and is accepted waits. `waiting_reviews` orders the waiting
 entries ascending by `order_of_work.place(review_item(entry))`; `review_item` builds the plain
 item from a review entry, with the ref `''` when `pull_request` is missing or damaged.
 `hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds. `set_order_fields` writes the stored order fields of the matching queue and review entries
-under the lock, once, and returns how many changed; `return_review` keeps a stored `level`,
-`status`, `created`, `red` or `started` when its new entry has none. `start_reviews`
+holds and sets or removes its `week_reason`. `set_order_fields` writes the stored order fields of
+the matching queue and review entries under the lock, once, and returns how many changed;
+`set_week_reasons` sets or removes each matching entry's `week_reason` and `clear_week_reasons`
+removes every `week_reason`, each saving once when any entry changed and returning how many
+changed; `return_review` keeps a stored `level`, `status`, `created`, `red` or `started` when its
+new entry has none. `start_reviews`
 removes the damaged and the never accepted, counts a failure for a holder
 that is gone, and starts the waiting entries without a `waiting` text first and those with one
 after, each group in the order `waiting_reviews` gives, while `slots` and `per_owner` allow,
@@ -285,15 +307,19 @@ A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`)
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
 reads as GitHub's rate limit does not count and sets `rest_until`; a later ordinary failure clears
 `rest_until`. `review_rests` rests while now is before a parseable `rest_until`, and otherwise
-rests under `REVIEW_REST_MINUTES` from `failed_at`. `startable_reviews` gives those
-that wait and do not rest, and `start_reviews` starts only these. A holder that is gone sets no
+rests under `REVIEW_REST_MINUTES` from `failed_at`; an entry with a non-empty `week_reason` rests
+before both tests. `startable_reviews` gives those
+that wait and do not rest, and `start_reviews` starts only these; when one waits and does not
+start, its reason is `the Claude week limit` when any waiting entry carries a `week_reason`, else
+`resting after a failure`. A holder that is gone sets no
 `failed_at`, so a review that a reboot cut short starts again at once, and `hold_review` does not
 look at the rest, so a direct run may start a resting review.
 
 Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
 minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
 lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
-(UTC) by lane/858-capability-models.
+(UTC) by lane/858-capability-models; `week_reason`, `set_week_reasons` and `clear_week_reasons`,
+minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -373,7 +399,9 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'start_blockers_in_seat_skip': False}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'claude_seniors': 0,
-                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
+                'claude_standard_until': None, 'claude_week_limit': 0.90,
+                'claude_week_reset': None, 'claude_seniors_at_limit': 1,
+                'flash_host': 'token-pass', 'run_memory': '16G',
                 'helpers_per_slot': 2, 'help_waits': False}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
@@ -383,7 +411,8 @@ REPOSITORY_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 RETIRED_HOST_KEYS = ('unfinished_limit', 'unfinished_exempt')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'claude_seniors',
-             'claude_standard_until', 'flash_host', 'run_memory', 'helpers_per_slot',
+             'claude_standard_until', 'claude_week_limit', 'claude_week_reset',
+             'claude_seniors_at_limit', 'flash_host', 'run_memory', 'helpers_per_slot',
              'help_waits'),
     'remediate': ('prune_command',),
     'queue': (),
@@ -517,6 +546,23 @@ def _check_value(path, key, value):
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
+    elif key == 'claude_week_limit':
+        if not _is_number(value) or value < 0:
+            raise Error(f'{path}: claude_week_limit must be a number at least 0')
+    elif key == 'claude_week_reset':
+        valid = isinstance(value, str) and bool(re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', value))
+        if valid:
+            try:
+                datetime.datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
+            except ValueError:
+                valid = False
+        if not valid:
+            raise Error(f'{path}: claude_week_reset must be a UTC time such as '
+                        '"2027-01-02T00:00:00Z"')
+    elif key == 'claude_seniors_at_limit':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: claude_seniors_at_limit must be an integer at least 0')
     elif key == 'helpers_per_slot':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: helpers_per_slot must be an integer at least 0')
@@ -1475,9 +1521,11 @@ def waiting_reviews(state):
 
 
 def review_rests(entry, now=None):
-    """Whether `entry` rests at `now`, an aware time that is the present one when None: while now
-    is before a parseable `rest_until`, and otherwise for `REVIEW_REST_MINUTES` after a
-    `failed_at` that parses and is not in the future."""
+    """Whether `entry` rests at `now`, an aware time that is the present one when None: while it
+    has a non-empty `week_reason`, while now is before a parseable `rest_until`, and otherwise for
+    `REVIEW_REST_MINUTES` after a `failed_at` that parses and is not in the future."""
+    if isinstance(entry.get('week_reason'), str) and entry['week_reason']:
+        return True
     if now is None:
         now = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -1621,8 +1669,59 @@ def set_order_fields(queue_fields, review_fields, path=None):
         return changed
 
 
+def set_week_reasons(reasons, path=None):
+    """Set or remove each matching entry's `week_reason` from `reasons`, whose keys are pull
+    requests in lower case and whose values are a non-empty reason string or None; ignore other
+    entries and values; return how many entries changed. Saves once when any entry changed, and
+    writes nothing when none did."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        changed = 0
+        for entry in entries:
+            pull_request = entry.get('pull_request')
+            if not isinstance(pull_request, str):
+                continue
+            key = pull_request.lower()
+            if key not in reasons:
+                continue
+            value = reasons[key]
+            if value is None:
+                if 'week_reason' in entry:
+                    entry.pop('week_reason', None)
+                    changed += 1
+            elif isinstance(value, str) and value:
+                if entry.get('week_reason') != value:
+                    entry['week_reason'] = value
+                    changed += 1
+        if changed:
+            state['reviews'] = entries
+            save_state(path, state)
+        return changed
+
+
+def clear_week_reasons(path=None):
+    """Remove `week_reason` from every review entry; return how many entries changed. Saves once
+    when any entry changed, and writes nothing when none did."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        changed = 0
+        for entry in entries:
+            if 'week_reason' in entry:
+                entry.pop('week_reason', None)
+                changed += 1
+        if changed:
+            state['reviews'] = entries
+            save_state(path, state)
+        return changed
+
+
 def store_review(pull_request, pid, entry, path=None):
-    """Replace the model, capability, tried and waiting fields of the entry `pid` holds."""
+    """Replace the model, capability, tried and waiting fields of the entry `pid` holds, and set
+    or remove its `week_reason`."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
@@ -1632,6 +1731,10 @@ def store_review(pull_request, pid, entry, path=None):
                 for field in ('model', 'capability', 'tried'):
                     if field in entry:
                         held[field] = entry[field]
+                if 'week_reason' in entry:
+                    held['week_reason'] = entry['week_reason']
+                else:
+                    held.pop('week_reason', None)
                 held.pop('waiting', None)
                 save_state(path, state)
                 return True
@@ -1714,7 +1817,11 @@ def start_reviews(policy, spawn, path=None, only=None):
             started.append(entry['pull_request'])
             owners.append(owner)
         if reason is None and len(startable) < len(waiting):
-            reason = 'resting after a failure'
+            if any(isinstance(entry.get('week_reason'), str) and entry['week_reason']
+                   for entry in waiting):
+                reason = 'the Claude week limit'
+            else:
+                reason = 'resting after a failure'
         save_state(path, state)
         return started, dropped, len(waiting) - len(started), reason
 
