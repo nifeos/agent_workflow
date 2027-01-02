@@ -148,7 +148,9 @@ that cannot be read fails the pass before anything starts. Every pass that read 
 policy, one that ends early too, says on its line when starts come back, after `credit <word>` and
 `kept <n>`: `starts <n>/<limit>, back <time>` at the limit, `starts <n>/<limit>, seats back <time>`
 from the share at which seats stop ("THE SEATS"), and `starts <n>/0`, with no time, under a limit
-of 0. The time is the earliest one, since starts made in the meantime move it back. End on
+of 0. The time is the earliest one, since starts made in the meantime move it back. The line also
+names `starts-high <pull request> <n>/10` for each pull request with `HIGH_STARTS` (7) or more
+Sonnet starts in 24 hours on this host. End on
 `credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
 subscription, save the final review of a low-risk pull request (`script/review_wait`, "THE CLASS"),
 so the word of the fleet's provider does not stop the others. Between those ends and the daily
@@ -1251,7 +1253,8 @@ lane/893-slot-record.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
 `READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
-`ready_login_query`, `Round.edges` and `edges_map`.
+`ready_login_query`, `Round.edges` and `edges_map`. `HIGH_STARTS` and the note `starts-high` are
+provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest.
 """
 
 import contextlib
@@ -1303,6 +1306,8 @@ RETURN_HOURS = 24
 # senior runs that may start on one pull request in 24 hours before a pass holds it: a lane that
 # sends its junior back again and again needs a person
 RETURN_LIMIT = 6
+# the Sonnet starts of the 24-hour window from which a pass's line names the pull request
+HIGH_STARTS = 7
 # failures of a release or a start after which a pass gives the owner back
 RETURN_TRIES = 3
 # how long an agent that ran `take` has to start the senior before a pass takes the end itself
@@ -3379,6 +3384,11 @@ class Round:
     def finish(self, ended=None):
         """Save what changed and write the pass's line; `ended` says why the pass ended."""
         self.drop_moved_standing()
+        fallback = self.junior.load_sonnet_fallback()
+        for pull_request, count in self.junior.senior_starts_high(
+                fallback.START_HOURS, self.junior.CLAUDE_SONNET, HIGH_STARTS,
+                now=self.clock()):
+            self.notes.append(f'starts-high {pull_request} {count}/{fallback.START_LIMIT}')
         if json.dumps(self.memory, sort_keys=True) != self.stored:
             self.save()
         self.write_order()
@@ -17801,6 +17811,24 @@ def selftest(junior, module, chosen_part):
                            (len(sonnet_starts_in(r)), 'until' in entry,
                             f'sonnet-rests 1 ({rest_text})' in r.parts),
                            (0, True, True))
+
+                with lanes(seniors=False):
+                    for letter in 'abcdefg':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    r = passing(Board(lane(comments=[])))
+                    expect('starts-high names a pull request at seven starts',
+                           f'starts-high {sonnet_pr} 7/10' in r.parts, True)
+
+                with lanes(seniors=False):
+                    for letter in 'abcdef':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    senior_ran('g', tree, junior.CLAUDE_SONNET, 30, code=0,
+                               pull_request='nifeos/r#4')
+                    senior_ran('h', tree, junior.CLAUDE_SONNET, 30, code='launcher error')
+                    senior_ran('i', tree, junior.CLAUDE_SONNET, 25 * 60, code=0)
+                    r = passing(Board(lane(comments=[])))
+                    expect('starts-high ignores six, another pull request, errors and old starts',
+                           [part for part in r.parts if part.startswith('starts-high')], [])
 
                 with lanes(answered=False, swept=None):
                     r = passing(Board(lane()))

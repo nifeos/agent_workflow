@@ -920,8 +920,8 @@ the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12
 lane/876-capability-launcher. `senior_starts_window`, `senior_limit_text`, `merge_as_is_mark`,
 `merge_as_is_owner`, `merge_as_is_used`, `merge_as_is_claim`, `merge_as_is_release` and
 `SeniorLock` are provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit.
-`LIMIT_REFUSAL` and `senior_limit_refusal` are provisional, minted 2027-01-02 (UTC) by
-lane/1098-senior-start-rest.
+`LIMIT_REFUSAL`, `senior_limit_refusal` and `senior_starts_high` are provisional, minted
+2027-01-02 (UTC) by lane/1098-senior-start-rest.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -5422,6 +5422,38 @@ def senior_starts_window(lane, hours, model, now=None):
                 times.append(at)
     lift = None if unread or not times else min(times) + datetime.timedelta(hours=hours)
     return count, lift
+
+
+def senior_starts_high(hours, model, floor, now=None):
+    """`(pull_request, count)` of each pull request, in lower case, that `senior_starts_window`
+    counts `floor` or more `model` starts for in the last `hours` hours, sorted by name. A state
+    that ended `launcher error` does not count, and a state whose `started` cannot be read
+    counts. Name: provisional, minted 2027-01-02 (UTC) by lane/1098-senior-start-rest."""
+    directory = os.path.dirname(session_path('x', '.json'))
+    current = utc_clock() if now is None else now
+    oldest = current - datetime.timedelta(hours=hours)
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return []
+    counts = {}
+    for name in names:
+        state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
+        if (state is None or state.get('model') != model
+                or state.get('exit') == 'launcher error'):
+            continue
+        pull_request = state.get('pull_request')
+        if not isinstance(pull_request, str) or not pull_request:
+            continue
+        try:
+            at = parse_utc(state.get('started'))
+            recent = at > oldest
+        except (TypeError, ValueError):
+            recent = True
+        if recent:
+            key = str(pull_request).lower()
+            counts[key] = counts.get(key, 0) + 1
+    return sorted((key, count) for key, count in counts.items() if count >= floor)
 
 
 def senior_starts(lane, hours, model):

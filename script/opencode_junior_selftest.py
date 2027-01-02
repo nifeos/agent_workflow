@@ -14985,6 +14985,30 @@ def selftest_sonnet_senior_3(expect):
                (('o/r#8', parse_utc(lifts())), ('o/r#8', parse_utc(lifts())),
                 ('o/r#14', None), None, None, ('o/r#8', None)))
 
+        old_cache = os.environ.get('XDG_CACHE_HOME')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(f.tmp, 'high-cache')
+        try:
+            high_now = parse_utc(now)
+            high_old = utc_stamp(high_now - datetime.timedelta(hours=25))
+            for _ in range(7):
+                f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                               pull_request='o/r#20', started=now, status='ended', exit=0)
+            for _ in range(6):
+                f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                               pull_request='o/r#21', started=now, status='ended', exit=0)
+            f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                           pull_request='o/r#20', started=now, status='ended',
+                           exit='launcher error')
+            f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                           pull_request='o/r#20', started=high_old, status='ended', exit=0)
+            high = senior_starts_high(24, CLAUDE_SONNET, 7, now=high_now)
+        finally:
+            if old_cache is None:
+                os.environ.pop('XDG_CACHE_HOME', None)
+            else:
+                os.environ['XDG_CACHE_HOME'] = old_cache
+        expect('sonnet 8e senior starts high', high, [('o/r#20', 7)])
+
         # 8f: a limit check whose proof read fails still refuses with the limit
         started(10, pull_request='o/r#16')
         open(os.path.join(f.tmp, 'gh-fails'), 'w').close()
