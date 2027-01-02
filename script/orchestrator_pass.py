@@ -17813,14 +17813,14 @@ def selftest(junior, module, chosen_part):
                            (0, True, True))
 
                 with lanes(seniors=False):
-                    for letter in 'abcdefg':
+                    for letter in 'lmnopqr':
                         senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
                     r = passing(Board(lane(comments=[])))
                     expect('starts-high names a pull request at seven starts',
                            f'starts-high {sonnet_pr} 7/10' in r.parts, True)
 
                 with lanes(seniors=False):
-                    for letter in 'abcdef':
+                    for letter in 'lmnopq':
                         senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
                     senior_ran('g', tree, junior.CLAUDE_SONNET, 30, code=0,
                                pull_request='nifeos/r#4')
