@@ -432,12 +432,12 @@ def selftest():
                     'XDG_CACHE_HOME': os.path.join(tmp, 'cache')}
 
         # Default entries and first models.
-        defaults = settings(env={})
+        defaults = settings(env=base_env)
         routes = defaults['routes']
         for role in ('repo-owner', 'issue-triager', 'senior-engineer', 'lane',
                      'pull-request-reviewer', 'junior-engineer', 'research-gatherer', 'shepherd',
                      'technical-writer', 'organization-steward'):
-            found = entries(role, env={})
+            found = entries(role, env=base_env)
             check(f'default entry of {role}', [(e['model'], e['route_role']) for e in found],
                   [(routes[role], role)])
         for capability, first in (
@@ -449,23 +449,23 @@ def selftest():
                 ('security-review', 'claude-code/claude-opus-5.6'),
                 ('security-plan-review-again', 'claude-code/claude-sonnet-5.6'),
                 ('low-risk-review', LOW_RISK_FLASH)):
-            check(f'default first model of {capability}', entries(capability, env={})[0]['model'],
+            check(f'default first model of {capability}', entries(capability, env=base_env)[0]['model'],
                   first)
 
         check('security-plan-review-again chooses Sonnet by default',
-              choose('security-plan-review-again', env={})['model'],
+              choose('security-plan-review-again', env=base_env)['model'],
               'claude-code/claude-sonnet-5.6')
         check('security-plan-review-again falls back to Opus 5.6 by default',
               choose('security-plan-review-again', tried=['claude-code/claude-sonnet-5.6'],
-                     env={})['model'],
+                     env=base_env)['model'],
               'claude-code/claude-opus-5.6')
 
-        chosen = choose('code-review', env={})
+        chosen = choose('code-review', env=base_env)
         check('first entry answers',
               (chosen['model'], chosen['skipped']), ('claude-code/claude-opus-5.6', []))
 
         # Providers dict: first used up, second runs with the skipped reason.
-        chosen = choose('code-review', env={},
+        chosen = choose('code-review', env=base_env,
                         providers={'claude-code/claude-opus-5.6':
                                    'the Claude subscription allowance is used up'})
         check('first provider used up',
@@ -620,8 +620,8 @@ def selftest():
               choose('effort', tried=['gateway/a'], env=effort_env)['model'],
               'gateway/a')
         check('availability matches the base model trailer of a tried effort key',
-              availability('low-risk-review', entries('low-risk-review', env={})[0],
-                           tried=[f'{LOW_RISK_FLASH}#high'], env={}),
+              availability('low-risk-review', entries('low-risk-review', env=base_env)[0],
+                           tried=[f'{LOW_RISK_FLASH}#high'], env=base_env),
               ('that snapshot already ran', 'run-limit'))
 
         # Sonnet in security-review is listed and available when the provider allows, with no
@@ -654,7 +654,7 @@ def selftest():
                [(label, kind) for label, _reason, kind in held.reasons]),
               (True, False, [('gateway/a', 'run-limit'), ('gateway/b', 'provider')]))
 
-        unknown = raises_waiting('unknown', env={})
+        unknown = raises_waiting('unknown', env=base_env)
         check('unknown capability', (unknown is not None, str(unknown)),
               (True, 'no entry lists a model for unknown'))
 
