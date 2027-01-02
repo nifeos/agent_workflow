@@ -12204,6 +12204,8 @@ sys.exit(1)
 
         # 33: an effort entry gives opencode #<effort> and records it
         reset_outputs()
+        write(os.path.join(state_home, 'orchestrator.json'),
+              json.dumps({'rows': [], 'queue': [], 'last_prune': None}))
         write_pr(33)
         cfg = config_for('effort-opencode.toml', AGENT, [(FLASH, True, 'high')])
         r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,

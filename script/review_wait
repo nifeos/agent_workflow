@@ -1287,7 +1287,8 @@ def with_model(pr, launcher_args):
                 if choice_effort is not None:
                     args += ['--effort', choice_effort]
             else:
-                args = set_choice_args(list(launcher_args), model, choice_effort)
+                args = list(launcher_args)
+                set_choice_args(args, model, choice_effort)
             print(f'review_wait: {model}: {why}', file=sys.stderr)
         return args, {'capability': capability, 'entry': entry, 'model': model,
                       'effort': choice_effort, 'skipped': [], 'why': why, 'tried': []}
