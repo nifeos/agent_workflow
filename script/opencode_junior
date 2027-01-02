@@ -84,6 +84,13 @@ uses it. A host moves a role to its own route with that file and the one `REPO_O
 (README, "A gateway of the host"); the note of a role so moved says that its trailer replaces the
 one the brief names.
 
+The settings file that `REPO_OWNER_CONFIG` names may change `[trust]` only to the table that this
+checkout's `agents/repo-owner/config.toml` holds or to the table of the file that the host policy's
+`repo_owner_configuration` names; an adopting repository sets its own `[trust]` in its own
+`agents/repo-owner/config.toml`. `start`, `continue`, `drain`, `junior-start`, `probe` and
+`claude-probe` refuse any other file, and a run reads a checked copy of what was checked,
+`<log base>.repo-owner.toml`, with mode 0600, which its environment's `REPO_OWNER_CONFIG` names.
+
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 The Claude Code binary is `$CLAUDE_BIN` when set, else `claude` on `PATH`, else
@@ -1363,6 +1370,9 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_
 Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief: `TASK_ROLES`,
 `TASK_FILES`, `TASK_NOTE`, `REPEAT_NOTE`, `NO_TASK_NOTE`, `task_file`, `task_note` and the `task`
 argument of `launcher_notes`.
+Name: provisional, minted 2027-01-02 (UTC) by lane/1027-trust-settings:
+`repo_owner_configuration`, `check_repo_owner_settings`, `write_settings_copy`, the suffix
+`.repo-owner.toml`, the self-test part `trust-settings` and `selftest_trust_settings`.
 
 BUGS. A senior session that goes on with `continue` after a rollback keeps the task note of its
 first start, so its task files can be of another commit than its core. A clone that a run makes in
@@ -1410,6 +1420,21 @@ An agent ID minted by a session without the host's variables, for a junior that 
 has the shipped model in the agent ledger. The session's state has the right one. A run reads the
 launcher's checked copy of the route file, not the host's file. The rule does not contain a session
 of the same user, which can write the copy, as the paragraph on the caller's interpreter says.
+The settings file that `REPO_OWNER_CONFIG` names is checked against the shipped `[trust]` table and
+the one that `[host] repo_owner_configuration` names, and a run reads the launcher's checked copy,
+not the host's file. The check catches a caller's file and is not a boundary against the same user:
+the host policy path comes from `AGENT_WORKFLOW_ORCHESTRATOR` or its default, so a caller that sets
+both `REPO_OWNER_CONFIG` and `AGENT_WORKFLOW_ORCHESTRATOR` can name another `[trust]` table; a
+same-user process that writes the host policy, the named file or the checked copy is outside the
+check; the launcher's commands that do not start a run (`status`, `mint`, `hand-off`, `withdraw`,
+`wait`, `stop`) and a direct call to a repo-owner script read `REPO_OWNER_CONFIG` without this
+check; the in-process repo-owner checks that a starting command makes before the copy is written
+read the host's file, so a change in that window is outside it; and the helper server beside a
+detached senior keeps the launcher's environment, so what it reads itself, such as the trust lists
+of `help`, comes from the file that `REPO_OWNER_CONFIG` names and not from the checked copy, for
+the life of the session. The check covers `[trust]` alone: a settings file may still set
+`[governance] decision_maker`, which names the trusted member whose ruling `ruling.py` takes, and
+the labels that the scripts read.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. A `vercel` model that `opencode/opencode.json` does not name is held to `token-pass`; a
 model of another provider has no pin unless that file pins it. A launched run on such another
@@ -3432,6 +3457,54 @@ def check_route_file(env=None):
     return made
 
 
+def check_repo_owner_settings(env=None, label=None):
+    """Check the settings file that `REPO_OWNER_CONFIG` names for the `[trust]` table a run may
+    read: the table of this checkout's shipped `agents/repo-owner/config.toml` or the one that the
+    host policy's `repo_owner_configuration` names. Return the file's text when it is allowed, or
+    None when the variable is unset or empty; raise Failure otherwise. Name: provisional, minted
+    2027-01-02 (UTC) by lane/1027-trust-settings."""
+    env = os.environ if env is None else env
+    path = env.get('REPO_OWNER_CONFIG')
+    if not path:
+        return None
+    module = load_repo_config()
+    try:
+        settings = module.load(env=env)
+    except module.Failure as err:
+        raise Failure(f'REPO_OWNER_CONFIG: {err}')
+    shipped = module.load(env={})['trust']
+    if settings['trust'] == shipped:
+        try:
+            with open(path, encoding='utf-8') as f:
+                return f.read()
+        except OSError as err:
+            raise Failure(f'REPO_OWNER_CONFIG: {path}: cannot be read: {err.strerror}')
+    orchestrator = load_orchestrator()
+    try:
+        policy = orchestrator.load_policy(env=env, announce=False)
+    except orchestrator.Error as err:
+        raise Failure(f'REPO_OWNER_CONFIG: {path}: the host policy cannot be read: {err}')
+    named = policy.get('repo_owner_configuration')
+    if named:
+        try:
+            named_settings = module.load(env={'REPO_OWNER_CONFIG': named})
+        except module.Failure as err:
+            raise Failure(f'REPO_OWNER_CONFIG: {path}: its [trust] table is not the shipped one, '
+                          f'and the host policy names {named}, which cannot be read: {err}')
+        if settings['trust'] == named_settings['trust']:
+            try:
+                with open(path, encoding='utf-8') as f:
+                    return f.read()
+            except OSError as err:
+                raise Failure(f'REPO_OWNER_CONFIG: {path}: cannot be read: {err.strerror}')
+    who = label or path
+    if named:
+        raise Failure(f'REPO_OWNER_CONFIG: {who}: its [trust] table is not the shipped one and '
+                      f'not the one the host policy names')
+    raise Failure(f'REPO_OWNER_CONFIG: {who}: its [trust] table is not the shipped one and the '
+                  f'host policy names no repo_owner_configuration file')
+
+
 def write_route_copy(route, log):
     """Write the checked `route` beside `log`, readable by this user only, and return the absolute
     path, since opencode reads a relative one against the worktree. Name: provisional, minted
@@ -3440,6 +3513,17 @@ def write_route_copy(route, log):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with open(fd, 'w', encoding='utf-8') as f:
         json.dump(route, f, ensure_ascii=False)
+    return path
+
+
+def write_settings_copy(text, log):
+    """Write the checked settings `text` beside `log`, readable by this user only, and return the
+    absolute path, since opencode reads a relative one against the worktree. Name: provisional,
+    minted 2027-01-02 (UTC) by lane/1027-trust-settings."""
+    path = os.path.abspath(log[:-len('.jsonl')] + '.repo-owner.toml')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, 'w', encoding='utf-8') as f:
+        f.write(text)
     return path
 
 
@@ -3565,7 +3649,11 @@ def run_config(worktree, override=None, told=()):
     return json.dumps(made, sort_keys=True, separators=(',', ':'))
 
 
-def opencode_env(worktree, override=None, route=None, calls=None):
+def opencode_env(worktree, override=None, route=None, calls=None, settings=None):
+    """The environment an opencode run gets: this process's without `OPENCODE_CONFIG_CONTENT`,
+    `OPENCODE_CONFIG` and `REPO_OWNER_CONFIG`, with `OPENCODE_CONFIG` set to the checked `route`
+    when one is given and `REPO_OWNER_CONFIG` set to the checked `settings` copy when one is
+    given, and with `OPENCODE_JUNIOR_LAUNCHED`, `PWD` and `PATH` set."""
     short = load_short_wait()
     env = short.bare(os.environ)
     if calls is not None:
@@ -3574,10 +3662,13 @@ def opencode_env(worktree, override=None, route=None, calls=None):
         env[short.FOLDER] = folder
     env.pop('OPENCODE_CONFIG_CONTENT', None)
     env.pop('OPENCODE_CONFIG', None)
+    env.pop('REPO_OWNER_CONFIG', None)
     if route is not None:
         env['OPENCODE_CONFIG'] = route
     if override is not None:
         env['OPENCODE_CONFIG_CONTENT'] = override
+    if settings is not None:
+        env['REPO_OWNER_CONFIG'] = settings
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_CONFIG_PROJECT_DISABLE'] = '1'
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
@@ -3662,13 +3753,14 @@ def claude_tools(role, source):
     return [tool for tool in tools if tool not in WITHHELD_FROM_SENIOR]
 
 
-def claude_env(worktree):
+def claude_env(worktree, settings=None):
     """The environment a Claude Code run gets: this process's without `CLAUDECODE` and `OPENCODE`
     and any name starting `CLAUDE_CODE_`, `OPENCODE_` or `ANTHROPIC_`, except
-    `CLAUDE_CODE_OAUTH_TOKEN`. Without the `ANTHROPIC_` names, neither an API key nor another
-    provider's address and token can outrank the subscription login; that token is a way the login
-    is given. It then sets `OPENCODE_JUNIOR_LAUNCHED`, so a start inside the session is refused,
-    `PWD`, and `PATH` with `script/session_path` first."""
+    `CLAUDE_CODE_OAUTH_TOKEN`, and without `REPO_OWNER_CONFIG`. Without the `ANTHROPIC_` names,
+    neither an API key nor another provider's address and token can outrank the subscription login;
+    that token is a way the login is given. It then sets `OPENCODE_JUNIOR_LAUNCHED`, so a start
+    inside the session is refused, `PWD`, and `PATH` with `script/session_path` first, and sets
+    `REPO_OWNER_CONFIG` to the checked `settings` copy when one is given."""
     keep = {'CLAUDE_CODE_OAUTH_TOKEN'}
     env = {}
     for name, value in os.environ.items():
@@ -3677,6 +3769,9 @@ def claude_env(worktree):
         if name.startswith(('CLAUDE_CODE_', 'OPENCODE_', 'ANTHROPIC_')) and name not in keep:
             continue
         env[name] = value
+    env.pop('REPO_OWNER_CONFIG', None)
+    if settings is not None:
+        env['REPO_OWNER_CONFIG'] = settings
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
     env['PATH'] = with_session_path(env.get('PATH'))
@@ -4230,6 +4325,19 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
         load_provider_hold().store_path(os.environ), named)
     # before any file of the run is written, so a refused run leaves no route copy
     config = run_config(worktree, override, told)
+    settings_text = check_repo_owner_settings()
+    settings_copy = None
+    if settings_text is not None:
+        if paths is None:
+            paths = log_paths()
+        settings_copy = write_settings_copy(settings_text, paths[0])
+        try:
+            check_repo_owner_settings(env=dict(os.environ, REPO_OWNER_CONFIG=settings_copy),
+                                      label=os.environ.get('REPO_OWNER_CONFIG'))
+        except Failure:
+            with contextlib.suppress(OSError):
+                os.unlink(settings_copy)
+            raise
     if route is not None:
         if paths is None:
             paths = log_paths()
@@ -4242,7 +4350,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     collected = []
     scope, unit = run_scope(memory, named)
     calls = (seconds, calls_folder) if calls_folder is not None else None
-    env = opencode_env(worktree, config, route=copy, calls=calls)
+    env = opencode_env(worktree, config, route=copy, calls=calls, settings=settings_copy)
     waited, over, silent, watch = [], [], [], None
     began = time.time() * 1000
     if named is not None and (host is not None or ceiling is not None):
@@ -4561,6 +4669,17 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
             f.write('\n'.join(f'Instructions from: {path}\n{instruction_text(path)}'
                               for path in files))
         command += ['--append-system-prompt-file', given]
+    settings_text = check_repo_owner_settings()
+    settings_copy = None
+    if settings_text is not None:
+        settings_copy = write_settings_copy(settings_text, paths[0])
+        try:
+            check_repo_owner_settings(env=dict(os.environ, REPO_OWNER_CONFIG=settings_copy),
+                                      label=os.environ.get('REPO_OWNER_CONFIG'))
+        except Failure:
+            with contextlib.suppress(OSError):
+                os.unlink(settings_copy)
+            raise
     silent = []
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
         stdin.write(prompt)
@@ -4568,7 +4687,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         started = utc_clock().replace(microsecond=0)
         scope, unit = run_scope(memory, session)
         with run_scratch(session) as scratch:
-            env = dict(claude_env(worktree), TMPDIR=scratch.path, CLAUDE_CODE_TMPDIR=scratch.path)
+            env = dict(claude_env(worktree, settings=settings_copy), TMPDIR=scratch.path,
+                       CLAUDE_CODE_TMPDIR=scratch.path)
             code, interrupted, log, err = run_child([*scope, *command], worktree, env, timeout,
                                                     stdin=stdin, paths=paths, silent=silent)
     over = interrupted is None and ended_by_memory(unit, code)
@@ -9044,6 +9164,8 @@ def main(argv):
         command, ns = parse(argv[1:])
         if command in ROUTE_FILE_COMMANDS:
             check_route_file()
+        if command in FOLLOWS:
+            check_repo_owner_settings()
         if command in FOLLOWS:
             follow_stable(argv)
         if command == 'start':

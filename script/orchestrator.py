@@ -12,7 +12,8 @@ section or key, or a value of the wrong type or range, is refused. The keys are 
 `claude_standard_until`, `claude_week_limit`, `claude_week_reset`,
 `claude_seniors_at_limit`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
-`start_backlog`, `start_blockers_in_seat_skip`, `help_waits` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`start_backlog`, `start_blockers_in_seat_skip`, `help_waits`, `repo_owner_configuration` and
+`session_tokens`; `load_policy` adds `source`, the path it read or
 `built-in-defaults`. The retired keys `order` and `minutes_per_rank` in `[queue]` are accepted,
 ignored whatever their value, and named in one line on stderr when `announce` is true:
 `orchestrator: ignoring [queue] order and minutes_per_rank; the order of work is fixed
@@ -132,6 +133,13 @@ refuses the whole file (`unknown key`) as with the other pass keys. The name is 
 `CAP_DEFAULTS`, and true lets the owner of a slot help the item its issue waits for, by the rules of
 nifeos/agent_workflow#896. A checkout older than the key refuses a whole policy file that holds it
 (`unknown key`). The name is provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#896.
+
+`[host]` `repo_owner_configuration` is an absolute path to a repo-owner configuration file whose
+`[trust]` table the launcher accepts for a run whose `REPO_OWNER_CONFIG` file has that same
+`[trust]`; absent, only the shipped `agents/repo-owner/config.toml` table is accepted. The key only
+permits a table and sets none; it is read by the launcher alone. A checkout older than the key
+refuses a policy file that holds it (`unknown key`). The name is provisional, minted 2027-01-02
+(UTC) by lane/1027-trust-settings.
 
 `[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
 and every session below it may use before the launcher ends the run and refuses to continue it,
@@ -402,7 +410,8 @@ CAP_DEFAULTS = {'claude_seniors': 0,
                 'claude_standard_until': None, 'claude_week_limit': 0.90,
                 'claude_week_reset': None, 'claude_seniors_at_limit': 1,
                 'flash_host': 'token-pass', 'run_memory': '16G',
-                'helpers_per_slot': 2, 'help_waits': False}
+                'helpers_per_slot': 2, 'help_waits': False,
+                'repo_owner_configuration': None}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.
@@ -413,7 +422,7 @@ SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'claude_seniors',
              'claude_standard_until', 'claude_week_limit', 'claude_week_reset',
              'claude_seniors_at_limit', 'flash_host', 'run_memory', 'helpers_per_slot',
-             'help_waits'),
+             'help_waits', 'repo_owner_configuration'),
     'remediate': ('prune_command',),
     'queue': (),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
@@ -543,6 +552,9 @@ def _check_value(path, key, value):
     elif key == 'help_waits':
         if not isinstance(value, bool):
             raise Error(f'{path}: help_waits must be true or false')
+    elif key == 'repo_owner_configuration':
+        if not (isinstance(value, str) and value.strip() and os.path.isabs(value)):
+            raise Error(f'{path}: repo_owner_configuration must be an absolute path string')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')

@@ -6,7 +6,8 @@
 error, an unknown section or key, a value of the wrong type, an empty or whitespace-only value
 of a key whose emptiness is meaningless, and a `[models.routes]` key that is not a role the
 launcher knows are refused with a Failure naming the path and the offending name. A found file
-overlays `DEFAULTS` key by key.
+overlays the checkout's shipped `[trust]` table, when the shipped file exists, and then `DEFAULTS`
+key by key; the other tables still overlay `DEFAULTS` alone.
 
 The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`); `[outbox]`
 (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`, `primary_ready`,
@@ -471,6 +472,15 @@ def load(env=None):
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Failure(f'{path}: cannot parse: {err}')
     values = copy.deepcopy(DEFAULTS)
+    if os.path.exists(DEFAULT_PATH):
+        try:
+            with open(DEFAULT_PATH, 'rb') as f:
+                shipped = tomllib.load(f)
+        except OSError as err:
+            raise Failure(f'{DEFAULT_PATH}: cannot read: {err.strerror}')
+        except (tomllib.TOMLDecodeError, ValueError) as err:
+            raise Failure(f'{DEFAULT_PATH}: cannot parse: {err}')
+        _overlay(DEFAULT_PATH, {'trust': shipped.get('trust', {})}, values)
     _overlay(path, document, values)
     clashes = [('[trust] accepted_label', values['trust']['accepted_label'])]
     clashes += [('[labels] ready', member) for member in values['labels']['ready']]
@@ -522,7 +532,15 @@ def selftest():
             ('override triage budget', alt['triage']['budget'], 7),
             ('override triage age', alt['triage']['age_hours'], 12),
             ('override triage host days', alt['triage']['host_days'], 5),
+            ('a file with no [trust] takes the shipped [trust]', alt['trust'],
+             shipped['trust']),
         ]
+        attacker_path = os.path.join(tmp, 'attacker.toml')
+        with open(attacker_path, 'w', encoding='utf-8') as f:
+            f.write('[trust]\nbots = ["attacker[bot]"]\n')
+        attacker = load(env={ENV: attacker_path})
+        cases.append(('a file with [trust] bots differs from the shipped table',
+                      attacker['trust'] != shipped['trust'], True))
 
         capability_path = os.path.join(tmp, 'capability.toml')
         with open(capability_path, 'w', encoding='utf-8') as f:
