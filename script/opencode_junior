@@ -642,7 +642,16 @@ Opus 5.6, save the final review of a low-risk pull request, which runs on DeepSe
 1214. A brief that is
 neither a plan nor a final line and not a dependency is `pull-request-reviewer`, and its listing
 may also come from `code-review`; a one-line `dependency https://github.com/<owner>/<repo>/pull/<N>`
-brief keeps `pull-request-reviewer` and reads nothing ("THE CAPABILITY MODELS" below). A Claude
+brief keeps `pull-request-reviewer` and reads nothing ("THE CAPABILITY MODELS" below).
+
+A DEPENDENCY REVIEW'S WORD. Before starting a dependency review the launcher computes whether the
+update is a security fix with `script/dependency_verdict security-fix`, and hands the reviewer only
+that word in a launcher note: `yes`, `no` or `cannot be read`. That word is private: no public text
+names an alert, an advisory or its severity. A `yes` and a `cannot be read` go privately to
+`security.json` through `security_findings.record_fix` and to `executive-message.md` beside the
+policy file, and the launcher records nothing for `no`.
+
+A Claude
 Sonnet senior is below ("THE SONNET SENIOR"). A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
@@ -1360,6 +1369,9 @@ the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12
 lane/876-capability-launcher.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
 `load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
+Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix: `DEPENDENCY_NOTE`,
+`DEPENDENCY_WORDS`, `DEPENDENCY_URL`, `dependency_target`, `dependency_security_word`,
+`record_security_fix` and the `dependency` argument of `launcher_notes`.
 Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief: `TASK_ROLES`,
 `TASK_FILES`, `TASK_NOTE`, `REPEAT_NOTE`, `NO_TASK_NOTE`, `task_file`, `task_note` and the `task`
 argument of `launcher_notes`.
@@ -1843,6 +1855,12 @@ OPUS_REFUSED = ('only a pull-request-reviewer runs on Claude Opus through this l
 # Name: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#861.
 DEPENDENCY_BRIEF = re.compile(
     r'dependency https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*')
+# Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix.
+DEPENDENCY_NOTE = ('Launcher note (script/opencode_junior): whether this update is a security '
+                   'fix: {word}.')
+DEPENDENCY_WORDS = {'yes': 'yes', 'no': 'no', 'cannot-be-read': 'cannot be read'}
+DEPENDENCY_URL = re.compile(
+    r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)')
 # The name Claude Code takes for each launcher model: the `--model` value a Claude Code run is
 # given.
 CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5',
@@ -4974,6 +4992,70 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
+def dependency_target(brief):
+    """The `<owner>/<repo>#<N>` of the first pull request URL in a dependency brief, else None.
+    Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix."""
+    match = DEPENDENCY_URL.search(brief)
+    if match is None:
+        return None
+    return f'{match.group(1)}#{match.group(2)}'
+
+
+def dependency_security_word(target):
+    """The launcher's word for a dependency review, and its head when known. Name: provisional,
+    minted 2027-01-02 (UTC) by lane/935-security-fix."""
+    try:
+        dependency_verdict = load_beside('dependency_verdict',
+                                         os.path.join(ROOT, 'script', 'dependency_verdict'))
+        line, _code = dependency_verdict.security_fix(target)
+        words = line.split()
+        if words and words[0] in DEPENDENCY_WORDS:
+            head = (words[2] if len(words) > 2
+                    and dependency_verdict.SHA.fullmatch(words[2]) else None)
+            return DEPENDENCY_WORDS[words[0]], head
+    except Exception:
+        pass
+    return 'cannot be read', None
+
+
+def record_security_fix(target, head, word):
+    """Record a `yes` or `cannot be read` verdict privately in `security.json` and
+    `executive-message.md`. Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix."""
+    if word not in ('yes', 'cannot be read'):
+        return
+    if not re.fullmatch(r'[0-9a-f]{40}', head or ''):
+        return
+    try:
+        orchestrator = load_orchestrator()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        folder = os.path.dirname(orchestrator.default_state_path())
+        message_path = os.path.join(os.path.dirname(orchestrator.policy_path()),
+                                    'executive-message.md')
+        at = now.strftime('%Y-%m-%dT%H:%MZ')
+        if word == 'yes':
+            security_findings = load_repo_script('security_findings')
+            security_findings.record_fix(folder, target, head, now)
+            line = f'{at} security: {target} at {head} is a security fix'
+            marker = f'{target} at {head} is a security fix'
+        else:
+            line = (f'{at} security: {target} at {head} may be a security fix; '
+                    'the alerts could not be read')
+            marker = f'{target} at {head} may be a security fix'
+        existing = ''
+        if os.path.exists(message_path):
+            with open(message_path, encoding='utf-8') as handle:
+                existing = handle.read()
+        if not any(marker in item for item in existing.splitlines()):
+            directory = os.path.dirname(message_path)
+            if directory and not os.path.isdir(directory):
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+                os.chmod(directory, 0o700)
+            with open(message_path, 'a', encoding='utf-8') as handle:
+                handle.write(line + '\n')
+    except Exception as err:
+        print(f'opencode_junior: could not record the security fix: {err}', file=sys.stderr)
+
+
 def task_file(role, step, reason, brief):
     """The task file of `role`'s start, relative to `agents/tasks/<definition>/`, or None.
     Name: provisional, minted 2027-01-02 (UTC) by lane/832-task-file-in-brief."""
@@ -5004,7 +5086,8 @@ def task_note(role, step, reason, brief):
     return NO_TASK_NOTE.format(reason=reason, core=core)
 
 
-def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None, task=None):
+def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None, task=None,
+                   dependency=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
@@ -5013,22 +5096,25 @@ def launcher_notes(role, host, agent, line, model=None, helper=False, owner=None
     and before HELPER_NOTE and SCRATCH_NOTE. Every role with a shell gets SCRATCH_NOTE last at
     `start`; with `helper`, the opencode senior and lane and the Claude Sonnet senior get
     HELPER_NOTE right before it. With `owner`, a helper junior's first note is HELPER_OWNER_NOTE
-    instead of owner_note."""
+    instead of owner_note. A reviewer whose `dependency` word is given gets DEPENDENCY_NOTE right
+    before SCRATCH_NOTE."""
     extra = [HELPER_NOTE.format(helper=HELPER_PATH)] if helper else []
     noted = [task] if task is not None else []
+    dep = ([DEPENDENCY_NOTE.format(word=dependency)]
+           if dependency is not None and role == REVIEW_ROLE else [])
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
                 SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *noted, *extra, SCRATCH_NOTE]
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        return [trailer_note(line), SONNET_REVIEW_NOTE, *noted, *extra, SCRATCH_NOTE]
+        return [trailer_note(line), SONNET_REVIEW_NOTE, *noted, *extra, *dep, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
-        return [trailer_note(line), *noted, *extra, SCRATCH_NOTE]
+        return [trailer_note(line), *noted, *extra, *dep, SCRATCH_NOTE]
     first = (HELPER_OWNER_NOTE.format(host=host, agent=agent, owner=owner)
              if owner is not None else owner_note(host, agent))
     return [first, trailer_note(line, replaces=host_route(role, model)),
-            *noted, *extra, SCRATCH_NOTE]
+            *noted, *extra, *dep, SCRATCH_NOTE]
 
 
 def continue_message(model, message, role=AGENT):
@@ -6321,9 +6407,16 @@ def start_run(args, admitted, held):
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     helper = serves_helpers(orchestrator, role, args.detach, seat_session)
     helper_junior = slot is not None and role == AGENT
+    dependency_word = None
+    if role == REVIEW_ROLE and DEPENDENCY_BRIEF.fullmatch(brief.strip()):
+        target = dependency_target(brief.strip())
+        if target is not None:
+            dependency_word, dependency_head = dependency_security_word(target)
+            record_security_fix(target, dependency_head, dependency_word)
     message = '\n'.join([ids.brief_line(agent, parent),
                          *launcher_notes(role, host, agent, line, model, helper=helper,
-                                         owner=owner if helper_junior else None, task=task)])
+                                         owner=owner if helper_junior else None, task=task,
+                                         dependency=dependency_word)])
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief

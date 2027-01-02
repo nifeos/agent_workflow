@@ -7,6 +7,8 @@
     script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict own <crate> <old version> <new version>
     script/dependency_verdict arm-run <owner>/<repo>#<N>
+    script/dependency_verdict security-fix <owner>/<repo>#<N>
+    script/dependency_verdict age-hold <owner>/<repo>#<N>
     script/dependency_verdict --selftest
 
 A `pull-request-reviewer` in dependency mode (agents/tasks/pull-request-reviewer/dependency-review.md) reviews the upstream
@@ -147,6 +149,36 @@ ours when the verdict is `arm` and the action is not `review`. No code of the pu
 arm workflow is run here, and no one arms on this answer: the arm workflow judges the head again
 before it arms.
 
+`security-fix <target>` says whether a Dependabot update is a security fix, by reading the
+repository's open Dependabot alerts with the host's `gh` login (not a role token), and whether the
+update takes a dependency out of a version range one of them names. It prints one line and exits
+0, 5, 6 or 2:
+
+    yes <target> <head>               exit 0   the update takes a dependency out of a range an open alert names
+    no <target> <head>                exit 0   the alerts were read and the update ends none of them
+    cannot-be-read <target> <head>    exit 0   the alerts or the update could not be read
+    closed <target>                   exit 5   the pull request is not open
+    refused <target> <login>          exit 6   its author is not dependabot[bot]
+
+When the pull request itself cannot be read, or the head is unknown or is not 40 hexadecimal
+digits, the answer is `cannot-be-read <target> -`. Never print anything else on standard output: no
+alert number, advisory name, severity or link. Any unreadable alert or range is `cannot-be-read`,
+as is an update that changes no file this script reads. The ecosystem words are GitHub's (`rust`,
+`npm`, `actions`), and the lock files are `Cargo.lock` and `package-lock.json`.
+
+`age-hold <target>` says whether the newest non-our version of the update is younger than
+`WAIT_DAYS` (7 days). It prints one line and exits 0, 5, 6 or 2:
+
+    hold <target> <date> review       exit 0   held for the age of its newest version until <date>
+    clear <target>                    exit 0   no hold for its age
+    closed <target>                   exit 5
+    refused <target> <login>          exit 6
+
+`<date>` is `YYYY-MM-DD` in UTC, and the step is `review`. A security fix is never held for its
+age, and neither is an update whose alerts cannot be read. Any failure to read the pull request,
+the files, the alerts or a publish date gives `clear <target>` (no hold), never a traceback and
+never `hold`. No output of either subcommand names an alert, an advisory or a severity.
+
 Exit 1, with one line on stderr, when a read of GitHub or crates.io fails or its answer lacks a
 field used here; `own` is never the answer then. Exit 2 on bad usage. `--selftest` runs the cases
 below with no network call and prints `dependency_verdict selftest: <n> cases pass`, or one line per
@@ -166,24 +198,41 @@ BUGS, all of which fail safe:
 - GitHub refuses to re-run a run older than 30 days, and the word is `rerun` all the same.
 - The state and checks are read after the head. When Dependabot pushes in between, they can be the
   new head's; the next read corrects it.
+- A range the parser cannot read is `cannot-be-read`, which holds nothing for age.
+- An ecosystem other than `rust`, `npm` and `actions` (or a lock file other than `Cargo.lock` and
+  `package-lock.json`) is not parsed, so an update changing no file this script reads answers
+  `cannot-be-read` and is not held.
+- An action pin without a three-part version comment cannot be judged against an alert and answers
+  `cannot-be-read`.
+- An action whose release cannot be found falls back to the commit's committer date.
+- A file of another kind, such as a composite `action.yml`, is not read, so an update changing
+  only it answers `cannot-be-read` and an update changing it beside a workflow file ignores it.
+- A `fixes` entry is kept for 30 days in `security_findings.py`.
 
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
 the marker and the verdict words. `own`, `stall` and `needs-lane` are provisional, minted
 2026-12-24 (UTC) by lane/304-dependency-review-results. `arm-run` and its words are provisional,
 minted 2026-12-24 (UTC) by lane/616-arm-run. `own_text` is provisional, minted 2026-12-25 (UTC) by
-lane/242-edited-readers.
+lane/242-edited-readers. `WAIT_DAYS`, `GH_TIMEOUT`, `SECURITY_WORDS`, `LOGIN_VARIABLES`,
+`NPM_REGISTRY`, `SEVERITIES`, `login_gh`, `alerts`, `version_key`, `version_in_range`, `file_text`,
+`cargo_versions`, `npm_versions`, `action_version`, `action_versions`, `changed_dependencies`,
+`security_verdict`, `action_published`, `publish_date`, `age_hold`, `security_fix` and
+`age_hold_line` are provisional, minted 2027-01-02 (UTC) by lane/935-security-fix.
 """
 
+import base64
 import contextlib
 import copy
 import datetime
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
 import tarfile
+import tomllib
 import urllib.parse
 import urllib.request
 
@@ -195,6 +244,13 @@ VERDICT = re.compile(r'Dependency verdict: (' + '|'.join(TEXTS.values()) + r') a
 SHA = re.compile(r'[0-9a-f]{40}')
 TARGET = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
 DEPENDABOT = 'dependabot[bot]'
+# Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix.
+WAIT_DAYS = 7
+GH_TIMEOUT = 60
+SECURITY_WORDS = ('yes', 'no', 'cannot-be-read')
+LOGIN_VARIABLES = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+NPM_REGISTRY = 'https://registry.npmjs.org'
+SEVERITIES = ('critical', 'high', 'medium', 'low')
 COMMANDS = {'@dependabot rebase': 'rebase', '@dependabot recreate': 'recreate'}
 STALL = 'Dependabot stall:'
 STALL_BASE = re.compile(r'is at ([0-9a-f]{40})$')
@@ -229,6 +285,8 @@ USAGE = '''usage:
     script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict own <crate> <old version> <new version>
     script/dependency_verdict arm-run <owner>/<repo>#<N>
+    script/dependency_verdict security-fix <owner>/<repo>#<N>
+    script/dependency_verdict age-hold <owner>/<repo>#<N>
     script/dependency_verdict --selftest
 '''
 
@@ -324,13 +382,465 @@ def decide_stall(pull_request, head_time, base_sha, comments, trusted, target, n
 
 
 def run_gh(args):
-    return subprocess.run(['gh'] + args, capture_output=True, text=True)
+    try:
+        return subprocess.run(['gh'] + args, capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(['gh'] + args, 1, '',
+                                           f'gh timed out after {GH_TIMEOUT} s')
+
+
+def login_gh(args):
+    env = {key: value for key, value in os.environ.items() if key not in LOGIN_VARIABLES}
+    try:
+        return subprocess.run(['gh'] + args, capture_output=True, text=True,
+                              timeout=GH_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(['gh'] + args, 1, '',
+                                           f'gh timed out after {GH_TIMEOUT} s')
 
 
 def fetch_url(url):
     request = urllib.request.Request(url, headers={'User-Agent': AGENT})
     with urllib.request.urlopen(request, timeout=30) as response:
         return response.read()
+
+
+def alerts(repository, run):
+    """The open Dependabot alerts of `repository`, as ecosystem, package name and vulnerable range."""
+    endpoint = f'repos/{repository}/dependabot/alerts?state=open&per_page=100'
+    answer = run(['api', '--paginate', '--slurp', endpoint])
+    if answer.returncode != 0:
+        raise RuntimeError(f'gh api {endpoint}: gh exited {answer.returncode}: {answer.stderr.strip()}')
+    try:
+        pages = json.loads(answer.stdout)
+    except ValueError as err:
+        raise RuntimeError(f'gh api {endpoint}: not JSON: {err}')
+    if not isinstance(pages, list):
+        raise RuntimeError(f'gh api {endpoint}: the answer is not a list of pages')
+    items = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise RuntimeError(f'gh api {endpoint}: a page is not a list')
+        items.extend(page)
+    found = []
+    for item in items:
+        try:
+            package = item['dependency']['package']
+            name = package['name']
+            ecosystem = package['ecosystem']
+            version_range = item['security_vulnerability']['vulnerable_version_range']
+        except (KeyError, TypeError) as err:
+            raise RuntimeError(f'gh api {endpoint}: missing field {err}')
+        if not all(isinstance(value, str) and value
+                   for value in (name, ecosystem, version_range)):
+            raise RuntimeError(f'gh api {endpoint}: missing field')
+        found.append({'ecosystem': ecosystem.lower(), 'name': name, 'range': version_range})
+    return found
+
+
+def version_key(version):
+    """A comparable key for a semver version string, or None when it does not parse."""
+    if not isinstance(version, str):
+        return None
+    text = version.split('+', 1)[0]
+    core_text, sep, pre_text = text.partition('-')
+    parts = core_text.split('.')
+    if not parts or any(not DIGITS.fullmatch(part) for part in parts):
+        return None
+    core = [int(part) for part in parts]
+    while len(core) < 3:
+        core.append(0)
+    if sep:
+        if not pre_text:
+            return None
+        identifiers = []
+        for ident in pre_text.split('.'):
+            if not ident:
+                return None
+            if DIGITS.fullmatch(ident):
+                identifiers.append((0, int(ident)))
+            else:
+                identifiers.append((1, ident))
+        return (tuple(core), (0, tuple(identifiers)))
+    return (tuple(core), (1, ()))
+
+
+def version_in_range(version, text):
+    """True, False, or None when the version or the range does not parse."""
+    key = version_key(version)
+    if key is None:
+        return None
+    alternatives = []
+    for alternative in text.split('||'):
+        tokens = [token for token in re.split(r'[,\s]+', alternative.strip()) if token]
+        if not tokens:
+            return None
+        comparators = []
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token == '*':
+                comparators.append((None, None))
+                index += 1
+                continue
+            operator = None
+            bound_text = None
+            for candidate in ('<=', '>=', '<', '>', '==', '='):
+                if token.startswith(candidate):
+                    operator = candidate
+                    bound_text = token[len(candidate):]
+                    break
+            if operator is not None:
+                if not bound_text:
+                    index += 1
+                    if index >= len(tokens):
+                        return None
+                    bound_text = tokens[index]
+                    if bound_text[:1] in ('<', '>', '='):
+                        return None
+                index += 1
+            else:
+                if token[:1] in ('<', '>', '='):
+                    return None
+                operator = '='
+                bound_text = token
+                index += 1
+            bound = version_key(bound_text)
+            if bound is None:
+                return None
+            comparators.append((operator, bound))
+        alternatives.append(comparators)
+    for comparators in alternatives:
+        holds = True
+        for operator, bound in comparators:
+            if operator is None:
+                continue
+            if operator == '<=':
+                holds = holds and key <= bound
+            elif operator == '>=':
+                holds = holds and key >= bound
+            elif operator == '<':
+                holds = holds and key < bound
+            elif operator == '>':
+                holds = holds and key > bound
+            else:
+                holds = holds and key == bound
+        if holds:
+            return True
+    return False
+
+
+def file_text(owner, repo, path, ref, run):
+    quoted = urllib.parse.quote(path, safe='/')
+    endpoint = f'repos/{owner}/{repo}/contents/{quoted}?ref={ref}'
+    answer = run(['api', endpoint, '--jq', '.content'])
+    if answer.returncode != 0:
+        if 'HTTP 404' in answer.stderr or 'Not Found' in answer.stderr:
+            return ''
+        raise RuntimeError(f'gh api {endpoint}: gh exited {answer.returncode}: {answer.stderr.strip()}')
+    try:
+        text = base64.b64decode(answer.stdout).decode('utf-8')
+    except (ValueError, UnicodeDecodeError) as err:
+        raise RuntimeError(f'gh api {endpoint}: bad content: {err}')
+    if not text:
+        raise RuntimeError(f'gh api {endpoint}: empty content')
+    return text
+
+
+def cargo_versions(text):
+    data = tomllib.loads(text)
+    versions = {}
+    for package in data['package']:
+        versions.setdefault(package['name'], set()).add(package['version'])
+    return versions
+
+
+def npm_versions(text):
+    data = json.loads(text)
+    versions = {}
+    for key, entry in (data.get('packages') or {}).items():
+        if 'node_modules/' not in key:
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get('version'), str):
+            continue
+        name = key.rsplit('node_modules/', 1)[1]
+        if isinstance(entry.get('name'), str) and entry['name']:
+            name = entry['name']
+        versions.setdefault(name, set()).add(entry['version'])
+
+    def walk(dependencies):
+        if not isinstance(dependencies, dict):
+            return
+        for name, info in dependencies.items():
+            if not isinstance(info, dict):
+                continue
+            package = name
+            if isinstance(info.get('name'), str) and info['name']:
+                package = info['name']
+            if isinstance(info.get('version'), str):
+                versions.setdefault(package, set()).add(info['version'])
+            walk(info.get('dependencies'))
+
+    walk(data.get('dependencies'))
+    return versions
+
+
+def action_version(text):
+    if not isinstance(text, str):
+        return None
+    value = text.strip()
+    if value[:1] in ('v', 'V'):
+        value = value[1:]
+    core = value.split('-', 1)[0]
+    parts = core.split('.')
+    if len(parts) < 3 or any(not DIGITS.fullmatch(part) for part in parts):
+        return None
+    return value
+
+
+def action_versions(text):
+    pattern = re.compile(
+        r'uses:\s*[\'"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[^@\s]+)?@([^\s#\'"]+)[\'"]?'
+        r'(?:\s*#\s*v?([0-9][0-9A-Za-z.+-]*))?')
+    found = {}
+    for line in text.split('\n'):
+        match = pattern.search(line)
+        if not match:
+            continue
+        name, ref, comment = match.group(1), match.group(2), match.group(3)
+        version = action_version(comment) if comment is not None else action_version(ref)
+        found.setdefault(name, set()).add((version, ref))
+    return found
+
+
+def changed_dependencies(owner, repo, base, head, files, run):
+    kinds = []
+    for path in files:
+        name = os.path.basename(path)
+        if name == 'Cargo.lock':
+            kinds.append((path, 'rust'))
+        elif name == 'package-lock.json':
+            kinds.append((path, 'npm'))
+        elif path.startswith('.github/workflows/') and path.endswith(('.yml', '.yaml')):
+            kinds.append((path, 'actions'))
+    if not kinds:
+        return None
+    changes = []
+    for path, ecosystem in kinds:
+        old_text = file_text(owner, repo, path, base, run)
+        new_text = file_text(owner, repo, path, head, run)
+        if ecosystem == 'rust':
+            old_versions = {name: {(version, None) for version in versions}
+                            for name, versions in cargo_versions(old_text).items()}
+            new_versions = {name: {(version, None) for version in versions}
+                            for name, versions in cargo_versions(new_text).items()}
+        elif ecosystem == 'npm':
+            old_versions = {name: {(version, None) for version in versions}
+                            for name, versions in npm_versions(old_text).items()}
+            new_versions = {name: {(version, None) for version in versions}
+                            for name, versions in npm_versions(new_text).items()}
+        else:
+            old_versions = action_versions(old_text)
+            new_versions = action_versions(new_text)
+        for name in sorted(set(old_versions) | set(new_versions)):
+            old = old_versions.get(name, set())
+            new = new_versions.get(name, set())
+            if old != new:
+                changes.append({'ecosystem': ecosystem, 'name': name,
+                                'old': set(old), 'new': set(new)})
+    return changes
+
+
+def security_verdict(alerts_list, changes):
+    if changes is None:
+        return 'cannot-be-read'
+    certain = False
+    doubt = False
+    for change in changes:
+        ecosystem = change['ecosystem'].lower()
+        name = change['name'].lower()
+        for alert in alerts_list:
+            if alert['ecosystem'].lower() != ecosystem or alert['name'].lower() != name:
+                continue
+            old = [pair[0] for pair in change['old']]
+            new = [pair[0] for pair in change['new']]
+            versions = old + new
+            if any(version is None for version in versions):
+                doubt = True
+                continue
+            old_results = [version_in_range(version, alert['range']) for version in old]
+            new_results = [version_in_range(version, alert['range']) for version in new]
+            if any(result is None for result in old_results + new_results):
+                doubt = True
+                continue
+            if any(old_results) and not any(new_results):
+                certain = True
+    if certain:
+        return 'yes'
+    if doubt:
+        return 'cannot-be-read'
+    return 'no'
+
+
+def action_published(owner, repo, ref, run):
+    if not isinstance(ref, str) or not SHA.fullmatch(ref):
+        return None
+    try:
+        tags = api(f'repos/{owner}/{repo}/tags?per_page=100', run)
+        published = []
+        for tag in tags:
+            if tag.get('commit', {}).get('sha') != ref:
+                continue
+            endpoint = (f'repos/{owner}/{repo}/releases/tags/'
+                        f'{urllib.parse.quote(tag["name"], safe="")}')
+            answer = run(['api', endpoint])
+            if answer.returncode != 0:
+                if 'HTTP 404' in answer.stderr or 'Not Found' in answer.stderr:
+                    continue
+                raise RuntimeError(
+                    f'gh api {endpoint}: gh exited {answer.returncode}: {answer.stderr.strip()}')
+            try:
+                release = json.loads(answer.stdout)
+            except ValueError as err:
+                raise RuntimeError(f'gh api {endpoint}: not JSON: {err}')
+            when = release.get('published_at')
+            if when:
+                published.append(moment(when))
+        if published:
+            return max(published)
+        commit = api(f'repos/{owner}/{repo}/commits/{ref}', run)
+        return moment(commit['commit']['committer']['date'])
+    except Exception:
+        return None
+
+
+def publish_date(change, pair, fetch, run):
+    try:
+        ecosystem = change['ecosystem']
+        name = change['name']
+        if ecosystem == 'rust':
+            version = pair[0]
+            url = f'{CRATES}/{name}/{urllib.parse.quote(version, safe="")}'
+            data = json.loads(fetch(url))
+            info = data['version']
+            if ours(info) is not None:
+                return 'ours'
+            return moment(info['created_at'])
+        if ecosystem == 'npm':
+            version = pair[0]
+            url = f'{NPM_REGISTRY}/{urllib.parse.quote(name, safe="@")}'
+            data = json.loads(fetch(url))
+            return moment(data['time'][version])
+        if ecosystem == 'actions':
+            owner, repo = name.split('/', 1)
+            if owner.lower() in ORGANIZATIONS:
+                return 'ours'
+            return action_published(owner, repo, pair[1], run)
+        return None
+    except Exception:
+        return None
+
+
+def age_hold(alerts_list, changes, fetch, run, now, wait_days=WAIT_DAYS):
+    if changes is None or security_verdict(alerts_list, changes) != 'no':
+        return None
+    dates = []
+    for change in changes:
+        for pair in change['new'] - change['old']:
+            when = publish_date(change, pair, fetch, run)
+            if when == 'ours':
+                continue
+            if when is None:
+                return None
+            dates.append(when)
+    if not dates:
+        return None
+    youngest = max(dates)
+    end = youngest + datetime.timedelta(days=wait_days)
+    if end <= now:
+        return None
+    return end.date().isoformat(), 'review'
+
+
+def security_fix(target, run=run_gh, alerts_run=None):
+    if alerts_run is None:
+        alerts_run = login_gh if run is run_gh else run
+    match = TARGET.fullmatch(target)
+    if match is None:
+        return f'cannot-be-read {target} -', 0
+    owner, repo, number = match.groups()
+    head = None
+    try:
+        pull_request = api(f'repos/{owner}/{repo}/pulls/{number}', run)
+        answer = unfit(pull_request, target)
+        if answer is not None:
+            return answer
+        head = pull_request['head']['sha']
+        base_sha = pull_request['base']['sha']
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            raise RuntimeError('the head is not a commit SHA')
+        compare = run(['api', f'repos/{owner}/{repo}/compare/{base_sha}...{head}',
+                       '--jq', '.merge_base_commit.sha'])
+        if compare.returncode != 0:
+            raise RuntimeError(compare.stderr.strip() or f'gh exited {compare.returncode}')
+        base = compare.stdout.strip()
+        if not SHA.fullmatch(base):
+            raise RuntimeError('the compare gave no merge base')
+        pages = api(f'repos/{owner}/{repo}/pulls/{number}/files?per_page=100', run,
+                    '--paginate', '--slurp')
+        files = [item['filename'] for page in pages for item in page]
+        changes = changed_dependencies(owner, repo, base, head, files, run)
+        if changes is None:
+            word = 'cannot-be-read'
+        else:
+            alerts_list = alerts(f'{owner}/{repo}', alerts_run)
+            word = security_verdict(alerts_list, changes)
+        return f'{word} {target} {head}', 0
+    except Exception:
+        known = head if isinstance(head, str) and SHA.fullmatch(head) else '-'
+        return f'cannot-be-read {target} {known}', 0
+
+
+def age_hold_line(target, run=run_gh, alerts_run=None, fetch=fetch_url, now=None):
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    if alerts_run is None:
+        alerts_run = login_gh if run is run_gh else run
+    match = TARGET.fullmatch(target)
+    if match is None:
+        return f'clear {target}', 0
+    owner, repo, number = match.groups()
+    try:
+        pull_request = api(f'repos/{owner}/{repo}/pulls/{number}', run)
+        answer = unfit(pull_request, target)
+    except Exception:
+        return f'clear {target}', 0
+    if answer is not None:
+        return answer
+    try:
+        head = pull_request['head']['sha']
+        base_sha = pull_request['base']['sha']
+        compare = run(['api', f'repos/{owner}/{repo}/compare/{base_sha}...{head}',
+                       '--jq', '.merge_base_commit.sha'])
+        if compare.returncode != 0:
+            raise RuntimeError(compare.stderr.strip() or f'gh exited {compare.returncode}')
+        base = compare.stdout.strip()
+        if not SHA.fullmatch(base):
+            raise RuntimeError('the compare gave no merge base')
+        pages = api(f'repos/{owner}/{repo}/pulls/{number}/files?per_page=100', run,
+                    '--paginate', '--slurp')
+        files = [item['filename'] for page in pages for item in page]
+        changes = changed_dependencies(owner, repo, base, head, files, run)
+        if changes is None:
+            return f'clear {target}', 0
+        alerts_list = alerts(f'{owner}/{repo}', alerts_run)
+        held = age_hold(alerts_list, changes, fetch, run, now)
+    except Exception:
+        return f'clear {target}', 0
+    if held is None:
+        return f'clear {target}', 0
+    date, step = held
+    return f'hold {target} {date} {step}', 0
 
 
 def gh_json(args, what, run=run_gh):
@@ -700,7 +1210,7 @@ def arm_run(target, run=run_gh, snapshot=None):
                       stale, item_end)
 
 
-def main(argv, run=run_gh, fetch=fetch_url, snapshot=None):
+def main(argv, run=run_gh, fetch=fetch_url, snapshot=None, alerts_run=None):
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
@@ -718,6 +1228,10 @@ def main(argv, run=run_gh, fetch=fetch_url, snapshot=None):
             return answer(lambda: own(crate, old, new, run, fetch))
     elif len(args) == 2 and args[0] == 'arm-run' and TARGET.fullmatch(args[1]):
         return answer(lambda: arm_run(args[1], run, snapshot))
+    elif len(args) == 2 and args[0] == 'security-fix' and TARGET.fullmatch(args[1]):
+        return answer(lambda: security_fix(args[1], run, alerts_run))
+    elif len(args) == 2 and args[0] == 'age-hold' and TARGET.fullmatch(args[1]):
+        return answer(lambda: age_hold_line(args[1], run, alerts_run, fetch))
     elif (args and args[0] in ('read', 'stall') and len(args) in (2, 4)
           and TARGET.fullmatch(args[1])):
         trust = None
@@ -1287,6 +1801,330 @@ def arm_run_cases(add):
     add('arm-run, hold labels', HOLDS, load_beside('stale_lanes').HOLD_LABELS)
 
 
+def security_cases(add):
+    """The security-fix verdict and the age hold, with fixed readers and time."""
+    t = 'o/r#1'
+    H = 'a' * 40
+    B = 'b' * 40
+    now = datetime.datetime(2027, 1, 10, 12, 0, tzinfo=datetime.timezone.utc)
+    base_lock = '[[package]]\nname = "x"\nversion = "1.0.0"\n'
+    head_lock = '[[package]]\nname = "x"\nversion = "1.2.0"\n'
+    default_pr = {'state': 'open', 'user': {'login': 'dependabot[bot]'},
+                  'base': {'sha': B}, 'head': {'sha': H}}
+    alert_x = {'dependency': {'package': {'name': 'x', 'ecosystem': 'rust'}},
+               'security_vulnerability': {'vulnerable_version_range': '< 1.1.0'},
+               'security_advisory': {'ghsa_id': 'GHSA-1111-2222-3333', 'severity': 'high'}}
+    default_contents = {('Cargo.lock', B): base_lock, ('Cargo.lock', H): head_lock}
+    default_fetch = {
+        f'{CRATES}/x/1.2.0': {'version': {
+            'crate': 'x', 'num': '1.2.0', 'published_by': {'login': 'someone'},
+            'trustpub_data': None, 'created_at': '2027-01-08T12:00:00Z'}},
+    }
+
+    def make_env(pr=None, files=('Cargo.lock',), contents=None, empty_refs=(),
+                 alerts_list=(), alerts_code=0, alerts_stderr='HTTP 403', pr_code=0,
+                 compare_code=0, tags=None, releases=None, commits=None, fetch_map=None):
+        pull_request = default_pr if pr is None else pr
+        texts = default_contents if contents is None else contents
+        tag_map = tags or {}
+        release_map = releases or {}
+        commit_map = commits or {}
+        fetched = default_fetch if fetch_map is None else fetch_map
+
+        def run(args):
+            if not args or args[0] != 'api':
+                return said(1, stderr='unexpected gh call')
+            if '--paginate' in args and '--slurp' in args:
+                endpoint = args[-1]
+                if endpoint == 'repos/o/r/pulls/1/files?per_page=100':
+                    return said(0, json.dumps([[{'filename': name} for name in files]]))
+                return said(1, stderr='unexpected gh call ' + ' '.join(args))
+            if len(args) == 2 and args[1] == 'repos/o/r/pulls/1':
+                if pr_code:
+                    return said(pr_code, '', 'HTTP 500')
+                return said(0, json.dumps(pull_request))
+            if len(args) >= 2 and '/compare/' in args[1]:
+                if compare_code:
+                    return said(compare_code, '', 'HTTP 502')
+                return said(0, B)
+            if len(args) >= 2 and '/contents/' in args[1]:
+                endpoint = args[1]
+                head_part, _, query = endpoint.partition('?')
+                path = urllib.parse.unquote(head_part[len('repos/o/r/contents/'):])
+                ref = query[len('ref='):] if query.startswith('ref=') else ''
+                if ref in empty_refs:
+                    return said(0, '')
+                text = texts.get((path, ref))
+                if text is None:
+                    return said(1, stderr='gh: Not Found (HTTP 404)')
+                return said(0, base64.b64encode(text.encode('utf-8')).decode('ascii'))
+            if len(args) >= 2 and '/tags?' in args[1]:
+                repo = args[1][len('repos/'):args[1].index('/tags?')]
+                return said(0, json.dumps(tag_map.get(repo, [])))
+            if len(args) >= 2 and '/releases/tags/' in args[1]:
+                rest = args[1][len('repos/'):]
+                repo, _, tag_part = rest.partition('/releases/tags/')
+                release = release_map.get((repo, urllib.parse.unquote(tag_part)))
+                if release is None:
+                    return said(1, stderr='gh: Not Found (HTTP 404)')
+                return said(0, json.dumps(release))
+            if len(args) >= 2 and '/commits/' in args[1]:
+                rest = args[1][len('repos/'):]
+                repo, _, ref = rest.partition('/commits/')
+                commit = commit_map.get((repo, ref))
+                if commit is None:
+                    return said(1, stderr='gh: Not Found (HTTP 404)')
+                return said(0, json.dumps(commit))
+            return said(1, stderr='unexpected gh call ' + ' '.join(args))
+
+        def alerts_run(args):
+            if (args[:3] == ['api', '--paginate', '--slurp']
+                    and args[3] == 'repos/o/r/dependabot/alerts?state=open&per_page=100'):
+                if alerts_code:
+                    return said(alerts_code, '', alerts_stderr)
+                return said(0, json.dumps([list(alerts_list)]))
+            return said(1, stderr='unexpected alerts call')
+
+        def fetch(url):
+            value = fetched[url]
+            if isinstance(value, (dict, list)):
+                return json.dumps(value).encode('utf-8')
+            return value
+
+        return {'run': run, 'alerts_run': alerts_run, 'fetch': fetch}
+
+    printed = []
+
+    def run_security(**options):
+        env = make_env(**options)
+        line, code = call_main(['x', 'security-fix', t], run=env['run'],
+                               alerts_run=env['alerts_run'], fetch=env['fetch'])
+        printed.append(line)
+        return line, code
+
+    def run_age(**options):
+        env = make_env(**options)
+        line, code = age_hold_line(t, env['run'], env['alerts_run'], env['fetch'], now)
+        printed.append(line)
+        return line, code
+
+    def alert_with_range(version_range):
+        alert = copy.deepcopy(alert_x)
+        alert['security_vulnerability']['vulnerable_version_range'] = version_range
+        return alert
+
+    add('security, the update ends the alert', run_security(alerts_list=[alert_x]),
+        (f'yes {t} {H}', 0))
+    add('security, a security fix is not held', run_age(alerts_list=[alert_x]),
+        (f'clear {t}', 0))
+    add('security, no open alerts', run_security(alerts_list=[]), (f'no {t} {H}', 0))
+    add('security, no alert holds until the waiting period', run_age(alerts_list=[]),
+        (f'hold {t} 2027-01-15 review', 0))
+    for label, version_range, word in (
+            ('a range with a lower bound', '>= 1.0.0, < 1.1.0', 'yes'),
+            ('old not in range', '< 1.0.0', 'no'),
+            ('new still in range', '< 2.0.0', 'no')):
+        add(f'security, {label}',
+            run_security(alerts_list=[alert_with_range(version_range)]),
+            (f'{word} {t} {H}', 0))
+    add('security, alerts read fails',
+        run_security(alerts_code=1, alerts_stderr='HTTP 403'),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, alerts read fails no hold',
+        run_age(alerts_code=1, alerts_stderr='HTTP 403'), (f'clear {t}', 0))
+    add('security, unparsed range',
+        run_security(alerts_list=[alert_with_range('not a range')]),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, empty content', run_security(empty_refs={B}),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, pre-release in range',
+        (version_in_range('1.2.0-rc.1', '< 1.2.0'),
+         version_in_range('1.2.0', '< 1.2.0')), (True, False))
+    npm_base = json.dumps({'packages': {'node_modules/y': {'version': '2.0.0'}}})
+    npm_head = json.dumps({'packages': {'node_modules/y': {'version': '2.1.0'}}})
+    npm_contents = {('package-lock.json', B): npm_base, ('package-lock.json', H): npm_head}
+    npm_alert = {'dependency': {'package': {'name': 'y', 'ecosystem': 'npm'}},
+                 'security_vulnerability': {'vulnerable_version_range': '< 2.1.0'}}
+    npm_fetch = {f'{NPM_REGISTRY}/y': {'time': {'2.1.0': '2027-01-08T12:00:00Z'}}}
+    add('security, npm alert ended',
+        run_security(files=('package-lock.json',), contents=npm_contents,
+                     alerts_list=[npm_alert], fetch_map=npm_fetch),
+        (f'yes {t} {H}', 0))
+    add('security, npm no alert',
+        run_security(files=('package-lock.json',), contents=npm_contents, alerts_list=[],
+                     fetch_map=npm_fetch), (f'no {t} {H}', 0))
+    add('security, npm age hold',
+        run_age(files=('package-lock.json',), contents=npm_contents, alerts_list=[],
+                fetch_map=npm_fetch), (f'hold {t} 2027-01-15 review', 0))
+    npm_alias_base = json.dumps({'packages': {
+        'node_modules/gray-matter': {'version': '1.0.0', 'name': '@11ty/gray-matter'}}})
+    npm_alias_head = json.dumps({'packages': {
+        'node_modules/gray-matter': {'version': '1.1.0', 'name': '@11ty/gray-matter'}}})
+    alias_contents = {('package-lock.json', B): npm_alias_base,
+                      ('package-lock.json', H): npm_alias_head}
+    alias_alert = {'dependency': {'package': {'name': '@11ty/gray-matter',
+                                              'ecosystem': 'npm'}},
+                   'security_vulnerability': {'vulnerable_version_range': '< 1.1.0'}}
+    alias_fetch = {
+        f'{NPM_REGISTRY}/{urllib.parse.quote("@11ty/gray-matter", safe="@")}':
+            {'time': {'1.1.0': '2027-01-08T12:00:00Z'}}}
+    add('security, npm alias ends alert',
+        run_security(files=('package-lock.json',), contents=alias_contents,
+                     alerts_list=[alias_alert], fetch_map=alias_fetch),
+        (f'yes {t} {H}', 0))
+    add('security, npm alias age hold',
+        run_age(files=('package-lock.json',), contents=alias_contents,
+                alerts_list=[], fetch_map=alias_fetch),
+        (f'hold {t} 2027-01-15 review', 0))
+    add('security, npm dependency alias',
+        npm_versions(json.dumps({'dependencies': {
+            'gray-matter': {'version': '1.1.0', 'name': '@11ty/gray-matter'}}})),
+        {'@11ty/gray-matter': {'1.1.0'}})
+    old_fetch = {f'{CRATES}/x/1.2.0': {'version': {
+        'crate': 'x', 'num': '1.2.0', 'published_by': {'login': 'someone'},
+        'trustpub_data': None, 'created_at': '2027-01-01T12:00:00Z'}}}
+    add('security, old version no alert',
+        run_security(alerts_list=[], fetch_map=old_fetch), (f'no {t} {H}', 0))
+    add('security, old version no hold',
+        run_age(alerts_list=[], fetch_map=old_fetch), (f'clear {t}', 0))
+    base_removed = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+                    '[[package]]\nname = "z"\nversion = "2.0.0"\n')
+    head_removed = '[[package]]\nname = "z"\nversion = "2.0.0"\n'
+    removed_contents = {('Cargo.lock', B): base_removed, ('Cargo.lock', H): head_removed}
+    add('security, removed package ends alert',
+        run_security(contents=removed_contents, alerts_list=[alert_x]),
+        (f'yes {t} {H}', 0))
+    add('security, removed package not held',
+        run_age(contents=removed_contents, alerts_list=[alert_x]), (f'clear {t}', 0))
+    base_two = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+                '[[package]]\nname = "x"\nversion = "1.2.0"\n')
+    head_one = '[[package]]\nname = "x"\nversion = "1.2.0"\n'
+    add('security, two versions merged',
+        run_security(contents={('Cargo.lock', B): base_two, ('Cargo.lock', H): head_one},
+                     alerts_list=[alert_x]), (f'yes {t} {H}', 0))
+    base_z = '[[package]]\nname = "z"\nversion = "2.0.0"\n'
+    head_zy = base_z + '\n[[package]]\nname = "y"\nversion = "2.0.0"\n'
+    fetch_y = {f'{CRATES}/y/2.0.0': {'version': {
+        'crate': 'y', 'num': '2.0.0', 'published_by': {'login': 'someone'},
+        'trustpub_data': None, 'created_at': '2027-01-08T12:00:00Z'}}}
+    new_contents = {('Cargo.lock', B): base_z, ('Cargo.lock', H): head_zy}
+    add('security, new package no alert',
+        run_security(contents=new_contents, alerts_list=[], fetch_map=fetch_y),
+        (f'no {t} {H}', 0))
+    add('security, new package age hold',
+        run_age(contents=new_contents, alerts_list=[], fetch_map=fetch_y),
+        (f'hold {t} 2027-01-15 review', 0))
+    sub_path = 'crates/foo/Cargo.lock'
+    add('security, lock file in a subdirectory',
+        run_security(files=(sub_path,), alerts_list=[alert_x],
+                     contents={(sub_path, B): base_lock, (sub_path, H): head_lock}),
+        (f'yes {t} {H}', 0))
+    b_base = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+              '[[package]]\nname = "z"\nversion = "1.0.0"\n')
+    b_head = ('[[package]]\nname = "x"\nversion = "1.0.0"\n\n'
+              '[[package]]\nname = "z"\nversion = "2.0.0"\n')
+    two_contents = {('a/Cargo.lock', B): base_lock, ('a/Cargo.lock', H): head_lock,
+                    ('b/Cargo.lock', B): b_base, ('b/Cargo.lock', H): b_head}
+    add('security, two lock files keep a fix in one',
+        run_security(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
+                     contents=two_contents), (f'yes {t} {H}', 0))
+    add('security, two lock files fix not held',
+        run_age(files=('a/Cargo.lock', 'b/Cargo.lock'), alerts_list=[alert_x],
+                contents=two_contents), (f'clear {t}', 0))
+    add('security, unread file', run_security(files=('go.sum',), contents={}, alerts_list=[]),
+        (f'cannot-be-read {t} {H}', 0))
+    add('security, unread file no hold',
+        run_age(files=('go.sum',), contents={}, alerts_list=[]), (f'clear {t}', 0))
+    wf_path = '.github/workflows/ci.yml'
+    old_action_sha, new_action_sha = '1' * 40, '2' * 40
+    base_wf = (f'jobs:\n  x:\n    steps:\n'
+               f'      - uses: github/codeql-action/init@{old_action_sha} # v4.1.2\n')
+    head_wf = (f'jobs:\n  x:\n    steps:\n'
+               f'      - uses: github/codeql-action/init@{new_action_sha} # v4.1.3\n')
+    action_alert = {'dependency': {'package': {'name': 'github/codeql-action',
+                                               'ecosystem': 'actions'}},
+                    'security_vulnerability': {'vulnerable_version_range': '< 4.1.3'}}
+    add('security, action in a subdirectory',
+        run_security(files=(wf_path,), alerts_list=[action_alert],
+                     contents={(wf_path, B): base_wf, (wf_path, H): head_wf}),
+        (f'yes {t} {H}', 0))
+    add('security, action version comment',
+        action_versions(f'      - uses: github/codeql-action/init@{old_action_sha} # v4.1.2\n'),
+        {'github/codeql-action': {('4.1.2', old_action_sha)}})
+    quoted_sha = '0' * 40
+    add('security, quoted action pin',
+        action_versions(f'      - uses: "actions/checkout@{quoted_sha}" # v7.0.0\n'),
+        {'actions/checkout': {('7.0.0', quoted_sha)}})
+    base_wf7 = f'      - uses: actions/checkout@{"3" * 40} # v7\n'
+    head_wf7 = f'      - uses: actions/checkout@{"4" * 40} # v7\n'
+    checkout_alert = {'dependency': {'package': {'name': 'actions/checkout',
+                                                 'ecosystem': 'actions'}},
+                      'security_vulnerability': {'vulnerable_version_range': '< 7.0.2'}}
+    add('security, action without three-part version',
+        run_security(files=(wf_path,), alerts_list=[checkout_alert],
+                     contents={(wf_path, B): base_wf7, (wf_path, H): head_wf7}),
+        (f'cannot-be-read {t} {H}', 0))
+    old_foo, new_foo = '5' * 40, '6' * 40
+    old_checkout, new_checkout = '7' * 40, '8' * 40
+    base_both = (f'      - uses: nifeos/foo@{old_foo} # v1.0.0\n'
+                 f'      - uses: actions/checkout@{old_checkout} # v7.0.0\n')
+    head_both = (f'      - uses: nifeos/foo@{new_foo} # v1.0.1\n'
+                 f'      - uses: actions/checkout@{new_checkout} # v7.0.1\n')
+    both_tags = {'actions/checkout': [{'name': 'v7.0.1',
+                                       'commit': {'sha': new_checkout}}]}
+    both_releases = {('actions/checkout', 'v7.0.1'):
+                     {'published_at': '2026-12-31T12:00:00Z'}}
+    both_contents = {(wf_path, B): base_both, (wf_path, H): head_both}
+    add('security, our action not held',
+        run_security(files=(wf_path,), alerts_list=[], contents=both_contents,
+                     tags=both_tags, releases=both_releases), (f'no {t} {H}', 0))
+    add('security, our action and old third-party no hold',
+        run_age(files=(wf_path,), alerts_list=[], contents=both_contents,
+                tags=both_tags, releases=both_releases), (f'clear {t}', 0))
+    ref = '9' * 40
+    tags_one = {'actions/checkout': [{'name': 'v7.0.2', 'commit': {'sha': ref}}]}
+    releases_one = {('actions/checkout', 'v7.0.2'):
+                    {'published_at': '2027-01-02T03:04:05Z'}}
+    commits_one = {('actions/checkout', ref):
+                   {'commit': {'committer': {'date': '2026-12-01T00:00:00Z'}}}}
+    env = make_env(tags=tags_one, releases=releases_one, commits=commits_one)
+    add('security, action release date',
+        action_published('actions', 'checkout', ref, env['run']),
+        moment('2027-01-02T03:04:05Z'))
+    env = make_env(tags=tags_one, releases={}, commits=commits_one)
+    add('security, action commit date',
+        action_published('actions', 'checkout', ref, env['run']),
+        moment('2026-12-01T00:00:00Z'))
+    tags_two = {'actions/checkout': [{'name': 'v7', 'commit': {'sha': ref}},
+                                     {'name': 'v7.0.1', 'commit': {'sha': ref}}]}
+    releases_two = {('actions/checkout', 'v7.0.1'):
+                    {'published_at': '2027-01-03T00:00:00Z'}}
+    env = make_env(tags=tags_two, releases=releases_two, commits=commits_one)
+    add('security, the tag with a release sets the date',
+        action_published('actions', 'checkout', ref, env['run']),
+        moment('2027-01-03T00:00:00Z'))
+    closed_pr = dict(default_pr, state='closed')
+    add('security, closed', run_security(pr=closed_pr), (f'closed {t}', 5))
+    add('security, age closed', run_age(pr=closed_pr), (f'closed {t}', 5))
+    refused_pr = dict(default_pr, user={'login': 'someone'})
+    add('security, refused', run_security(pr=refused_pr), (f'refused {t} someone', 6))
+    add('security, age refused', run_age(pr=refused_pr), (f'refused {t} someone', 6))
+    add('security, pull request unread', run_security(pr_code=1),
+        (f'cannot-be-read {t} -', 0))
+    add('security, age pull request unread', run_age(pr_code=1), (f'clear {t}', 0))
+    add('security, bad usage no target', call_main(['x', 'security-fix'])[1], 2)
+    add('security, bad usage age-hold', call_main(['x', 'age-hold', 'o/r'])[1], 2)
+    env = make_env(alerts_code=1)
+    line, code = call_main(['x', 'age-hold', t], run=env['run'],
+                           alerts_run=env['alerts_run'], fetch=env['fetch'])
+    printed.append(line)
+    add('security, main age-hold', (line, code), (f'clear {t}', 0))
+    bad = [line for line in printed
+           if 'alert' in line.lower() or 'ghsa-1111-2222-3333' in line.lower()
+           or re.search(r'\b(critical|high|medium|low)\b', line, re.I)]
+    add('security, public text names no alert or severity', bad, [])
+
+
 def selftest():
     cases = []
 
@@ -1344,6 +2182,7 @@ def selftest():
     stall_cases(numbered)
     own_cases(numbered)
     arm_run_cases(numbered)
+    security_cases(numbered)
 
     failed = 0
     for k, label, got, want in sorted(cases, key=lambda c: c[0]):

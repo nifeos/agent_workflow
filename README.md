@@ -3177,6 +3177,15 @@ archive is the commit. Its `stall` subcommand says what to do about a `@dependab
 no new head. Its `arm-run` subcommand reads from the arm workflow's own run whether every change is
 ours, and names what stops the arming, which the shepherd routes without a review.
 
+`script/dependency_verdict security-fix` answers `yes`, `no` or `cannot-be-read` (read from the
+repository's open Dependabot alerts, by the update's old and new versions against each alert's
+vulnerable version range, in GitHub's ecosystem names `rust`, `npm` and `actions`);
+`script/dependency_verdict age-hold` answers `hold <target> <date> review` or `clear <target>`
+(7 days after the newest non-our version's publication, unless the update is a security fix or the
+alerts cannot be read). A security fix is never held for its age and its review starts first; the
+launcher hands the reviewer only the word; the `yes` goes to `security.json` and
+`executive-message.md`; no public text names an alert, an advisory or its severity.
+
 ## License
 
 Dual licensed under the MIT license ([LICENSE-MIT](LICENSE-MIT)) and the Apache License, version

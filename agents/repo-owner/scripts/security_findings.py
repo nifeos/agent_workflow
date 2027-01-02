@@ -23,6 +23,10 @@ report or an issue. A line names only the action, repository, number, severity a
 The state is `security.json` in the pass folder. The pass runs the check at most once an hour,
 records its findings in `security.json` in the pass folder, hands `report` and `close` lines to the
 repository's owner seat, and writes a `calef` line to `executive-message.md` once per alert.
+`security.json` also holds `fixes`, the private record of the security-fix verdicts the dependency
+review found, keyed by target with its `head` and `at`: `record_fix` adds or updates one under
+`state_lock`, creating a missing state with the epoch `checked_at` of `1970-01-01T00:00:00Z` so
+that `due` stays true, and `record` drops each entry more than `FIX_DAYS` days old.
 `script/orchestrator status` prints the open count and the age of the oldest, the unread source
 count, and `; last checked <checked_at>` when the state is more than `STALE_HOURS` hours old.
 
@@ -46,7 +50,8 @@ Names in this file are provisional, minted by this lane: `security_findings.py`,
 `text_for`, `finding_of`, `read_pages`, `endpoint`, `read_source`, `covers`, `author_counts`,
 `pr_covers`, `check`, `report_lines`, `state_path`, `valid_state`, `read_state`, `save_state`,
 `due`, `record`, `pending`, `mark_handed`, `calef_unnotified`, `mark_calef_notified`,
-`status_lines`, `main` and `selftest`.
+`status_lines`, `main` and `selftest`. `FIX_DAYS`, `state_lock` and `record_fix` are provisional,
+minted 2027-01-02 (UTC) by lane/935-security-fix.
 """
 
 import concurrent.futures
@@ -72,6 +77,8 @@ import trust  # noqa: E402
 
 STATE_NAME = 'security.json'
 INTERVAL_MINUTES = 60
+# Name: provisional, minted 2027-01-02 (UTC) by lane/935-security-fix.
+FIX_DAYS = 30
 STALE_HOURS = 3
 HANDED_HOURS = 24
 WORKERS = 8
@@ -451,6 +458,17 @@ def valid_state(data):
             return False
         if not _nonempty_str(entry.get('source')):
             return False
+    if 'fixes' in data:
+        fixes = data['fixes']
+        if not isinstance(fixes, dict):
+            return False
+        for target, entry in fixes.items():
+            if not _nonempty_str(target) or not isinstance(entry, dict):
+                return False
+            if not _nonempty_str(entry.get('head')):
+                return False
+            if parse_time(entry.get('at')) is None:
+                return False
     return True
 
 
@@ -498,71 +516,121 @@ def due(folder, now):
         minutes=INTERVAL_MINUTES)
 
 
+@contextlib.contextmanager
+def state_lock(folder):
+    """The exclusive lock around a read-modify-write of `security.json`. Name: provisional, minted
+    2027-01-02 (UTC) by lane/935-security-fix."""
+    if not os.path.isdir(folder):
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+    path = os.path.join(folder, 'security.json.lock')
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def record(folder, result, now):
-    status, previous = read_state(folder)
-    old = previous['findings'] if status == 'ok' else {}
-    entries = {}
-    unread_pairs = {(entry['repository'].lower(), entry['source'])
-                    for entry in result['unread']}
-    issues_unread = {entry['repository'].lower() for entry in result['unread']
-                     if entry['source'] == 'issues'}
-    for item in result['findings']:
-        key = item['key']
-        prev = old.get(key)
-        text = (item.get('text') or '')[:500]
-        new_status = item.get('status')
-        first_seen = prev['first_seen'] if prev is not None else stamp(now)
-        if (prev is not None and prev.get('status') == new_status
-                and prev.get('text') == text):
-            handed = dict(prev['handed'])
-        else:
-            handed = {}
-        entry = {
-            'repository': item['repository'],
-            'number': item['number'],
-            'severity': item['severity'],
-            'link': item['link'],
-            'created_at': item['created_at'],
-            'status': new_status,
-            'text': text,
-            'first_seen': first_seen,
-            'handed': handed,
-        }
-        if (prev is not None and prev.get('status') == 'calef'
-                and new_status == 'calef' and 'calef_notified' in prev):
-            entry['calef_notified'] = prev['calef_notified']
-        if (new_status == 'unread' and item.get('source') != 'secret-scanning'
-                and item['repository'].lower() in issues_unread):
-            if prev is not None:
-                entry['status'] = prev['status']
-                entry['text'] = prev['text']
-                entry['handed'] = dict(prev['handed'])
+    with state_lock(folder):
+        status, previous = read_state(folder)
+        old = previous['findings'] if status == 'ok' else {}
+        fixes = {}
+        if status == 'ok':
+            previous_fixes = previous.get('fixes')
+            if isinstance(previous_fixes, dict):
+                for target, entry in previous_fixes.items():
+                    at = parse_time(entry.get('at'))
+                    if at is not None and now - at <= datetime.timedelta(days=FIX_DAYS):
+                        fixes[target] = dict(entry)
+        entries = {}
+        unread_pairs = {(entry['repository'].lower(), entry['source'])
+                        for entry in result['unread']}
+        issues_unread = {entry['repository'].lower() for entry in result['unread']
+                         if entry['source'] == 'issues'}
+        for item in result['findings']:
+            key = item['key']
+            prev = old.get(key)
+            text = (item.get('text') or '')[:500]
+            new_status = item.get('status')
+            first_seen = prev['first_seen'] if prev is not None else stamp(now)
+            if (prev is not None and prev.get('status') == new_status
+                    and prev.get('text') == text):
+                handed = dict(prev['handed'])
             else:
-                entry['status'] = 'unread'
-                entry['text'] = ''
-                entry['handed'] = {}
-        entries[key] = entry
-    for repository_lower, source in unread_pairs:
-        if source == 'issues':
-            continue
-        for key, prev in old.items():
-            if key in entries:
+                handed = {}
+            entry = {
+                'repository': item['repository'],
+                'number': item['number'],
+                'severity': item['severity'],
+                'link': item['link'],
+                'created_at': item['created_at'],
+                'status': new_status,
+                'text': text,
+                'first_seen': first_seen,
+                'handed': handed,
+            }
+            if (prev is not None and prev.get('status') == 'calef'
+                    and new_status == 'calef' and 'calef_notified' in prev):
+                entry['calef_notified'] = prev['calef_notified']
+            if (new_status == 'unread' and item.get('source') != 'secret-scanning'
+                    and item['repository'].lower() in issues_unread):
+                if prev is not None:
+                    entry['status'] = prev['status']
+                    entry['text'] = prev['text']
+                    entry['handed'] = dict(prev['handed'])
+                else:
+                    entry['status'] = 'unread'
+                    entry['text'] = ''
+                    entry['handed'] = {}
+            entries[key] = entry
+        for repository_lower, source in unread_pairs:
+            if source == 'issues':
                 continue
-            parts = key.split(':', 2)
-            if len(parts) != 3:
-                continue
-            prev_source, prev_repo, _number = parts
-            if prev_source == source and prev_repo == repository_lower:
-                kept = dict(prev)
-                kept['handed'] = dict(prev.get('handed', {}))
-                entries[key] = kept
-    data = {
-        'checked_at': stamp(now),
-        'findings': entries,
-        'unread': [dict(entry) for entry in result['unread']],
-    }
-    save_state(folder, data)
-    return data
+            for key, prev in old.items():
+                if key in entries:
+                    continue
+                parts = key.split(':', 2)
+                if len(parts) != 3:
+                    continue
+                prev_source, prev_repo, _number = parts
+                if prev_source == source and prev_repo == repository_lower:
+                    kept = dict(prev)
+                    kept['handed'] = dict(prev.get('handed', {}))
+                    entries[key] = kept
+        data = {
+            'checked_at': stamp(now),
+            'findings': entries,
+            'unread': [dict(entry) for entry in result['unread']],
+            'fixes': fixes,
+        }
+        save_state(folder, data)
+        return data
+
+
+def record_fix(folder, target, head, now):
+    """Record one dependency review's security-fix verdict in `security.json`. Name: provisional,
+    minted 2027-01-02 (UTC) by lane/935-security-fix."""
+    with state_lock(folder):
+        status, data = read_state(folder)
+        if status == 'unread':
+            return False
+        if status == 'missing':
+            data = {'checked_at': '1970-01-01T00:00:00Z', 'findings': {}, 'unread': [],
+                    'fixes': {}}
+        fixes = data.get('fixes')
+        if not isinstance(fixes, dict):
+            fixes = {}
+        data['fixes'] = fixes
+        current = fixes.get(target)
+        if current is None or current.get('head') != head:
+            fixes[target] = {'head': head, 'at': stamp(now)}
+        save_state(folder, data)
+        return True
 
 
 def pending(folder, repository, now=None):
@@ -589,24 +657,25 @@ def pending(folder, repository, now=None):
 
 
 def mark_handed(folder, repository, keys, now):
-    status, data = read_state(folder)
-    if status != 'ok':
-        return 0
-    target = repository.lower()
-    at = stamp(now)
-    changed = 0
-    for key in keys:
-        entry = data['findings'].get(key)
-        if entry is None:
-            continue
-        if entry.get('status') not in ('report', 'close'):
-            continue
-        if entry['handed'].get(target) != at:
-            entry['handed'][target] = at
-            changed += 1
-    if changed:
-        save_state(folder, data)
-    return changed
+    with state_lock(folder):
+        status, data = read_state(folder)
+        if status != 'ok':
+            return 0
+        target = repository.lower()
+        at = stamp(now)
+        changed = 0
+        for key in keys:
+            entry = data['findings'].get(key)
+            if entry is None:
+                continue
+            if entry.get('status') not in ('report', 'close'):
+                continue
+            if entry['handed'].get(target) != at:
+                entry['handed'][target] = at
+                changed += 1
+        if changed:
+            save_state(folder, data)
+        return changed
 
 
 def calef_unnotified(folder):
@@ -618,22 +687,23 @@ def calef_unnotified(folder):
 
 
 def mark_calef_notified(folder, keys, now):
-    status, data = read_state(folder)
-    if status != 'ok':
-        return 0
-    at = stamp(now)
-    changed = 0
-    for key in keys:
-        entry = data['findings'].get(key)
-        if entry is None or entry.get('status') != 'calef':
-            continue
-        if 'calef_notified' in entry:
-            continue
-        entry['calef_notified'] = at
-        changed += 1
-    if changed:
-        save_state(folder, data)
-    return changed
+    with state_lock(folder):
+        status, data = read_state(folder)
+        if status != 'ok':
+            return 0
+        at = stamp(now)
+        changed = 0
+        for key in keys:
+            entry = data['findings'].get(key)
+            if entry is None or entry.get('status') != 'calef':
+                continue
+            if 'calef_notified' in entry:
+                continue
+            entry['calef_notified'] = at
+            changed += 1
+        if changed:
+            save_state(folder, data)
+        return changed
 
 
 def status_lines(folder, now):
@@ -1229,6 +1299,89 @@ sys.exit(main())
             malformed_status = status_lines(folder8d, now)
             cases.append(('missing and malformed states', (missing_status, malformed_status),
                           ([], ['security: unread'])))
+
+            # fixes: valid_state, record, record_fix, mark_handed and mark_calef_notified
+            good_fix = {'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                        'fixes': {'o/r#1': {'head': 'a' * 40, 'at': stamp(now)}}}
+            cases.append(('a state with fixes is valid', valid_state(good_fix), True))
+            bad_fix_states = [
+                {'checked_at': stamp(now), 'findings': {}, 'unread': [], 'fixes': []},
+                {'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                 'fixes': {'': {'head': 'a' * 40, 'at': stamp(now)}}},
+                {'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                 'fixes': {'o/r#1': {'head': '', 'at': stamp(now)}}},
+                {'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                 'fixes': {'o/r#1': {'head': 'a' * 40, 'at': 'bad'}}},
+                {'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                 'fixes': {'o/r#1': 'x'}},
+            ]
+            cases.append(('a bad fixes object is not valid',
+                          [valid_state(item) for item in bad_fix_states],
+                          [False] * len(bad_fix_states)))
+
+            folder_fix = os.path.join(work, 'state-fix')
+            old_at = stamp(now - datetime.timedelta(days=31))
+            recent_at = stamp(now - datetime.timedelta(days=29))
+            save_state(folder_fix, {
+                'checked_at': stamp(now), 'findings': {}, 'unread': [],
+                'fixes': {'o/r#old': {'head': 'c' * 40, 'at': old_at},
+                          'o/r#new': {'head': 'd' * 40, 'at': recent_at}}})
+            kept_fixes = record(folder_fix, {'findings': [], 'unread': []}, now)['fixes']
+            cases.append((
+                'record keeps an existing fix and drops one older than 30 days',
+                (sorted(kept_fixes), kept_fixes.get('o/r#new')),
+                (['o/r#new'], {'head': 'd' * 40, 'at': recent_at})))
+
+            folder_fix2 = os.path.join(work, 'state-fix2')
+            rf_missing = record_fix(folder_fix2, 'o/r#1', 'a' * 40, now)
+            rf_state = read_state(folder_fix2)[1]
+            rf_due = due(folder_fix2, now)
+            cases.append((
+                'record_fix creates a missing state with the epoch and stays due',
+                (rf_missing, rf_state['checked_at'], rf_due),
+                (True, '1970-01-01T00:00:00Z', True)))
+            rf_add = record_fix(folder_fix2, 'o/r#2', 'b' * 40, now)
+            rf_state2 = read_state(folder_fix2)[1]
+            cases.append((
+                'record_fix adds a target to an existing state',
+                (rf_add, sorted(rf_state2['fixes']), rf_state2['fixes']['o/r#1']),
+                (True, ['o/r#1', 'o/r#2'], {'head': 'a' * 40, 'at': stamp(now)})))
+            later = now + datetime.timedelta(hours=2)
+            rf_same = record_fix(folder_fix2, 'o/r#1', 'a' * 40, later)
+            rf_state3 = read_state(folder_fix2)[1]
+            cases.append((
+                'record_fix on the same head keeps the first at',
+                (rf_same, rf_state3['fixes']['o/r#1']),
+                (True, {'head': 'a' * 40, 'at': stamp(now)})))
+            rf_diff = record_fix(folder_fix2, 'o/r#1', 'e' * 40, later)
+            rf_state4 = read_state(folder_fix2)[1]
+            cases.append((
+                'record_fix on a new head updates the entry',
+                (rf_diff, rf_state4['fixes']['o/r#1']),
+                (True, {'head': 'e' * 40, 'at': stamp(later)})))
+            folder_unread = os.path.join(work, 'state-unread-fix')
+            os.makedirs(folder_unread, exist_ok=True)
+            with open(state_path(folder_unread), 'w', encoding='utf-8') as handle:
+                handle.write('{')
+            rf_unread = record_fix(folder_unread, 'o/r#1', 'a' * 40, now)
+            with open(state_path(folder_unread), encoding='utf-8') as handle:
+                unread_text = handle.read()
+            cases.append((
+                'record_fix on an unread state returns False and writes nothing',
+                (rf_unread, unread_text), (False, '{')))
+
+            folder_fix3 = os.path.join(work, 'state-fix3')
+            record(folder_fix3, {'findings': [f_report, f_calef], 'unread': []}, now)
+            record_fix(folder_fix3, 'o/r#1', 'a' * 40, now)
+            mark_handed(folder_fix3, 'o/r', [f_report['key']], now)
+            fixes_after_handed = read_state(folder_fix3)[1].get('fixes')
+            mark_calef_notified(folder_fix3, [f_calef['key']], now)
+            fixes_after_calef = read_state(folder_fix3)[1].get('fixes')
+            cases.append((
+                'mark_handed and mark_calef_notified keep fixes',
+                (fixes_after_handed, fixes_after_calef),
+                ({'o/r#1': {'head': 'a' * 40, 'at': stamp(now)}},
+                 {'o/r#1': {'head': 'a' * 40, 'at': stamp(now)}})))
 
             # sequence: complete read, incomplete read, complete read again
             complete = base_fixture()
