@@ -8,6 +8,8 @@ When `OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` are set, a call 
 status 76 after that many seconds while its command goes on. The next identical call returns to
 the command, and the last one prints its whole output and exits with its status. Every name in
 this module is provisional, minted 2026-12-28 (UTC) by lane/763-short-waits (#837).
+Names: the `key` parameter of `run` and `started` are provisional, minted 2027-01-02 (UTC) by
+lane/835-review-wait-short-wait in nifeos/agent_workflow#835.
 
 CONSTANTS.
 `SECONDS = 'OPENCODE_JUNIOR_CALL_SECONDS'`, `FOLDER = 'OPENCODE_JUNIOR_CALLS'`, `AGAIN = 76`,
@@ -31,8 +33,14 @@ FUNCTIONS.
 - `snapshot()`: the object with `folder`, `born`, `top`, `head`, `tree` and `stamps` of rule 7.
 - `changed(begun)`: None when the files are as `begun` holds them, else the text that names what
   changed, by rule 7.
-- `run(command, name, label)`: the contract below; returns an exit status. `name` begins each
-  message and `label` is the command as shown.
+- `run(command, name, label, key=None)`: the contract below; returns an exit status. `name` begins
+  each message and `label` is the command as shown. `key`, when given, is 32 lowercase hexadecimal
+  digits and names the record `<FOLDER>/<key>` instead of one that `_key` derives, so that a caller
+  whose repeated calls have different arguments gives the same key to find the same run; a keyed
+  run never compares the checkout.
+- `started(folder, key)`: the `at` string of the `begun` of the record `key` in `folder`, or None
+  when the record or its `begun` cannot be read, is not a JSON object, or has no `at` of type
+  string.
 
 THE CONTRACT OF `run`.
 1. The record is the folder `<FOLDER>/<key>`, folders 0700, files 0600; `FOLDER` is made when it is
@@ -44,7 +52,11 @@ THE CONTRACT OF `run`.
    SHA-256 of the JSON of `[OPENCODE_SESSION_ID or null, the working directory, command, the
    environment as sorted pairs]`. The environment leaves out `_`, `SHLVL`, `PWD`, `OLDPWD` and each
    name that begins `OPENCODE`. So `CARGO_TARGET_DIR=a` and `CARGO_TARGET_DIR=b` before one command
-   are two runs.
+   are two runs. A `key` given to `run` is the record's name instead: `<FOLDER>/<key>`, which must
+   be 32 lowercase hexadecimal digits so that `left` lists it; a caller whose repeated calls have
+   different arguments gives the same key to find the same run. `started(folder, key)` gives the
+   `at` string of the `begun` of that record, or None when the record or its `begun` cannot be
+   read, is not a JSON object, or has no `at` of type string.
 2. One caller. A call takes an exclusive `flock` on `caller` without waiting. When another holds
    it, the call looks again every `POLL_SECONDS` seconds until its own limit, counted from its
    start, and only then says `another call waits for it` and returns 76. After taking it, the
@@ -104,7 +116,9 @@ THE CONTRACT OF `run`.
    run finds `exit`, and `changed` names something, it prints none of the output, removes the
    record and returns 76 with the message for a dropped result (below). A file that was clean at
    the start has no stamp, so a command that changes such a file and restores it still delivers. A
-   file that appeared since the start does not drop the result, since a gate may write one.
+   file that appeared since the start does not drop the result, since a gate may write one. A run
+   with a given `key` does not compare the checkout: its `begun` holds no snapshot, and a changed
+   file never drops its result.
 8. Deliver, when `exit` is there and rule 7 does not drop it: write `out` to standard output and
    `err` to standard error, byte for byte, ignoring a closed pipe; then remove the record (rename
    it, then delete it) and return the code. A negative code `-n` is returned as `128 + n`, which
@@ -157,6 +171,11 @@ BUGS.
   command ends.
 - A command that itself exits 76 is delivered as 76 with no message, so a session that follows the
   status alone runs it again without end.
+- A `key` given to `run` is trusted as the record's name: a key that is not 32 lowercase
+  hexadecimal digits makes a record that `left` does not list, and two runs with the same key are
+  one run.
+- A keyed run delivers a result even if the files it read changed; the caller's key promises that
+  the work does not depend on the checkout.
 - The output comes at the end and not while the command runs.
 - The records are files of the same user, so a process of that user can write a false one.
 """
@@ -230,6 +249,19 @@ def left(folder):
         found.append((mtime, name, label))
     found.sort()
     return [label for _mtime, _name, label in found]
+
+
+def started(folder, key):
+    """The `at` string of `begun` of the record `key` in `folder`, or None."""
+    try:
+        with open(os.path.join(folder, key, "begun"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    at = data.get("at")
+    return at if isinstance(at, str) else None
 
 
 def stamp(path):
@@ -621,8 +653,8 @@ def _acquire_caller(record, name, label, start):
         return descriptor
 
 
-def _finish(record, out_path, err_path, exit_path, started, begun, name, label):
-    if not started:
+def _finish(record, out_path, err_path, exit_path, started, begun, name, label, keyed=False):
+    if not started and not keyed:
         change = changed(begun)
         if change is not None:
             _remove_record(record)
@@ -637,7 +669,7 @@ def _refused(name, record, error):
     return 2
 
 
-def _begin(command, name, record, label, caller, inherited):
+def _begin(command, name, record, label, caller, inherited, keyed=False):
     """Start the run of a new record, and return what `begun` holds."""
     descriptors = []
     try:
@@ -650,7 +682,9 @@ def _begin(command, name, record, label, caller, inherited):
         if not _same_output():
             err = _open_file(os.path.join(record, "err"), flags)
             descriptors.append(err)
-        begun = {"label": label, "at": _utc_now(), **snapshot()}
+        begun = {"label": label, "at": _utc_now()}
+        if not keyed:
+            begun.update(snapshot())
         _write_json_new(os.path.join(record, "begun"), begun)
         for stream in (sys.stdout, sys.stderr):
             with contextlib.suppress(OSError):
@@ -663,20 +697,21 @@ def _begin(command, name, record, label, caller, inherited):
             os.close(descriptor)
 
 
-def run(command, name, label):
+def run(command, name, label, key=None):
     """Run `command` under the contract, and return its exit status."""
     inherited = _inherited()
     command = list(command)
     start = time.monotonic()
     limit = call_seconds(os.environ) or 0
     folder = os.environ.get(FOLDER) or ""
+    keyed = key is not None
     try:
         here = os.getcwd()
     except OSError as error:
         _say(f"{name}: cannot read the working directory: {error.strerror or error}; "
              "nothing started")
         return 2
-    record = os.path.join(folder, _key(command, here))
+    record = os.path.join(folder, key if keyed else _key(command, here))
     try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
         caller = _acquire_caller(record, name, label, start)
@@ -693,7 +728,7 @@ def run(command, name, label):
     try:
         if not os.path.exists(begun_path):
             try:
-                begun = _begin(command, name, record, label, caller, inherited)
+                begun = _begin(command, name, record, label, caller, inherited, keyed=keyed)
             except OSError as error:
                 with contextlib.suppress(OSError):
                     _remove_record(record)
@@ -705,7 +740,7 @@ def run(command, name, label):
         while True:
             if os.path.exists(exit_path):
                 return _finish(record, out_path, err_path, exit_path, started, begun,
-                               name, label)
+                               name, label, keyed=keyed)
             free, exit_now = _probe_lock(record, exit_path)
             if free:
                 if not exit_now:
@@ -713,11 +748,11 @@ def run(command, name, label):
                     _message(name, "its run ended without a result", label)
                     return AGAIN
                 return _finish(record, out_path, err_path, exit_path, started, begun,
-                               name, label)
+                               name, label, keyed=keyed)
             now = time.monotonic()
             if now - start >= limit:
                 what = f"still running after {_seconds_since(begun.get('at'))} s"
-                if not started:
+                if not started and not keyed:
                     change = changed(begun)
                     if change is not None:
                         what += (f"; {change} changed since it began, so its result may be "
@@ -735,8 +770,10 @@ def run(command, name, label):
 
 SELFTEST_RUNNER = (
     "import json, sys\n"
-    "sys.path.insert(0, sys.argv[4])\n"
+    "sys.path.insert(0, sys.argv[-1])\n"
     "import short_wait\n"
+    "if len(sys.argv) > 5:\n"
+    "    sys.exit(short_wait.run(json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]))\n"
     "sys.exit(short_wait.run(json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]))\n"
 )
 
@@ -815,7 +852,7 @@ WAIT_CLEAN_RESTORE = (
 class Call:
     def __init__(self, scene, command, name="short_wait", label=None, seconds=1,
                  folder=None, cwd=None, extra=None, session=None, stdout=subprocess.PIPE,
-                 stderr=subprocess.PIPE, **options):
+                 stderr=subprocess.PIPE, key=None, **options):
         command = list(command)
         env = dict(scene.base)
         env[SECONDS] = str(seconds)
@@ -830,9 +867,12 @@ class Call:
             text = " ".join(" ".join(str(part).split()) for part in command)
             label = text if len(text) <= 100 else text[:100] + "..."
         self.label = label
+        runner = [json.dumps(command), name, label]
+        if key is not None:
+            runner.append(key)
+        runner.append(scene.module_dir)
         self.process = subprocess.Popen(
-            [sys.executable, "-c", SELFTEST_RUNNER, json.dumps(command), name, label,
-             scene.module_dir],
+            [sys.executable, "-c", SELFTEST_RUNNER, *runner],
             cwd=cwd or scene.root, env=env, stdin=subprocess.DEVNULL,
             stdout=stdout, stderr=stderr, start_new_session=True, **options)
         scene.processes.append(self.process)
@@ -1652,6 +1692,61 @@ def case_13_left(scene):
     _require(got == ["first", "(unreadable)", "second"], f"left gave {got!r}")
 
 
+def case_15_key(scene):
+    repo = _repo(scene)
+    counter = os.path.join(scene.root, "counter")
+    release = os.path.join(scene.root, "release")
+    key = "a" * 32
+    first = [sys.executable, "-c", WAIT_STATUS, counter, release]
+    other = [sys.executable, "-c", "print('OTHER')"]
+    status1, out1, err1 = scene.call(
+        first, cwd=repo, seconds=1, key=key, label="first label").wait()
+    _require(status1 == 76 and out1 == b"" and b"still running" in err1,
+             f"first call: {status1} {out1!r} {err1!r}")
+    _write(os.path.join(repo, "tracked.txt"), "changed\n")
+    _git(repo, "add", "tracked.txt")
+    _git(repo, "commit", "-qm", "change")
+    status2, out2, err2 = scene.call(
+        other, cwd=repo, seconds=1, key=key, label="other label").wait()
+    _require(status2 == 76 and out2 == b"" and b"still running" in err2,
+             f"second call: {status2} {out2!r} {err2!r}")
+    _require(left(scene.folder) == ["first label"], f"left gave {left(scene.folder)!r}")
+    _write(release, "")
+    _wait_exit(scene.folder)
+    status3, out3, err3 = scene.call(
+        other, cwd=repo, seconds=1, key=key, label="other label").wait()
+    _require(status3 == 5 and out3 == b"RESULT\n",
+             f"third call: {status3} {out3!r} {err3!r}")
+    _require(_read(counter) == "run\n", f"counter was {_read(counter)!r}")
+
+
+def case_16_started(scene):
+    key = "b" * 32
+    absent = os.path.join(scene.root, "absent")
+    _require(started(absent, key) is None, "an absent folder gave a value")
+    _require(started(scene.folder, key) is None, "an absent key gave a value")
+    counter = os.path.join(scene.root, "counter")
+    release = os.path.join(scene.root, "release")
+    command = [sys.executable, "-c", WAIT_DONE, counter, release]
+    status, out, err = scene.call(command, cwd=scene.root, seconds=1, key=key).wait()
+    _require(status == 76 and out == b"" and b"still running" in err,
+             f"first call: {status} {out!r} {err!r}")
+    record = os.path.join(scene.folder, key)
+    with open(os.path.join(record, "begun"), encoding="utf-8") as handle:
+        begun = json.load(handle)
+    _require(started(scene.folder, key) == begun["at"],
+             f"started gave {started(scene.folder, key)!r}, not {begun['at']!r}")
+    _write(release, "")
+    _wait_exit(scene.folder)
+    for index, text in enumerate(("not json", "[]", '{"at": 3}')):
+        bad_key = f"{index + 1}" * 32
+        path = os.path.join(scene.folder, bad_key)
+        os.makedirs(path, exist_ok=True)
+        _write(os.path.join(path, "begun"), text)
+        _require(started(scene.folder, bad_key) is None,
+                 f"started on {text!r} gave {started(scene.folder, bad_key)!r}")
+
+
 def case_14_kill_line(scene):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     path = os.path.join(root, "agents", "pull-request-reviewer.md")
@@ -1722,6 +1817,8 @@ CASES = (
     case_12_descriptors,
     case_13_left,
     case_14_kill_line,
+    case_15_key,
+    case_16_started,
 )
 
 
