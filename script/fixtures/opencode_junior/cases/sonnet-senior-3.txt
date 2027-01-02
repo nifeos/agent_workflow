@@ -1,5 +1,13 @@
 sonnet 7 a second start while the first runs is refused
 sonnet 16 status shows the run with its role and target
 sonnet 8 the tenth start is allowed and the eleventh refused
+sonnet 8b a merge as is final review allows one more start on its head
+sonnet 8c a verdict that asks for changes is still refused
+sonnet 8d the limit line without a lift time and the claim
+sonnet 8e merge as is head rules
+sonnet 8f a limit with an unreadable proof names the limit
+sonnet 8g a marker that cannot be written refuses the start
+sonnet 8h no session states directory
+sonnet 8i a start that fails after proof releases the marker
 sonnet 9 drain drops a refused entry and starts the one behind it
 sonnet 10 an unreadable pull request is refused

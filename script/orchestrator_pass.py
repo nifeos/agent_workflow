@@ -17646,6 +17646,51 @@ def selftest(junior, module, chosen_part):
                     (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
+                got = []
+                limit = f'10 Sonnet seniors started on {sonnet_pr} in 24 hours; the limit ' \
+                        'lifts at 2026-12-02T11:30:00Z'
+                for occupied, merge in ((False, False), (True, False),
+                                        (False, True), (True, True)):
+                    with lanes(claude_seniors=1 if occupied else None):
+                        for letter in 'abcdefghij':
+                            senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                        node = lane()
+                        if merge:
+                            head = 'a' * 40
+                            node['headRefOid'] = head
+                            node['reviews'] = {'nodes': [{
+                                'submittedAt': ago(minutes=5), 'author': member,
+                                'state': 'APPROVED', 'commit': {'oid': head},
+                                'body': ('# Review of nifeos/r#3\n\n'
+                                         '**Verdict:** merge as is\n')}]}
+                        busy = (running('k', model=junior.CLAUDE_SONNET,
+                                        pull_request='nifeos/r#4',
+                                        agent='senior-engineer', started=ago(minutes=1),
+                                        worktree=other_tree)
+                                if occupied else contextlib.nullcontext())
+                        with busy:
+                            r = passing(Board(node))
+                        got.append((len(sonnet_starts_in(r)), sonnet_parts(r)))
+                bound = f'sonnet-bound 1 ({sonnet_pr} {limit})'
+                capped = (f'sonnet-bound 1 ({sonnet_pr} 1 of 1 Claude seniors run; {limit})')
+                expect('sonnet pull request start limit names the limit and its lift',
+                       got, [(0, [bound]), (0, [bound]),
+                             (1, [f'sonnet {seat_session} {sonnet_pr}']), (0, [capped])])
+
+                class FailProof(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + proof_query in args:
+                            raise junior.Failure('gh: no')
+                        return super().sonnet_read(args)
+
+                with lanes():
+                    for letter in 'abcdefghij':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+                    r = passing(FailProof(lane()))
+                expect('sonnet pull request start limit with an unreadable proof',
+                       (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                       (0, [f'sonnet-bound 1 ({sonnet_pr} {limit})']))
+
                 with lanes(answered=False, swept=None):
                     r = passing(Board(lane()))
                     expect('sonnet unproven leaves the allowance',
