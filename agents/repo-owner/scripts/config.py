@@ -185,8 +185,8 @@ DEFAULTS = {
                                       'runs': 1}],
             'security-engineer': [{'model': 'claude-code/claude-opus-5.6', 'non_public': True,
                                    'runs': 1}],
-            'senior-fallback': [{'model': 'claude-code/claude-sonnet-5.6', 'non_public': True,
-                                 'runs': 1}],
+            'stronger-engineer': [{'model': 'claude-code/claude-sonnet-5.6', 'non_public': True,
+                                   'runs': 1}],
             'plan-review': [
                 {'model': 'claude-code/claude-sonnet-5.6', 'non_public': True, 'runs': 1},
                 {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},

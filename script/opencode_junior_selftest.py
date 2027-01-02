@@ -12188,6 +12188,8 @@ sys.exit(1)
             defaults[role] = (entry['model'], entry['effort'])
         expect('capabilities: the shipped defaults give each role the same model',
                defaults, {role: (routes[role], None) for role in ROLES})
+        expect('capabilities: the shipped defaults give the stronger engineer its model',
+               mc.entries('stronger-engineer', env={})[0]['model'], CLAUDE_SONNET)
 
         # 25: a capability read failure refuses before admission
         reset_outputs()

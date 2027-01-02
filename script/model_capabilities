@@ -11,7 +11,7 @@ when an effort is set, and `choice_text` names it.
 
 Names provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#858: the capability names
 `plan-review`, `plan-review-again`, `code-review`, `security-review`,
-`security-plan-review-again`, `low-risk-review`, `security-engineer` and `senior-fallback`; the
+`security-plan-review-again`, `low-risk-review`, `security-engineer` and `stronger-engineer`; the
 config key `[models.capabilities]` and entry keys
 `model`, `route`, `non_public` and `runs`; `script/model_capabilities`, its functions `settings`,
 `entries`, `first_model`, `choose`, `availability`, `provider_reason`, `listed`, `listed_models`,
@@ -384,11 +384,16 @@ def work_non_public(reference, run=None):
 
 
 def choice_text(choice):
-    """The pull request comment that names the model chosen for a review run."""
+    """The pull request comment that names the model chosen for a review run. When the choice
+    carries `unavailable`, the reason the stronger engineer could not answer comes first."""
+    text = ''
+    if choice.get('unavailable') is not None:
+        text = (f'The stronger engineer cannot answer: {choice["unavailable"]}. '
+                'The ordinary engineer goes on. ')
     shown = choice['model']
     if choice.get('effort'):
         shown = f'{shown}#{choice["effort"]}'
-    text = f'Model choice for {choice["capability"]}: {shown} ran.'
+    text += f'Model choice for {choice["capability"]}: {shown} ran.'
     skipped = choice.get('skipped') or []
     if skipped:
         said = '; '.join(f'{item["label"]}: {item["reason"]}' for item in skipped)
@@ -442,7 +447,7 @@ def selftest():
                   [(routes[role], role)])
         for capability, first in (
                 ('security-engineer', 'claude-code/claude-opus-5.6'),
-                ('senior-fallback', 'claude-code/claude-sonnet-5.6'),
+                ('stronger-engineer', 'claude-code/claude-sonnet-5.6'),
                 ('plan-review', 'claude-code/claude-sonnet-5.6'),
                 ('plan-review-again', 'claude-code/claude-opus-5.6'),
                 ('code-review', 'claude-code/claude-opus-5.6'),
@@ -674,6 +679,13 @@ def selftest():
               choice_text({'capability': 'code-review', 'model': 'claude-code/claude-opus-5.6',
                            'effort': 'high', 'skipped': []}),
               'Model choice for code-review: claude-code/claude-opus-5.6#high ran.')
+        check('choice text with unavailable',
+              choice_text({'capability': 'senior-engineer', 'model': 'gateway/one',
+                           'skipped': [], 'unavailable': 'no entry for stronger-engineer can '
+                           'answer: x: its limit of 1 run(s) is reached'}),
+              'The stronger engineer cannot answer: no entry for stronger-engineer can answer: '
+              'x: its limit of 1 run(s) is reached. The ordinary engineer goes on. Model choice '
+              'for senior-engineer: gateway/one ran.')
         check('choice text names a skipped entry with effort',
               choice_text({'capability': 'code-review',
                            'model': 'claude-code/claude-opus-5.5',
