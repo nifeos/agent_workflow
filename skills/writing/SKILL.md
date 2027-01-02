@@ -143,17 +143,18 @@ hold in nifeos/agent_workflow and partsfoundry/crate-workflows, and the kernel a
 crates keep the standard above without them. Rule 2 holds in every repository. None of the three
 narrows work that a person asked for.
 
-1. **Show the harm.** A finding gets its own issue only when it also has happened in use, or
+1. **Show the harm.** A finding gets its own issue only when it has happened in use, or
    plausibly would in normal use, and the issue says which. An input built to break the code is not
    enough, except at a security boundary: code that must hold against someone trying to get past
    it. The rule hook (`script/hooks/refuse-rule-breaks`) is not one, because it catches mistakes. A
-   finding that shows no harm is handled as a small one, even when its result is wrong.
+   finding that shows no harm is a small one, even when its result is wrong.
 2. **Limit the rounds.** The first final review of a pull request reads the whole change. A later
    one is short: it reads only the commits since the last one, what those commits broke and what a
    review cut short left, and gives its verdict for the current head. A new finding elsewhere
-   blocks only when it is a security matter, or gives a wrong result and shows the harm by rule 1. In nifeos/agent_workflow and partsfoundry/crate-workflows every later
-   one is short. In every other repository a later one is short only when the last verdict was
-   `merge after the should-fix items`, and it reads the whole change when one of these holds:
+   blocks only when it is a security matter, or gives a wrong result and shows the harm by rule 1.
+   In nifeos/agent_workflow and partsfoundry/crate-workflows every later one is short. In every
+   other repository a later one is short only when the last verdict was `merge after the
+   should-fix items`, and it reads the whole change when one of these holds:
    - the pull request is a security lane, or the change since makes it one;
    - an earlier final review had a blocking finding or the verdict `needs the architect`;
    - the commits since do more than answer the findings, or a rebase or a resolved conflict changed
@@ -283,8 +284,9 @@ Recommendation: <option>, because <reason>.
 
 `<category>` is exactly one of `one-way door`, `security and trust`, `money`, `outward step`,
 `public name`, `standing approval` and `calef acts` (provisional): an act only calef can do that no
-ruling left as a step (the confirmation below), asked with both lines and no options. An ask about a two-way door leaves it out, and an ask without
-it is never the architect's. In nifeos/agent_workflow a workflow
+ruling left as a step (the confirmation below), asked with both lines and no options. An ask about a
+two-way door leaves the `Fails the two-way test:` line out, and an ask without it is never the
+architect's. In nifeos/agent_workflow a workflow
 (`.github/workflows/needs-architect-gate.yml`) leaves `needs-architect` on an item whose newest ask
 lacks either line, or another account edited a comment, and comments why (README, "The
 needs-architect gate"). An issue a script files for the architect carries both lines in its body
