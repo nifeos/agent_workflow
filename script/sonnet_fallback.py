@@ -131,6 +131,8 @@ nifeos/agent_workflow#964. `SELF_WAIT`, `EDITORS_QUERY`, `is_ruling_wait`, `wait
 `parse_time`, `item_ruling`, `wait_ruling_end`, `wait_time`, the `line_time` argument of
 `ended_wait` and the `ruling` argument of `item_state` and `item_end`: provisional, minted
 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in nifeos/agent_workflow#1072.
+`FINAL_HEADER`, `VERDICT`, `AS_IS`, `review_commit` and `merge_as_is_head`: provisional, minted
+2027-01-02 (UTC) by lane/769-senior-start-limit in nifeos/agent_workflow#769.
 """
 
 import datetime
@@ -212,10 +214,11 @@ def review_commit(review):
 
 
 def merge_as_is_head(node, trusted):
-    """The head commit OID of `node` when its newest final review that `trusted` accepts says
-    `merge as is` on that head, else None. A final review opens with `# Review of` in its first
-    three lines; one whose state is `DISMISSED` or whose commit is not the head does not count.
-    Name: provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    """The head commit OID of `node` when its newest posted final review that `trusted` accepts
+    says `merge as is` on that head, else None. A final review opens with `# Review of` in its
+    first three lines; a pending or unsubmitted review, one whose state is `DISMISSED` or whose
+    commit is not the head does not count. Name: provisional, minted 2027-01-02 (UTC) by
+    lane/769-senior-start-limit."""
     if not isinstance(node, dict):
         return None
     head = node.get('headRefOid')
@@ -224,6 +227,10 @@ def merge_as_is_head(node, trusted):
     found = []
     for review in (node.get('reviews') or {}).get('nodes') or []:
         if not isinstance(review, dict):
+            continue
+        if not isinstance(review.get('submittedAt'), str) or not review.get('submittedAt'):
+            continue
+        if str(review.get('state') or '').upper() == 'PENDING':
             continue
         body = review.get('body') or ''
         if not any(line.lstrip().startswith(FINAL_HEADER)

@@ -795,9 +795,10 @@ holds as long as it lives; applies the test above; counts the seniors this host 
 pull request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at
 10, naming the time at which the oldest start leaves the window; and reads the pull request, asks
 `private_reason` first, and otherwise applies the rules of `script/sonnet_fallback.py`. At the
-limit, one more start is allowed for a head whose newest trusted final review says `merge as is`:
-the first start on that head claims a marker beside the session states, so a second one on the
-same head is refused. For a capability `senior-fallback`, `refuse_private_lane` of
+limit, one more start is allowed for a head whose newest posted trusted final review says
+`merge as is`: the first start on that head claims a marker beside the session states, so a second
+one on the same head is refused, and a start that fails before its session state is written
+releases the marker. For a capability `senior-fallback`, `refuse_private_lane` of
 `args.pull_request` runs first and `refuse_fallback_start` runs the same proof, lock and count for
 whatever model the capability lists. Anything that cannot be read is a refusal. A refusal is exit
 2 and one line, `opencode_junior: <prefix> senior refused: <reason>`, where `<prefix>` is
@@ -904,8 +905,8 @@ before posting, and `drain` posts when it admits the queued start. The names
 `refuse_fallback_start` and
 the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
 lane/876-capability-launcher. `senior_starts_window`, `senior_limit_text`, `merge_as_is_mark`,
-`merge_as_is_owner`, `merge_as_is_used` and `merge_as_is_claim` are provisional, minted
-2027-01-02 (UTC) by lane/769-senior-start-limit.
+`merge_as_is_owner`, `merge_as_is_used`, `merge_as_is_claim`, `merge_as_is_release` and
+`SeniorLock` are provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -2040,6 +2041,14 @@ class Refusal(Failure):
 class SeniorRefused(Refusal):
     """A senior that the pull request does not prove due, or that already runs or has started too
     often. Name: provisional, minted 2026-12-23 (UTC)."""
+
+
+class SeniorLock(int):
+    """The descriptor of a senior's lock, carrying the merge-as-is head, lane and session when
+    one was claimed. Name: provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    exempt_head = None
+    exempt_lane = None
+    exempt_session = None
 
 
 class ProviderHeld(Refusal):
@@ -5376,6 +5385,18 @@ def merge_as_is_claim(lane, head, session):
     return True
 
 
+def merge_as_is_release(lane, head, session):
+    """Release the marker of the one merge-as-is start on `head` of `lane` when `session` holds
+    it. Name: provisional, minted 2027-01-02 (UTC) by lane/769-senior-start-limit."""
+    if merge_as_is_owner(lane, head) != session:
+        return False
+    try:
+        os.unlink(merge_as_is_mark(lane, head))
+    except OSError:
+        return False
+    return True
+
+
 def junior_state(session):
     """`running`, `ended` or `unknown` for the junior session `session`. One with no state file is
     `ended` when its hand-off was set aside, since nothing will start it, and else `unknown`. Name:
@@ -5660,9 +5681,15 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
             proved.append(lane_class)
         if reason is not None:
             raise SeniorRefused(refused + reason)
-        if exempt_head is not None and not merge_as_is_claim(lane, exempt_head, session):
-            raise SeniorRefused(refused + senior_limit_text(
-                lane, name, fallback_module.START_HOURS, fallback_module.START_LIMIT, lift))
+        if exempt_head is not None:
+            if not merge_as_is_claim(lane, exempt_head, session):
+                raise SeniorRefused(refused + senior_limit_text(
+                    lane, name, fallback_module.START_HOURS, fallback_module.START_LIMIT, lift))
+            lock = SeniorLock(fd)
+            lock.exempt_head = exempt_head
+            lock.exempt_lane = lane
+            lock.exempt_session = session
+            fd = lock
     except BaseException:
         os.close(fd)
         raise
@@ -5944,6 +5971,10 @@ def run_start(args, admitted=None):
         # A detached launcher is forked inside and ends there, so only the parent, a queued start
         # and a failure close these, and the launcher keeps its lock.
         for fd in held:
+            head = getattr(fd, 'exempt_head', None)
+            if head is not None and not os.path.exists(
+                    session_path(fd.exempt_session, '.json')):
+                merge_as_is_release(fd.exempt_lane, head, fd.exempt_session)
             os.close(fd)
 
 

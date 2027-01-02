@@ -14715,9 +14715,13 @@ def selftest_sonnet_senior_3(expect):
         owner = merge_as_is_owner('o/r#12', head)
         claims = (merge_as_is_claim('o/r#12', head, 'ses_other'),
                   merge_as_is_claim('o/r#12', head, owner))
+        releases = (merge_as_is_release('o/r#12', head, 'ses_other'),
+                    merge_as_is_release('o/r#12', head, owner),
+                    merge_as_is_used('o/r#12', head))
         expect('sonnet 8d the limit line without a lift time and the claim',
-               (window, no_lift, claims),
-               ((1, None), '10 Sonnet seniors started on o/r#14 in 24 hours', (False, True)))
+               (window, no_lift, claims, releases),
+               ((1, None), '10 Sonnet seniors started on o/r#14 in 24 hours',
+                (False, True), (False, True, False)))
 
         # 8e: the final review rule
         fallback = load_sonnet_fallback()
@@ -14737,6 +14741,9 @@ def selftest_sonnet_senior_3(expect):
                                      'should-fix items\n')]),
             node_of([dict(good, body='# Plan review of x\n\n**Verdict:** merge as is\n')]),
             node_of([dict(good, commit='d' * 40)]),
+            node_of([dict(good, submittedAt=None, state='PENDING')]),
+            node_of([dict(good, submittedAt=None)]),
+            node_of([dict(good, state='PENDING')]),
             None,
         )]
         def broken_trust(author):
@@ -14744,7 +14751,8 @@ def selftest_sonnet_senior_3(expect):
         heads.append(fallback.merge_as_is_head(node_of([good]), broken_trust))
         heads.append(fallback.merge_as_is_head(node_of([good]), lambda author: False))
         expect('sonnet 8e merge as is head rules', heads,
-               ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40, None, None, None])
+               ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40,
+                None, None, None, None, None, None])
 
         # 8f: a limit check whose proof read fails still refuses with the limit
         started(10, pull_request='o/r#16')
@@ -14776,6 +14784,29 @@ def selftest_sonnet_senior_3(expect):
             else:
                 os.environ['XDG_CACHE_HOME'] = old_cache
         expect('sonnet 8h no session states directory', absent, (0, None))
+
+        # 8i: a start that fails after proof releases the merge as is marker
+        late_head = 'f' * 40
+        late_pull = f.pull(
+            headRefOid=late_head,
+            reviews=[dict(review, commit={'oid': late_head},
+                          body='# Review of o/r#19\n\n**Verdict:** merge as is\n')])
+        f.put(19, late_pull)
+        started(10, pull_request='o/r#19')
+        busy_session = f'ses_{next(numbers):026x}'
+        busy_fd = f.live(busy_session, agent='senior-engineer', worktree=f.tree,
+                         pull_request='o/r#88', model=FLASH)
+        first, failed_session = f.start('o/r#19')
+        held_after_failure = merge_as_is_used('o/r#19', late_head)
+        f.gone_live(busy_session, busy_fd)
+        second, second_session = f.start('o/r#19')
+        second_state = f.ended(second_session)
+        kept_after_success = merge_as_is_used('o/r#19', late_head)
+        expect('sonnet 8i a start that fails after proof releases the marker',
+               (first.returncode != 0, failed_session, held_after_failure,
+                second.returncode, second_session is not None,
+                second_state.get('pull_request'), kept_after_success),
+               (True, None, False, 0, True, 'o/r#19', True))
 
         # 9: a queued entry whose STOP is superseded
         f.put(9, f.pull())
