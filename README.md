@@ -169,6 +169,10 @@ behind. `script/rehearsal --list` prints its scenarios:
   `review final` and `watch` in its slot. It fails when a call is refused, when the junior's
   commits or the two reviews are missing, when the helper is not counted in the slot, or when a
   slot or the helper server is left behind.
+- `selftest-at-limit`: `script/model_capabilities --selftest` runs with a fresh `claude-usage.json`
+  under the home state directory that says `rejected`, then one that says a full week, then with
+  none, and exits 0 each time (nifeos/agent_workflow#1163). It fails when the selftest reads the
+  home record and exits 1.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -176,7 +180,8 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `triage.py`, `trust.py` and `deps.py` (the last two loaded
 by `triage.py` and the launcher), `script/pr_wait`, `script/review_wait`, `script/helper`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each of the others runs as a
+`script/model_capabilities --selftest`, `script/orchestrator status` and `script/orchestrator pass
+--dry-run`. Each of the others runs as a
 process under a scratch home, state folder and cache, so no token or configuration of the host
 reaches it. The scenarios are in `script/rehearsal` and the role scripts are in
 `script/fixtures/rehearsal/`.

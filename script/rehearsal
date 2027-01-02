@@ -9,7 +9,8 @@ configuration folder, a data folder, a scratch orchestrator policy and the stand
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
 the repo-owner scripts `triage.py`, `trust.py` and `deps.py` (the last two loaded by `triage.py`
 and the launcher), `script/pr_wait`, `script/review_wait`, `script/helper`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`, each of the others as a
+`script/model_capabilities --selftest`, `script/orchestrator status` and
+`script/orchestrator pass --dry-run`, each of the others as a
 process, with `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
@@ -57,7 +58,10 @@ does, or when the session does not keep its own; and `helper-path`, in which a d
 a helper server runs `review plan`, `junior`, `fix`, `review final` and `watch` in its slot, the
 junior commits a file twice and the two reviews are posted. It fails when a call is refused, when
 the junior's commits or the two reviews are missing, when the helper is not counted in the slot, or
-when a slot or the helper server is left behind.
+when a slot or the helper server is left behind. In `selftest-at-limit`, `script/model_capabilities
+--selftest` runs with a fresh `claude-usage.json` under the home state directory that says
+`rejected`, then one that says a full week, then with none, and exits 0 each time
+(nifeos/agent_workflow#1163). It fails when the selftest reads the home record and exits 1.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -2089,6 +2093,32 @@ def helper_path(scenario, tmp, out, env):
                     ('slots 0/1', [], True, []))
 
 
+def selftest_at_limit(scenario, tmp, out, env):
+    """The capability selftest passes with a fresh at-limit record under the home state dir."""
+    state = os.path.join(env['HOME'], '.local', 'state', 'agent_workflow')
+    os.makedirs(state, exist_ok=True)
+    usage = os.path.join(state, 'claude-usage.json')
+    script = os.path.join(ROOT, 'script', 'model_capabilities')
+    runs = (
+        ('a fresh rejected Claude usage record under the home state directory',
+         {'status': 'rejected', 'week': None}, 'selftest-rejected'),
+        ('a fresh full-week Claude usage record under the home state directory',
+         {'status': 'allowed', 'week': 1}, 'selftest-week'),
+        ('no Claude usage record', None, 'selftest-missing'),
+    )
+    for what, record, name in runs:
+        if record is None:
+            if os.path.exists(usage):
+                os.remove(usage)
+        else:
+            with open(usage, 'w', encoding='utf-8') as f:
+                json.dump({**record, 'read': time.strftime('%Y-%m-%dT%H:%M:%SZ',
+                                                            time.gmtime())}, f)
+        done = run([script, '--selftest'], env)
+        scenario.write(out, name, done.stdout + done.stderr)
+        scenario.expect(f'the capability selftest passes with {what}', done.returncode, 0)
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2108,6 +2138,7 @@ SCENARIOS = {
     'instructions-reordered': (instructions_reordered, POLICY.format(slots=1),
                                one_example_state),
     'helper-path': (helper_path, HELPER_POLICY.format(slots=1), helper_state),
+    'selftest-at-limit': (selftest_at_limit, POLICY.format(slots=1), one_example_state),
 }
 
 
