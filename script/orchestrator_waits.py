@@ -22,6 +22,7 @@ THE WORDS. `wait`, `wait-held`, `wait-dropped`, `wait-failed`, `wait-timeout`, a
 
 Names: the module, `candidates`, the words above and the brief are provisional, minted 2026-12-31
 (UTC) by lane/893-slot-record.
+Name: provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1133: waited_lines.
 """
 
 import os
@@ -37,9 +38,10 @@ NO_WAIT = re.compile(r'[\W_]*(?:none|nothing)\b', re.I)
 WAITS_ON_A_PERSON = frozenset(('needs-architect', 'needs-bench'))
 
 
-def waited_items(pull, trusted, refs):
-    """The set of lower-case `<owner>/<repo>#<N>` that `pull` waits for, from its wait lines and
-    the newest `WAITING` line of a trusted comment that has one."""
+def waited_lines(pull, trusted, refs):
+    """`(target, reason)` pairs, one for each lower-case `<owner>/<repo>#<N>` that `pull` waits
+    for, from its wait lines and the newest `WAITING` line of a trusted comment that has one.
+    `reason` is the text beside the target refs on that line, or `''` when the line gives none."""
     repository = pull['repository']['nameWithOwner']
     texts = [WAIT_LINE.match(line).group(1) for line in pull['body'].split('\n')
              if WAIT_LINE.match(line)]
@@ -54,13 +56,32 @@ def waited_items(pull, trusted, refs):
         if waiting:
             texts.append(waiting[-1])
             break
-    found = set()
+    own = f'{repository}#{pull["number"]}'.lower()
+    found = []
     for text in texts:
-        if not NO_WAIT.match(text):
-            found.update(target.lower() for kind, target in
-                         refs('Blocked-by: ' + text, repository) if kind == 'blocked-by')
-    found.discard(f'{repository}#{pull["number"]}'.lower())
+        if NO_WAIT.match(text):
+            continue
+        targets, reason_parts = [], []
+        for part in re.split(r'[,\s]+', text):
+            if not part:
+                continue
+            targets_of = [target for kind, target in refs('Blocked-by: ' + part, repository)
+                          if kind == 'blocked-by']
+            if targets_of:
+                targets.extend(target.lower() for target in targets_of)
+            elif re.search(r'[A-Za-z0-9]', part):
+                reason_parts.append(part)
+        reason = ' '.join(reason_parts)
+        for target in targets:
+            if target != own:
+                found.append((target, reason))
     return found
+
+
+def waited_items(pull, trusted, refs):
+    """The set of lower-case `<owner>/<repo>#<N>` that `pull` waits for, from its wait lines and
+    the newest `WAITING` line of a trusted comment that has one."""
+    return {target for target, _reason in waited_lines(pull, trusted, refs)}
 
 
 def launcher_message(err):

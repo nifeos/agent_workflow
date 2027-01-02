@@ -1833,18 +1833,19 @@ A pass also computes a state for every accepted issue and every open issue an ac
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
 each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
-pull request on another in the same repository (a `shared-files` alarm), and for each free issue
-that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
-RULE"). Before the alarms are computed it settles a lapsed lane claim of an assigned issue with no
-live lane or open pull request: it adds `triaged` when the claim had `ready=yes`, posts the release
-comment with the release marker, and removes the assignee unless the claim had `assigned=yes`; it
-never closes an issue. A claim pull closed or merged less than `CLAIM_QUIET_HOURS` ago, or a
-merged refusal line newer than that, writes nothing and raises no `claimed` alarm; a claim pull of
-another fleet writes nothing and is counted `other-fleet`; a hand assignment is left alone. It
-counts `claim-settled`, `claim-settle-failed` and `other-fleet`, and a dry run prints `would settle
-<ref> released`. It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm
-engineer for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`,
-`alarm-rests` and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+pull request on another in the same repository whose only reason is shared files (a `shared-files`
+alarm), and for each free issue that has been free for a day while a slot was free
+(`script/orchestrator_issue_states.py`, "THE RULE"). Before the alarms are computed it settles a
+lapsed lane claim of an assigned issue with no live lane or open pull request: it adds `triaged`
+when the claim had `ready=yes`, posts the release comment with the release marker, and removes the
+assignee unless the claim had `assigned=yes`; it never closes an issue. A claim pull closed or
+merged less than `CLAIM_QUIET_HOURS` ago, or a merged refusal line newer than that, writes nothing
+and raises no `claimed` alarm; a claim pull of another fleet writes nothing and is counted
+`other-fleet`; a hand assignment is left alone. It counts `claim-settled`, `claim-settle-failed`
+and `other-fleet`, and a dry run prints `would settle <ref> released`. It records `second`,
+`tried`, `engineer` and `filed`, and a pass starts one alarm engineer for each eligible alarm,
+counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests` and `alarm-owner-cap`.
+`script/orchestrator status` prints the counts and each alarm as `issue
 states ...` and `alarm ...` lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
