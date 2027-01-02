@@ -76,6 +76,7 @@ pass changed is checked again
 pass credit unproven starts one in all
 pass daily limit counts seats
 pass damaged seats memory refuses
+pass dry hand_findings writes nothing
 pass dry run files no finding issue
 pass dry run seats write nothing
 pass empty list is not kept
@@ -83,14 +84,17 @@ pass files a finding issue in a later pass
 pass files a finding issue in each repository
 pass files a finding issue with every slot full
 pass files an issue for a finding
+pass files an issue when its Priority write is refused
 pass files one issue for two findings of a kind
 pass github failed keeps earlier seats
 pass github hangs
 pass hand-off takes the last slot
 pass hand-offs before seats
 pass keeps a slot for each seat
+pass leaves a finding unhanded when the open-issue read fails
 pass leaves a handed finding alone
 pass leaves an open finding issue alone
+pass leaves an unread findings state alone
 pass main red already has a pull request
 pass main red brief is the skill's
 pass main red by a stranger

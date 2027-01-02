@@ -8120,11 +8120,14 @@ def selftest(junior, module, chosen_part):
             super().__init__(*args, **kwargs)
             self.posted = []
             self.finding_post_fails = False
+            self.finding_query_fails = False
             self.finding_issues = []
 
         def __call__(self, *args):
             if args[:2] == ('api', 'graphql') and 'viewerDidAuthor' in args[-1]:
                 self.calls.append(args)
+                if self.finding_query_fails:
+                    raise junior.Failure('gh: refused')
                 return json.dumps({'data': {'repository': {'issues': {'nodes': [
                     {'number': number, 'title': title, 'viewerDidAuthor': True}
                     for number, title in self.finding_issues]}}}})
@@ -10227,6 +10230,78 @@ def selftest(junior, module, chosen_part):
                            (0, 1, 'repos/o/r/issues', True, [],
                             [('hold:o/r#1',
                               'hold o/r#1 names o/p#2, which is private')]))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    scripts = world.scripts()
+
+                    def refuse_priority(*_args, **_kwargs):
+                        raise shipped.triage.Failure('gh: refused')
+
+                    scripts.triage = types.SimpleNamespace(
+                        **{**vars(scripts.triage), 'set_filed_priority': refuse_priority})
+                    r = once(gh=gh, scripts=lambda: scripts)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass files an issue when its Priority write is refused',
+                           (r.code, len(gh.posted),
+                            'finding-unprioritized 1 (o/r#42)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, 1, True, [], {'o/r': stamp(now)}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = True
+                    world.findings_found = [{
+                        'key': 'hold:o/r#1', 'kind': 'hold',
+                        'text': 'hold o/r#1 names o/p#2, which is private',
+                        'repositories': ['o/r']}]
+                    gh = FindingGh(world=world)
+                    gh.finding_query_fails = True
+                    r = once(gh=gh)
+                    status, data = shipped.findings.read_state(folder(module))
+                    expect('pass leaves a finding unhanded when the open-issue read fails',
+                           (r.code, gh.posted,
+                            'finding-failed 1 (hold o/r)' in r.parts,
+                            shipped.findings.pending(folder(module), 'o/r'),
+                            data['findings']['hold:o/r#1']['handed']),
+                           (0, [], True,
+                            [('hold:o/r#1',
+                              'hold o/r#1 names o/p#2, which is private')],
+                            {}))
+
+                with scratch():
+                    world = World('o/r')
+                    world.add('o/r', ready=[])
+                    world.findings_due = False
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'findings.json'), 'w',
+                              encoding='utf-8') as handle:
+                        handle.write('{')
+                    gh = FindingGh(world=world)
+                    r = once(gh=gh)
+                    expect('pass leaves an unread findings state alone',
+                           (r.code, gh.posted,
+                            [part for part in r.parts
+                             if part.startswith('finding-failed')
+                             or part.startswith('findings-filed')]),
+                           (0, [], []))
+
+                with scratch():
+                    gh = FindingGh(world=World('o/r'))
+                    round_ = Round(junior, module, detached, True, lambda: now, gh, None, None,
+                                   None, gh.world.scripts)
+                    round_.hand_findings(gh.world.scripts)
+                    expect('pass dry hand_findings writes nothing',
+                           (gh.posted, gh.calls), ([], []))
 
             with scratch():
                 report = {
