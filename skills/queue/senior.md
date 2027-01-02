@@ -122,9 +122,9 @@ the owner helps it with `script/helper help`.
 
 A new senior takes the lane only when the session is lost, is over the token ceiling, or has to
 change its model. Until then the owner line names the owner and the owner's session runs on. An
-opencode owner's time limit is one of quiet, and each growth of its log moves the deadline out
-again (README, "Heavy commands"). A Claude Sonnet owner keeps the wall-clock limit, since Claude
-Code runs have no token ceiling.
+owner's time limit is one of quiet, and each growth of its log moves the deadline out again
+(README, "Heavy commands"); a Claude Code run has the token ceiling too (README, "The token
+ceiling").
 
 ## Arming, per repository
 

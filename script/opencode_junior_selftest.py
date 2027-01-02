@@ -19955,7 +19955,7 @@ def selftest_helpers(expect):
             expect('helper 23 a policy without helpers_per_slot has helpers on',
                    (default_limit, default_serves), (2, True))
 
-            # 24: a Claude Sonnet senior with a helper server keeps the wall-clock limit.
+            # 24: a helper Claude Sonnet senior's time limit is one of quiet.
             claude_wrapper = os.path.join(tmp, 'claude-helper-wrapper.py')
             with open(claude_wrapper, 'w', encoding='utf-8') as f:
                 f.write('import importlib.machinery, importlib.util, os, sys\n'
@@ -19970,7 +19970,7 @@ def selftest_helpers(expect):
                         'module.refuse_sonnet_start = lambda lane, session: os.open(os.devnull, '
                         'os.O_RDONLY)\n'
                         "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
-            group('k', policies['one'], gh_plain_dir)
+            group('l', policies['one'], gh_plain_dir)
             claude_done = os.path.join(tmp, 'claude-done')
             claude_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
                           + q(claude_done))
@@ -19978,7 +19978,7 @@ def selftest_helpers(expect):
                 [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
                  'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
                  '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
-                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run),
+                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run, FAKE_CLAUDE_OUT=result),
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
             claude_session = session_of_text(claude_start.stdout)
             watch(claude_session)
@@ -19986,9 +19986,54 @@ def selftest_helpers(expect):
                 if claude_session else None
             claude_state = read_state(session_path(claude_session, '.json')) \
                 if claude_session else {}
-            expect('helper 24 a Claude Sonnet senior keeps the wall-clock limit',
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a helper Claude Sonnet senior keeps producing output past its '
+                   'time limit',
                    (claude_start.returncode, claude_wait.returncode if claude_wait else 1,
                     (claude_state or {}).get('exit'), os.path.exists(claude_done)),
+                   (0, 0, 0, True))
+
+            group('m', policies['zero'], gh_plain_dir)
+            wall_done = os.path.join(tmp, 'claude-wall-done')
+            wall_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
+                        + q(wall_done))
+            wall_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=wall_run, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            wall_session = session_of_text(wall_start.stdout)
+            watch(wall_session)
+            wall_wait = run('wait', wall_session, '--timeout', '30') \
+                if wall_session else None
+            wall_state = read_state(session_path(wall_session, '.json')) \
+                if wall_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a Claude Sonnet senior without a helper keeps the wall-clock limit',
+                   (wall_start.returncode, wall_wait.returncode if wall_wait else 1,
+                    (wall_state or {}).get('exit'), os.path.exists(wall_done)),
+                   (0, 0, 1, False))
+
+            group('n', policies['one'], gh_plain_dir)
+            quiet_done = os.path.join(tmp, 'claude-quiet-done')
+            quiet_run = 'sleep 3; touch ' + q(quiet_done)
+            quiet_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=quiet_run, FAKE_CLAUDE_OUT=result),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            quiet_session = session_of_text(quiet_start.stdout)
+            watch(quiet_session)
+            quiet_wait = run('wait', quiet_session, '--timeout', '30') \
+                if quiet_session else None
+            quiet_state = read_state(session_path(quiet_session, '.json')) \
+                if quiet_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 24 a helper Claude Sonnet senior that goes quiet ends at its time limit',
+                   (quiet_start.returncode, quiet_wait.returncode if quiet_wait else 1,
+                    (quiet_state or {}).get('exit'), os.path.exists(quiet_done)),
                    (0, 0, 1, False))
 
             # 25: a Claude Code run has the token ceiling.

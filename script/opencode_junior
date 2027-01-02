@@ -176,10 +176,10 @@ of a Claude Code run is the whole stream of the run (`--output-format stream-jso
 JSON object a line, as an opencode log already is, tool output included. Both files are readable by
 their owner alone (mode 0600). Both kill the whole process tree (every descendant of opencode, then
 its process group: opencode 2.2.0 gives each shell command its own process group) and record `exit
-timeout` after `--timeout` seconds (default 7200). A detached opencode senior or lane with a helper
-server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
-seconds ahead, so a run that goes on working is not ended. A Claude Code run keeps the wall-clock
-limit, since it has no token ceiling (#1124). On Linux the launcher is a subreaper
+timeout` after `--timeout` seconds (default 7200). A detached senior or lane with a helper server,
+opencode or Claude Sonnet, gets that limit as one of quiet: each growth of its log moves the
+deadline to `--timeout` seconds ahead, so a run that keeps producing output is not ended by it, and
+the token ceiling holds. On Linux the launcher is a subreaper
 (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job that a command backgrounds and leaves, reparented away
 from opencode's tree, is killed too, and so is any process left after opencode exits normally. While
 the run lasts, it also waits, twice a second, for every child that has exited other than opencode,
@@ -727,9 +727,8 @@ stderr, which is `<session>.launcher`, and a senior never fails to start because
 junior, fix and watch calls, their exits and the path of `script/helper`) right before
 `SCRATCH_NOTE`. That senior keeps its session and its slot from the claim to the merge (README,
 "Bracketed lanes"): it calls `review`, `junior`, `fix` and `watch` in its session and routes each
-watch event itself. An opencode owner's `--timeout` is one of quiet: each growth of its log moves
-the deadline to `--timeout` seconds ahead; a Claude Sonnet owner keeps the wall-clock limit, since
-Claude Code runs have no token ceiling (#1124).
+watch event itself. An opencode owner and a Claude Sonnet owner with a helper server have a quiet
+time limit: each growth of its log moves the deadline to `--timeout` seconds ahead.
 `helper_limit` reads
 `helpers_per_slot` as `token_ceiling` reads `session_tokens`. The names `--slot`, `helper_limit`,
 `serves_helpers`, `start_helper_server`, `HELPER_NOTE`, `HELPER_PATH`, the `helper` line and
@@ -1478,9 +1477,9 @@ start, as it already can a `--pull-request` one; the proof is asked again when `
 Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue` with `--model` records that model in the state file of
-the session, when it has one, and later `continue`s of the session run on it. An opencode helper owner's
-time limit is one of quiet, so a command that writes nothing to its log for `--timeout` seconds
-ends the run; a Claude Code run keeps the wall-clock limit, since it has no token ceiling (#1124).
+the session, when it has one, and later `continue`s of the session run on it. A helper owner's
+time limit is one of quiet, opencode or Claude Sonnet, so a command that writes nothing to its log
+for `--timeout` seconds ends the run.
 A watch of the helper server is not counted in `helpers_per_slot`. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
@@ -4582,7 +4581,7 @@ def claude_declined(obj):
 
 
 def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None,
-               ceiling=None):
+               ceiling=None, resets_timeout=False):
     """Run one Claude Code session, a reviewer or a Claude senior, and return what `run_junior`
     returns: `(text, exit code, code)`.
 
@@ -4592,7 +4591,9 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     settings it reads none itself. The prompt goes to an unnamed temporary file on standard input,
     so it is in no argument list. A senior and a reviewer both use `claude_session_id(session)` as
     their `--session-id`, and `--resume` continues that UUID; `claude_tools` gives the tools. With
-    `ceiling`, the run is ended when the session's transcript passes it. A run
+    `ceiling`, the run is ended when the session's transcript passes it. With `resets_timeout`,
+    the time limit is one of quiet: each growth of the log moves the deadline to `timeout` seconds
+    ahead. A run
     Claude Code ended before its first turn is a refused start, since it wrote no review:
     `script/review_wait` then prints `review-refused` and the wait stands. An exit 0 whose output
     has no standing result object (`claude_log`) is a run without a review, not a refused start. A
@@ -4654,7 +4655,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
             env = dict(claude_env(worktree), TMPDIR=scratch.path, CLAUDE_CODE_TMPDIR=scratch.path)
             code, interrupted, log, err = run_child([*scope, *command], worktree, env, timeout,
                                                     stdin=stdin, paths=paths, silent=silent,
-                                                    watch=watch)
+                                                    watch=watch, resets_timeout=resets_timeout)
     over = interrupted is None and ended_by_memory(unit, code)
     over_tokens = interrupted is None and bool(over_ceiling)
     obj, limit = claude_log(log)
@@ -6431,7 +6432,7 @@ def start_run(args, admitted, held):
                         text, exit_code, code = run_claude(binary, args.worktree, session, model,
                                                            role, prompt, args.timeout,
                                                            memory=memory, resume=resume,
-                                                           ceiling=ceiling)
+                                                           ceiling=ceiling, resets_timeout=helper)
                     else:
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
@@ -6489,7 +6490,8 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
-                              memory=memory, resume=resume, ceiling=ceiling)
+                              memory=memory, resume=resume, ceiling=ceiling,
+                              resets_timeout=helper)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
                           host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
                           resets_timeout=helper)
