@@ -2624,8 +2624,10 @@ def selftest_body():
     query_one = refusals_multi_query({'o/b': [3], 'o/a': [1, 2]})
     cases.append(('refusals_multi_query names repository and issue aliases',
                   (query_one.startswith('query{r0:repository(owner:"o",name:"b")'),
-                   query_one.index('r0:repository(owner:"o",name:"b")')
-                   < query_one.index('r1:repository(owner:"o",name:"a")'),
+                   ('r0:repository(owner:"o",name:"b")' in query_one
+                    and 'r1:repository(owner:"o",name:"a")' in query_one
+                    and query_one.find('r0:repository(owner:"o",name:"b")')
+                    < query_one.find('r1:repository(owner:"o",name:"a")')),
                    'r0:repository(owner:"o",name:"b"){i3:issue(number:3){...refusals}}'
                    in query_one,
                    'r1:repository(owner:"o",name:"a")'
