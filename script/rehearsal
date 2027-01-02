@@ -144,8 +144,8 @@ HELPER_POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nres
                  '[remediate]\nprune_command = ""\n')
 SEAT_BRIEF = (
     'Take the seat for {repo} and run one turn as agents/repo-owner.md says: the start of\n'
-    'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'
-    'Update the ledger and release the seat as the last action.\n')
+    'every turn, the triage step included, and step 7 ("The top-up"). There is no other item. '
+    'Release the seat as the last action.\n')
 LANE_BRIEF = 'Take one issue from its lane to a merged pull request.\n'
 FIELDS = ('Customer: a person filing the issue\n'
           'Driver: the rehearsal\n'
@@ -671,9 +671,9 @@ def filed_to_merged(scenario, tmp, out, env):
                     first_line(final_line.stdout), 'slots 0/4 \u00b7 launchable 0 \u00b7 queued 0')
 
     state = load_json(env['REHEARSAL_GITHUB'])
-    ledger = [one['body'] for one in example_items(state) if one['number'] == 1]
-    scenario.expect('the ledger of nifeos/example says `- open issues: 0` after the run',
-                    bool(ledger) and '- open issues: 0' in ledger[0].splitlines(), True)
+    ledger = read_text(os.path.join(folder, 'ledger'))
+    scenario.expect('the rendered ledger of nifeos/example says `- open issues: 0` after the run',
+                    '- open issues: 0' in ledger.splitlines(), True)
     scenario.expect('refused is empty', state['refused'], [])
 
 

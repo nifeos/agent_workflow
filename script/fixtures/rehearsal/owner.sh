@@ -187,7 +187,7 @@ while read -r N; do
     # issue
     if ! awk 'NR == 1 { split($2, slots, "/"); exit !(slots[1] + 0 < slots[2] + 0) }' \
             "$OUT/status-before-$N"; then
-        # rehearsal: the numbers left are written down; a model names them in its ledger, and
+        # rehearsal: the numbers left are written down; a model names them in its report, and
         # also requests one start first, which selftest_seat_requests_1 covers
         { echo "$N"; cat; } > "$OUT/not-done"
         break
@@ -235,8 +235,7 @@ while read -r N; do
 done < "$OUT/launched-numbers"
 
 # from agents/repo-owner.md: ledger.py render <owner>/<repo> --owner <your owner string>
-# --write
-"$SCRIPTS/ledger.py" render "$REPO" --owner "$OWNER" --write > "$OUT/ledger" 2>&1
+"$SCRIPTS/ledger.py" render "$REPO" --owner "$OWNER" > "$OUT/ledger" 2>&1
 
 # from agents/repo-owner.md: lease.py release <owner>/<repo> --owner <your owner string>
 "$SCRIPTS/lease.py" release "$REPO" --owner "$OWNER" > "$OUT/lease-release" 2>&1

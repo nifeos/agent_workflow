@@ -114,7 +114,7 @@ The action scripts are in
 - `outbound.py` drafts third-party correspondence for the configured approver's approval;
 - `ruling.py` finds trusted `Ruling:` lines on items carrying the architect hold (one of
   `labels.holds`), removes that label and prints the ruling to record;
-- `read.py` prints an issue or pull request after `trust.py` accepts it, reads the ledger issue,
+- `read.py` prints an issue or pull request after `trust.py` accepts it,
   and reads a target repository's `CONTRIBUTING` and issue templates.
 
 The queue rules are

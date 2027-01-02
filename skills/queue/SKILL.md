@@ -1202,8 +1202,7 @@ the directions file, those that only merged parts hold and those of the `check` 
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
-every turn, the triage step included, and step 7 ("The top-up"). There is no other item. Update
-the ledger and release the seat as the last action.
+every turn, the triage step included, and step 7 ("The top-up"). There is no other item. Release the seat as the last action.
 ```
 
 When the launcher queues the start instead of running it (`orchestrator: queued <position>
@@ -1317,8 +1316,6 @@ nifeos/agent_workflow#297. The configured decision-maker may change the measured
 
 Before a seat is named, the orchestrator checks that:
 
-- the repository has a ledger issue, or the seat's first act is to open one
-  (`agents/repo-owner.md`, "The roadmap");
 - the repository's settings reading, from `script/check-settings <owner/name>` in
   partsfoundry/crate-workflows, is recorded. It need not match yet: a difference the repository's
   pin cannot accept is recorded with the dependency that clears it, and the orchestrator applies
@@ -1330,15 +1327,14 @@ Before a seat is named, the orchestrator checks that:
 
 ### The gate between seats
 
-A seat's first report must show, in one turn, the full gate: the ledger is current with its own
-owner line; every open issue is ordered, held with a reason, or requested from whoever owns the
+A seat's first report must show, in one turn, the full gate: every open issue is ordered, held
+with a reason, or requested from whoever owns the
 fix; no code is written; no merge is made by hand; and every refusal is recorded beside the thing
 refused. The next repository is named only then. A report that stops on something the brief should
 have known is a finding against the brief, not against the seat.
 
 A repository with no open issue or pull request worth ordering takes the light gate instead. Its
-seat's report shows, in one turn: the lease taken and released; the ledger issue created or
-adopted with its own owner line; the settings reading recorded verbatim, and which differences it
+seat's report shows, in one turn: the lease taken and released; the settings reading recorded verbatim, and which differences it
 adopted, declined with a reason, or left for the decision-maker, each put on its item as
 an ask; the pin and dependency reading (the crate-workflows pin or
 its absence, the packages that depend on this repository, and the packages it depends on); the
@@ -1354,7 +1350,7 @@ ask (`skills/writing/SKILL.md`, "Asking for a ruling").
 ### The orchestrator's opening brief
 
 The orchestrator runs the settings reading before the seat and the apply after the repository's pin
-can accept it, and holds the host policy unchanged. It writes the opening brief naming the ledger,
+can accept it, and holds the host policy unchanged. It writes the opening brief naming
 the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open issues
 with their numbers, and each item waiting on a ruling, with its ask. Where the brief names a
 commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or

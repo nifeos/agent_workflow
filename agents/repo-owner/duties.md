@@ -42,7 +42,7 @@ removes the role.
 | Keep Priority true at triage and when it changes with `triage.py set-priority`; run `text-priority` each turn; a trusted `main-red` label makes it urgent. | **New work** of the triage job and issue-state step; `triage.py` stays. |
 | Record-shaped work goes to the repository's own record. | The lane's senior or `technical-writer` edits the owning record; no other record is edited. |
 | Keep the ledger's seven sections: `Now`, `Next`, `Blocked`, `Requests from`, `Dependencies`, `Not doing` and `Health`. | Gone. `ledger.py render` prints what GitHub records; `Not doing` reasons become issue comments; standing orders become `Priority`, a dependency or `Not before:`. |
-| `ledger.py render --write`, its counts and its body edits. | `ledger.py render` alone, with no write. |
+| `ledger.py render`, its counts and its body edits. | `ledger.py render` alone, with no write. |
 | `Next` is authoritative; keep the architect's order and directions file; never change Priority. | The order of work (`#853`) and `Priority` decide; the pass reads `Issues first:` in the directions file (`orchestrator_directions.py`). |
 | Give every refusal a reason in `Not doing`, close with a reason and say where the work landed. | A comment on the issue gives the reason; `issue-triager`, a lane's senior or the merge records close it with its evidence. |
 | Order work so two lanes in flight do not change the same file, and keep work in progress within the queue. | The pass order and the shared-files limit that part 5 keeps; `script/orchestrator_issue_states.py` reports the wait. |
