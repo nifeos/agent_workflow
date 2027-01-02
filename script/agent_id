@@ -45,7 +45,7 @@ THE STEP. A run row says what a session was started for, so that its cost can be
 between an issue and its merge (nifeos/agent_workflow#630). `step` is one of `STEPS`:
   specify            a senior takes an issue, up to its first plan
   plan-review        a reviewer reads a specification
-  plan-answer        a senior answers a plan review, or takes a lane over after two send-backs
+  plan-answer        a senior answers a plan review, or takes a lane over after two rejections
   ask-review         a reviewer reads an ask before it goes to the architect
   build              a junior or a technical writer carries a specification out
   code-review        a reviewer reads a diff
@@ -60,8 +60,8 @@ for a run that has none, such as a sweep of the board. `reason` is one lower-cas
 hyphens, for the event that started the run. `launch_step` reads the step and the reason from the
 role and the first line of the brief, by `BRIEF_STEPS` and then `ROLE_STEPS`. A senior's brief on an
 open pull request begins with one of these: `plan-review <review URL>`, `final-review <review URL>`,
-`junior <session> done|stopped|failed|refused`, `The event is STOP sonnet-fallback on`, `The event
-is idle-lane on`, `The event is the end of a wait on`, `The event is the loss of the session of `,
+`junior <session> done|stopped|failed|refused`, `The event is the second rejection of its work
+on`, `The event is idle-lane on`, `The event is the end of a wait on`, `The event is the loss of the session of `,
 `new-lane`, or an event of "Routing" in
 `skills/queue/SKILL.md`: `check-failed`, `behind`, `dirty`, `queue-unmergeable`, `ejected` or
 `threads-open`. A shepherd brief that begins `Alarm ` gives step `sweep` and reason `alarm` (an
@@ -168,7 +168,8 @@ BRIEF_STEPS = (
     (SENIORS, r"final-review \S", "final-review", "final-review"),
     (SENIORS, r"junior ses_\w+ done\b", "final-review", "junior-done"),
     (SENIORS, r"junior ses_\w+ (stopped|failed|refused)\b", "repair", "junior-{}"),
-    (SENIORS, r"The event is STOP sonnet-fallback on ", "plan-answer", "sonnet-fallback"),
+    (SENIORS, r"The event is the second rejection of its work on ", "plan-answer",
+     "stronger-engineer"),
     (SENIORS, r"The event is idle-lane on ", "pick-up", "idle-lane"),
     (SENIORS, r"new-lane\b", "pick-up", "new-lane"),
     (SENIORS, r"The event is the end of a wait on ", "pick-up", "wait-ended"),

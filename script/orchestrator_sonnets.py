@@ -6,13 +6,13 @@ a command. The launcher's proof (`refuse_fallback_start` with `script/sonnet_fal
 with nifeos/agent_workflow#867) stays the only judge of a start: every test here only withholds
 one.
 
-THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
+THE STRONGER ENGINEER. With no slot, start of the day or credit left, the step reads nothing. Else it
 reads the open pull requests of both organizations once per pass with the query of
 `script/stale_lanes` and `OPEN_BOARD`, in pages, until there is no next one; this is the shared
 board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or too long answer, and
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
-comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
+two reviews of the same kind rejected it, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A pull request whose lane line names another fleet is
 skipped and counted `other-fleet <n>`. A kept one labelled `needs-bench` or `needs-owner` is
 always skipped, and one labelled `needs-architect` is skipped unless a labeler put that on after
@@ -26,10 +26,12 @@ request or any known session of it a waiting record of the host's state names is
 that hold uses `orchestrator.waiting_for` on the pass snapshot and adds no GitHub read. The hold and
 `waiting outside` are provisional, minted 2026-12-31 (UTC) by lane/893-slot-record.
 
-A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
-an answered plan or final review, after its junior's end and after the end of a named wait. The
-`sonnet` route of `script/stale_lanes` is not used, since an edit of the body after a review hides a
-lane from it.
+A lane is due when `stronger_refusal` of the launcher's proof gives no reason: after two
+rejections of the same kind (two plan reviews or two final reviews), after an answered plan or
+final review, after its junior's end and after the end of a named wait. A lane with two rejections
+of the same kind after its takeover is exhausted: it is not started, and the pass posts an `Ask:`
+with cause `stronger-rejected`. The `sonnet` route of `script/stale_lanes` is not used, since an
+edit of the body after a review hides a lane from it.
 
 The pass works only on a lane of this host. Its worktree is, by the first that gives one, the
 worktree of the pull request's branch, found by `git worktree list` in at most `CLONES` of the
@@ -43,9 +45,9 @@ lane is `left`: it is counted held and posts no ask, whatever it holds. A dry ru
 commands too, since they only read. With neither a state nor a worktree the lane is
 `sonnet-elsewhere`; a lane that something else on this host moves is left.
 
-An event is the STOP, the answering review or the junior's end, with ` ruled <time>` added when a
-trusted author's comment or review later than the STOP rules on an ask, by the test of
-`stop_refusal`; `<time>` is that of the newest. So a ruling is a new event. The event of the end of
+An event is the second rejection, the answering review or the junior's end, with ` ruled <time>`
+added when a trusted author's comment or review later than the event rules on an ask, by the test
+of `stronger_refusal`; `<time>` is that of the newest. So a ruling is a new event. The event of the end of
 a named wait is `wait `, the items with one space between two, one space and the time at which the
 newest ended, then the ruling as above. A ruling wait's `what` kind is `ruling`, its detail
 `(watched, held)`, and its brief says the ruling landed and names any body item that ended. The
@@ -69,26 +71,28 @@ request>`, `would release <pull request>` and `skip sonnet <pull request> <reaso
 writes `pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer
 --parent none --detach --pull-request` with the launcher of the checkout that `run_root` gives, in
 the lane's worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model`
-so the launcher chooses `senior-fallback` and runs its guards (`refuse_fallback_start`'s proof,
-lock, second-senior test and 10-start count). The pass reads `senior-fallback` with
-`script/model_capabilities.choose` only to count `Waiting` as `sonnet-waits (<pull request>
-<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start. The model is the
-first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
-brief's first line names the review and its URL; or is the junior waiter's output; or says that the
-lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
-end of a named wait, says that the items have merged or closed, to take the blocker lines that name
-only them out of the body, and to go on with the lane. No other text of GitHub goes into a brief,
+so the launcher chooses `stronger-engineer` and runs its guards (`refuse_fallback_start`'s proof,
+lock, second-senior test and 10-start count). The pass reads `stronger-engineer` with
+`script/model_capabilities.choose`: when no entry can answer (`Waiting`), or the chosen model is
+`claude-code/` and the Claude Code login hold stands, the ordinary engineer goes on, the launcher
+posts `The stronger engineer cannot answer: ...` and the run gets `ORDINARY_NOTE`; a `Failure` is
+counted `sonnet-failed` with the message, without a start. The model is the first listed entry of
+`stronger-engineer` in `[models.capabilities]` that can answer. The brief's first line names the
+review and its URL; or is the junior waiter's output; or says that two reviews of the same kind
+rejected the work, with the `Rejection <n>` lines of trusted reviews; or, for the end of a named
+wait, says that the items have merged or closed, to take the blocker lines that name only them out
+of the body, and to go on with the lane. No other text of GitHub goes into a brief,
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
 counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried. The step tries
 the lanes that it keeps in the one order of work (`Round.ordered_by_work` with `Round.pull_item`),
 and keeps the board order within one place; it reads no second board for the level.
 
-THE ASKS. When only a person or another agent can clear what stops the start of a Claude Sonnet
-senior, the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is
+THE ASKS. When only a person or another agent can clear what stops the start of a stronger
+engineer, the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is
 published and its bounds): on a lane held as `sonnet-held` with no worktree, after `SONNET_RUNS`
-runs, or by a release that the proof refuses for a list longer than one read
-shows; on a start counted `sonnet-failed` whose message names a list longer than one read shows;
-and on the `START_TRIES`th other refused start of one event,
+runs, on an exhausted lane with cause `stronger-rejected`, or by a release that the proof refuses
+for a list longer than one read shows; on a start counted `sonnet-failed` whose message names a
+list longer than one read shows; and on the `START_TRIES`th other refused start of one event,
 which the entry counts in `failed`. A refusal that says a senior already runs or waits, or that the
 host is full, counts nothing. The entry keeps the cause that was asked about as `asked`. A dry run
 prints `would ask <pull request> <cause>`. The Opus lane's ask text, its causes and its `opus`
@@ -99,10 +103,10 @@ pass (`Round.item_end`). A ruling wait reads one item's comments once in a pass 
 reader. An item that cannot be read leaves its lane not due, and the pass counts
 `claude-wait-unread <pull request>` once for each such lane. It does not hold ordinary work. The
 reader serves the list of `script/orchestrator_unstarted.py` too, at any `claude_seniors`, where a
-lane whose items ended is listed as `it waits for a Claude Sonnet senior`.
+lane whose items ended is listed as `it waits for its stronger engineer`.
 
 THE OPUS SENIORS. `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is
-false and a lane with the STOP is a `sonnet` lane whatever its class. The Opus functions and the
+false and a lane with two rejections of the same kind is a `sonnet` lane whatever its class. The Opus functions and the
 `opus` path of `Step` stay with the Opus senior for nifeos/agent_workflow#867, and no pass reaches
 them now.
 
@@ -112,12 +116,14 @@ is made: the step counts `claude-week-wait` with the reason and prints
 `skip sonnet <pull request> <reason>` in a dry run, unless `Round.week_allowed` allows it (urgent,
 a red `main` repair, or high security). The most live Claude seniors is `claude_seniors_at_limit`
 while limited (0 starts none), `claude_seniors` when over 0 and not limited, and no cap at a
-`claude_seniors` of 0; a Sonnet senior beyond the cap is counted `sonnet-bound` with
-`<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. A Sonnet senior at
-the ten-start limit of its pull request (`script/sonnet_fallback.py`, `START_LIMIT`) is counted
+`claude_seniors` of 0; a stronger engineer beyond the cap is counted `sonnet-bound` with
+`<pull request> <live> of <cap> Claude seniors run`, with no rest or failure. A stronger engineer
+at the ten-start limit of its pull request (`script/sonnet_fallback.py`, `START_LIMIT`) is counted
 `sonnet-bound` with the limit and the time at which it lifts, whether or not a place is free; one
-head with a `merge as is` final review may use its one start. The refusal rest of
-`Step.refused` applies when `claude_seniors` is over 0 or while the week limit applies.
+head with a posted, unanswered trusted review on that head may use its one start. The refusal rest
+of `Step.refused` applies when `claude_seniors` is over 0 or while the week limit applies. The week
+test, `Step.refused`, the cap on live Claude seniors and the start limit are skipped for an
+ordinary fallback.
 
 A REFUSAL BY THE SUBSCRIPTION. Over a `claude_seniors` of 0, while a run of a Claude senior on
 this host ended `launcher error` less than `HAND_OFF_MINUTES` ago, whatever its message, the step
@@ -127,17 +133,18 @@ one Sonnet start and no second. Both are read from the session states, so a lost
 not forget them.
 
 WHILE A CLAUDE CODE LOGIN HOLD STANDS. While the hold that `script/claude_login.py` records stands,
-the step starts and releases nothing, before it reads the board, and counts `claude-rests` with
-`Claude Code login is held`. The pass notes the hold and probes it ("THE CLAUDE LOGIN" of
+the step counts `claude-rests` with `Claude Code login is held` once and goes on; a
+stronger-engineer lane whose chosen model starts with `claude-code/` sends the ordinary engineer
+on, as above. The pass notes the hold and probes it ("THE CLAUDE LOGIN" of
 `script/orchestrator_pass.py`).
 
-BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
-senior waits for the sweep. A lane with no state on this host is started by no pass here. A lane
+BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead stronger
+engineer waits for the sweep. A lane with no state on this host is started by no pass here. A lane
 whose senior was started with `--issue`, in a repository of which no session state on this host
 names a directory, is counted `sonnet-elsewhere`. With a `per_owner` of 1 this step starts nothing.
-A running Sonnet senior counts against `per_owner` as a run with the owner `none`, so with a
+A running stronger engineer counts against `per_owner` as a run with the owner `none`, so with a
 `per_owner` of 2 no pass starts a watch run until it ends. The credit word of the fleet's provider
-holds a Sonnet start too, although it runs on Claude. After an ask was ruled
+holds a stronger-engineer start too, although it runs on Claude. After an ask was ruled
 and its cause still holds, the lane is tried again every hour and only `pass.log` says so. A host
 on which Claude Code starts
 no senior at all asks nothing: `claude-rests` in `pass.log` says it. One that is logged out writes
@@ -170,7 +177,9 @@ provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, 
 and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
 provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft. `claude-week-wait`, `sonnet-bound`,
 `Round.claude_week` and `Round.week_allowed`: provisional, minted 2026-12-30 (UTC) by
-lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
+lane/1092-claude-usage-limit in nifeos/agent_workflow#1092. The cause `stronger-rejected` and the
+`ordinary` argument of `Step.brief` are provisional, minted 2027-01-02 (UTC) by
+lane/1164-stronger-engineer in nifeos/agent_workflow#1164.
 """
 
 import datetime
@@ -264,14 +273,14 @@ def opus_lane(node, fallback, classes):
 
 def keep(nodes, fallback, stale, classes):
     """The lanes of `nodes` that a Claude senior may be due on, as `(kind, node)` by pull request
-    in lower case: the Opus lanes, and those that carry a trusted STOP."""
+    in lower case: the Opus lanes, and those whose stronger engineer is due."""
     kept = {}
     for node in nodes:
         if node['isDraft'] is not True or node['isCrossRepository'] is not False:
             continue
-        stopped = any(fallback.stops(comment['body'] or '')
-                      for comment in node['comments']['nodes'])
-        if not stopped and classes is None:
+        state = fallback.stronger_lane(
+            node, stale.wait_author_trusted, stale.review_author_trusted)[0]
+        if state is None and classes is None:
             continue
         # a shape that the later steps read is refused here, inside the read
         if not all(isinstance(text, str) for text in (
@@ -279,11 +288,11 @@ def keep(nodes, fallback, stale, classes):
                 *(label['name'] for label in node['labels']['nodes']))):
             raise ValueError('the search answer is malformed')
         opus = opus_lane(node, fallback, classes)
-        if not (opus or stopped) or not stale.wait_author_trusted(node['author']):
+        if not (opus or state is not None) or not stale.wait_author_trusted(node['author']):
             continue
         if opus:
             kept[pull_request_of(node).lower()] = ('opus', node)
-        elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+        elif state is not None:
             kept[pull_request_of(node).lower()] = ('sonnet', node)
     return kept
 
@@ -507,10 +516,12 @@ class Step:
     def event(self, kind, node):
         """`(event, what)` of a lane that is due: `what` is what its brief is made of."""
         stale = self.stale
-        # an Opus lane has no STOP to read from, so every event counts, and the body does
+        # an Opus lane has no rejection to read from, so every event counts, and the body does
         stop, body, body_time = '', '', None
         if kind == 'sonnet':
-            stop = self.fallback.newest_stop(node, stale.wait_author_trusted)
+            state, since = self.fallback.stronger_lane(
+                node, stale.wait_author_trusted, stale.review_author_trusted)
+            stop = since if state is not None else ''
         else:
             body, body_time = node['body'], node.get('lastEditedAt') or node['createdAt']
         later = [event for event in stale.timed_events(node) if (event[0] or '') > stop]
@@ -545,7 +556,7 @@ class Step:
         url = self.review_url(node)
         return f'{word} {url}{ruled}', ('review', f'{word} {url}')
 
-    def brief(self, node, what):
+    def brief(self, node, what, ordinary=False):
         """The brief of the senior, or None when the junior's waiter gives none."""
         kind, detail = what
         pull_request = pull_request_of(node)
@@ -583,15 +594,16 @@ class Step:
                      'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
                      'waits on.']
         else:
-            repository, number = node['repository']['nameWithOwner'], node['number']
-            form = (r'Plan send-back [0-9]+: https://github\.com/'
-                    rf'{re.escape(repository)}/pull/{number}#\S+')
-            lines = [f'The event is STOP sonnet-fallback on {pull_request}: its plan was sent back '
-                     'twice, and you take the lane over.']
-            lines += [line for comment in node['comments']['nodes']
-                      if self.stale.wait_author_trusted(comment['author'])
-                      for line in self.fallback.lines(comment['body'] or '')
-                      if re.fullmatch(form, line)]
+            lines = [f'The event is the second rejection of its work on {pull_request}: two '
+                     'reviews of the same kind rejected it.']
+            plan, final = self.fallback.rejections(
+                node, self.stale.wait_author_trusted, self.stale.review_author_trusted)
+            rejecting = sorted(
+                [entry for pairs in (plan, final) if len(pairs) >= 2 for entry in pairs],
+                key=lambda one: one[0])
+            for number, (_when, url) in enumerate(rejecting, 1):
+                if isinstance(url, str) and url:
+                    lines.append(f'Rejection {number}: {url}')
         labels = [label['name'] for label in node['labels']['nodes']]
         holds = [label for label in self.passing.RETURN_HOLD_LABELS if label in labels]
         last = (self.passing.RETURN_MAY_NOT_ARM.format(' and '.join(holds))
@@ -628,9 +640,16 @@ class Step:
                        and opus_refusal(now, self.fallback, stale,
                                         self.junior.junior_state) is None)
             else:
+                reason = self.fallback.stronger_refusal(
+                    now, stale, stale.wait_author_trusted, self.junior.junior_state,
+                    stale.review_author_trusted)
                 due = (not opus_lane(now, self.fallback, self.classes)
-                       and self.fallback.stop_refusal(now, stale, stale.wait_author_trusted,
-                                                      self.junior.junior_state) is None)
+                       and (reason is None
+                            or (key == 'stronger-rejected'
+                                and self.fallback.stronger_lane(
+                                    now, stale.wait_author_trusted,
+                                    stale.review_author_trusted)[0] == 'exhausted'
+                                and not self.fallback.open_ask(now, stale.wait_author_trusted))))
             return (due and stale.parse_owner(now['body']) == owner
                     and not asks.asked(now, kind, key, event, self.fallback,
                                        stale.wait_author_trusted))
@@ -646,7 +665,19 @@ class Step:
             round_.asks_posted += 1
             return
         round_.asks_posted += 1
-        text = asks.text_of(kind, key, event, self.classes is not None)
+        urls = ()
+        if kind == 'sonnet':
+            plan, final = self.fallback.rejections(
+                node, stale.wait_author_trusted, stale.review_author_trusted)
+            moments = [pairs[1][0] for pairs in (plan, final) if len(pairs) >= 2]
+            if moments:
+                takeover = self.fallback.takeover_time(
+                    node, stale.wait_author_trusted, min(moments))
+                if takeover is not None:
+                    urls = tuple(
+                        url for when, url in sorted(plan + final, key=lambda one: one[0])
+                        if when > takeover and isinstance(url, str) and url)
+        text = asks.text_of(kind, key, event, self.classes is not None, urls=urls)
 
         def posted():
             entry['asked'] = key
@@ -673,7 +704,7 @@ class Step:
                                              stale.wait_author_trusted, self.classes,
                                              junior.junior_state)
             return self.fallback.refusal(node, pull_request, stale, stale.wait_author_trusted,
-                                         junior.junior_state)
+                                         junior.junior_state, stale.review_author_trusted)
 
         try:
             reason = round_.read(proof)
@@ -707,9 +738,9 @@ def candidates(round_, passing, free, limit, allowed):
         return [], False, noop
     junior = round_.junior
     login = junior.load_claude_login()
-    if login.standing(login.path(round_.module.default_state_path())) is not None:
+    login_held = login.standing(login.path(round_.module.default_state_path())) is not None
+    if login_held:
         round_.count('claude-rests', 'Claude Code login is held')
-        return [], False, noop
     fallback = junior.load_sonnet_fallback()
     mc = junior.load_model_capabilities()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
@@ -760,15 +791,52 @@ def candidates(round_, passing, free, limit, allowed):
                         ('needs-architect' in labels
                          and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted))):
                     return 'settled'
+                ordinary = False
+                stronger_model = None
+                if kind == 'sonnet':
+                    try:
+                        non_public = mc.work_non_public(pull_request, run=round_.gh_read)
+                    except mc.Failure as err:
+                        round_.count('sonnet-failed', f'{pull_request} {err}')
+                        return 'settled'
+                    try:
+                        stronger_model = mc.choose(
+                            'stronger-engineer', non_public_work=non_public)['model']
+                    except mc.Waiting:
+                        ordinary = True
+                        stronger_model = None
+                    except mc.Failure as err:
+                        round_.count('sonnet-failed', f'{pull_request} {err}')
+                        return 'settled'
+                    if (stronger_model is not None and stronger_model.startswith('claude-code/')
+                            and login_held):
+                        ordinary = True
                 if kind == 'opus':
                     reason = opus_refusal(node, fallback, stale, junior.junior_state)
                 else:
-                    reason = fallback.stop_refusal(node, stale, stale.wait_author_trusted,
-                                                   junior.junior_state)
+                    reason = fallback.stronger_refusal(
+                        node, stale, stale.wait_author_trusted, junior.junior_state,
+                        stale.review_author_trusted)
+                    state, since = fallback.stronger_lane(
+                        node, stale.wait_author_trusted, stale.review_author_trusted)
+                    if state == 'exhausted':
+                        event = f'stop {since}'
+                        entry = memory.get(key)
+                        new = entry is None or entry['event'] != event
+                        if new:
+                            now = passing.stamp(round_.clock())
+                            entry = memory[key] = {'event': event, 'since': now, 'at': now}
+                        elif round_.clock() - passing.parse_time(entry['at']) < rest:
+                            round_.count(f'{kind}-rests', pull_request)
+                            return 'settled'
+                        entry['at'] = passing.stamp(round_.clock())
+                        round_.save()
+                        step.ask(kind, node, entry, 'stronger-rejected', event)
+                        return 'settled'
                 if reason is not None:
                     skip(kind, pull_request, reason)
                     return 'settled'
-                if week['limited'] and not round_.week_allowed(node):
+                if not ordinary and week['limited'] and not round_.week_allowed(node):
                     round_.count('claude-week-wait', week['reason'])
                     skip(kind, pull_request, week['reason'])
                     return 'settled'
@@ -780,18 +848,14 @@ def candidates(round_, passing, free, limit, allowed):
                         round_.count('sonnet-ledger-unread')
                         counters['closed'] = True
                         return 'stop'
-                    if seniors > 0 or week['limited']:
-                        reason = step.refused()
-                        if reason is not None:
-                            round_.count('claude-rests', reason)
-                            counters['closed'] = True
-                            return 'settled'
-                        if seniors > 0:
-                            counters['live'] = step.live()
-                            counters['probing'] = step.probing()
-                        else:
-                            counters['live'] = step.live()
-                            counters['probing'] = False
+                    counters['live'] = step.live()
+                    counters['probing'] = step.probing() if seniors > 0 else False
+                if not ordinary and (seniors > 0 or week['limited']):
+                    reason = step.refused()
+                    if reason is not None:
+                        round_.count('claude-rests', reason)
+                        counters['closed'] = True
+                        return 'settled'
                 known = [state for state in step.states
                          if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                          and str(state.get('pull_request')).lower() == key]
@@ -852,18 +916,18 @@ def candidates(round_, passing, free, limit, allowed):
                     skip(kind, pull_request, f'its owner line names {owner or "nobody"}')
                     return 'settled'
                 limit_text = None
-                if kind == 'sonnet':
+                if kind == 'sonnet' and not ordinary and stronger_model is not None:
                     limit_count, limit_lift = junior.senior_starts_window(
-                        pull_request, fallback.START_HOURS, junior.CLAUDE_SONNET,
+                        pull_request, fallback.START_HOURS, stronger_model,
                         now=round_.clock())
                     if limit_count >= fallback.START_LIMIT:
                         exempt = False
                         try:
                             fresh = fallback.read(pull_request, round_.gh_read)
-                            head = fallback.merge_as_is_head(fresh,
-                                                             stale.review_author_trusted)
+                            head = fallback.posted_review_head(
+                                fresh, stale.wait_author_trusted, stale.review_author_trusted)
                             exempt = (head is not None
-                                      and not junior.merge_as_is_used(pull_request, head))
+                                      and not junior.exempt_start_used(pull_request, head))
                         except Exception:
                             exempt = False
                         limit_text = junior.senior_limit_text(
@@ -874,7 +938,8 @@ def candidates(round_, passing, free, limit, allowed):
                             if new:
                                 del memory[key]
                             return 'settled'
-                if kind == 'sonnet' and cap is not None and counters['live'] >= cap:
+                if not ordinary and kind == 'sonnet' and cap is not None \
+                        and counters['live'] >= cap:
                     detail = f'{pull_request} {counters["live"]} of {cap} Claude seniors run'
                     if limit_text is not None:
                         detail += '; ' + limit_text
@@ -917,15 +982,6 @@ def candidates(round_, passing, free, limit, allowed):
                     step.ask(kind, node, entry, 'worktree', event)
                     return 'settled'
                 since = passing.parse_time(entry['since'])
-                if kind != 'opus':
-                    try:
-                        mc.choose('senior-fallback', non_public_work=True)
-                    except mc.Waiting as waiting:
-                        round_.count('sonnet-waits', f'{pull_request} {waiting}')
-                        return 'settled'
-                    except mc.Failure as err:
-                        round_.count('sonnet-failed', f'{pull_request} {err}')
-                        return 'settled'
                 runs = sum(1 for state in known
                            if state.get('agent') in junior.LANE_ROLES
                            and state.get('exit') != 'launcher error'
@@ -946,7 +1002,7 @@ def candidates(round_, passing, free, limit, allowed):
                     round_.count_start()
                     round_.say(f'{kind} {pull_request}')
                 else:
-                    text = step.brief(node, what)
+                    text = step.brief(node, what, ordinary=ordinary)
                     if text is None:
                         round_.count(f'{kind}-failed', f'{pull_request} no waiter output')
                         return 'settled'
@@ -1004,12 +1060,13 @@ def candidates(round_, passing, free, limit, allowed):
 
 
 def sonnets(round_, passing, free, limit, allowed):
-    """Start the Claude Sonnet seniors that are due: `(free, allowed, stop)`, where `stop` ends
+    """Start the stronger engineers that are due: `(free, allowed, stop)`, where `stop` ends
     the pass's new starts. `allowed` is only tested: a Claude run says nothing about the fleet's
     provider.
 
     `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is false and a lane
-    with the STOP is a `sonnet` lane whatever its class; the `security_lanes` flag stays for the
+    with two rejections of the same kind is a `sonnet` lane whatever its class; the `security_lanes`
+    flag stays for the
     left-over Opus lane for nifeos/agent_workflow#867."""
     candidates_, stop, finish = candidates(round_, passing, free, limit, allowed)
     places = round_.order_places(candidates_)

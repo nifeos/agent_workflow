@@ -9,7 +9,7 @@ steps a written brief names pick-up idle-lane: The event is idle-lane on o/r#7: 
 steps a written brief names plan-answer plan-review: plan-review https://github.com/o/r/pull/
 steps a written brief names final-review final-review: final-review https://github.com/o/r/pull
 steps a written brief names pick-up wait-ended: The event is the end of a wait on o/r#7:
-steps a written brief names plan-answer sonnet-fallback: The event is STOP sonnet-fallback on o/r
+steps a written brief names plan-answer stronger-engineer: The event is the second rejection of its
 steps a written brief names specify issue: Take o/r#7, an open issue with no pull r
 steps a written brief names pick-up wait-ended: The event is the end of a wait on o/r#7:
 steps a start whose brief names no step is refused, and leaves nothing

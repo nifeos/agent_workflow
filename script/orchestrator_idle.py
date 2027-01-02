@@ -48,8 +48,9 @@ THE RULE. A pull request is due when every line below holds.
 6. The owner line is `none`, or names the `owner` of states that name this pull request and have
    all ended. A `subagent` senior has ended when the session that began it has ended, at that time
    (line 3). Any other owner holds the lane, and a body without an owner line is not due.
-7. No comment that another account edited (`edited_comment` of `script/stale_lanes`), no trusted
-   `STOP sonnet-fallback` line, and no trusted `Ask:` without a later ruling.
+7. No comment that another account edited (`edited_comment` of `script/stale_lanes`), no two
+   rejections of the same kind that make it due for its stronger engineer, and no trusted `Ask:`
+   without a later ruling.
 8. No wait and no hold that still stands. The events are those newer than the last run's start, or
    every event when no run is known. `stale.waiting_state` gives the line, with no body: an
    answered review wait sets `review` (`<kind> <url>` of `Step.review_url`) instead of holding;
@@ -163,7 +164,7 @@ THE REVIEWS. A review is asked for when every line below holds.
    or a senior that asks for its own review, goes first. A chain (`ask_now`) does not wait: the
    launcher of the senior that wrote the line asks.
 6. No comment or review that another account edited last (`edited_comment` of
-   `script/stale_lanes`), no trusted `STOP sonnet-fallback` line newer than that comment, and
+   `script/stale_lanes`), no two rejections of the same kind newer than that comment, and
    `fallback.open_ask` is false.
 7. No entry of `module.reviews(state)` names the pull request, in any case of letters. A chain
    (`ask_now`) does not ask this: the senior may have queued the review itself, and `add` keeps one
@@ -475,8 +476,9 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         return None
     if stale.edited_comment(node):
         return 'another account edited a comment'
-    if fallback.newest_stop(node, stale.wait_author_trusted) is not None:
-        return 'it waits for a Claude Sonnet senior'
+    if fallback.stronger_lane(
+            node, stale.wait_author_trusted, stale.review_author_trusted)[0] is not None:
+        return 'it waits for its stronger engineer'
     if fallback.open_ask(node, stale.wait_author_trusted):
         return 'an `Ask:` has no ruling'
     started = '' if last is None else str(last.get('started') or '')
@@ -560,8 +562,9 @@ def review_due(node, passing, sonnets, step, state, now=False):
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)
     if moment is None or not now and step.round.clock() - moment < wait:
         return None
-    stopped = fallback.newest_stop(node, stale.wait_author_trusted)
-    if ((stopped is not None and stopped > at)
+    lane_state, since = fallback.stronger_lane(
+        node, stale.wait_author_trusted, stale.review_author_trusted)
+    if ((lane_state is not None and since > at)
             or fallback.open_ask(node, stale.wait_author_trusted)):
         return None
     if not now and any(str(entry.get('pull_request')).lower() == key

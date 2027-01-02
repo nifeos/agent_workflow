@@ -1,16 +1,17 @@
-"""What a pass asks on a pull request when it cannot start the Claude senior of a lane, Sonnet or
-Opus, and on an issue when it cannot start the ordinary engineer of it.
+"""What a pass asks on a pull request when it cannot start its stronger engineer or the Claude
+Opus senior of a lane, and on an issue when it cannot start the ordinary engineer of it.
 
 `script/orchestrator_sonnets.py` and `script/orchestrator_opus_issues.py` call this module; it is
 not a command. It loads nothing: the caller passes the modules that a function reads.
 
-THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a person or another
-agent can move, gets one `Ask:` comment and the label that names its reason, `needs-architect` when
-it fails the two-way test or `needs-owner` otherwise, so that the reason is on the pull request and
-not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
-`STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review,
-the end of its junior or the end of a named wait. The comment holds the lane by rule 10 of
-`script/sonnet_fallback.py`, and `ruling.py asks` finds it.
+THE ASKS. A lane whose stronger engineer or Claude Opus senior is due, and that only a person or
+another agent can move, gets one `Ask:` comment and the label that names its reason,
+`needs-architect` when it fails the two-way test or `needs-owner` otherwise, so that the reason is
+on the pull request and not only in `pass.log`. There are two kinds of due lane: a lane whose
+stronger engineer is due (two rejections of the same kind, or an exhausted lane), and an Opus lane,
+a security lane after an answered plan or final review, the end of its junior or the end of a
+named wait. The comment holds the lane by rule 10 of `script/sonnet_fallback.py`, and
+`ruling.py asks` finds it.
 
 An ask can also be on an issue: an open issue whose ordinary engineer a pass cannot start
 (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event is
@@ -31,7 +32,7 @@ carries the ask's reason label, `needs-architect` when the ask fails the two-way
 that was not set stays missing until a person adds it. A lane gets at most one ask for one cause of
 one event, and none while an ask there has no ruling, so each further ask needs a ruling by a
 trusted author first. After an ask about a cause in SECURITY a lane gets no other ask about its
-Sonnet senior. Posting an ask never removes or repeats `needs-architect` or `needs-owner`;
+stronger engineer. Posting an ask never removes or repeats `needs-architect` or `needs-owner`;
 `Round.architect_asks` (`script/orchestrator_pass.py`, "THE ASK LABELS") can put `needs-architect`
 back.
 
@@ -41,8 +42,8 @@ and a second host do not ask twice. The entry of a lane keeps `asked`, the cause
 post: a host whose login is not trusted does not see its own ask. An ask about the one kind of
 senior does not count for the other.
 
-BUGS. An ask older than the last 100 comments is not seen, but then neither is the STOP before it,
-unless a newer STOP was posted. Two hosts that ask in the same seconds both post. An answer of
+BUGS. An ask older than the last 100 comments is not seen, but then neither is the rejection or
+takeover before it, unless a newer one was posted. Two hosts that ask in the same seconds both post. An answer of
 GitHub that is lost after the comment was made is counted as failed, and the next try finds the ask,
 unless the login of the host is not trusted, and then it posts it again. A pass that dies after the
 comment and before the save asks a second time when the login of the host is not trusted. A junior
@@ -56,7 +57,7 @@ wording of `script/opencode_junior`, and no test compares them, so a change ther
 here. The prefix `Claude Code login is held ` repeats `hold_refusal` of `script/claude_login.py`,
 and no test compares it either. The count of refused starts and the cause of an entry do not name
 the kind of senior, so a
-Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
+stronger-engineer lane that gets the label `security` with no new event keeps them. Where the repository has
 no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
 then pick its color, and the owner's label repair corrects that.
 
@@ -72,29 +73,33 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 2026-12-30 (UTC) in nifeos/agent_workflow#1036. The issue ask's `ISSUE_ASK`, `NAMES` for
 `issue`, `ISSUE_CAUSES`, `cause_text` for `issue` and `issue_text` are provisional, minted
 2026-12-29 (UTC) in nifeos/agent_workflow#943. `FAILS` and `architect_ask` are provisional, minted
-2026-12-30 (UTC) in nifeos/agent_workflow#948.
+2026-12-30 (UTC) in nifeos/agent_workflow#948. The cause `stronger-rejected` and the `urls` of
+`sonnet_text` and `text_of` are provisional, minted 2027-01-02 (UTC) by lane/1164-stronger-engineer
+in nifeos/agent_workflow#1164.
 """
 
 import re
 
 # the comments that one pass posts at most
 ASKS = 3
-SONNET_ASK = ('Ask: how does this lane go on, since an unattended pass cannot start its Claude '
-              'Sonnet senior?')
+SONNET_ASK = ('Ask: how does this lane go on, since an unattended pass cannot start its '
+              'stronger engineer?')
 OPUS_ASK = ('Ask: how does this lane go on, since an unattended pass cannot start its Claude '
             'Opus senior?')
 ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot start its ordinary '
              'engineer?')
 ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
-NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'ordinary'}
+NAMES = {'sonnet': 'stronger engineer', 'opus': 'Opus', 'issue': 'ordinary'}
 REFUSED = ('sonnet senior refused: ', 'opus senior refused: ',
-           'senior-fallback senior refused: ')
+           'stronger-engineer senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
     'worktree': 'the host that runs the pass has no worktree of the lane',
-    'runs': 'two {name} seniors ended without moving the lane',
-    'starts': 'the launcher refused three starts of the {name} senior; the log of the pass on '
-              'its host has the reasons',
+    'runs': 'two {name} runs ended without moving the lane',
+    'starts': 'the launcher refused three starts of the {name}; the log of the pass on its host '
+              'has the reasons',
+    'stronger-rejected': 'the stronger engineer was rejected twice too; the pull request goes '
+                         'to calef',
     'list': 'the pull request has more labels, files or closing issues than one read shows, so '
             'the launcher cannot prove the start',
     'class-line': 'the body has no `Security: no` line that `script/senior_model` accepts; the '
@@ -125,6 +130,7 @@ REASONS = (
     ('its body says Security: yes', 'security-body'),
     ('its body has no Security: no line', 'class-line'),
     ('it has more ', 'list'),
+    ('the stronger engineer was rejected twice', 'stronger-rejected'),
 )
 # `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
@@ -192,10 +198,32 @@ def _account(kind, due, key, event):
             f'Event: `{event}`.']
 
 
-def sonnet_text(key, event, opus):
+def sonnet_text(key, event, opus, urls=()):
     """The body of the ask about the cause `key` on `event`. `opus` says whether a pass of this
-    host starts Opus seniors."""
+    host starts Opus seniors; `urls` are the rejecting review URLs of an exhausted lane."""
     security = key in SECURITY
+    if key == 'stronger-rejected':
+        by = f', by {", ".join(urls)}' if urls else ''
+        options = ('Options:',
+                   '- A. Post a ruling that the lane goes on, and a pass starts the stronger '
+                   'engineer again with a new allowance of rejections. Cost to reverse: nothing '
+                   'outside this pull request.',
+                   '- B. A person takes the lane over, and puts the new owner on the owner line '
+                   'before the ruling is posted. Cost to reverse: nothing outside this pull '
+                   'request.',
+                   CLOSE)
+        paragraphs = [
+            SONNET_ASK,
+            'Fails the two-way test: one-way door; #1164 scope 4 sends this pull request to '
+            'calef.',
+            STANDING_LINE,
+            *_account('sonnet',
+                      f'the stronger engineer was rejected twice too{by} since it took over',
+                      key, event),
+            '\n'.join(options),
+            "Recommendation: B, because two reviews of the stronger engineer's work rejected it.",
+        ]
+        return '\n\n'.join(paragraphs) + '\n'
     paragraphs = [SONNET_ASK]
     if security and not opus:
         paragraphs.append('Fails the two-way test: security and trust; only a person starts the '
@@ -209,18 +237,17 @@ def sonnet_text(key, event, opus):
                      'Opus senior once a plan or final review is answered, a junior has ended or a '
                      'named wait has ended. Cost to reverse: removing the label.')
     options = ('Options:',
-               '- A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. '
-               'For a missing security line, apply the test in `script/senior_model` of '
+               '- A. Clear the cause, then post the ruling, and a pass starts the stronger '
+               'engineer. For a missing security line, apply the test in `script/senior_model` of '
                'nifeos/agent_workflow first, and add the line only when it passes. Cost to '
                'reverse: one edit of the body.',
                '- B. ' + take_over,
                CLOSE)
-    paragraphs += _account('sonnet', 'the lane has a `STOP sonnet-fallback` that is due', key,
-                           event)
+    paragraphs += _account('sonnet', 'the lane is due for its stronger engineer', key, event)
     paragraphs += [
         '\n'.join(options),
-        'Recommendation: B, because the Sonnet senior may not have a security lane.' if security
-        else CLEAR,
+        'Recommendation: B, because only a person starts the senior of a private report.'
+        if security else CLEAR,
     ]
     return '\n\n'.join(paragraphs) + '\n'
 
@@ -270,11 +297,12 @@ def issue_text(key, event):
     return '\n\n'.join(paragraphs) + '\n'
 
 
-def text_of(kind, key, event, opus):
-    """The body of the ask about a `kind` lane or issue; `opus` is as `sonnet_text` takes it."""
+def text_of(kind, key, event, opus, urls=()):
+    """The body of the ask about a `kind` lane or issue; `opus` and `urls` are as `sonnet_text`
+    takes them."""
     if kind == 'issue':
         return issue_text(key, event)
-    return opus_text(key, event) if kind == 'opus' else sonnet_text(key, event, opus)
+    return opus_text(key, event) if kind == 'opus' else sonnet_text(key, event, opus, urls=urls)
 
 
 def asked(node, kind, key, event, fallback, trusted):

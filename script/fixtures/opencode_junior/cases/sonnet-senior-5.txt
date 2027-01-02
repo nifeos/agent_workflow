@@ -1,6 +1,6 @@
 sonnet 14 a senior hands off and withdraws its junior
 sonnet 14 a senior starts no reviewer and no senior
-sonnet 17a only a comment line that is the STOP starts
+sonnet 17a only two well-formed rejections start
 sonnet 17b a live or a queued senior holds the start
 sonnet 17b an ended senior, another pull request and the start itself do not
 sonnet 17c what starts Sonnet holds the pass

@@ -8,12 +8,27 @@ capabilities: a public-only reviewer model on private work is refused
 capabilities: a dependency review keeps its default model
 capabilities: a reviewer brief with its URL after a blank line is still security work
 capabilities: a choice writes on the pull request and names skipped entries
-capabilities: a senior on a trusted STOP selects senior-fallback
-capabilities: a failed read of the STOP refuses the start
-capabilities: a senior-fallback entry gives the STOP senior its model
-capabilities: a senior-fallback start needs detach and pull request
-capabilities: a senior-fallback senior is refused for a pass or a seat
-capabilities: the senior-fallback guards run for whatever model it lists
+capabilities: two rejected plans select stronger-engineer
+capabilities: a stronger-engineer start carries STRONGER_NOTE
+capabilities: a failed read of the pull request refuses the start
+capabilities: a stronger-engineer entry gives the stronger engineer its model
+capabilities: a stronger-engineer start needs detach and pull request
+capabilities: a stronger-engineer senior is refused for a pass or a seat
+capabilities: the stronger-engineer guards run for whatever model it lists
+capabilities: two rejected final reviews select stronger-engineer
+capabilities: one plan and one final rejection do not select stronger-engineer
+capabilities: a repeat plan review that finds only something new counts
+capabilities: a dismissed rejection followed by a second rejection makes the lane due
+capabilities: a public security lane with two rejections starts the stronger engineer
+capabilities: a private security lane is refused by private_reason
+capabilities: an ordinary fallback runs when no stronger model can answer
+capabilities: a login hold makes the ordinary fallback run
+capabilities: a second ordinary fallback start is refused by the lock
+capabilities: an exhausted lane with no model waits, with no ordinary fallback
+capabilities: a lane with a takeover and two rejections after it is refused
+capabilities: a second takeover does not reset the rejections
+capabilities: a lasting Waiting retries once with tried empty before any fallback
+capabilities: a ruling after exhaustion starts a new allowance and a provisional one does not
 capabilities: a run that ended well does not use up its entry
 capabilities: a refused run uses up its entry
 capabilities: a refused run on a single entry starts it again

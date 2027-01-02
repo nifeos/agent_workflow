@@ -113,7 +113,7 @@ security: an idle draft starts
 security: an idle draft starts
 security: a standing draft starts without a local run
 security: the seats count it
-security: a STOP starts the Sonnet senior
+security: two rejections start the stronger engineer
 security: its reviews go to Opus
 pass triage labels a complete untriaged issue and starts no seat
 pass triage leaves an untrusted issue unchanged

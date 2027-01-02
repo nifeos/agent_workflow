@@ -98,12 +98,12 @@ Each of the others is a task.
 
 THE REASON OF A DRAFT. Two kinds of lane could belong to a Claude senior: `opus`, where
 `sonnets.opus_lane` is true (no lane now, since `classes` is None; the path stays with the Opus
-senior for nifeos/agent_workflow#867), and else `sonnet`, where `fallback.newest_stop` is not
+senior for nifeos/agent_workflow#867), and else `sonnet`, where `fallback.stronger_lane` is not
 None. For these, `claude_reason` takes the place of `opus_reason`:
 
 1. No owner line, or an owner other than `none`: the reasons of `opus_reason` today, with
    `Claude Opus` or `Claude Sonnet` by kind. Tasks.
-2. `sonnets.opus_refusal`, or for `sonnet` `fallback.stop_refusal`, gives a reason. When it begins
+2. `sonnets.opus_refusal`, or for `sonnet` `fallback.stronger_refusal`, gives a reason. When it begins
    `it waits on `, the rest is the `WAITING` line: when it is a ruling wait that names items,
    `ruling_reason` (held) before `step_of` unless `ruling_landed` is true, when `step_of` and
    `wait_state` are skipped for that line and the next reason is taken; when `step_of` names a
@@ -119,7 +119,8 @@ None. For these, `claude_reason` takes the place of `opus_reason`:
    holds its Claude senior; pass.log says why`; `<kind>-failed` gives `the launcher refused its
    Claude senior; pass.log says why`; `<kind>-rests` gives `a pass tried its Claude senior in the
    last hour and the lane did not move`; all tasks. `<kind>-bound`, or none of these, gives `it
-   waits for a Claude Opus senior` or `Sonnet`, a `waits` row, save that it is a task for `opus`
+   waits for a Claude Opus senior` or `it waits for its stronger engineer`, a `waits` row, save
+   that it is a task for `opus`
    when `step.round.policy['claude_seniors']` is 0, since then no pass starts one. No text of a
    tally goes into a reason.
 
@@ -412,8 +413,9 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
     if kind == 'opus':
         reason = sonnets.opus_refusal(node, fallback, stale, step.junior.junior_state)
     else:
-        reason = fallback.stop_refusal(node, stale, stale.wait_author_trusted,
-                                       step.junior.junior_state)
+        reason = fallback.stronger_refusal(node, stale, stale.wait_author_trusted,
+                                           step.junior.junior_state,
+                                           stale.review_author_trusted)
     if reason is not None:
         if not reason.startswith('it waits on '):
             return reason, 'task'
@@ -457,7 +459,7 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
     if kind == 'opus':
         text = 'it waits for a Claude Opus senior'
         return text, ('task' if step.round.policy['claude_seniors'] == 0 else 'waits')
-    return 'it waits for a Claude Sonnet senior', 'waits'
+    return 'it waits for its stronger engineer', 'waits'
 
 
 def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, repository, key):
@@ -563,7 +565,8 @@ def node_reason(node, pull_request, passing, sonnets, idle, step, age_of, state,
         elif sonnets.opus_lane(node, fallback, step.classes):
             result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
                                    open_now)
-        elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+        elif fallback.stronger_lane(
+                node, stale.wait_author_trusted, stale.review_author_trusted)[0] is not None:
             result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
                                    open_now)
         else:

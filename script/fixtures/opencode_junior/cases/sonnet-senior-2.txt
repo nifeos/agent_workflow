@@ -1,5 +1,5 @@
-sonnet 2 with no STOP nothing starts
-sonnet 3 the STOP line and its author
+sonnet 2 with no two rejections nothing starts
+sonnet 3 two rejections and their authors
 sonnet 4 a security lane is not refused
 sonnet 4 a security issue is not refused
 sonnet 5 the pull request itself
@@ -7,4 +7,4 @@ sonnet 5 a labeler relabel after a ruled Ask
 sonnet labeler logins match ruling.LABELERS
 sonnet 5 a labeler hold covers its guards
 sonnet 6 a ruling wait and a self wait
-sonnet 6 a stale or answered STOP
+sonnet 6 a stale or answered rejection

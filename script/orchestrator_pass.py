@@ -8,7 +8,7 @@ run. It starts, in this order, the plan and final reviews that
 wait (by the one order of work), the junior hand-offs that wait (by the one order of work), the
 starts that the
 launcher queued, the
-seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
+seniors for the juniors that ended and that nobody took, the stronger engineers that are
 due, the seniors for each idle lane that is due, writes the six-hour
 list to `deadline.json`, the sweep that is due,
 the watch runs that ended runs ask for, the ordinary engineers of the next launchable issues
@@ -29,7 +29,8 @@ junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started
 `done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim, and `seen`,
 true once a pass read that the owner line no longer names the junior; `sonnets`,
-per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`, `failed` once a
+per pull request with two rejections of the same kind or an exhausted stronger engineer, `event`,
+`since` and `at`, `failed` once a
 start was refused, and `asked` once a pass asked
 (`script/orchestrator_sonnets.py`); `opus_issues` holds per issue, in lower case, `at`, `since`,
 `failed` and `asked` of the issue starts (`script/orchestrator_opus_issues.py`), and the per Opus
@@ -98,7 +99,7 @@ because a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` 
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
 
-THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and the idle lanes (with
+THE STEPS, in order. The hand-offs, the returns, the stronger engineers and the idle lanes (with
 the review asks) order the open pull requests they start or ask for by level, highest first, then
 by the order of that step. A pull request whose lane line names another fleet is skipped and
 counted `other-fleet <n>`; a fleet check without a body (a hand-off or a watch target) uses the
@@ -160,7 +161,7 @@ every pass line carries `claude-usage-unread (<problem>)` or
 the limit. While the limit applies, `Round.mark_week_reviews` sets `week_reason` on the waiting
 Claude reviews that `Round.week_allowed` does not allow (any other is allowed: urgent, a red `main`
 repair, or high security), clears it when the reading is no longer limited, and a dry run prints
-`skip review <pull request> <reason>` and counts `claude-week-wait`. The Sonnet senior step
+`skip review <pull request> <reason>` and counts `claude-week-wait`. The stronger engineer step
 (`script/orchestrator_sonnets.py`) holds a lane the same way, counting `claude-week-wait` without a
 memory entry, rest or failure, and caps the live Claude seniors at `claude_seniors_at_limit` while
 limited (counting `sonnet-bound`), else at `claude_seniors` when over 0. Every pass line counts each
@@ -294,10 +295,10 @@ pull request that is closed or merged ends the matter; so does a body with no ow
 still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
 on a lane that a Flash or a Claude Opus engineer specified, and holds the others, leaving the line,
 as `return-held <pull request> (<why>)`: `claude lane`, `unknown parent`, `too many labels` (100
-labels), `no event twice` (below), `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over
+labels), `no event twice` (below), `stronger engineer` (two reviews of the same kind rejected it, or over
 100 comments), `no worktree` and
 `over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). A lane held as
-`sonnet fallback` is the next step's. Where the line is the pass's own, the hold writes the junior's
+`stronger engineer` is the next step's. Where the line is the pass's own, the hold writes the junior's
 owner back in the same pass, as giving up does below, and then counts `return-held`; when that edit
 fails, the record stays `releasing` for the next pass.
 
@@ -387,8 +388,9 @@ in a new 24-hour window, once per window and pull request, with the brief
 and counts `decision-failed`, `decision-queued` and `decision-timeout`; a dry run prints `would
 start decision <pull request>`. A candidate is skipped when it is a fork, its author is untrusted
 other than `dependabot[bot]`, its owner line names another host or an owner no state names, its
-`**Fleet:**` field names another fleet, its review is on the list, it has a
-trusted `STOP sonnet-fallback`, another account edited a comment, a native hold stands, a live run
+`**Fleet:**` field names another fleet, its review is on the list, it has two
+trusted reviews of the same kind that rejected it, another account edited a comment, a native hold
+stands, a live run
 holds it, or a trusted decision comment is under 24 hours old. Native holds bind it too, a bot's
 brief drops the arming line, and the limits (two free `per_owner` admissions, fewer than
 `RETURN_LIMIT` senior starts on the pull request in 24 hours, and at most one start in a busy
@@ -398,12 +400,12 @@ timed-out start keeps its window as started and stops further starts of the pass
 prints the lines from `deadline.json` with no GitHub call. Early ends leave it old as the `BUGS`
 section of `script/orchestrator_deadline.py` says.
 
-THE SONNET SENIORS. A pull request whose lane line names another fleet is skipped and counted
+THE STRONGER ENGINEER. A pull request whose lane line names another fleet is skipped and counted
 `other-fleet <n>`; a fleet check without a body uses the pass's one read of the open board, and no
 other GitHub read is made for it. After the returns and before the sweep, a pass starts the Claude
-Sonnet senior of each lane that is due, or releases the lane for the next pass
-(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). `classes` and `security` are None at any `claude_seniors`, so a lane with
-the STOP is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
+stronger engineer of each lane that is due, or releases the lane for the next pass
+(`script/orchestrator_sonnets.py`, "THE STRONGER ENGINEER"). `classes` and `security` are None at any `claude_seniors`, so a lane with
+two rejections of the same kind is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
 0 the step still rests its Sonnet starts after a refusal (`claude-rests`). A named wait that has
 ended makes the lane due too; an item of it that cannot be read leaves the lane, and the pass's
 line has `claude-wait-unread 1 (<pull request>)`. When only a person
@@ -783,7 +785,7 @@ NEW WORK. With a `new_work_status` in `[pass]`, a pass asks the gateway once, af
 and before the seats, whether new work waits, and only when a new lane
 could still start as far as the slots, the daily limit and the credit word go (`Round.room`). The
 work under way comes before that and is not held: reviews, hand-offs, queued starts, returns, Claude
-Sonnet seniors, idle lanes, the sweep and the watch runs. It is one GET
+stronger engineers, idle lanes, the sweep and the watch runs. It is one GET
 with no key and at most `STATUS_BYTES`, which follows no redirect; `STATUS_SECONDS` is the limit of
 each wait on the socket, not of the whole read. An object whose `start_new_work` is `true` lets
 everything start. `false` holds new work: no issue starts, and owners are
@@ -2339,7 +2341,7 @@ def session_states(junior):
 
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the sweep's, the watch
-    runs', the returns', the Sonnet seniors', the holds', `triage_seen`, `triage_agents`,
+    runs', the returns', the stronger engineers', the holds', `triage_seen`, `triage_agents`,
     `opus_issues`, `idle`, `review_asks`, `other_fleet`, `sweep_counted`, `new_work_held_since`,
     `new_work_held_at`, `remainders`, `blockers`, `red_runs`, `red_repositories` and
     `decisions` have their shapes. `other_fleet` is a dict whose keys are strings and whose
@@ -3122,13 +3124,14 @@ def returns_query(pull_requests):
         parts.append(
             f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{'
             f'pullRequest(number:{int(number)}){{state body labels(first:100){{nodes{{name}}}} '
-            'comments(last:100){totalCount nodes{body}}}}')
+            'comments(last:100){totalCount nodes{body createdAt author{__typename login}}} '
+            'reviews(last:100){nodes{body submittedAt author{__typename login}}}}}')
     return 'query{' + ' '.join(parts) + '}'
 
 
 def parse_returns(out, count):
-    """Per alias None, or the state, body, label names, comment bodies and comment count of the
-    pull request; ReadFailed when the answer is not whole."""
+    """Per alias None, or the state, body, label names, comment bodies, comment count and the
+    node of comments and reviews of the pull request; ReadFailed when the answer is not whole."""
     try:
         data = json.loads(out)['data']
         found = []
@@ -3138,11 +3141,15 @@ def parse_returns(out, count):
             if pull is None:
                 found.append(None)
                 continue
+            comments = pull['comments']['nodes']
+            reviews = pull['reviews']['nodes']
             answer = types.SimpleNamespace(
                 state=pull['state'], body=pull['body'],
                 labels=[node['name'] for node in pull['labels']['nodes']],
-                comments=[node['body'] for node in pull['comments']['nodes']],
-                total=pull['comments']['totalCount'])
+                comments=[node['body'] for node in comments],
+                total=pull['comments']['totalCount'],
+                node={'comments': {'nodes': list(comments)},
+                      'reviews': {'nodes': list(reviews)}})
             if not (isinstance(answer.state, str) and isinstance(answer.body, str)
                     and all(isinstance(text, str) for text in answer.labels + answer.comments)
                     and type(answer.total) is int):
@@ -5110,11 +5117,14 @@ class Round:
             return 'unknown parent'
         if len(answer.labels) >= 100:
             return 'too many labels'
-        # the author is not read: the line only holds the lane for the next sweep
+        stale = self.junior.load_beside('stale_lanes', self.junior.STALE_LANES_PATH)
+        stale.load_review_trust = self.review_trust
+        fallback = self.junior.load_sonnet_fallback()
         if (answer.total > 100
-                or any(line.strip() == 'STOP sonnet-fallback'
-                       for text in answer.comments for line in text.splitlines())):
-            return 'sonnet fallback'
+                or fallback.stronger_lane(
+                    answer.node, stale.wait_author_trusted,
+                    stale.review_author_trusted)[0] is not None):
+            return 'stronger engineer'
         worktree = found.get('worktree')
         if not (isinstance(worktree, str) and os.path.isdir(worktree)):
             return 'no worktree'
@@ -5248,7 +5258,7 @@ class Round:
         if said != 'other':
             self.notes.append(f'return-given-up {pull_request}')
 
-    # -- the Sonnet seniors --
+    # -- the stronger engineers --
 
     def sonnets(self, free, limit, allowed):
         """Start the Claude seniors that are due (`script/orchestrator_sonnets.py`):
@@ -7716,7 +7726,7 @@ def selftest(junior, module, chosen_part):
         def __init__(self, remaining=5000, fails=None, core=5000, world=None):
             self.remaining, self.core, self.fails, self.calls = remaining, core, fails, []
             self.world = world or World()
-            # the reads for the Sonnet seniors, apart, so that `calls` holds the others
+            # the reads for the stronger engineers, apart, so that `calls` holds the others
             self.reads = []
             # per `<owner>/<repo>#<N>`, its review threads as bool `isResolved`; and a failure
             self.review_threads = {}
@@ -7816,7 +7826,7 @@ def selftest(junior, module, chosen_part):
             return None
 
         def sonnet_read(self, args):
-            """The answer to a read for the Sonnet seniors, or None for any other."""
+            """The answer to a read for the stronger engineers, or None for any other."""
             if 'query=' + ASK_QUERY in args:
                 if self.ask_fails is not None:
                     raise junior.Failure(self.ask_fails)
@@ -14810,7 +14820,14 @@ def selftest(junior, module, chosen_part):
             # -- the returns --
 
             pr, other_pr = 'nifeos/r#3', 'nifeos/r#4'
-            stopped_line = 'STOP sonnet-fallback'
+            rejection_comments = [
+                {'body': '# Plan review of nifeos/r#3\n\n**Verdict:** hand off after the '
+                         'blocking items\n', 'createdAt': ago(hours=2),
+                 'author': {'__typename': 'User', 'login': 'm'}},
+                {'body': '# Plan re-review of nifeos/r#3\n\n**Verdict:** hand off after the '
+                         'blocking items\n', 'createdAt': ago(hours=1),
+                 'author': {'__typename': 'User', 'login': 'm'}},
+            ]
             now_minutes = now.strftime('%Y-%m-%dT%H:%MZ')
 
             def passed(commands=None, gh=None, **options):
@@ -14897,7 +14914,7 @@ def selftest(junior, module, chosen_part):
 
                 def open(self, found, **fields):
                     pull = {'state': 'OPEN', 'body': body_of(found['owner']), 'labels': [],
-                            'comments': [], 'total': None, 'null': False}
+                            'comments': [], 'reviews': [], 'total': None, 'null': False}
                     pull.update(fields)
                     self.pulls[found['pull_request']] = pull
                     return self
@@ -14955,7 +14972,13 @@ def selftest(junior, module, chosen_part):
                                 'closingIssuesReferences', {'nodes': []}),
                             'comments': {
                                 'totalCount': len(pull['comments']) if total is None else total,
-                                'nodes': [{'body': each} for each in pull['comments']]}}}
+                                'nodes': [
+                                    each if isinstance(each, dict) else {
+                                        'body': each, 'createdAt': ago(hours=2),
+                                        'author': {'__typename': 'User', 'login': 'm'}}
+                                    for each in pull['comments']]},
+                            'reviews': {'nodes': [
+                                each for each in pull.get('reviews', [])]}}}
                     return json.dumps({'data': data})
 
             def waited(argv):
@@ -15248,18 +15271,18 @@ def selftest(junior, module, chosen_part):
                        [kept('claude lane')] * 2 + [kept('unknown parent')] * 4)
                 expect('return held',
                        [holds({'labels': [f'l{n}' for n in range(100)]}),
-                        holds({'comments': ['a\r\n  ' + stopped_line + ' \r\nb']}),
+                        holds({'comments': rejection_comments}),
                         holds({'comments': ['x'], 'total': 101}),
                         holds(worktree='/no/such/folder'),
                         holds(worktree=None),
                         holds(seniors_before=six),
                         holds(seniors_before=[('lane', 100, pr)] * 6)],
-                       [kept('too many labels')] + [kept('sonnet fallback')] * 2
+                       [kept('too many labels')] + [kept('stronger engineer')] * 2
                        + [kept('no worktree')] * 2 + [kept('over the limit')] * 2)
                 expect('return held',
                        [holds(parent={'agent_type': 'lane'}),
                         holds({'labels': [f'l{n}' for n in range(99)]}),
-                        holds({'comments': [f'we do not say {stopped_line} here']}),
+                        holds({'comments': ['a comment that is not a rejection']}),
                         holds({'comments': ['x'], 'total': 100}),
                         holds(seniors_before=six[:5]),
                         holds(seniors_before=[('senior-engineer', 25 * 60, pr)] * 6),
@@ -15435,9 +15458,9 @@ def selftest(junior, module, chosen_part):
                 many = {'labels': [f'l{n}' for n in range(100)]}
                 expect('return held after a release',
                        [held_release(many), held_release(worktree='/no/such/folder'),
-                        held_release({'comments': [stopped_line]})],
+                        held_release({'comments': rejection_comments})],
                        [[given_back('too many labels')], [given_back('no worktree')],
-                        [given_back('sonnet fallback')]])
+                        [given_back('stronger engineer')]])
                 expect('return held after a release', held_release(many, fails=True),
                        [(0, [], ('releasing', 0), [f'return-failed 1 ({pr})']),
                         given_back('too many labels')])
@@ -17100,7 +17123,7 @@ def selftest(junior, module, chosen_part):
                             'checkout-behind' in r.parts, 'not-moved (ses_x runs in it)' in r.parts,
                             len(r.commands.moves)), (['shepherd', 'repo-owner'], False, True, 1))
 
-            # -- the Sonnet seniors --
+            # -- the stronger engineers --
 
             sonnet_pr, sonnet_key = 'nifeos/r#3', 'nifeos/r#3'
             member = {'__typename': 'User', 'login': 'm'}
@@ -17137,7 +17160,17 @@ def selftest(junior, module, chosen_part):
                 return {'body': body, 'submittedAt': f'2026-12-01T{hour:02}:00:00Z',
                         'url': f'https://github.com/nifeos/r/pull/3#r{number}', 'author': author}
 
-            stop_comment = said(stopped_line)
+            stopped_line = ('# Plan review of nifeos/r#3\n\n'
+                            '**Verdict:** hand off after the blocking items\n')
+            re_stopped_line = ('# Plan re-review of nifeos/r#3\n\n'
+                               '**Verdict:** hand off after the blocking items\n')
+            stop_comment = said(stopped_line, 10, 0, number=1)
+            again_comment = said(re_stopped_line, 10, 1, number=2)
+
+            def rejections(hour=10, minute=0, author=member, number=1):
+                return [said(stopped_line, hour, minute, author=author, number=number),
+                        said(re_stopped_line, hour, minute + 1, author=author,
+                             number=number + 1)]
             if chosen_part == 'sonnet':
                 sent_back = said('Plan send-back 1: https://github.com/nifeos/r/pull/3#c5\n'
                              '- Plan send-back 2: https://github.com/nifeos/r/pull/3#c6\n'
@@ -17169,7 +17202,8 @@ def selftest(junior, module, chosen_part):
                                            for name in (issue_labels or {}).get(closing, ())]}}
                             for closing in closes]},
                         'labels': {'nodes': [{'name': name} for name in labels]},
-                        'comments': {'nodes': [stop_comment] if comments is None else comments},
+                        'comments': {'nodes': [stop_comment, again_comment]
+                                     if comments is None else comments},
                         'reviews': {'nodes': list(reviews)},
                         'timelineItems': {'nodes': list(timelineItems)},
                         'commits': commits, 'mergeStateStatus': merge_state,
@@ -17256,10 +17290,12 @@ def selftest(junior, module, chosen_part):
                                 if self.refuse_comment:
                                     raise junior.Failure(self.refuse_comment)
                                 one = self.lane_of(number)
-                                one['comments'] = {'nodes': [*self.comments_of(number), {
+                                posted = {
                                     'body': text, 'createdAt': self.posted_at,
                                     'author': self.poster,
-                                    'url': f'https://github.com/nifeos/r/pull/{number}#ask'}]}
+                                    'url': f'https://github.com/nifeos/r/pull/{number}#ask'}
+                                one['comments'] = {'nodes': [*self.comments_of(number), posted]}
+                                self.pulls[name]['comments'].append(posted)
                                 return '{}'
                             if what == 'labels':
                                 rest = args[4:]
@@ -17309,7 +17345,8 @@ def selftest(junior, module, chosen_part):
                                         if each['number'] != one['number']] + [one]
                     self.pulls[name] = {
                         'state': 'OPEN', 'body': one['body'], 'labels': [], 'total': None,
-                        'comments': [each['body'] for each in one['comments']['nodes']],
+                        'comments': list(one['comments']['nodes']),
+                        'reviews': list(one['reviews']['nodes']),
                         'null': False,
                         'closingIssuesReferences': one.get(
                             'closingIssuesReferences', {'nodes': []})}
@@ -17608,18 +17645,19 @@ def selftest(junior, module, chosen_part):
 
             if chosen_part == 'sonnet':
                 with lanes():
-                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment,
+                                              again_comment]))
                     r = passing(gh)
-                    want = ('The event is STOP sonnet-fallback on nifeos/r#3: its plan was sent back '
-                        'twice, and you take the lane over.\n'
-                        'Plan send-back 1: https://github.com/nifeos/r/pull/3#c5\n'
-                        'Plan send-back 2: https://github.com/nifeos/r/pull/3#c6\n'
+                    want = ('The event is the second rejection of its work on nifeos/r#3: two '
+                        'reviews of the same kind rejected it.\n'
+                        'Rejection 1: https://github.com/nifeos/r/pull/3#c1\n'
+                        'Rejection 2: https://github.com/nifeos/r/pull/3#c2\n'
                         '\n' + may_arm + '\n')
                     expect('sonnet first STOP',
                            (r.commands.calls, contents(sonnet_brief()), mode(sonnet_brief()),
                             entries(), r.parts[-3:], memory()['starts'], gh.edits),
                            ([sonnet_argv()], want, 0o600,
-                            {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
+                            {sonnet_key: {'event': 'stop 2026-12-01T10:01:00Z', 'since': stamp(now),
                                           'at': stamp(now)}},
                             ['issue-free 3 (no-launchable-issue)', 'standing 0',
                              'idle-skipped 1 (none-due)'],
@@ -17631,18 +17669,20 @@ def selftest(junior, module, chosen_part):
                     expect('sonnet again while its senior runs', got, [0, 0, 0])
 
                 with lanes():
-                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
-                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment,
+                                              again_comment]))
+                    with owner_config('[[models.capabilities.stronger-engineer]]\n'
                                       'model = "claude-code/claude-opus-5.5"\n'
                                       'non_public = true\n'):
                         r = passing(gh)
-                    expect('sonnet configured senior-fallback model',
+                    expect('sonnet configured stronger-engineer model',
                            [call for call in r.commands.calls if call[2] == 'start'],
                            [sonnet_argv()])
 
                 with lanes():
-                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
-                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment,
+                                              again_comment]))
+                    with owner_config('[[models.capabilities.stronger-engineer]]\n'
                                       'model = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
                                       'non_public = true\n'):
                         r = passing(gh)
@@ -17652,15 +17692,14 @@ def selftest(junior, module, chosen_part):
 
                 with lanes():
                     gh = Board(lane())
-                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                    with owner_config('[[models.capabilities.stronger-engineer]]\n'
                                       'model = "claude-code/claude-opus-5.5"\n'
                                       'non_public = false\n'):
                         r = passing(gh)
-                    expect('sonnet waiting counted without a start',
+                    expect('sonnet ordinary fallback when no stronger model answers',
                            ([call for call in r.commands.calls if call[2] == 'start'],
-                            sonnet_parts(r)),
-                           ([], [f'sonnet-waits 1 ({sonnet_pr} no entry for senior-fallback can '
-                                 'answer: claude-code/claude-opus-5.5: it may see public text only)']))
+                            [part for part in r.parts if part.startswith('sonnet-waits')]),
+                           ([sonnet_argv()], []))
 
                 with lanes():
                     gh = Board(lane())
@@ -17669,10 +17708,10 @@ def selftest(junior, module, chosen_part):
                     senior_ran('flash-2',
                                model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
                     with owner_config(
-                            '[[models.capabilities.senior-fallback]]\n'
+                            '[[models.capabilities.stronger-engineer]]\n'
                             'model = "vercel/deepseek/deepseek-v4.1-flash-1214"\n'
                             'non_public = false\n'
-                            '[[models.capabilities.senior-fallback]]\n'
+                            '[[models.capabilities.stronger-engineer]]\n'
                             'model = "claude-code/claude-sonnet-5.6"\n'
                             'non_public = true\n'):
                         r = passing(gh)
@@ -17683,7 +17722,7 @@ def selftest(junior, module, chosen_part):
 
                 with lanes():
                     gh = Board(lane())
-                    invalid = ('[[models.capabilities.senior-fallback]]\n'
+                    invalid = ('[[models.capabilities.stronger-engineer]]\n'
                                'unknown = true\n')
                     bad_path = os.path.join(os.path.dirname(os.environ['XDG_STATE_HOME']),
                                             'capabilities.toml')
@@ -17707,7 +17746,7 @@ def selftest(junior, module, chosen_part):
                            ([call for call in r.commands.calls if call[2] == 'start'],
                             sonnet_parts(r)),
                            ([], [f"sonnet-failed 1 ({sonnet_pr} {bad_path}: unknown key 'unknown' "
-                                 "in entry 0 of capability 'senior-fallback' in "
+                                 "in entry 0 of capability 'stronger-engineer' in "
                                  "[models.capabilities])"]))
 
                 with lanes():
@@ -17725,8 +17764,8 @@ def selftest(junior, module, chosen_part):
                     for edited in (None, '2026-12-01T11:30:00Z'):
                         with lanes():
                             wait = said(f'WAITING {kind} x', 10, 30, number=2)
-                            gh = Board(lane(comments=[stop_comment, wait], reviews=[reviewed()],
-                                            edited=edited))
+                            gh = Board(lane(comments=[stop_comment, again_comment, wait],
+                                            reviews=[reviewed()], edited=edited))
                             r = passing(gh)
                             got.append((len(sonnet_starts_in(r)), contents(sonnet_brief()),
                                         entries().get(sonnet_key, {}).get('event')))
@@ -17736,13 +17775,13 @@ def selftest(junior, module, chosen_part):
 
                 with lanes():
                     wait = said('WAITING plan-review x', 10, 30)
-                    r = passing(Board(lane(comments=[stop_comment, wait],
+                    r = passing(Board(lane(comments=[stop_comment, again_comment, wait],
                                            reviews=[reviewed(author=stranger)])))
                     expect('sonnet untrusted review does not answer',
                            (sonnet_starts_in(r), entries()), ([], {}))
 
                 with lanes():
-                    gh = Board(lane(comments=[stop_comment], fleet='elsewhere'))
+                    gh = Board(lane(comments=[stop_comment, again_comment], fleet='elsewhere'))
                     r = passing(gh)
                     expect('sonnet other fleet',
                            (sonnet_starts_in(r), entries(), 'other-fleet 1' in r.parts),
@@ -17752,7 +17791,7 @@ def selftest(junior, module, chosen_part):
                 """A STOP, a hand-off and the end of its junior: `(gh, state)`."""
                 state = ended('e', minutes=minutes, worktree=worktree, **fields)
                 line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
-                gh = Board(lane(comments=[stop_comment, line],
+                gh = Board(lane(comments=[stop_comment, again_comment, line],
                                 owner=state['owner'] if owner_is_junior else 'none'))
                 return gh, state
 
@@ -17836,7 +17875,8 @@ def selftest(junior, module, chosen_part):
                             found['data']['repository']['pullRequest']['files']['totalCount'] = 101
                             return json.dumps(found)
 
-                    gh = ManyFiles(lane(comments=[stop_comment, line], owner=state['owner']))
+                    gh = ManyFiles(lane(comments=[stop_comment, again_comment, line],
+                                        owner=state['owner']))
                     r = passing(gh, returning())
                     refusal = 'it has more files than one read shows'
                     expect('sonnet release refused by the proof',
@@ -17850,14 +17890,19 @@ def selftest(junior, module, chosen_part):
                 unknown = said(f'WAITING junior {sid("f")} on {sonnet_pr}', 10, 30)
                 for case, one in (
                         ('fork', lane(fork=True)), ('ready', lane(draft=False)),
-                        ('stranger', lane(comments=[said(stopped_line, author=stranger)])),
-                        ('fence', lane(comments=[said(f'```\n{stopped_line}\n```')])),
+                        ('stranger', lane(comments=rejections(author=stranger))),
+                        ('no verdict', lane(comments=[
+                            said('# Plan review of nifeos/r#3\n\nno verdict\n', 10, 0),
+                            said('# Plan re-review of nifeos/r#3\n\nno verdict\n', 10, 1)])),
                         ('held', lane(labels=['needs-architect'])),
                         ('bench', lane(labels=['needs-bench'])),
-                        ('ask', lane(comments=[stop_comment, said('Ask: which?', 10, 30)])),
-                        ('unanswered', lane(comments=[stop_comment,
-                                                      said('WAITING plan-review x', 10, 30)])),
-                        ('unknown junior', lane(comments=[stop_comment, unknown])),
+                        ('ask', lane(comments=[stop_comment, again_comment,
+                                               said('Ask: which?', 10, 30)])),
+                        ('unanswered', lane(comments=[
+                            stop_comment, again_comment,
+                            said('WAITING plan-review x', 10, 30)])),
+                        ('unknown junior', lane(comments=[stop_comment, again_comment,
+                                                          unknown])),
                         ('another owner', lane(owner='claude-code@h/y')),
                         ('untrusted author', lane(author=stranger))):
                     with lanes():
@@ -17894,7 +17939,7 @@ def selftest(junior, module, chosen_part):
                     senior_ran(worktree=other, pull_request=None, repository='nifeos/r', minutes=10)
                     senior_ran('q', pull_request=None, issue='nifeos/r#1')
                     r = passing(Board(lane()))
-                    expect('sonnet senior started with an issue', sonnet_starts_in(r),
+                    expect('stronger engineer started with an issue', sonnet_starts_in(r),
                            [sonnet_argv()])
 
                 got = []
@@ -17955,7 +18000,8 @@ def selftest(junior, module, chosen_part):
                     expect('sonnet two runs', (sonnet_starts_in(r), sonnet_parts(r)),
                            ([], [f'sonnet-held 1 ({sonnet_pr} 2 runs did not move it)',
                                  f'asked 1 ({sonnet_pr} runs)']))
-                    gh.put(lane(comments=[stop_comment, said('WAITING plan-review x', 10, 30)],
+                    gh.put(lane(comments=[stop_comment, again_comment,
+                                          said('WAITING plan-review x', 10, 30)],
                                 reviews=[reviewed()]))
                     r = passing(gh, at=later(62))
                     expect('sonnet two runs, a new event', len(sonnet_starts_in(r)), 1)
@@ -17963,7 +18009,7 @@ def selftest(junior, module, chosen_part):
                 got = []
                 for author in (member, stranger):
                     with lanes():
-                        comments = [stop_comment]
+                        comments = [stop_comment, again_comment]
                         gh = Board(lane(comments=comments))
                         starts = [len(sonnet_starts_in(passing(gh)))]
                         for round_, name in enumerate(('s', 't'), 1):
@@ -17983,7 +18029,7 @@ def selftest(junior, module, chosen_part):
                         gh = Board(lane())
                         starts = [len(sonnet_starts_in(passing(gh)))]
                         sonnet_ran('s')
-                        gh.put(lane(comments=[stop_comment,
+                        gh.put(lane(comments=[stop_comment, again_comment,
                                               said('Ruling: go on.', 10, 20, author=author)]))
                         starts.append(len(sonnet_starts_in(passing(gh, at=later(1)))))
                         got.append(starts)
@@ -18035,6 +18081,10 @@ def selftest(junior, module, chosen_part):
                                 'state': 'APPROVED', 'commit': {'oid': head},
                                 'body': ('# Review of nifeos/r#3\n\n'
                                          '**Verdict:** merge as is\n')}]}
+                        else:
+                            node = lane(comments=[
+                                stop_comment, again_comment,
+                                said('Model choice for stronger-engineer: x ran.', 10, 30)])
                         busy = (running('k', model=junior.CLAUDE_SONNET,
                                         pull_request='nifeos/r#4',
                                         agent='senior-engineer', started=ago(minutes=1),
@@ -18092,6 +18142,276 @@ def selftest(junior, module, chosen_part):
                     expect('sonnet a queued start ends the pass',
                            len(sonnet_starts_in(r)), 1)
 
+            if chosen_part == 'sonnet':
+                reviewer = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
+                final_reject = ('# Review of nifeos/r#3\n\n'
+                                '**Verdict:** do not merge until the blocking items are fixed\n')
+                asks_mod = junior.load_beside(
+                    'orchestrator_asks',
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 'orchestrator_asks.py'))
+                limit_text = f'10 Sonnet seniors started on {sonnet_pr} in 24 hours; the limit ' \
+                             'lifts at 2026-12-02T11:30:00Z'
+                bound = f'sonnet-bound 1 ({sonnet_pr} {limit_text})'
+
+                def final_rejection(hour, minute=0, number=1, head='a' * 40,
+                                    author=reviewer, state='COMMENTED', body=final_reject):
+                    return {'body': body, 'author': author, 'state': state,
+                            'submittedAt': f'2026-12-01T{hour:02}:{minute:02}:00Z',
+                            'url': f'https://github.com/nifeos/r/pull/3#r{number}',
+                            'commit': {'oid': head}}
+
+                def reviewed_head(hour=11, minute=0, head='a' * 40, author=member,
+                                  body='# Review of nifeos/r#3\n\n**Verdict:** merge as is\n'):
+                    return final_rejection(hour, minute, 9, head=head, author=author,
+                                           state='APPROVED', body=body)
+
+                def ten_starts():
+                    for letter in 'abcdefghij':
+                        senior_ran(letter, tree, junior.CLAUDE_SONNET, 30, code=0)
+
+                def exhausted():
+                    return [
+                        said(stopped_line, 9, 0, number=1),
+                        said(re_stopped_line, 9, 1, number=2),
+                        said('Model choice for stronger-engineer: x ran.', 9, 2, number=3),
+                        said(stopped_line, 10, 0, number=4),
+                        said(re_stopped_line, 10, 1, number=5)]
+
+                with lanes():
+                    node = lane(comments=[], reviews=[
+                        final_rejection(10, 0, 1), final_rejection(10, 1, 2)])
+                    node['headRefOid'] = 'a' * 40
+                    r = passing(Board(node))
+                    want_brief = (
+                        'The event is the second rejection of its work on nifeos/r#3: two '
+                        'reviews of the same kind rejected it.\n'
+                        'Rejection 1: https://github.com/nifeos/r/pull/3#r1\n'
+                        'Rejection 2: https://github.com/nifeos/r/pull/3#r2\n\n'
+                        + may_arm + '\n')
+                    expect('sonnet two final rejections',
+                           (sonnet_starts_in(r), contents(sonnet_brief()),
+                            entries().get(sonnet_key, {}).get('event')),
+                           ([sonnet_argv()], want_brief, 'stop 2026-12-01T10:01:00Z'))
+
+                with lanes():
+                    node = lane(comments=[said(stopped_line, 10, 0, number=1)],
+                                reviews=[final_rejection(10, 1, 2)])
+                    r = passing(Board(node))
+                    expect('sonnet one plan and one final rejection do not start',
+                           (sonnet_starts_in(r), entries()), ([], {}))
+
+                with lanes():
+                    node = lane(comments=[], reviews=[
+                        final_rejection(10, 0, 1),
+                        final_rejection(10, 1, 2, body=(
+                            '# Review of nifeos/r#3\n\nOnly something new in an untouched '
+                            'part.\n\n'
+                            '**Verdict:** do not merge until the blocking items are fixed\n'))])
+                    r = passing(Board(node))
+                    expect('sonnet a repeat final rejection counts',
+                           len(sonnet_starts_in(r)), 1)
+
+                with lanes():
+                    node = lane(comments=[], reviews=[
+                        final_rejection(10, 0, 1, state='DISMISSED'),
+                        final_rejection(10, 1, 2)])
+                    r = passing(Board(node))
+                    expect('sonnet a dismissed rejection still counts',
+                           len(sonnet_starts_in(r)), 1)
+
+                class PrivateBoard(Board):
+                    def __call__(self, *args):
+                        if args == ('api', 'repos/nifeos/r'):
+                            self.calls.append(args)
+                            return json.dumps({'private': True})
+                        return super().__call__(*args)
+
+                with lanes():
+                    with owner_config('[[models.capabilities.stronger-engineer]]\n'
+                                      'model = "claude-code/claude-sonnet-5.6"\n'
+                                      'non_public = false\n'):
+                        r = passing(PrivateBoard(lane()))
+                    expect('sonnet private lane falls back when no entry sees non-public work',
+                           (sonnet_starts_in(r),
+                            [part for part in r.parts if part.startswith('sonnet-waits')]),
+                           ([sonnet_argv()], []))
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment],
+                                reviews=[reviewed_head()])
+                    node['headRefOid'] = 'a' * 40
+                    gh = Board(node)
+                    r = passing(gh)
+                    expect('sonnet a posted review exempts the start limit on its head',
+                           len(sonnet_starts_in(r)), 1)
+                    junior.exempt_start_claim(sonnet_pr, 'a' * 40, 'ses_other')
+                    r = passing(gh, at=later(61))
+                    expect('sonnet one exempt start on a head',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, [bound]))
+                    gh.put(lane(comments=[stop_comment, again_comment],
+                                reviews=[reviewed_head(hour=11, minute=5,
+                                                       head='b' * 40)]))
+                    gh.lane_of()['headRefOid'] = 'b' * 40
+                    r = passing(gh, at=later(62))
+                    expect('sonnet a new head has its own exempt start',
+                           len(sonnet_starts_in(r)), 1)
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment,
+                                          said('Model choice for stronger-engineer: x ran.',
+                                               11, 30, number=3)],
+                                reviews=[reviewed_head(hour=11, minute=0)])
+                    node['headRefOid'] = 'a' * 40
+                    r = passing(Board(node))
+                    expect('sonnet a review answered by a model choice is not exempt',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, [bound]))
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment,
+                                          said('Model choice for code-review: x ran.',
+                                               11, 30, number=3)],
+                                reviews=[reviewed_head(hour=11, minute=0)])
+                    node['headRefOid'] = 'a' * 40
+                    r = passing(Board(node))
+                    expect('sonnet a review choice does not answer a review',
+                           len(sonnet_starts_in(r)), 1)
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment],
+                                reviews=[reviewed_head(
+                                    body='# Review of nifeos/r#3\n\n'
+                                         '**Verdict:** merge after the should-fix items\n')])
+                    node['headRefOid'] = 'a' * 40
+                    r = passing(Board(node))
+                    expect('sonnet a review that asks for changes still exempts the limit',
+                           len(sonnet_starts_in(r)), 1)
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment],
+                                reviews=[reviewed_head(head='b' * 40)])
+                    node['headRefOid'] = 'a' * 40
+                    r = passing(Board(node))
+                    expect('sonnet a review on another head is not exempt',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, [bound]))
+
+                with lanes():
+                    ten_starts()
+                    node = lane(comments=[stop_comment, again_comment,
+                                          said('Model choice for stronger-engineer: x ran.',
+                                               10, 30, number=3)])
+                    node['headRefOid'] = 'b' * 40
+                    r = passing(Board(node))
+                    expect('sonnet a takeover answers a plan review on a new head',
+                           (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                           (0, [bound]))
+
+                exhausted_urls = ('https://github.com/nifeos/r/pull/3#c4',
+                                  'https://github.com/nifeos/r/pull/3#c5')
+                exhausted_event = 'stop 2026-12-01T10:01:00Z'
+                exhausted_text = asks_mod.sonnet_text('stronger-rejected', exhausted_event,
+                                                      False, urls=exhausted_urls)
+                with lanes(seniors=False):
+                    gh = Board(lane(comments=exhausted()))
+                    r = passing(gh)
+                    expect('sonnet an exhausted lane asks calef',
+                           (gh.posts, sonnet_starts_in(r), sonnet_parts(r)),
+                           ([('comment', sonnet_pr, exhausted_text),
+                             ('label', sonnet_pr, 'needs-architect'),
+                             ('unlabel', sonnet_pr, 'architect-ruled')],
+                            [], ['asked 1 (nifeos/r#3 stronger-rejected)']))
+                    r = passing(gh, at=later(61))
+                    expect('sonnet an exhausted lane asks once',
+                           (len([one for one in gh.posts if one[0] == 'comment']),
+                            sonnet_starts_in(r)),
+                           (1, []))
+
+                with lanes(seniors=False):
+                    gh = Board(lane(comments=[*exhausted(),
+                                              said('Ask: how does this go on?', 10, 30,
+                                                   number=6)]))
+                    r = passing(gh)
+                    expect('sonnet an exhausted lane with the senior Ask does not ask again',
+                           (gh.posts, sonnet_starts_in(r)), ([], []))
+
+                with lanes():
+                    gh = Board(lane(comments=[*exhausted(),
+                                              said('Ruling: go on.', 11, 0, number=6)]))
+                    r = passing(gh)
+                    expect('sonnet a ruling after exhaustion starts the stronger engineer',
+                           (len(sonnet_starts_in(r)), gh.posts), (1, []))
+
+                with lanes(seniors=False):
+                    gh = Board(lane(comments=[*exhausted(),
+                                              said('Ruling: B (provisional)', 11, 0,
+                                                   number=6)]))
+                    r = passing(gh)
+                    expect('sonnet a provisional ruling does not end exhaustion',
+                           (len(sonnet_starts_in(r)),
+                            len([one for one in gh.posts if one[0] == 'comment'])),
+                           (0, 1))
+
+                with lanes(seniors=False):
+                    gh = Board(lane(comments=[*exhausted(),
+                                              said('Ruling: go on.', 11, 0, number=6),
+                                              said(stopped_line, 11, 10, number=7),
+                                              said(re_stopped_line, 11, 11, number=8)]))
+                    r = passing(gh)
+                    expect('sonnet rejections after a ruling exhaust the lane again',
+                           (len(sonnet_starts_in(r)),
+                            len([one for one in gh.posts if one[0] == 'comment'])),
+                           (0, 1))
+
+                with week_lanes():
+                    write_usage(week=1.0)
+                    with owner_config('[[models.capabilities.stronger-engineer]]\n'
+                                      'model = "claude-code/claude-sonnet-5.6"\n'
+                                      'non_public = false\n'):
+                        r = passing(Board(lane()))
+                    expect('sonnet ordinary fallback with a full week',
+                           (len(sonnet_starts_in(r)),
+                            [part for part in r.parts if part.startswith('claude-week-wait')]),
+                           (1, []))
+
+                with lanes():
+                    state = ended('e', minutes=30, worktree=tree)
+                    line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
+                    gh = Board(lane(comments=[line], owner=state['owner'],
+                                    reviews=[final_rejection(9, 0, 1),
+                                             final_rejection(9, 1, 2)]))
+                    r = passing(gh, returning())
+                    expect('sonnet release with final rejections by the App',
+                           (sonnet_starts_in(r), gh.body().split('\r\n')[0], sonnet_parts(r),
+                            entries()),
+                           ([], lane_line('none', now_minutes), [f'sonnet-released {sonnet_pr}'],
+                            {}))
+                    r = passing(gh, returning(), at=later(1))
+                    expect('sonnet start after release with final rejections by the App',
+                           sonnet_starts_in(r), [sonnet_argv()])
+
+                with lanes(seniors=False):
+                    senior_ran(worktree=os.path.join(checkouts_real, 'gone'))
+                    node = lane(comments=[], reviews=[
+                        final_rejection(10, 0, 1), final_rejection(10, 1, 2)])
+                    gh = Board(node)
+                    r = passing(gh)
+                    expect('sonnet worktree ask with final rejections by the App',
+                           (sonnet_starts_in(r), sonnet_parts(r),
+                            [one for one in gh.posts if one[0] == 'comment']),
+                           ([], [f'sonnet-held 1 ({sonnet_pr} no worktree)',
+                                 f'asked 1 ({sonnet_pr} worktree)'],
+                            [('comment', sonnet_pr,
+                              asks_mod.sonnet_text('worktree', 'stop 2026-12-01T10:01:00Z',
+                                                   False))]))
+
             def answered_board(answer):
                 class Odd(Board):
                     def sonnet_read(self, args):
@@ -18130,7 +18450,7 @@ def selftest(junior, module, chosen_part):
                            ([], [f'sonnet-elsewhere 1 ({sonnet_pr})']))
 
             def dry(gh, commands):
-                """The lines on Sonnet seniors of a dry run, its calls of the launcher, the git
+                """The lines on stronger engineers of a dry run, its calls of the launcher, the git
                 words and the writes."""
                 before = read('pass.json')
                 r = passing(gh, commands, dry=True)
@@ -18274,10 +18594,10 @@ def selftest(junior, module, chosen_part):
                     gh = Board(lane())
                     commands = Commands({('claude-probe',): probe_fails})
                     r = passing(gh, commands)
-                    expect('claude-login the sonnet step starts nothing while the hold stands',
+                    expect('claude-login the sonnet step starts the ordinary engineer while the hold stands',
                            (sonnet_starts_in(r),
                             'claude-rests 1 (Claude Code login is held)' in r.parts),
-                           ([], True))
+                           ([sonnet_argv()], True))
 
                 with scratch():
                     put_claude_login(minutes=5)
@@ -18604,7 +18924,7 @@ def selftest(junior, module, chosen_part):
                                              items={'nifeos/r#2': open_item}),
                     'words': idle_not_due(comments=waiting('WAITING the next part')),
                     'ask': idle_not_due(comments=[said('Ask: which?', 8, 10)]),
-                    'stop': idle_not_due(comments=[said(stopped_line, 8)]),
+                    'stop': idle_not_due(comments=rejections(8)),
                     'edited comment': idle_not_due(comments=edited_last(said('Pushed.', 8), an_app)),
                     'edited review': idle_not_due(reviews=edited_last(reviewed(hour=8), an_app)),
                     **{label: idle_not_due(labels=[label]) for label in (
@@ -19854,7 +20174,7 @@ def selftest(junior, module, chosen_part):
                                          4: {'priority': 'High'}})
                     gh = Board(lane(3, closes=[3]), lane(4, closes=[4]), world=world)
                     r = passing(gh)
-                    expect('pass Sonnet seniors go by level',
+                    expect('pass stronger engineers go by level',
                            [option(call, '--pull-request') for call in sonnet_starts_in(r)],
                            ['nifeos/r#4', 'nifeos/r#3'])
 
@@ -20847,7 +21167,7 @@ def selftest(junior, module, chosen_part):
                     **{label: asked(labels=[label]) for label in (
                         'needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')},
                     'ask': asked([waited(minute=0), said('Ask: which?', 11, 10)]),
-                    'stop': asked([waited(hour=10), said(stopped_line, 11)]),
+                    'stop': asked([waited(hour=10), *rejections(11)]),
                     'ready': asked(draft=False),
                     'fork': asked(fork=True),
                     'no worktree': asked(branch='lane/none'),
@@ -20868,7 +21188,7 @@ def selftest(junior, module, chosen_part):
                     swept_asks = len(asks_in(r)), len(idle_starts_in(r))
                 got = {
                     'label security': asked(labels=['security']),
-                    'older STOP': asked([said(stopped_line, 9), waited(hour=10)]),
+                    'older STOP': asked([*rejections(9), waited(hour=10)]),
                     'target with a stop': asked([waited(waiting_line_of + '.')]),
                     'untrusted review': asked([waited(hour=10)],
                                               reviews=[reviewed(author=stranger)]),
@@ -21068,7 +21388,7 @@ def selftest(junior, module, chosen_part):
                     want_argv = sonnet_argv()
                     gh = Board(lane(
                         labels=['needs-architect'],
-                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                        comments=[stop_comment, again_comment, said('Ask: which?', 10, 30),
                                   said('Ruling: go on.', 10, 40)],
                         timelineItems=[ruled_event_1050]))
                     r = passing(gh)
@@ -21077,11 +21397,11 @@ def selftest(junior, module, chosen_part):
                 with lanes():
                     gh = Board(lane(
                         labels=['needs-architect', 'needs-bench'],
-                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                        comments=[stop_comment, again_comment, said('Ask: which?', 10, 30),
                                   said('Ruling: go on.', 10, 40)],
                         timelineItems=[ruled_event_1050]))
                     blocked_run = passing(gh)
-                expect('a ruled labeler hold: the Sonnet senior starts',
+                expect('a ruled labeler hold: the stronger engineer starts',
                        (first_run, sonnet_starts_in(blocked_run)),
                        (([want_argv], may_not_arm('needs-architect')), []))
 
@@ -21089,7 +21409,7 @@ def selftest(junior, module, chosen_part):
                     senior_ran(worktree=os.path.join(checkouts_real, 'gone'))
                     gh = Board(lane(
                         labels=['needs-architect'],
-                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                        comments=[stop_comment, again_comment, said('Ask: which?', 10, 30),
                                   said('Ruling: go on.', 10, 40)],
                         timelineItems=[ruled_event_1050]))
                     r = passing(gh)
@@ -21171,7 +21491,7 @@ def selftest(junior, module, chosen_part):
                     'unknown owner': listed_of(owner=local_owner()),
                     'held body': listed_of(body='\nHeld on a ruling.\n'),
                     'edited': listed_of(comments=edited_last(said('Pushed.', 8), an_app)),
-                    'stop': listed_of(comments=[said(stopped_line, 8)], arrange=cap_sonnets),
+                    'stop': listed_of(comments=rejections(8), arrange=cap_sonnets),
                     'ask': listed_of(comments=[said('Ask: which?', 8, 10)]),
                     'review': listed_of(comments=early('WAITING plan-review on x')),
                     'landed': listed_of(comments=early('WAITING plan-review x'),
@@ -21222,7 +21542,7 @@ def selftest(junior, module, chosen_part):
                     'unknown owner': 'its owner line names a run that this host does not know',
                     'held body': 'it waits for a ruling; no issue records that step',
                     'edited': 'another account edited a comment',
-                    'stop': 'it waits for a Claude Sonnet senior',
+                    'stop': 'it waits for its stronger engineer',
                     'ask': 'an `Ask:` has no ruling',
                     'review': 'it waits for a review',
                     'landed': None,
@@ -21237,8 +21557,8 @@ def selftest(junior, module, chosen_part):
                     'four items': 'it waits for `nifeos/r#2`, `nifeos/s#4`, `nifeos/s#5` and 1 more',
                     'ended long ago': 'it waits for a senior that a pass starts',
                 }
-                times = {'ask': '08:10', 'review': '09:30', 'answered review': '09:00',
-                         'words': '09:30'}
+                times = {'stop': '08:01', 'ask': '08:10', 'review': '09:30',
+                         'answered review': '09:00', 'words': '09:30'}
                 expect('unstarted rows', got, {
                     name: ([] if reason is None else
                            [row_of(reason, at=times.get(name, '08:00'))])
@@ -21847,7 +22167,7 @@ def selftest(junior, module, chosen_part):
                     items={'nifeos/r#2': open_item})
                 stop_wait = functools.partial(
                     listed_of, edited=two_hours,
-                    comments=[said(stopped_line, 9, 0), said('WAITING nifeos/r#2', 10, 0)],
+                    comments=[*rejections(9, 0), said('WAITING nifeos/r#2', 10, 0)],
                     items={'nifeos/r#2': open_item})
                 got = {
                     'opus': listed_of(stated='Security: yes', edited=two_hours,
@@ -21908,7 +22228,7 @@ def selftest(junior, module, chosen_part):
 
                 expect('standing a ruling',
                        listed_of(edited='2026-12-01T09:00:00Z',
-                                 comments=[said(stopped_line, 8, 0),
+                                 comments=[*rejections(8, 0),
                                            said('WAITING a ruling on nifeos/r#2', 9, 0)],
                                  item_comments={'nifeos/r#2': []}),
                        [row_of('it waits for a ruling on `nifeos/r#2`', at='09:00')])
@@ -21970,7 +22290,7 @@ def selftest(junior, module, chosen_part):
                 expect('standing ruling wait: body ruling on a sonnet lane',
                        listed_of(edited='2026-12-01T09:00:00Z',
                                  body='\nBlocked on: ruling on nifeos/r#2\n',
-                                 comments=[said(stopped_line, 8, 0),
+                                 comments=[*rejections(8, 0),
                                            said('WAITING ruling on nifeos/r#2', 9, 0)],
                                  item_comments={'nifeos/r#2': [ruling]},
                                  item_edits={'C_1': unedited}),
@@ -21983,10 +22303,10 @@ def selftest(junior, module, chosen_part):
                 # -- standing claude --
                 plan_2h = said('WAITING plan-review x', 8, 30, number=2)
                 review_2h = reviewed(hour=10)
-            stop_2h = said(stopped_line, 10, 0)
+            stop_2h = rejections(10, 0)
 
             def sonnet_lane(**fields):
-                fields.setdefault('comments', [stop_2h])
+                fields.setdefault('comments', stop_2h)
                 return idle_lane_of(**fields)
 
             def claude_rows(nodes, claude_seniors, arrange=lambda: None, commands=None,
@@ -22043,14 +22363,14 @@ def selftest(junior, module, chosen_part):
                 expect('standing claude', got, {
                     'sonnet elsewhere': [row_of(
                         'this host has no run of it and no worktree on its branch, so no pass can '
-                    'start its Claude senior', at='10:00')],
+                    'start its Claude senior', at='10:01')],
                     'sonnet held': [row_of('a pass holds its Claude senior; `pass.log` says why',
-                                           at='10:00')],
+                                           at='10:01')],
                     'sonnet failed': [row_of('the launcher refused its Claude senior; `pass.log` says '
-                                         'why', at='10:00')],
+                                         'why', at='10:01')],
                     'sonnet rests': [row_of('a pass tried its Claude senior in the last hour and the '
-                                        'lane did not move', at='10:00')],
-                    'sonnet none': [row_of('it waits for a Claude Sonnet senior', at='10:00',
+                                        'lane did not move', at='10:01')],
+                    'sonnet none': [row_of('it waits for its stronger engineer', at='10:01',
                                            task=False)],
                 })
 
@@ -22123,7 +22443,7 @@ def selftest(junior, module, chosen_part):
                         idle_lane_of(number=3, labels=['held-by-lane'], edited=two_hours),
                         idle_lane_of(number=4, stated='Security: yes', edited=two_hours,
                                      comments=[plan_2h], reviews=[review_2h]),
-                        idle_lane_of(number=5, edited=two_hours, comments=[stop_2h]))
+                        idle_lane_of(number=5, edited=two_hours, comments=stop_2h))
                     passing(gh)
                     words = [arg for call in (*gh.calls, *gh.reads, *gh.searches) for arg in call]
                     trust = sorted(call[2] for call in gh.reads
@@ -22344,7 +22664,7 @@ def selftest(junior, module, chosen_part):
                     'parked': deadline_row(deadline_lane(opened=opened_25, labels=['parked'])),
                     'ask waits': deadline_row(deadline_lane(
                         opened=opened_25, draft=True,
-                        comments=[said(stopped_line, 9, 0), said('Ask: which?', 10, 0)])),
+                        comments=[*rejections(9, 0), said('Ask: which?', 10, 0)])),
                 }
                 expect('deadline not native', got, {
                     'ask without fails': ('it is ready and nobody armed it', True,
@@ -22827,7 +23147,7 @@ def selftest(junior, module, chosen_part):
                                                  memory().get('decisions'))
                 with lanes():
                     r = passing(Board(deadline_lane(opened=opened_25, draft=True,
-                                                    comments=[stop_comment])))
+                                                    comments=[stop_comment, again_comment])))
                     data = deadline_data()
                     row = data['pull_requests'][0] if data and data['pull_requests'] else None
                     got['draft STOP'] = (decision_starts_in(r), memory().get('decisions'),
@@ -22853,7 +23173,7 @@ def selftest(junior, module, chosen_part):
                     'untrusted author': ([], None),
                     'other host': ([], None),
                     'review on the list': ([], None),
-                    'draft STOP': ([], None, 'a Claude Sonnet senior'),
+                    'draft STOP': ([], None, 'the stronger engineer'),
                     'edited comment': ([], None),
                     'live run': ([], None),
                     'other fleet': ([], None),
@@ -23030,13 +23350,13 @@ def selftest(junior, module, chosen_part):
                         if where == 'WAITING':
                             steps_got[f'{name} claude'] = listed_of(
                                 edited=two_hours, arrange=cap_sonnets,
-                                comments=[said(stopped_line, 9, 0),
+                                comments=[*rejections(9, 0),
                                           said(f'WAITING {phrase}', 10, 0)])
                         else:
                             steps_got[f'{name} claude'] = listed_of(
                                 edited=two_hours, arrange=cap_sonnets,
                                 body=f'\nHeld on {phrase}\n',
-                                comments=[said(stopped_line, 9, 0)])
+                                comments=rejections(9, 0))
                         for kind in ('draft', 'ready', 'claude'):
                             steps_want[f'{name} {kind}'] = [row_of(step_line, at='10:00')]
                 expect('standing steps: each fixed word on a WAITING line and a body line',
@@ -23060,12 +23380,12 @@ def selftest(junior, module, chosen_part):
                         steps_got['claude line'] = listed_of(
                             edited=two_hours, arrange=cap_sonnets, items=steps_items,
                             reads=steps_reads,
-                            comments=[said(stopped_line, 9, 0), said(steps_item_line, 10, 0)])
+                            comments=[*rejections(9, 0), said(steps_item_line, 10, 0)])
                     else:
                         steps_got['claude body'] = listed_of(
                             edited=two_hours, arrange=cap_sonnets, items=steps_items,
                             reads=steps_reads, body=steps_item_body,
-                            comments=[said(stopped_line, 9, 0)])
+                            comments=rejections(9, 0))
                 expect('standing steps: an item beside a step names the step',
                        (steps_got, steps_reads),
                        (dict.fromkeys(steps_got, [row_of(steps_reason, at='10:00')]), []))
@@ -23075,7 +23395,7 @@ def selftest(junior, module, chosen_part):
                     'draft': listed_of(False, other_senior, edited=two_hours),
                     'ready': listed_of(draft=False, edited=two_hours, auto_merge=steps_auto),
                     'claude': listed_of(edited=two_hours, arrange=cap_sonnets,
-                                        comments=[said(stopped_line, 9, 0)]),
+                                        comments=rejections(9, 0)),
                 }
                 steps_marked = {
                     'draft': listed_of(False, other_senior, edited=two_hours,
@@ -23083,7 +23403,7 @@ def selftest(junior, module, chosen_part):
                     'ready': listed_of(draft=False, edited=two_hours, auto_merge=steps_auto,
                                        comments=steps_stranger),
                     'claude': listed_of(edited=two_hours, arrange=cap_sonnets,
-                                        comments=[said(stopped_line, 9, 0), *steps_stranger]),
+                                        comments=[*rejections(9, 0), *steps_stranger]),
                 }
                 steps_untrusted = listed_of(author=stranger, edited=over,
                                             body='\nHeld on a soak\n')
@@ -23152,7 +23472,7 @@ def selftest(junior, module, chosen_part):
                             auto_merge=steps_auto, body=f'\nHeld on {word}\n'),
                         idle_lane_of(
                             number=5, edited=two_hours,
-                            comments=[said(stopped_line, 9, 0),
+                            comments=[*rejections(9, 0),
                                       said(f'WAITING {word}', 10, 0)]))
                     passing(gh)
                     return gh
@@ -23193,7 +23513,7 @@ def selftest(junior, module, chosen_part):
                 steps_claude_order = listed_of(
                     edited=two_hours, arrange=cap_sonnets,
                     body='\nHeld on a soak\n',
-                    comments=[said(stopped_line, 9, 0),
+                    comments=[*rejections(9, 0),
                               said('WAITING the next part', 10, 0)])
                 expect('standing steps: order and guards',
                        (steps_order, steps_wait_item, steps_claude_order),
@@ -23990,7 +24310,7 @@ def selftest(junior, module, chosen_part):
                 got = []
                 for item in (merged(), open_item):
                     with lanes():
-                        gh = Board(lane(comments=[stop_comment,
+                        gh = Board(lane(comments=[stop_comment, again_comment,
                                                   said('WAITING nifeos/r#2', 10, 30)]))
                         gh.items['nifeos/r#2'] = item
                         r = passing(gh)
@@ -24006,7 +24326,7 @@ def selftest(junior, module, chosen_part):
                 got = []
                 for blocked in (None, merged()):
                     with lanes():
-                        one = lane(comments=[stop_comment,
+                        one = lane(comments=[stop_comment, again_comment,
                                              said('WAITING ruling on nifeos/r#2', 10, 30)])
                         if blocked is not None:
                             one['body'] += '\nBlocked-by: nifeos/s#4\n'
@@ -24045,7 +24365,7 @@ def selftest(junior, module, chosen_part):
                 security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
                 answers, reads = [], []
                 for one in (waits(line),
-                            lane(comments=[stop_comment, said(f'WAITING {line}', 10, 30)])):
+                            lane(comments=[stop_comment, again_comment, said(f'WAITING {line}', 10, 30)])):
                     one['state'] = 'OPEN'
                     for key in ('labels', 'files', 'closingIssuesReferences'):
                         found = one.get(key, {'nodes': []})['nodes']
@@ -24078,7 +24398,7 @@ def selftest(junior, module, chosen_part):
                         else:
                             answers.append(proof.refusal(
                                 node, sonnet_pr, sweep, sweep.wait_author_trusted,
-                                lambda session: 'unknown'))
+                                lambda session: 'unknown', sweep.review_author_trusted))
                     except junior.Failure as err:
                         answers.append(str(err))
                 return (*answers, reads)
@@ -24093,9 +24413,10 @@ def selftest(junior, module, chosen_part):
                 sparse = types.SimpleNamespace(
                     parse_owner=sweep.parse_owner, timed_events=sweep.timed_events,
                     waiting_state=sweep.waiting_state, edited_comment=sweep.edited_comment)
-                node = lane(comments=[stop_comment, said(f'WAITING {line}', 10, 30)])
-                return proof.stop_refusal(node, sparse, lambda author: author == member,
-                                          lambda session: 'unknown')
+                node = lane(comments=[stop_comment, again_comment, said(f'WAITING {line}', 10, 30)])
+                return proof.stronger_refusal(
+                    node, sparse, lambda author: author == member,
+                    lambda session: 'unknown', lambda author: author == member)
 
             def item_ruling_of(comments, edits=None, trusted=None):
                 """`item_ruling` over a stand-in `run` for JSON `comments` and `edits`, or its
@@ -24245,12 +24566,12 @@ def selftest(junior, module, chosen_part):
                         refusal_of(2, 10, summary='\n')],
                        [(0, 1, rests, []), (0, 1, rests, []),
                         (0, 1, ['claude-rests 1 (no reason given)'], [])])
-            # -- the asks about a Sonnet senior --
+            # -- the asks about a stronger engineer --
 
             asks = junior.load_beside('orchestrator_asks', os.path.join(
                 os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
             if chosen_part == 'asks':
-                stop_event = 'stop 2026-12-01T10:00:00Z'
+                stop_event = 'stop 2026-12-01T10:01:00Z'
                 review_url = 'https://github.com/nifeos/r/pull/3#r9'
                 gone = os.path.join(checkouts_real, 'gone')
             security_reasons = {
@@ -24295,48 +24616,57 @@ def selftest(junior, module, chosen_part):
                             labels=labels, reviews=reviews))
 
             if chosen_part == 'asks':
-                worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
+                worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its stronger engineer?
 
 Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
-Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
+Background: the lane is due for its stronger engineer, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the host that runs the pass has no worktree of the lane.
 
-Event: `stop 2026-12-01T10:00:00Z`.
+Event: `stop 2026-12-01T10:01:00Z`.
 
 Options:
-- A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
+- A. Clear the cause, then post the ruling, and a pass starts the stronger engineer. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
 - B. A person takes the lane over, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
 - C. Close the pull request. Cost to reverse: reopening it.
 
 Recommendation: A, because the work so far stays and only this cause holds it.
 """
-                file_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
+                file_text = """Ask: how does this lane go on, since an unattended pass cannot start its stronger engineer?
 
 Fails the two-way test: security and trust; only a person starts the senior of a security lane.
 
 Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
-Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
+Background: the lane is due for its stronger engineer, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the lane changes a file that the security test lists.
 
-Event: `stop 2026-12-01T10:00:00Z`.
+Event: `stop 2026-12-01T10:01:00Z`.
 
 Options:
-- A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
+- A. Clear the cause, then post the ruling, and a pass starts the stronger engineer. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
 - B. A person takes the lane over, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
 - C. Close the pull request. Cost to reverse: reopening it.
 
-Recommendation: B, because the Sonnet senior may not have a security lane.
+Recommendation: B, because only a person starts the senior of a private report.
 """
                 got, want = {}, {}
                 for key in asks.CAUSES:
                     with lanes(seniors=key != 'worktree'):
                         if key == 'worktree':
                             senior_ran(worktree=gone)
-                        gh = Board(lane())
+                        if key == 'stronger-rejected':
+                            gh = Board(lane(comments=[
+                                said(stopped_line, 9, 0, number=1),
+                                said(re_stopped_line, 9, 1, number=2),
+                                said('Model choice for stronger-engineer: x ran.', 9, 2,
+                                     number=3),
+                                said(stopped_line, 10, 0, number=4),
+                                said(re_stopped_line, 10, 1, number=5)]))
+                        else:
+                            gh = Board(lane())
                         commands = [Commands()]
                         if key in refusals:
                             commands = [refused_for(key)]
@@ -24353,8 +24683,12 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         named = any('needs-architect' in str(part)
                                     for call in (*gh.posts, *gh.calls) for part in call)
                         got[key] = (gh.posts, sonnet_parts(results[-1])[-1], named, gh.unexpected)
-                        want[key] = (both(asks.sonnet_text(key, stop_event, False)),
-                                     f'asked 1 ({sonnet_pr} {key})', key in asks.SECURITY, [])
+                        urls = (('https://github.com/nifeos/r/pull/3#c4',
+                                 'https://github.com/nifeos/r/pull/3#c5')
+                                if key == 'stronger-rejected' else ())
+                        want[key] = (both(asks.sonnet_text(key, stop_event, False, urls=urls)),
+                                     f'asked 1 ({sonnet_pr} {key})',
+                                     key in asks.SECURITY or key == 'stronger-rejected', [])
                 expect('ask each cause', got, want)
                 expect('ask whole text', (got['worktree'][0][0][2], got['security-file'][0][0][2]),
                        (worktree_text, file_text))
@@ -24398,7 +24732,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        ([asks.cause_of(one) for one in found],
                         [asks.cause_of('sonnet senior refused: ' + one) for one in found],
                         [asks.cause_of('opus senior refused: ' + one) for one in found],
-                        [asks.cause_of('senior-fallback senior refused: ' + one)
+                        [asks.cause_of('stronger-engineer senior refused: ' + one)
                          for one in found]),
                        (want, want, want, want))
 
@@ -24513,7 +24847,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 with lanes(seniors=False):
                     senior_ran(worktree=gone)
                     copied = said(worktree_text, 11, author=stranger)
-                    gh = Board(lane(comments=[stop_comment, copied]))
+                    gh = Board(lane(comments=[stop_comment, again_comment, copied]))
                     passing(gh)
                     expect('ask of a stranger does not count',
                            (gh.posts == both(worktree_text), gh.unexpected), (True, []))
@@ -24900,7 +25234,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 for case, change, bound_of, parts in (
                         ('owner', lambda gh: gh.put(lane(owner='claude-code@h/y')), None, []),
                         ('ready', lambda gh: gh.put(lane(draft=False)), None, []),
-                        ('ask', lambda gh: gh.put(lane(comments=[stop_comment, posted_ask])), None,
+                        ('ask', lambda gh: gh.put(lane(comments=[stop_comment, again_comment, posted_ask])), None,
                          []),
                         ('read', read_fails, None, [f'ask-failed 1 ({sonnet_pr} gh: no)'])):
                     with lanes(seniors=False, claude_seniors=bound_of):
@@ -24985,7 +25319,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 with lanes(seniors=False):
                     senior_ran(worktree=gone)
                     ran('e', ended='x y')
-                    gh = Board(lane(comments=[stop_comment, said(
+                    gh = Board(lane(comments=[stop_comment, again_comment, said(
                         f'WAITING junior-start {sid("e")} on {sonnet_pr}', 10, 30)]))
                     r = passing(gh)
                     expect('ask with an event that is not published',
@@ -24995,7 +25329,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 with lanes(seniors=False):
                     senior_ran(worktree=gone)
                     ran('e', status='running', ended=None, summary=None, exit=None)
-                    gh = Board(lane(comments=[stop_comment, said(
+                    gh = Board(lane(comments=[stop_comment, again_comment, said(
                         f'WAITING junior-start {sid("e")} on {sonnet_pr}', 10, 30)]))
                     for minutes in (0, 61, 122):
                         passing(gh, at=later(minutes))
@@ -25386,11 +25720,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (asks.NAMES['sonnet'], asks.NAMES['opus'],
                         asks.cause_text('sonnet', 'runs'), asks.cause_text('opus', 'runs'),
                         asks.SONNET_ASK, asks.OPUS_ASK),
-                       ('Sonnet', 'Opus',
-                        'two Sonnet seniors ended without moving the lane',
-                        'two Opus seniors ended without moving the lane',
+                       ('stronger engineer', 'Opus',
+                        'two stronger engineer runs ended without moving the lane',
+                        'two Opus runs ended without moving the lane',
                         'Ask: how does this lane go on, since an unattended pass cannot start its '
-                    'Claude Sonnet senior?',
+                    'stronger engineer?',
                         'Ask: how does this lane go on, since an unattended pass cannot start its '
                     'Claude Opus senior?'))
 
@@ -28554,7 +28888,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         'owner line': {'owner': local_owner()},
                         'needs-bench': {'labels': [*base.get('labels', []), 'needs-bench']},
                         'waiting': {'comments': waiting('WAITING plan-review x')},
-                        'stop': {'comments': [stop_comment]},
+                        'stop': {'comments': [stop_comment, again_comment]},
                         'ask': {'comments': [said('Ask: which?', 8, 10)]},
                         'edited comment': {'comments': edited_last(said('Pushed.', 8), an_app)},
                         'body hold': {'body': '\nHeld on a ruling.\n'},
@@ -28588,7 +28922,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 with lanes(claude_seniors=1):
                     gh = Board(lane(labels=['security']))
                     r = passing(gh)
-                    expect('security: a STOP starts the Sonnet senior',
+                    expect('security: two rejections start the stronger engineer',
                            (sonnet_starts_in(r), sonnet_parts(r)),
                            ([sonnet_argv()], [f'sonnet {seat_session} {sonnet_pr}']))
 
@@ -29703,7 +30037,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         names.ledger_agents = lost
                         return names
 
-                    gh = Board(lane(comments=[stop_comment]))
+                    gh = Board(lane(comments=[stop_comment, again_comment]))
                     Round.passing_names = names_lost
                     try:
                         r = passing(gh)
