@@ -14746,6 +14746,37 @@ def selftest_sonnet_senior_3(expect):
         expect('sonnet 8e merge as is head rules', heads,
                ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40, None, None, None])
 
+        # 8f: a limit check whose proof read fails still refuses with the limit
+        started(10, pull_request='o/r#16')
+        open(os.path.join(f.tmp, 'gh-fails'), 'w').close()
+        failed_read = f.proof(f.pull(), 'o/r#16')
+        f.forget('gh-fails')
+        expect('sonnet 8f a limit with an unreadable proof names the limit',
+               failed_read, limited('o/r#16'))
+
+        # 8g: a marker that cannot be written refuses the start
+        blocked_head = 'e' * 40
+        blocked_pull = f.pull(
+            headRefOid=blocked_head,
+            reviews=[dict(review, commit={'oid': blocked_head},
+                          body='# Review of o/r#17\n\n**Verdict:** merge as is\n')])
+        started(10, pull_request='o/r#17')
+        os.makedirs(merge_as_is_mark('o/r#17', blocked_head))
+        expect('sonnet 8g a marker that cannot be written refuses the start',
+               f.proof(blocked_pull, 'o/r#17'), limited('o/r#17'))
+
+        # 8h: no session states directory
+        old_cache = os.environ.get('XDG_CACHE_HOME')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(f.tmp, 'no-cache')
+        try:
+            absent = senior_starts_window('o/r#18', 24, CLAUDE_SONNET)
+        finally:
+            if old_cache is None:
+                os.environ.pop('XDG_CACHE_HOME', None)
+            else:
+                os.environ['XDG_CACHE_HOME'] = old_cache
+        expect('sonnet 8h no session states directory', absent, (0, None))
+
         # 9: a queued entry whose STOP is superseded
         f.put(9, f.pull())
         f.put(10, f.pull())
