@@ -63,6 +63,7 @@ Failure = config.Failure
 
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 ITEM = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
+NUMBER = re.compile(r'[1-9][0-9]*')
 USAGE = ('usage: read.py item <owner>/<repo>#<N> | '
          'target <owner>/<repo> | --selftest')
 FULL = 'application/vnd.github.full+json'
