@@ -19,10 +19,10 @@ cannot be read or the two replacements that make the run's copy do not fit it.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
 `$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `triage.md`, `report.txt`,
-`policy.toml`, `repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
-and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and `REPO_OWNER_CONFIG`
-set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS`, `OPENCODE_DB` or
-`OPENCODE_CONFIG`.
+`policy.toml`, `repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and
+`REPO_OWNER_CONFIG` set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS`,
+`OPENCODE_DB` or `OPENCODE_CONFIG`.
 So the canary has its own agent ledger, owner records, gate, queue, slots, sessions and logs: what
 it counts is all its own, and closing its gate stops no run of the fleet. The host's policy file is
 not read. `following stable` is off there, so the checkout the canary was started from is the commit
@@ -107,8 +107,8 @@ BUGS.
 - That the sessions use only the checkout under test is an instruction in their briefs and is not
   enforced.
 - `record` reads only the newest run, so a later run hides an earlier one.
-- The canary starts one issue, the first in the order of work, and leaves the other open issues
-  alone.
+- The canary starts one issue, the oldest that its labels do not skip (one labeled `main-red`
+  first), does not read Priority, and leaves the other open issues alone.
 - A review that ended without posting is not run again; the run then ends as
   `no pull request merged`.
 - A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
@@ -121,8 +121,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcomma
 `repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
 `script/canary-seed.md`, `return-<n>.md` and `body.md` are provisional, minted 2026-12-23 (UTC) by
 lane/504-canary-chain. `record` is provisional, minted 2026-12-23 (UTC) by
-lane/446-canary-evidence. `issue_and_watch`, `TIMEOUT_GRACE` and `triage.md` are provisional, minted
-2027-01-02 (UTC) by lane/1210-seats-go.
+lane/446-canary-evidence. `issue_and_watch`, `TIMEOUT_GRACE_SECONDS` and `triage.md` are
+provisional, minted 2027-01-02 (UTC) by lane/1210-seats-go.
 """
 
 import contextlib
@@ -170,7 +170,7 @@ TICK = 5.0
 UNREADABLE_SECONDS = 60.0
 STOP_SECONDS = 270.0
 START_SECONDS = 120.0
-TIMEOUT_GRACE = 60
+TIMEOUT_GRACE_SECONDS = 60
 TRIES = 3
 GH_SECONDS = 60
 GUARD = 'canary: only a person runs the canary; this is a session the launcher started'
@@ -822,7 +822,7 @@ class Canary:
         write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n', self.rules())))
         return self.start(['start', worktree, brief, '--agent', 'senior-engineer', '--parent',
                            parent, '--detach', '--pull-request', pull_request, '--timeout',
-                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
+                           str(self.limits['seconds'] + TIMEOUT_GRACE_SECONDS)])
 
     def open_issues(self):
         """`[(issue, ready)]` of the open issues of the repository that the labels keep, or None
@@ -852,8 +852,8 @@ class Canary:
         return kept
 
     def choose_seed(self):
-        """`(number, ready)` of the seed issue, the first kept issue in the order of work, or None
-        with `self.reason` set."""
+        """`(number, ready)` of the seed issue, the oldest that its labels do not skip (one labeled
+        `main-red` first), or None with `self.reason` set."""
         issues = self.open_issues()
         if issues is None:
             return None
@@ -876,7 +876,7 @@ class Canary:
                    + '\n' + self.rules())
         return self.start(['start', ROOT, brief, '--agent', 'senior-engineer', '--parent', 'none',
                            '--detach', '--issue', f'{self.repository}#{number}', '--timeout',
-                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
+                           str(self.limits['seconds'] + TIMEOUT_GRACE_SECONDS)])
 
     def start_issue(self):
         """Start the one session for the seed issue: the triager when it is not ready, else the
@@ -893,7 +893,7 @@ class Canary:
             revisit='none') + '\n' + self.rules())
         return self.start(['start', ROOT, brief, '--agent', 'issue-triager', '--repository',
                            self.repository, '--parent', 'none', '--detach', '--timeout',
-                           str(self.limits['seconds'] + TIMEOUT_GRACE)])
+                           str(self.limits['seconds'] + TIMEOUT_GRACE_SECONDS)])
 
     # ---- GitHub ----------------------------------------------------------------------------
 
@@ -1331,9 +1331,12 @@ class Rig:
             return json.load(f)
 
     def set_issues(self, items, **extra):
-        """Set the open issues of `o/r` in the stand-in GitHub's state."""
+        """Set the open issues of `o/r` in the stand-in GitHub's state, and any extra switches
+        for this case alone."""
         state = self.github_state()
         state['repositories']['o/r']['items'] = items
+        for name in ('fail_issue_list', 'issue_list_raw'):
+            state.pop(name, None)
         state.update(extra)
         self.write_github(state)
 
@@ -1429,10 +1432,13 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
 ''')
 
     def stepping(self, canary, steps):
-        """Set the environment of each start of `canary` from `steps`, one per start."""
+        """Set the environment of each start of `canary` from `steps`, one per start, and keep
+        each start's arguments in `canary.start_arguments`."""
         start = canary.start
+        canary.start_arguments = []
 
         def wrapped(arguments, new=True):
+            canary.start_arguments.append(list(arguments))
             step = steps.pop(0) if steps else {}
             for name in ('FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_ZOMBIE'):
                 canary.env.pop(name, None)
@@ -2343,6 +2349,11 @@ def run_of(canary):
     return code, out.split('\n'), canary.sessions()
 
 
+def start_timeout(arguments):
+    """The value of `--timeout` in a start's arguments, or None."""
+    return arguments[arguments.index('--timeout') + 1] if '--timeout' in arguments else None
+
+
 def chain_case(rig, expect, number, label, kind, reason, started, count=None, then=None,
                **keywords):
     """Run one chain in a rig of its own; `then(canary)` changes its files before the host's part
@@ -2383,6 +2394,8 @@ def check_chain(rig, expect):
             len(canary.launched)), (0, 'canary ended', True, 3, 3))
     if len(canary.launched) != 3:
         return
+    expect(25, 'the returning senior timeout', start_timeout(canary.start_arguments[2]),
+           str(canary.limits['seconds'] + TIMEOUT_GRACE_SECONDS))
     before, after = rig.read('body'), rig.read('edited')
     owner = junior.OWNER_LINE.search(before)[1]
     since = r'`[^`]*` since [0-9T:-]+Z'
@@ -2632,6 +2645,15 @@ def check_issue(rig, expect):
     expect(30, 'an untriaged seed that the triager labels',
            (code, lines[0], len(canary.launched), roles(canary)),
            (0, 'canary ended', 2, ['issue-triager', 'senior-engineer']))
+    expect(30, 'the triager brief',
+           rig.read(os.path.join(canary.folder, 'triage.md')),
+           triage().TRIAGE_BRIEF.format(
+               repository='o/r', references='o/r#2', revisit='none')
+           + '\n' + canary.rules())
+    timeout = str(canary.limits['seconds'] + TIMEOUT_GRACE_SECONDS)
+    expect(30, 'the triager and engineer timeouts',
+           [start_timeout(arguments) for arguments in canary.start_arguments],
+           [timeout, timeout])
 
     rig.set_issues([issue(2, [])])
     canary, code, lines = run([{'FAKE_OPENCODE_RUN': insert,
@@ -2665,6 +2687,31 @@ def check_issue(rig, expect):
     canary, code, lines = run([])
     expect(30, 'an issue list that cannot be read', (code, lines[0], len(canary.launched)),
            (1, 'canary failed: cannot read the issues of o/r', 0))
+
+    rig.set_issues([issue(2, ['triaged'])], issue_list_raw='{}')
+    canary, code, lines = run([])
+    expect(30, 'an issue list that is not a list', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: cannot read the issues of o/r', 0))
+
+    rig.set_issues([issue(2, ['triaged'])], issue_list_raw='[1]')
+    canary, code, lines = run([])
+    expect(30, 'a malformed issue list', (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: cannot read the issues of o/r', 0))
+
+    fail_list = rig.write('fail_issue_list.py', f'''import json
+path = {rig.github_file!r}
+with open(path, encoding='utf-8') as f:
+    state = json.load(f)
+state['fail_issue_list'] = True
+with open(path, 'w', encoding='utf-8') as f:
+    json.dump(state, f)
+''')
+    rig.set_issues([issue(2, [])])
+    canary, code, lines = run([
+        {'FAKE_OPENCODE_RUN': f'{insert}; "{sys.executable}" -I "{fail_list}"'}])
+    expect(30, 'an issue list that cannot be read after the triager ended',
+           (code, lines[0], len(canary.launched)),
+           (1, 'canary failed: cannot read the issues of o/r', 1))
 
 
 def selftest():
@@ -2734,6 +2781,9 @@ if args[:2] == ['issue', 'list'] and option('-R') == 'o/r' and (
         sys.exit(1)
     if state.get('fail_issue_list'):
         sys.exit(1)
+    if 'issue_list_raw' in state:
+        print(state['issue_list_raw'])
+        sys.exit(0)
     repo = state['repositories']['o/r']
     print(json.dumps([{{'number': one['number'],
                         'labels': [{{'name': label}} for label in one['labels']],
