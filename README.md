@@ -1834,9 +1834,16 @@ prints the issue states from `issue-states.json`: `issue states working <n> free
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
-an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
-records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once
+a UTC day, after the GitHub floor check and before the slot limits, records its findings in
+`findings.json` in the pass folder, and notes `findings <n>` on its line when it found any. For
+each pair of repository and finding kind that has a finding not handed to that repository, the
+pass files at most one issue there, titled and bodied with only the finding's kind and repository,
+sets its Priority `medium`, and marks the finding handed to that repository; it notes
+`findings-filed <n>` when it filed any. A failed write counts `finding-failed <kind> <repository>`
+and leaves the finding unhanded for the next pass, and a failed Priority write counts
+`finding-unprioritized <repository>#<number>`. A repository is not seated for a finding of this
+check. A pass that passes the GitHub floor reads the open issues, the open pull-request
 board, the comments of person-hold issues and of assigned issues with no live lane or open pull
 request, and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
@@ -2008,13 +2015,15 @@ measured pass with 35 such items and two pending rulings. The dependency migrati
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
 read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
-one measured dry run with 3 over holds, plus one label edit per released hold in a real run. Once
-a UTC day, when due, a pass also runs
-`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
-costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
-lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
-exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
-and 1 issue comment. A pass with a free slot also reads
+one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
+finding job makes one GraphQL read of a repository's open issues for each unhanded pair of
+repository and kind, and filing one issue costs 4 requests: 1 issue create, 1 GraphQL read of the
+native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once a UTC day, when due,
+a pass also runs `script/app_installations report`, about 190 JWT requests and five `gh` reads. A
+red repository costs one more REST request for its open `main-red` issues, plus 2 requests for the
+trusted author lists in the pass, and filing one costs 5 requests: 1 label create (passed over when
+the label exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation
+to set it and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
