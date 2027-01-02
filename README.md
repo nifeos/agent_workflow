@@ -260,24 +260,30 @@ of `ROLES` (`repo-owner`, `issue-triager`, `senior-engineer`, `lane`, `pull-requ
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
 `security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
 ordered list of entries, each with
-`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
-and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
-entry that can answer: it may see the work, its runs are not used up, its provider takes calls
-(`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and `claude-code/`
-while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
-uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
-posts the model choice on the pull request; when no entry can answer the review waits, and
-`script/orchestrator status` prints `review wait <pull request> <waiting or week reason>` with its
-reason.
-`script/opencode_junior` chooses a start's, continue's, queued start's and drain's model from
+`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only),
+`runs` (default 1) and `effort` (one of `low`, `medium`, `high`, `xhigh` and `max`; absent means
+the model's default effort). `script/model_capabilities` reads the ordered list and chooses the
+first entry that can answer: it may see the work, its runs are not used up, its provider takes
+calls (`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and
+`claude-code/` while `claude-usage.json` under two hours old says rejected or a full week), and a
+low-risk review uses the low-risk snapshot. `script/review_wait` asks it for a review's capability,
+model and effort and posts the model choice on the pull request; when no entry can answer the
+review waits, and `script/orchestrator status` prints `review wait <pull request> <waiting or week
+reason>` with its reason.
+`script/opencode_junior` chooses a start's, continue's, queued start's and drain's model and
+effort from
 `[models.capabilities]` too: it asks the role's own capability, or `senior-fallback` on a pull
 request with a trusted STOP, takes the first entry that can answer, posts the model choice on the
 pull request, and writes a waiting mark whose reason `script/orchestrator status` prints as
 `start wait <target> <waiting>`. A reviewer starts only on a model listed for its review
 capability. The Sonnet pass asks the settings for `senior-fallback`, and the Opus issue pass starts
 the ordinary engineer with no `--model` so the launcher chooses its role's capability (#967). The
-defaults keep every role's model and the review models named below. The launcher asks the
-settings; effort and panels are later parts of #876.
+five effort levels are what the settings accept, and an opencode model runs only at the levels
+opencode lists for it: a start at another level is refused by opencode and uses up the entry. An
+opencode model runs with `#<effort>` in its `--model`, and Claude Code runs with `--effort
+<effort>`. The launcher records the effort in its session state and reads it back on a continue.
+The defaults keep every role's model, name no effort, and keep the review models named below. An
+entry names one model at one effort and is not a panel.
 
 ### The Claude week limit
 
