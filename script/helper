@@ -165,7 +165,8 @@ body. An ended record whose head differs (for `plan`, whose body differs) is mar
 and does not answer: a new review starts. A running record that differs answers, and the call then
 prints on standard error `helper: this review began at <head>, before the last change`; its answer
 is `{"id": <id>, "began": <head>}`. When no record answers, the server writes the brief `<id>.md`
-(`plan` or `final`, a space, the pull request's URL and a newline), writes the record, and starts
+(`plan` or `final`, a space, the pull request's URL and a newline; `plan post` or `final post`
+when the repository is `calef/agent-workflow-canary`), writes the record, and starts
 
     script/review_wait run <pr> -- start <worktree> <brief> --agent pull-request-reviewer
         --parent <agent> --slot <session> --line --timeout 3000
@@ -240,6 +241,8 @@ and `HELPER_TEST_LINGER`, and the fake junior plan fields `gate` and `start_dela
 provisional, minted 2026-12-31 (UTC) by lane/1147-helper-selftest-timing.
 Names: the self-test names `call_in_thread` and `wait_reviews`, and the fake review plan field
 `gate`, are provisional, minted 2027-01-02 (UTC) by lane/1190-helper-selftest-case-3.
+Name: provisional, CANARY_REPOSITORY, minted 2027-01-02 (UTC) by
+lane/1145-canary-helper-path.
 """
 
 import contextlib
@@ -279,6 +282,7 @@ CALL_SECONDS = 110
 AGAIN = 76
 POLL_SECONDS = 0.5
 REVIEW_TIMEOUT = 3000
+CANARY_REPOSITORY = 'calef/agent-workflow-canary'
 # Name: provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 PR_WAIT_TIMEOUT = 3000
 REQUEST_BYTES = 65536
@@ -1507,7 +1511,8 @@ def handle_call(conn, session, junior, children):
     owner_name, repository, number = re.fullmatch(junior.PULL_REQUEST_FORM, pull_request).groups()
     url = f'https://github.com/{owner_name}/{repository}/pull/{number}'
     brief_path = os.path.abspath(os.path.join(helpers, f'{record_id}.md'))
-    write_text(brief_path, f'{kind} {url}\n', 0o600)
+    post = ' post' if f'{owner_name}/{repository}' == CANARY_REPOSITORY else ''
+    write_text(brief_path, f'{kind}{post} {url}\n', 0o600)
     record = {'id': record_id, 'kind': kind, 'pull_request': pull_request,
               'worktree': worktree, 'head': head, 'body': body_hash,
               'delivered': False, 'started': junior.utc_now()}
@@ -5213,13 +5218,37 @@ def selftest():
                 _loaded.update(saved_loaded)
             check(failures, 'helper 51 a lost-slot check failure is reported',
                   (bad, 'lost slot check failed' in err.getvalue()), ((False, False), True))
+
+            # 52: a post brief for the canary repository, and for no other outside repository.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'code': 0}])
+                world.start_server()
+                got = []
+                for kind, ref, want in (
+                        ('plan', 'calef/agent-workflow-canary#1',
+                         'plan post https://github.com/calef/agent-workflow-canary/pull/1\n'),
+                        ('final', 'calef/agent-workflow-canary#1',
+                         'final post https://github.com/calef/agent-workflow-canary/pull/1\n'),
+                        ('plan', 'o/r#1', 'plan https://github.com/o/r/pull/1\n'),
+                        ('final', 'o/r#1', 'final https://github.com/o/r/pull/1\n')):
+                    code, _out, _err = world.call(kind=kind, pull_request=ref)
+                    reviews = world.reviews()
+                    got.append((code, reviews[-1].get('brief') if reviews else None, want))
+                check(failures, 'helper 52 the post brief for the canary and no other outside repository',
+                      [(code, brief) for code, brief, _want in got],
+                      [(0, want) for _code, _brief, want in got])
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 52 cases pass')
+    print('helper selftest: 53 cases pass')
     return 0
 
 
