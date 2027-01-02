@@ -1092,8 +1092,8 @@ An issue is launchable when all six tests hold. The action scripts are in
      only from the issue's own repository.
    - `<owner>/<repo>#<M> OPEN (branch)`: an open lane pull request of the issue's own repository, on
      a branch `lane/<N>-...`, that refers to the issue in any form, such as `Refs #<N>`. Name it in
-     the report: its body says `Closes` if it carries the whole issue, or `Part of` and the issues
-     for the rest (`skills/writing/one-piece.md`). The exception is an issue that left that pull
+     the report: its body says `Closes` and names the issues for any part left, or, for a parent
+     of sub-issues, `Part of` and those issues (`skills/writing/one-piece.md`). The exception is an issue that left that pull
      request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
