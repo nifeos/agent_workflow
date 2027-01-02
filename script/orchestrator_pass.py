@@ -18631,6 +18631,18 @@ def selftest(junior, module, chosen_part):
                 with lanes(per_owner=4, claude_seniors=1, answered=False):
                     limit_starts()
                     gh = Board(limit_lane())
+                    r = passing(gh, Commands({('start', tree): refuse(
+                        f'sonnet senior refused: 10 Sonnet seniors started on {sonnet_pr} '
+                        'in 24 hours')}))
+                    entry = entries().get(sonnet_key, {})
+                    expect('sonnet limit refusal without a lift rests until the window clears',
+                           (len(sonnet_starts_in(r)), gh.posts, 'failed' in entry,
+                            entry.get('until'), f'sonnet-rests 1 ({rest_text})' in r.parts),
+                           (1, [], False, '2026-12-01T13:00:00Z', True))
+
+                with lanes(per_owner=4, claude_seniors=1, answered=False):
+                    limit_starts()
+                    gh = Board(limit_lane())
                     passing(gh, Commands({('start', tree): refuse(limit_refusal)}))
                     new_head = 'b' * 40
                     moved = lane(comments=[stop_comment, said('Ask: which?', 10, 20),
@@ -19836,6 +19848,26 @@ def selftest(junior, module, chosen_part):
                            ([idle_argv(agent)],
                             idle_text(ago(minutes=30), ruling=True,
                                       watched=('nifeos/r#2',), held=('nifeos/s#4',))))
+
+                with lanes(seniors=False):
+                    agent, _owner = idle_senior()
+                    gh = Board(idle_lane_of(
+                        '\nBlocked-by: nifeos/s#4\n',
+                        comments=waiting(
+                            'WAITING ruling on nifeos/r#2 nifeos/r:51882739607')))
+                    gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': merged(),
+                                     'nifeos/r:51882739607': {
+                                         'status': 'completed',
+                                         'updated_at': '2026-12-01T11:30:00Z'}})
+                    gh.item_comments['nifeos/r#2'] = [ruling_comment()]
+                    gh.item_edits['C_1'] = edit_record()
+                    r = passing(gh)
+                    expect('idle ruling wait brief with a CI run',
+                           (idle_starts_in(r), contents(idle_brief())),
+                           ([idle_argv(agent)],
+                            idle_text(ago(minutes=30), ruling=True,
+                                      watched=('nifeos/r#2', 'nifeos/r:51882739607'),
+                                      held=('nifeos/s#4',))))
 
                 with lanes(seniors=False):
                     idle_senior()
@@ -24708,6 +24740,28 @@ def selftest(junior, module, chosen_part):
                      'The event is the end of a wait on nifeos/r#3: each of nifeos/r#2 has a '
                      'newer trusted ruling. Its body waited for nifeos/s#4, and each has '
                      'ended.', True)])
+
+            if chosen_part == 'sonnet':
+                with lanes():
+                    one = lane(comments=[
+                        stop_comment,
+                        said('WAITING ruling on nifeos/r#2 nifeos/r:51882739607', 10, 30)])
+                    gh = Board(one)
+                    gh.items['nifeos/r#2'] = open_item
+                    gh.items['nifeos/r:51882739607'] = {
+                        'status': 'completed', 'updated_at': '2026-12-01T11:30:00Z'}
+                    gh.item_comments['nifeos/r#2'] = [ruling_comment()]
+                    gh.item_edits['C_1'] = edit_record()
+                    r = passing(gh)
+                    text = contents(sonnet_brief()) or ''
+                    expect('sonnet ruling wait brief with a CI run',
+                           (len(sonnet_starts_in(r)), entries().get(sonnet_key, {}).get('event'),
+                            'has a newer trusted ruling or is a CI run that has ended' in text,
+                            text.split('\n')[0]),
+                           (1, 'wait nifeos/r#2 nifeos/r:51882739607 2026-12-01T11:30:00Z', True,
+                            'The event is the end of a wait on nifeos/r#3: each of nifeos/r#2, '
+                            'nifeos/r:51882739607 has a newer trusted ruling or is a CI run that '
+                            'has ended.'))
 
             def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2', runs=None):
                 '''`(the answer of the Opus proof, of the Sonnet one, the reads of items)` on the
