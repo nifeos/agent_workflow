@@ -2030,7 +2030,9 @@ when the hour-old cache is gone (2 REST requests), and one run-list read for eac
 stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories of the
 organizations' repository list it also costs one App-token query and one login query; a batch that
 holds a private repository is refused to the App and runs again with the login, so the login then
-pays for both queries of that batch. The login query costs 4 GraphQL points on a full batch of 20
+pays for both queries of that batch. The probe reads the ready issues of the repositories of
+`seat_skip` too, and a pass reads the issues and test 4 refusals of one of them only when the probe
+gives it a startable issue, at most once an hour when nothing changes there. The login query costs 4 GraphQL points on a full batch of 20
 (at most 6) and 1 to 4 for a smaller last batch; at a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
@@ -2129,9 +2131,10 @@ dropped when another fleet holds the claim by then or when GitHub cannot be read
 on with a live claim of its own fleet does not renew it. When that claim ends before the lane has a
 pull request that closes the issue, another fleet can claim the issue and start it too.
 
-A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
-repository a seat to close it or file the work that is left, and again only after something newer
-or 7 days. A pass seats owners for ready issues and asks. A pass
+A ready issue, not the cleanup issue, with no open sub-issues, that only merged lane pull requests
+hold, each saying `Part of` it, gives its repository a seat to close it or file the work that is
+left, and again only after something newer or 7 days; a repository of `seat_skip` is seated for it
+too, for that issue alone and with no top-up. A pass seats owners for ready issues and asks. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
@@ -2200,7 +2203,8 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
 issue that open pull requests wait for, which comes after it, and none of the second, save for a due
-`main-red` issue, which gets a seat that starts that lane alone (the issue-start step does not read
+`main-red` issue, which gets a seat that starts that lane alone, or a due remainder, which gets a
+seat that handles only that issue with no top-up (the issue-start step does not read
 `seat_skip`), and start no owner while `seats_max` of
 them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before

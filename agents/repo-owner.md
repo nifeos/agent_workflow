@@ -142,8 +142,8 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 7. Top up before you report, whatever the brief names: after the item and triage, and before the
    ledger update and report, launch lanes as "The top-up" says. Then drain the inbox and release
    the seat ("Drain and release"). A one-item brief cannot narrow the run past this step, save a
-   `seat_skip` seat, which starts only that lane. A triage-only run ("Triage") also does not top
-   up.
+   `seat_skip` seat, whose brief names the items it handles and says that the top-up does not run.
+   A triage-only run ("Triage") also does not top up.
 
 ## The roadmap
 
@@ -1085,8 +1085,8 @@ An issue is launchable when all six tests hold. The action scripts are in
      only from the issue's own repository.
    - `<owner>/<repo>#<M> OPEN (branch)`: an open lane pull request of the issue's own repository, on
      a branch `lane/<N>-...`, that refers to the issue in any form, such as `Refs #<N>`. Name it in
-     the report: its body says `Closes` if it carries the whole issue, or `Part of` and the issues
-     for the rest (`skills/writing/one-piece.md`). The exception is an issue that left that pull
+     the report: its body says `Closes` and names the issues for any part left, or, for a parent
+     of sub-issues, `Part of` and those issues (`skills/writing/one-piece.md`). The exception is an issue that left that pull
      request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
