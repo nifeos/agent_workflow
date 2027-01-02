@@ -2780,9 +2780,13 @@ def selftest_host_routes_fixtures():
                 run('wait', session, '--timeout', '30')
             at, note, config, row, state, agent = seen(session)
             line = 'DeepSeek V4.1 Flash ' + (want[-4:] if want != moved else '1214')
+            brief_text = open(brief, encoding='utf-8').read()
+            task = (task_note(role, *ids.launch_step(role, brief_text), brief_text)
+                    if role in TASK_ROLES else None)
             notes = ([read_only_note(role)] if read_only(role) else
                      [owner_note(local_host(), agent),
                       trailer_note(f'Co-Authored-By: {line} <noreply@deepseek.com>', replaces),
+                      *([task] if task is not None else []),
                       SCRATCH_NOTE])
             expect(f'routes: {label}: {role}',
                    (r.returncode, at, note, config.endswith('.route.json') if files else config,
@@ -7751,6 +7755,191 @@ def selftest_steps(expect):
         expect('steps a queued start keeps its two options',
                (code, out, queued.get('step'), queued.get('reason'), rows()),
                (0, 'orchestrator: queued 1 (slots full 1/1)\n', 'repair', 'ruling', []))
+
+
+# Names: selftest_task_file and the part `task-file` are provisional, minted 2027-01-02 (UTC) by
+# lane/832-task-file-in-brief.
+def selftest_task_file(expect):
+    """The launcher's task-file note for each kind of start, and the task file it names."""
+    script = os.path.abspath(__file__)
+    ids = load_agent_id()
+
+    def of_folder(name):
+        return load_beside(name, os.path.join(ROOT, 'script', f'{name}.py'))
+
+    passing, issues = of_folder('orchestrator_pass'), of_folder('orchestrator_opus_issues')
+    session = 'ses_' + '1' * 26
+    url = 'https://github.com/o/r/pull/7#pullrequestreview-1'
+    senior, reviewer = 'senior-engineer', REVIEW_ROLE
+
+    def task_path(definition, name):
+        return os.path.join(ROOT, 'agents', 'tasks', definition, name)
+
+    def task_case(label, role, brief, step, reason, name, issue=False):
+        found_step, found_reason = ids.launch_step(role, brief, issue=issue)
+        note = task_note(role, found_step, found_reason, brief)
+        path = task_path(TASK_ROLES[role], name)
+        want = (REPEAT_NOTE if name == 'repeat-review.md' else TASK_NOTE).format(path=path)
+        expect(label, ((found_step, found_reason), note, os.path.isfile(path)),
+               ((step, reason), want, True))
+
+    def no_task_case(label, role, brief, step, reason, issue=False):
+        found_step, found_reason = ids.launch_step(role, brief, issue=issue)
+        note = task_note(role, found_step, found_reason, brief)
+        core = os.path.join(ROOT, 'agents', role + '.md')
+        want = NO_TASK_NOTE.format(reason=reason, core=core)
+        expect(label, ((found_step, found_reason), note, os.path.isfile(core)),
+               ((step, reason), want, True))
+
+    task_case('task-file senior issue start', senior,
+              issues.brief_text('o/r#7', passing.RETURN_MAY_ARM), 'specify', 'issue',
+              'specify.md', issue=True)
+    task_case('task-file senior new lane', senior, 'new-lane o/r#7: take the lane\n',
+              'pick-up', 'new-lane', 'specify.md')
+    task_case('task-file senior junior done', senior, f'junior {session} done o/r#7\n',
+              'final-review', 'junior-done', 'judge.md')
+    for word in ('stopped', 'failed', 'refused'):
+        task_case(f'task-file senior junior {word}', senior,
+                  f'junior {session} {word} o/r#7\n', 'repair', f'junior-{word}',
+                  'answer-a-stop.md')
+    task_case('task-file senior plan review landed', senior, f'plan-review {url} o/r#7\n',
+              'plan-answer', 'plan-review', 'answer-a-review.md')
+    task_case('task-file senior final review landed', senior, f'final-review {url} o/r#7\n',
+              'final-review', 'final-review', 'answer-a-review.md')
+    task_case('task-file senior sonnet fallback', senior,
+              'The event is STOP sonnet-fallback on o/r#7\n', 'plan-answer', 'sonnet-fallback',
+              'answer-a-review.md')
+    for word in ('check-failed', 'behind', 'dirty', 'queue-unmergeable', 'ejected',
+                 'threads-open'):
+        task_case(f'task-file senior watch run {word}', senior, f'{word} o/r#7\n',
+                  'repair', word, 'ready-and-arm.md')
+    for label, brief in (
+            ('idle-lane', 'The event is idle-lane on o/r#7\n'),
+            ('lost-session', 'The event is the loss of the session of o/r#7\n'),
+            ('wait-ended', 'The event is the end of a wait on o/r#7\n')):
+        no_task_case(f'task-file senior no task file {label}', senior, brief, 'pick-up', label)
+    no_task_case('task-file lane no task file names the lane core', 'lane',
+                 'The event is idle-lane on o/r#7\n', 'pick-up', 'idle-lane')
+    task_case('task-file lane start names the senior task file', 'lane',
+              'new-lane o/r#7: take the lane\n', 'pick-up', 'new-lane', 'specify.md')
+    task_case('task-file reviewer plan review', reviewer,
+              'plan https://github.com/o/r/pull/7\n', 'plan-review', 'plan',
+              'plan-review.md')
+    task_case('task-file reviewer final review', reviewer,
+              'final https://github.com/o/r/pull/7\n\nReview kind: full: no final review that '
+              'counts is on it\n', 'code-review', 'final', 'code-review.md')
+    task_case('task-file reviewer repeat review', reviewer,
+              'final https://github.com/o/r/pull/7\n\nReview kind: short: since ' + '1' * 40
+              + ' (https://github.com/o/r/pull/7)\n', 'code-review', 'final',
+              'repeat-review.md')
+    task_case('task-file reviewer dependency review', reviewer,
+              'dependency https://github.com/o/r/pull/7\n', 'dependency-review', 'dependency',
+              'dependency-review.md')
+    no_task_case('task-file reviewer no task file', reviewer,
+                 'ask https://github.com/o/r/pull/7\n', 'ask-review', 'ask')
+
+    missing = [(definition, name) for (definition, _step, _reason), name in TASK_FILES.items()
+               if not os.path.isfile(task_path(definition, name))]
+    expect('task-file every task file exists', missing, [])
+    expect('task-file a role with no task files has no note',
+           task_note('junior-engineer', 'build', 'hand-off', 'x'), None)
+
+    note = 'the task note'
+    helper = HELPER_NOTE.format(helper=HELPER_PATH)
+    expect('task-file launcher_notes places the task note', [
+        launcher_notes('senior-engineer', 'h', 'a', 'T', FLASH, helper=True, task=note),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', FLASH, helper=True, task=note),
+        launcher_notes('senior-engineer', 'h', 'a', 'T', CLAUDE_SONNET, helper=True, task=note),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', CLAUDE_OPUS, helper=True, task=note),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', CLAUDE_SONNET, helper=True, task=note),
+    ], [
+        [owner_note('h', 'a'), trailer_note('T'), note, helper, SCRATCH_NOTE],
+        [owner_note('h', 'a'), trailer_note('T'), note, helper, SCRATCH_NOTE],
+        [owner_note('h', 'a', 'claude-code'), trailer_note('T'),
+         SENIOR_NOTE.format(name='Sonnet'), note, helper, SCRATCH_NOTE],
+        [trailer_note('T'), note, helper, SCRATCH_NOTE],
+        [trailer_note('T'), SONNET_REVIEW_NOTE, note, helper, SCRATCH_NOTE],
+    ])
+    expect('task-file launcher_notes without a task is unchanged', [
+        launcher_notes('senior-engineer', 'h', 'a', 'T', FLASH, helper=True),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', FLASH, helper=True),
+        launcher_notes('senior-engineer', 'h', 'a', 'T', CLAUDE_SONNET, helper=True),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', CLAUDE_OPUS, helper=True),
+        launcher_notes(REVIEW_ROLE, 'h', 'a', 'T', CLAUDE_SONNET, helper=True),
+    ], [
+        [owner_note('h', 'a'), trailer_note('T'), helper, SCRATCH_NOTE],
+        [owner_note('h', 'a'), trailer_note('T'), helper, SCRATCH_NOTE],
+        [owner_note('h', 'a', 'claude-code'), trailer_note('T'),
+         SENIOR_NOTE.format(name='Sonnet'), helper, SCRATCH_NOTE],
+        [trailer_note('T'), helper, SCRATCH_NOTE],
+        [trailer_note('T'), SONNET_REVIEW_NOTE, helper, SCRATCH_NOTE],
+    ])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        policy = os.path.join(tmp, 'policy.toml')
+        ledger = os.path.join(tmp, 'agents.jsonl')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
+                    '[remediate]\nprune_command = ""\n')
+        config = os.path.join(tmp, 'capabilities.toml')
+        with open(config, 'w', encoding='utf-8') as f:
+            f.write('[[models.capabilities.code-review]]\n'
+                    f'model = "{FLASH}"\nnon_public = true\n')
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(OPENCODE_BIN=STAND_IN, HOME=os.path.realpath(tmp),
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   REPO_OWNER_CONFIG=config,
+                   AGENT_WORKFLOW_ORCHESTRATOR=policy, AGENT_WORKFLOW_LEDGER=ledger,
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+                   FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done')
+        env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+
+        def prompt_of(name, role, brief_text, *more):
+            brief = os.path.join(tmp, name + '.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write(brief_text)
+            prompt_file = os.path.join(tmp, name + '.prompt')
+            done_file = os.path.join(tmp, name + '.done')
+            run_env = dict(
+                env, FAKE_OPENCODE_RUN=(
+                    f'printf %s "$FAKE_OPENCODE_PROMPT" > {shlex.quote(prompt_file)}; '
+                    f'touch {shlex.quote(done_file)}'),
+                FAKE_OPENCODE_RUN_DONE=done_file)
+            r = subprocess.run([script, 'start', tmp, brief, '--agent', role, '--parent', 'none',
+                                *more], env=run_env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            try:
+                with open(prompt_file, encoding='utf-8') as f:
+                    return r, f.read()
+            except FileNotFoundError:
+                return r, ''
+
+        def prompt_case(label, role, brief_text, expected, *more):
+            r, prompt = prompt_of(label.rsplit(' ', 1)[-1], role, brief_text, *more)
+            head, sep, rest = prompt.partition('\n\n')
+            lines = head.split('\n')
+            expect(label, (r.returncode, sep, rest == brief_text, lines.count(expected) == 1,
+                           lines[-1] == SCRATCH_NOTE),
+                   (0, '\n\n', True, True, True))
+
+        watch_brief = 'threads-open o/r#7\n'
+        prompt_case('task-file fake opencode senior watch run', senior, watch_brief,
+                    task_note(senior, *ids.launch_step(senior, watch_brief), watch_brief),
+                    '--pull-request', 'o/r#7')
+        repeat_brief = ('final https://github.com/o/r/pull/7\n\nReview kind: short: since '
+                        + '1' * 40 + ' (https://github.com/o/r/pull/7)\n')
+        prompt_case('task-file fake opencode reviewer repeat review', reviewer, repeat_brief,
+                    task_note(reviewer, *ids.launch_step(reviewer, repeat_brief), repeat_brief))
+        idle_brief = 'The event is idle-lane on o/r#7\n'
+        prompt_case('task-file fake opencode senior no task file', senior, idle_brief,
+                    task_note(senior, *ids.launch_step(senior, idle_brief), idle_brief),
+                    '--pull-request', 'o/r#7')
 
 
 def selftest_reasoning(expect):
@@ -13093,6 +13282,8 @@ def selftest_claude_fixtures():
 def selftest_claude_1(expect):
     """The Claude reviewer start, its fallback, environment and result lines."""
     with selftest_claude_fixtures() as f:
+        review_task = task_note(REVIEW_ROLE, *f.ids.launch_step(REVIEW_ROLE, 'final o/r#1'),
+                                'final o/r#1')
         r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
         got = f.text('args').splitlines()
         exact = list(got)
@@ -13107,7 +13298,7 @@ def selftest_claude_1(expect):
                (r.returncode, exact, session_value == expected_session,
                 stdin_text.endswith('\n' + trailer_note(
                     'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
-                    + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
+                    + '\n' + review_task + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
                 'your own owner string' in stdin_text,
                 any('final o/r#1' in word for word in got),
                 any('dangerously' in word or 'bypass' in word for word in got)),
@@ -13123,7 +13314,7 @@ def selftest_claude_1(expect):
                 got[got.index('--model') + 1] if '--model' in got else None,
                 stdin_text.endswith('\n' + trailer_note(
                     'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
-                    + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
+                    + '\n' + review_task + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
                 'model claude-opus-5-5' in r.stdout.splitlines()),
                (0, 'claude-opus-5-5', True, True))
 
@@ -14485,10 +14676,14 @@ def selftest_sonnet_senior_1(expect):
                 'user', '--strict-mcp-config', '--permission-mode', 'dontAsk',
                 '--allowedTools', tools])
         agent = owner.group(2) if owner else None
-        expect('sonnet 12 the notes above the brief', f.read('stdin').split('\n')[1:5],
+        brief_text = f.read('brief.md')
+        expect('sonnet 12 the notes above the brief', f.read('stdin').split('\n')[1:6],
                [owner_note(local_host(), agent, 'claude-code'),
                 trailer_note('Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'),
-                SENIOR_NOTE.format(name='Sonnet'), SCRATCH_NOTE])
+                SENIOR_NOTE.format(name='Sonnet'),
+                task_note('senior-engineer', *f.ids.launch_step('senior-engineer', brief_text),
+                          brief_text),
+                SCRATCH_NOTE])
         sample = 'ses_0123456789abcdef0123456789'
         records = f.ids.agents(f.ids.read_rows(f.ids.default_ledger()))
         expect('sonnet 13 one identity for the session',
@@ -19220,11 +19415,16 @@ def selftest_helpers(expect):
             zero_state = read_state(session_path(zero_session, '.json')) if zero_session else {}
             zero_agent = (zero_state.get('owner') or '').rsplit('/', 1)[-1]
             zero_model = ROUTES['senior-engineer']
+            zero_brief = read(brief)
             expected = '\n'.join([
                 load_agent_id().brief_line(zero_agent, None),
                 *launcher_notes('senior-engineer', local_host(), zero_agent,
-                                trailer(zero_model), zero_model, helper=False)]) \
-                + '\n\n' + read(brief)
+                                trailer(zero_model), zero_model, helper=False,
+                                task=task_note('senior-engineer',
+                                               *load_agent_id().launch_step(
+                                                   'senior-engineer', zero_brief),
+                                               zero_brief))]) \
+                + '\n\n' + zero_brief
             zero_socket = session_path(zero_session, '.helper') if zero_session else ''
             zero_notes = (read(prompt_zero) == expected,
                           HELPER_NOTE.format(helper=HELPER_PATH) not in read(prompt_zero),
@@ -19950,6 +20150,8 @@ def selftest_parts_listed(expect):
 # lane/767-repeat-review-session.
 # The parts `hand-off-1` to `hand-off-12` and `sonnet-senior-1` to `sonnet-senior-10` are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
+# The part `task-file` and `selftest_task_file` are provisional, minted 2027-01-02 (UTC) by
+# lane/832-task-file-in-brief.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),
@@ -20025,6 +20227,7 @@ SELFTEST_PARTS = (
     ('no-event', selftest_no_event),
     ('reasoning', selftest_reasoning),
     ('steps', selftest_steps),
+    ('task-file', selftest_task_file),
     ('stop', selftest_stop),
     ('waits', selftest_waits),
     ('claude-1', selftest_claude_1),

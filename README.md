@@ -2510,13 +2510,13 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
-configuration and the rule hook of the promoted commit, from that commit's own worktree. The task
-files of a definition are the exception: a session reads them from current main, so a rollback does
-not bring back an older one. A run that
-is going keeps its own commit, and so does the step that a senior's launcher starts at its end ("The
-chain"); the step after it follows `stable` again. While following is off,
-a pass uses the same folder of worktrees for
-the runs it starts, at the newest commit of main.
+configuration and the rule hook of the promoted commit, from that commit's own worktree. The
+launcher's note names the task file of a senior's or reviewer's start, or the core when the reason
+has none, in the promoted commit's own worktree. The session reads its other task files from there
+too, so a rollback brings back the task files with their core. A run that is going keeps its own
+commit, and so does the step that a senior's launcher starts at its end ("The chain"); the step
+after it follows `stable` again. While following is off, a pass uses the same folder of worktrees
+for the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
