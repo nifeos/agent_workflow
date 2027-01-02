@@ -143,9 +143,9 @@ its oldest trusted one that starts with the prefix; `[triage] host_days` default
 incomplete fleet-agent issue with a trusted `Triage: missing` comment is not waiting on its author:
 `missing` lists it for the owner to fill, and `stale` reports it as waiting on its owner.
 
-An issue carrying any configured hold label (`labels.holds`) is skipped by `missing`, which cannot
-finish it, and an incomplete held issue is not reported by `stale`. A complete held issue is still
-reported by `stale`, and `inbox` labels it as at the base.
+An issue carrying any configured hold label (`labels.holds`) or a `Waits for:` line is held:
+`missing` skips it, which cannot finish it, and an incomplete held issue is not reported by
+`stale`. A complete held issue is still reported by `stale`, and `inbox` labels it as at the base.
 
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, `age_hours`,
@@ -252,9 +252,9 @@ changes nothing. `inbox` prints one line for each acted
 or untrusted issue and a final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
-untriaged issue from a trusted author that lacks a field, does not carry a configured hold label,
-and either carries no trusted `Triage: missing` comment or is fleet-agent-filed, oldest first, at
-most the configured budget. An issue that is not accepted prints `#<number> untrusted intake`
+untriaged issue from a trusted author that lacks a field, does not carry a configured hold label or
+a `Waits for:` line, and either carries no trusted `Triage: missing` comment or is fleet-agent-filed,
+oldest first, at most the configured budget. An issue that is not accepted prints `#<number> untrusted intake`
 before the budget check and does not count against it. An accepted issue whose author is outside
 `[trust]` is skipped silently, without a missing line or an `untrusted intake` line, and does not
 count against the budget, because the owner fills only issues authored by a trusted author and must
@@ -274,7 +274,8 @@ every turn (`skills/escaped-defects/SKILL.md`).
 `#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request is merged
 or closed, whose lane claim comment has no pull request after 6 hours, whose person claim has no
 pull request after 14 days, or which is assigned with no claim comment after 6 hours. It skips an
-issue carrying an ignored, held, closed or ledger label, and an issue with no assignee; an issue
+issue carrying an ignored, held, closed or ledger label, or a `Waits for:` line, and an issue with
+no assignee; an issue
 that is not accepted prints `#<number> untrusted intake` and no title or detail. It loads trust
 once, reads the issues once, prints nothing else, and returns 0. A claim marker is an HTML comment
 on its own line of the form
@@ -1661,8 +1662,9 @@ def settle_lapsed_claim(repo, issue, labels, trusted, current, dry=False, run=No
 
 
 def is_held(issue, labels):
-    """True when the issue carries any configured hold label."""
-    return bool(names(issue) & set(labels['holds']))
+    """True when the issue carries any configured hold label or a `Waits for:` line."""
+    return (bool(names(issue) & set(labels['holds']))
+            or bool(wait_lines(issue.get('body') or '')))
 
 
 def created_at(issue):
@@ -2245,8 +2247,9 @@ def claimed(repo, settings):
     closed_labels = set(labels['closed'])
     for issue in items:
         found = names(issue)
-        if (found & ignored or found & holds or labels['ledger'] in found
-                or found & closed_labels or not issue.get('assignees')):
+        if (found & ignored or found & holds or wait_lines(issue.get('body') or '')
+                or labels['ledger'] in found or found & closed_labels
+                or not issue.get('assignees')):
             continue
         if not issue_accepted(repo, issue, trusted):
             print(f"#{issue['number']} untrusted intake")
@@ -3510,6 +3513,7 @@ def selftest():
                       '**Acceptance:** the label\n**Dependencies:** none\n**Priority:** high\n')
         half_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                        '**Dependencies:** none\n')
+        wait_line = ('Waits for: the repository owner to decide; calef looks again 2026-12-21\n')
         saved_gh = globals()['gh']
         saved_config = os.environ.pop(config.ENV, None)
         fleet_id = '01a28a5e-52db-7577-ae0f-1cf594cfb160'
@@ -4482,6 +4486,12 @@ def selftest():
                     (rc, out.splitlines(), err),
                     (0, ['#4 issue 4 claim lapsed: assigned to @calef, no claim comment'],
                      '')))
+                rc, out, err = claimed_run(
+                    [issue(13, '2026-12-01T00:00:00Z', wait_line,
+                           assignees=('calef',))], {})
+                cases.append((
+                    'claimed omits an assigned issue held by a Waits for: line',
+                    (rc, out.splitlines(), err), (0, [], '')))
                 rc, out, err = claimed_run(
                     [issue(10, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                            assigned_at='2026-12-19T22:00:00Z')], {})
@@ -6776,6 +6786,15 @@ def selftest():
             fake, recorded = fake_inbox(fixture_m)
             rc, out, err = run_main(['missing', 'o/r', '4'], fake)
             cases.append(('missing refuses an issue number', rc, 2))
+            fixture_wait = [
+                issue(65, '2026-12-18T00:00:00Z', half_fields + wait_line),
+                issue(66, '2026-12-18T01:00:00Z', half_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_wait)
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append((
+                'missing leaves out an issue held by a Waits for: line and lists one without it',
+                (rc, out.splitlines()), (0, ['#66 missing: Acceptance'])))
 
             escaped_full = escaped_prefix.format(severity='high')
             escaped_no_severity = escaped_full.replace('Severity: high\n', '')
@@ -6952,6 +6971,12 @@ def selftest():
                     issue(107, '2026-12-17T00:00:00Z',
                           all_fields.replace('**Priority:** high\n', ''),
                           comments=[comment('Triage: missing Priority.')], priority='low'),
+                ],
+                'o/waitline': [
+                    issue(120, '2026-12-17T00:00:00Z', half_fields + wait_line),
+                ],
+                'o/waitline-none': [
+                    issue(121, '2026-12-17T00:00:00Z', half_fields),
                 ],
                 'o/outside': [
                     issue(49, '2026-12-18T00:00:00Z', '', title='refused outside',
@@ -7157,6 +7182,10 @@ def selftest():
                 cases.append(
                     ('stale reports an accepted outside issue', (rc, out),
                      (0, 'o/outside#50 48h\n')))
+                rc, out, _ = run_main(['stale', 'o/waitline', 'o/waitline-none'], fake_stale)
+                cases.append((
+                    'stale leaves out an incomplete issue held by a Waits for: line',
+                    (rc, out), (0, 'o/waitline-none#121 72h\n')))
                 # not by age, so that the order of `items` shows
                 mine = [by_repo['o/old'][2], by_repo['o/old'][0], by_repo['o/old'][1],
                         by_repo['o/heldcomplete'][0], held_fixture, by_repo['o/fleet'][0],
@@ -7176,6 +7205,13 @@ def selftest():
                 cases.append(
                     ('for_owner keeps a host-account issue after host_days',
                      [i['number'] for i in got], [108]))
+                got = for_owner('o/r', [
+                    issue(122, '2026-12-18T00:00:00Z', half_fields + wait_line),
+                    issue(123, '2026-12-18T00:00:00Z', half_fields),
+                ], labels, fleet_trust, settings)
+                cases.append((
+                    'for_owner leaves out an incomplete issue held by a Waits for: line',
+                    [i['number'] for i in got], [123]))
                 rc, out, _ = run_main(['revisit', 'o/revisit'], fake_stale)
                 cases += [
                     ('revisit lists an old issue', (rc, out.splitlines()),

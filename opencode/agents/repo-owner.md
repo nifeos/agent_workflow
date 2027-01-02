@@ -262,9 +262,9 @@ configuration) untriaged issues, oldest first. An issue the run labels or commen
 against the budget; an incomplete issue already carrying a trusted `Triage: missing` comment is
 skipped, so later issues advance, and once its fields are added the next run labels it. `missing`
 lists a fleet-agent issue that already carries a trusted `Triage: missing` comment, and the owner
-fills it instead of waiting on its author. An issue carrying a hold label is skipped by `missing`,
-and an incomplete held issue is not reported by `stale`; a complete held issue is still reported,
-and `inbox` labels it.
+fills it instead of waiting on its author. An issue carrying a hold label or `Waits for:` line is
+skipped by `missing`, and an incomplete held issue is not reported by `stale`; a complete held issue
+is still reported, and `inbox` labels it.
 
 The helper command is `triage.py inbox <owner>/<repo>`. It checks the fields the Work form
 requires, and an issue labelled `escaped-defect` also carries the escaped-defect form's
@@ -282,7 +282,7 @@ triage-only run runs it too: it changes nothing and counts against no budget. It
 `#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request merged or
 closed, whose lane claim comment is 6 hours old with no pull request, whose person claim is 14 days
 old with no pull request, or assigned with no claim comment after 6 hours. A claim with an open
-pull request and a held issue are not listed. For each line, read the issue and its lane pull
+pull request, a held issue or `Waits for:` line is not listed. For each line, read the issue and its lane pull
 request with `inbox.py item`, then close the issue when nothing remains, or follow test 4 of "The
 top-up" when a part merged; release the claim, and leave it open when no part merged. Release a
 lane claim with
@@ -388,8 +388,8 @@ body names no filer waits on its author until that comment is `[triage] host_day
 
 Fill before you comment. Run `triage.py missing <owner>/<repo>` first: it prints
 `#<number> missing: <names>` for each untriaged accepted issue from a trusted author that lacks a
-field, does not carry a hold label, and either has no trusted `Triage: missing` comment or is
-fleet-agent-filed, oldest first, within the budget, and changes nothing. A `github-actions[bot]`
+field, does not carry a hold label or `Waits for:` line, and either has no trusted `Triage: missing`
+comment or is fleet-agent-filed, oldest first, within the budget, and changes nothing. A `github-actions[bot]`
 issue in a repository of a `[trust] organizations` organization and a host-account issue whose
 oldest trusted `Triage: missing` comment is at least `[triage] host_days` old are
 fleet-agent-filed too. An issue that is not accepted prints `#<number> untrusted intake` before the
@@ -425,15 +425,14 @@ comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", ad
 body may be edited, and handle it as "Asks" says: rule it when
 every option that is left passes the two-way test, and otherwise have a fresh
 `pull-request-reviewer` review it, with `needs-architect` on when it says it fails that test. The
-line and `needs-architect` hold the issue, so `missing` and `stale` treat it the same way in the
-meantime. Still append `Fields completed by the owner: <field list>` for any fields it did fill.
+line and `needs-architect` hold the issue, so `missing` and `stale` treat it the same way. Still
+append `Fields completed by the owner: <field list>` for fields it did fill.
 
-When any other field of a fleet-agent issue cannot be filled without inventing a fact, do not guess
-or leave it out. Add the line `Waits for: the repository owner to decide or do; <who> looks again
+When any other field cannot be filled without inventing a fact, do not guess or leave it out. Add the line `Waits for: the repository owner to decide or do; <who> looks again
 <when>` to the issue's body when the body may be edited, and comment `Owner hold: cannot fill <field
 list> without inventing a fact.` on the issue, where
 `<field list>` is the canonical field names in field order joined by `, `. Still append `Fields
-completed by the owner: <field list>` for any fields it did fill. Name the held issue and its
+completed by the owner: <field list>` for fields it did fill. Name the held issue and its
 missing fields in the report. When a later run finds the fact, or someone adds the field, fill it,
 remove the `Waits for:` line, and run `inbox`.
 
