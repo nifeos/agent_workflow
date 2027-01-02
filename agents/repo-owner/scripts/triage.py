@@ -380,7 +380,7 @@ wait is over: `batching` on a cleanup list when its repository has no other read
 prints `would release <ref> <label>` for each and writes nothing. A hold is left alone when the
 body has a future or malformed date, a `Waits for:` line that is not a matching wait line, a
 release tag read that fails, or a trusted comment whose first non-fenced line begins `Ask:` or
-`Needs:` or has a `Waits for:` line.
+`Needs:`, or has a line outside fenced code that `WAIT_LINE` matches.
 
 `for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
 for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
@@ -500,9 +500,10 @@ nifeos/agent_workflow#1028. `MAIN_RED_LABEL`, `main_red_in_force` and `set_main_
 provisional names, minted 2026-12-30 (UTC) in nifeos/agent_workflow#928.
 `release_comment` and `settle_lapsed_claim` are provisional names, minted 2026-12-31 (UTC) in
 nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release-over` and
-`release_over` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821; `WAIT_LINE`,
-`RELEASE_WAIT` and `wait_lines` keep the provisional names minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check, now defined here and shared with `findings.py`.
+`release_over` and `WAITS_FOR_LINE` are provisional, minted 2027-01-02 (UTC) in
+nifeos/agent_workflow#821; `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` keep the provisional names
+minted 2026-12-28 (UTC) by lane/852-daily-waits-check, now defined here and shared with
+`findings.py`.
 """
 
 import argparse
@@ -525,6 +526,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 import config  # noqa: E402
 import order_of_work  # noqa: E402
 import palette  # noqa: E402
+import sonnet_fallback  # noqa: E402
 import trust  # noqa: E402
 
 Failure = config.Failure
@@ -2334,23 +2336,11 @@ def blockers(repo, settings):
 def wait_lines(body):
     """A list of `(what, who)` for each `Waits for:` line of `body`."""
     found = []
-    for line in (body or '').split('\n'):
+    for line in sonnet_fallback.lines(body or ''):
         match = WAIT_LINE.match(line)
         if match:
             found.append((match.group(1).strip(), match.group(2).strip()))
     return found
-
-
-def _unfenced_lines(text):
-    """The lines of `text` outside fenced code, stripped of leading list or quote marks."""
-    fenced = False
-    for raw in (text or '').split('\n'):
-        line = raw[:-1] if raw.endswith('\r') else raw
-        if line.lstrip().startswith('```'):
-            fenced = not fenced
-            continue
-        if not fenced:
-            yield re.sub(r'^[\s>*-]*', '', line)
 
 
 def _comment_wait(repo, number, run, trusted):
@@ -2377,7 +2367,7 @@ def _comment_wait(repo, number, run, trusted):
                 raise Failure('the comments answer is malformed')
             if not trust.author_trusted(login, wait_trusted):
                 continue
-            lines = list(_unfenced_lines(body))
+            lines = list(sonnet_fallback.lines(body))
             first = next((line for line in lines if line), '')
             if first.startswith('Ask:') or first.startswith('Needs:'):
                 return True
@@ -2441,7 +2431,7 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
             _held, day, bad = not_before(body, current)
             date_holds = bad is not None or (day is not None and day > current.date())
             waits = wait_lines(body)
-            unmatched = sum(1 for line in body.split('\n')
+            unmatched = sum(1 for line in sonnet_fallback.lines(body)
                             if WAITS_FOR_LINE.match(line)) != len(waits)
             if not date_holds and not unmatched:
                 if waits:
@@ -7240,6 +7230,15 @@ def selftest():
         'o/d#7': release_issue('o/d', 7, ('triaged', 'needs-owner'),
                                'Waits for: release o/t v1.0; calef looks again Monday\n'
                                'Waits for: calef at the bench'),
+        'o/d#8': release_issue('o/d', 8, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               '- Waits for: release o/t v2.0; calef looks again Monday'),
+        'o/d#9': release_issue('o/d', 9, ('triaged', 'needs-owner'),
+                               'Not before: 2026-12-20; weekly\n'
+                               '> Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/d#10': release_issue('o/d', 10, ('triaged', 'needs-owner'),
+                                'Not before: 2026-12-20; weekly\n'
+                                '- Waits for: calef at the bench'),
         'o/e#1': release_issue('o/e', 1, ('triaged', 'needs-bench')),
         'o/f#1': release_issue('o/f', 1, ('triaged', 'needs-owner'),
                                'Waits for: release o/fail v1; calef looks again Monday'),
@@ -7316,14 +7315,16 @@ def selftest():
              'would release o/c#5 needs-owner',
              'would release o/d#1 needs-owner',
              'would release o/d#4 needs-owner',
-             'release-over: 5 holds'], [],
+             'would release o/d#9 needs-owner',
+             'release-over: 6 holds'], [],
          ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'],
          ['repos/o/c/issues/1/comments?per_page=100',
           'repos/o/c/issues/4/comments?per_page=100',
           'repos/o/c/issues/5/comments?per_page=100',
           'repos/o/c/issues/6/comments?per_page=100',
           'repos/o/d/issues/1/comments?per_page=100',
-          'repos/o/d/issues/4/comments?per_page=100'])))
+          'repos/o/d/issues/4/comments?per_page=100',
+          'repos/o/d/issues/9/comments?per_page=100'])))
     cases.append((
         'release-over releases only over holds',
         (real_rc, real_lines, real_writes),
@@ -7332,16 +7333,46 @@ def selftest():
              'o/c#5: release needs-owner',
              'o/d#1: release needs-owner',
              'o/d#4: release needs-owner',
-             'release-over: 5 holds'],
+             'o/d#9: release needs-owner',
+             'release-over: 6 holds'],
          [('issue', 'edit', '1', '-R', 'o/a', '--remove-label', 'batching'),
           ('issue', 'edit', '1', '-R', 'o/c', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '5', '-R', 'o/c', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '1', '-R', 'o/d', '--remove-label', 'needs-owner'),
-          ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner')])))
+          ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '9', '-R', 'o/d', '--remove-label', 'needs-owner')])))
     cases.append((
         'release-over refuses extra arguments and reports an unread graph',
         (usage_rc, failure_rc, failure_err.getvalue().strip()),
         (2, 1, 'triage.py: graph down')))
+    def comment_run(answer):
+        def run(*args, input_text=None):
+            if args[:3] == ('api', '--paginate', '--slurp'):
+                return answer
+            raise Failure(f'unexpected gh call: {args}')
+        return run
+
+    comment_results = []
+    for answer in (
+            'not json', '{}', json.dumps([{}]), json.dumps([[1]]),
+            json.dumps([[{'user': {}, 'body': 'x'}]]),
+            json.dumps([[{'user': {'login': 'calef'}}]]),
+            json.dumps([[{'user': {'login': 'calef'},
+                          'body': '```\nAsk: fenced\n```\nplain'}]]),
+            json.dumps([[{'user': {'login': 'calef'},
+                          'body': 'text\n'
+                                  'Waits for: release o/t v1.0; calef looks again Monday'}]])):
+        try:
+            comment_results.append(_comment_wait('o/r', 1, comment_run(answer), trusted))
+        except Failure as err:
+            comment_results.append(str(err))
+    cases.append((
+        'release-over comment waits refuse malformed answers and read wait lines',
+        comment_results,
+        ['the comments answer is not JSON', 'the comments answer is not a list',
+         'the comments answer is malformed', 'the comments answer is malformed',
+         'the comments answer is malformed', 'the comments answer is malformed',
+         False, True]))
     cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
     cases.append(('selftest restores trust acceptance',
                   trust.acceptance is real_acceptance, True))

@@ -626,8 +626,9 @@ dry run runs nothing.
 A pass also runs `agents/repo-owner/scripts/triage.py release-over` after the dependency migration
 job: it releases a `batching` hold on a cleanup list whose repository has no other ready issue,
 and a `needs-owner` hold whose valid `Not before:` date has begun or whose every `Waits for:` line
-names a release whose tag is cut, unless the body has another wait line or a trusted comment has
-an `Ask:`, `Needs:` or `Waits for:` wait. The line of the pass notes `holds <n> released` when any
+names a release whose tag is cut, unless the body has another wait line or a trusted comment has a
+first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that `WAIT_LINE`
+matches. The line of the pass notes `holds <n> released` when any
 label was released, and a failed or timed-out run notes `holds-unread` with the exit status or
 timeout. A dry run runs nothing.
 

@@ -17,10 +17,11 @@ A wait is readable when the issue has a dependency, a future `Not before:` date,
 
     Waits for: <what it waits for>; <who> looks again <when>
 
-and `<what>` is `release <owner>/<repo> <tag>` for a release. A line in a code block counts, as
-`deps.refs` reads one. The release target is read with its tags once for each target that a wait
-names; when that read fails, each wait on the target is a finding of its own. `WAIT_LINE`,
-`RELEASE_WAIT` and `wait_lines` are aliases of the same names in `triage.py`.
+and `<what>` is `release <owner>/<repo> <tag>` for a release. A line outside fenced code counts,
+with leading list and quote marks removed, as `script/sonnet_fallback.py` reads one. The release
+target is read with its tags once for each target that a wait names; when that read fails, each
+wait on the target is a finding of its own. `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` are
+aliases of the same names in `triage.py`.
 
 The state is `findings.json` in the pass folder, written by `save_state` (0600) and read by
 `read_state`. `state_path`, `valid_state`, `read_state`, `save_state`, `due`, `record`, `pending`,
