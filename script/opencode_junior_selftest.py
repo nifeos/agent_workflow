@@ -11653,19 +11653,21 @@ sys.exit(1)
         # 15: the senior-fallback guards run for whatever model it lists
         reset_outputs()
         stop_pr(15)
+        started_at = utc_now()
         for index in range(10):
             write_session(session_id(100 + index), pull_request='o/r#15',
-                          model=FLASH_EARLIER, started=utc_now(), exit=0,
+                          model=FLASH_EARLIER, started=started_at, exit=0,
                           status='ended', agent='senior-engineer')
         cfg = config_for('fallback-guard.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
         r = run('start', tree, brief('stop15.md',
                                      'The event is STOP sonnet-fallback on o/r#15\n'),
                 '--parent', 'none', '--agent', 'senior-engineer', '--detach',
                 '--pull-request', 'o/r#15', REPO_OWNER_CONFIG=cfg)
+        lifts = utc_stamp(parse_utc(started_at) + datetime.timedelta(hours=24))
         expect('capabilities: the senior-fallback guards run for whatever model it lists',
                (r.returncode, r.stderr.split('\n')[0]),
                (2, 'opencode_junior: senior-fallback senior refused: 10 senior-fallback seniors '
-                   'started on o/r#15 in 24 hours'))
+                   f'started on o/r#15 in 24 hours; the limit lifts at {lifts}'))
 
         # 16: a run that ended well does not use up its entry
         reset_outputs()
@@ -14649,6 +14651,12 @@ def selftest_sonnet_senior_3(expect):
         now = utc_now()
         numbers = itertools.count(0x808000)
 
+        def lifts(at=now):
+            return utc_stamp(parse_utc(at) + datetime.timedelta(hours=24))
+
+        def limited(lane, **fields):
+            return f'10 Sonnet seniors started on {lane} in 24 hours; the limit lifts at {lifts(**fields)}'
+
         def started(count, **fields):
             for _ in range(count):
                 f.session_file(f'ses_{next(numbers):026x}', **dict(
@@ -14662,9 +14670,143 @@ def selftest_sonnet_senior_3(expect):
         started(1, model=FLASH)
         tenth = f.proof(f.pull(), 'o/r#8')
         started(1)
+        refused_eleventh = f.proof(f.pull(), 'o/r#8')
         expect('sonnet 8 the tenth start is allowed and the eleventh refused',
-               (tenth, f.proof(f.pull(), 'o/r#8')),
-               (None, '10 Sonnet seniors started on o/r#8 in 24 hours'))
+               (tenth, refused_eleventh), (None, limited('o/r#8')))
+
+        # 8b: one more start for a merge as is final review on the head
+        head = 'a' * 40
+        review = {'submittedAt': f.when(2), 'author': f.member, 'state': 'APPROVED',
+                  'commit': {'oid': head},
+                  'body': f'# Review of o/r#12\n\n**Verdict:** merge as is\n'}
+        merge_pull = f.pull(headRefOid=head, reviews=[review])
+        started(10, pull_request='o/r#12')
+        merge_first = f.proof(merge_pull, 'o/r#12')
+        merge_second = f.proof(merge_pull, 'o/r#12')
+        next_head = 'b' * 40
+        next_pull = f.pull(
+            headRefOid=next_head,
+            reviews=[dict(review, commit={'oid': next_head},
+                          body=f'# Review of o/r#12\n\n**Verdict:** merge as is\n')])
+        merge_new_head = f.proof(next_pull, 'o/r#12')
+        used = (merge_as_is_used('o/r#12', head),
+                merge_as_is_used('o/r#12', next_head),
+                senior_starts('o/r#12', 24, CLAUDE_SONNET))
+        expect('sonnet 8b a merge as is final review allows one more start on its head',
+               (merge_first, merge_second, merge_new_head, used),
+               (None, limited('o/r#12'), None, (True, True, 10)))
+
+        # 8c: a verdict that asks for changes is still refused
+        changes_head = 'c' * 40
+        changes_pull = f.pull(
+            headRefOid=changes_head,
+            reviews=[dict(review, commit={'oid': changes_head},
+                          body=f'# Review of o/r#13\n\n**Verdict:** merge after the '
+                               f'should-fix items\n')])
+        started(10, pull_request='o/r#13')
+        expect('sonnet 8c a verdict that asks for changes is still refused',
+               f.proof(changes_pull, 'o/r#13'), limited('o/r#13'))
+
+        # 8d: the limit line without a readable start time, and the claim
+        f.session_file(f'ses_{next(numbers):026x}', model=CLAUDE_SONNET,
+                       pull_request='o/r#14', started='not a time', status='ended', exit=0)
+        window = senior_starts_window('o/r#14', 24, CLAUDE_SONNET)
+        no_lift = senior_limit_text('o/r#14', 'Sonnet', 24, 10, None)
+        owner = merge_as_is_owner('o/r#12', head)
+        claims = (merge_as_is_claim('o/r#12', head, 'ses_other'),
+                  merge_as_is_claim('o/r#12', head, owner))
+        releases = (merge_as_is_release('o/r#12', head, 'ses_other'),
+                    merge_as_is_release('o/r#12', head, owner),
+                    merge_as_is_used('o/r#12', head))
+        expect('sonnet 8d the limit line without a lift time and the claim',
+               (window, no_lift, claims, releases),
+               ((1, None), '10 Sonnet seniors started on o/r#14 in 24 hours',
+                (False, True), (False, True, False)))
+
+        # 8e: the final review rule
+        fallback = load_sonnet_fallback()
+        def node_of(reviews, **changes):
+            return dict({'headRefOid': 'd' * 40,
+                         'reviews': {'nodes': reviews}}, **changes)
+        good = {'submittedAt': f.when(2), 'author': f.member, 'state': 'APPROVED',
+                'commit': {'oid': 'd' * 40},
+                'body': '# Review of x\n\n**Verdict:** merge as is\n'}
+        heads = [fallback.merge_as_is_head(node, lambda author: True) for node in (
+            node_of([good]),
+            node_of([None, good]),
+            node_of([]),
+            node_of([dict(good, commit={'oid': 'e' * 40})]),
+            node_of([dict(good, state='DISMISSED')]),
+            node_of([dict(good, body='# Review of x\n\n**Verdict:** merge after the '
+                                     'should-fix items\n')]),
+            node_of([dict(good, body='# Plan review of x\n\n**Verdict:** merge as is\n')]),
+            node_of([dict(good, commit='d' * 40)]),
+            node_of([dict(good, submittedAt=None, state='PENDING')]),
+            node_of([dict(good, submittedAt=None)]),
+            node_of([dict(good, state='PENDING')]),
+            None,
+        )]
+        def broken_trust(author):
+            raise ValueError('no trust')
+        heads.append(fallback.merge_as_is_head(node_of([good]), broken_trust))
+        heads.append(fallback.merge_as_is_head(node_of([good]), lambda author: False))
+        expect('sonnet 8e merge as is head rules', heads,
+               ['d' * 40, 'd' * 40, None, None, None, None, None, 'd' * 40,
+                None, None, None, None, None, None])
+
+        # 8f: a limit check whose proof read fails still refuses with the limit
+        started(10, pull_request='o/r#16')
+        open(os.path.join(f.tmp, 'gh-fails'), 'w').close()
+        failed_read = f.proof(f.pull(), 'o/r#16')
+        f.forget('gh-fails')
+        expect('sonnet 8f a limit with an unreadable proof names the limit',
+               failed_read, limited('o/r#16'))
+
+        # 8g: a marker that cannot be written refuses the start
+        blocked_head = 'e' * 40
+        blocked_pull = f.pull(
+            headRefOid=blocked_head,
+            reviews=[dict(review, commit={'oid': blocked_head},
+                          body='# Review of o/r#17\n\n**Verdict:** merge as is\n')])
+        started(10, pull_request='o/r#17')
+        os.makedirs(merge_as_is_mark('o/r#17', blocked_head))
+        expect('sonnet 8g a marker that cannot be written refuses the start',
+               f.proof(blocked_pull, 'o/r#17'), limited('o/r#17'))
+
+        # 8h: no session states directory
+        old_cache = os.environ.get('XDG_CACHE_HOME')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(f.tmp, 'no-cache')
+        try:
+            absent = senior_starts_window('o/r#18', 24, CLAUDE_SONNET)
+        finally:
+            if old_cache is None:
+                os.environ.pop('XDG_CACHE_HOME', None)
+            else:
+                os.environ['XDG_CACHE_HOME'] = old_cache
+        expect('sonnet 8h no session states directory', absent, (0, None))
+
+        # 8i: a start that fails after proof releases the merge as is marker
+        late_head = 'f' * 40
+        late_pull = f.pull(
+            headRefOid=late_head,
+            reviews=[dict(review, commit={'oid': late_head},
+                          body='# Review of o/r#19\n\n**Verdict:** merge as is\n')])
+        f.put(19, late_pull)
+        started(10, pull_request='o/r#19')
+        busy_session = f'ses_{next(numbers):026x}'
+        busy_fd = f.live(busy_session, agent='senior-engineer', worktree=f.tree,
+                         pull_request='o/r#88', model=FLASH)
+        first, failed_session = f.start('o/r#19')
+        held_after_failure = merge_as_is_used('o/r#19', late_head)
+        f.gone_live(busy_session, busy_fd)
+        second, second_session = f.start('o/r#19')
+        second_state = f.ended(second_session)
+        kept_after_success = merge_as_is_used('o/r#19', late_head)
+        expect('sonnet 8i a start that fails after proof releases the marker',
+               (first.returncode != 0, failed_session, held_after_failure,
+                second.returncode, second_session is not None,
+                second_state.get('pull_request'), kept_after_success),
+               (True, None, False, 0, True, 'o/r#19', True))
 
         # 9: a queued entry whose STOP is superseded
         f.put(9, f.pull())
