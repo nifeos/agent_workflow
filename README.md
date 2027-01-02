@@ -2389,12 +2389,18 @@ the launcher says so on standard error (for a detached run, in the file
 ### Short calls
 
 In a session on DeepSeek V4.1 Flash 1214 that `script/opencode_junior` started (including a role on
-the host's gateway whose trailer names the same snapshot), `script/heavy` and
-`script/opencode_junior wait` return early after `[budget] call_seconds` seconds, 110 when the
-policy does not set it, so that a long call does not lose the prompt cache (#763). `call_seconds` is
-an integer at least 0, and 0 turns short calls off. The launcher sets `OPENCODE_JUNIOR_CALL_SECONDS`
-and `OPENCODE_JUNIOR_CALLS` for those runs, and drops an inherited pair from every other run, so a
-probe, a Claude Code run and a run on another snapshot get neither.
+the host's gateway whose trailer names the same snapshot), `script/heavy`,
+`script/opencode_junior wait` and `script/review_wait run` return early after `[budget] call_seconds`
+seconds, 110 when the policy does not set it, so that a long call does not lose the prompt cache
+(#763). `call_seconds` is an integer at least 0, and 0 turns short calls off. The launcher sets
+`OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` for those runs, and drops an inherited
+pair from every other run, so a probe, a Claude Code run and a run on another snapshot get neither.
+
+`script/review_wait run` runs the launcher through `script/short_wait.py` with a key from the
+command. At the limit it returns status 76 with the same message while the reviewer goes on, and
+the next identical call returns to it without deciding again. Its entry stays on the review queue
+held by the caller's launcher (`detached`), and `script/review_wait next` starts the review again
+when that launcher is gone (#835).
 
 `script/heavy` returns with status 76 while its command goes on, and the next identical call
 returns to it; the command outlives the call (#834). `script/opencode_junior wait` returns exit 2
