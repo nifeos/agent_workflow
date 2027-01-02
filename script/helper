@@ -1515,10 +1515,12 @@ def handle_call(conn, session, junior, children):
         os.close(out_fd)
         answer_client(conn, {'refused': f'the review could not start: {err}'})
         return
+    env = {name: value for name, value in os.environ.items()
+           if name not in ('OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS')}
     try:
         save_record(record_path, record)
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
-                                 stderr=err_fd, start_new_session=True)
+                                 stderr=err_fd, start_new_session=True, env=env)
     except OSError as err:
         record['delivered'] = True
         record['exit'] = 1
@@ -2447,7 +2449,10 @@ try:
 except Exception:
     pass
 with open(log, 'a', encoding='utf-8') as f:
-    f.write(json.dumps({'args': args, 'brief': brief}) + '\n')
+    f.write(json.dumps({'args': args, 'brief': brief,
+                        'short_env': [name for name in (
+                            'OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS')
+                            if name in os.environ]}) + '\n')
 try:
     with open(os.environ['HELPER_TEST_REVIEW_PLAN'], encoding='utf-8') as f:
         plans = json.load(f)
@@ -3043,6 +3048,23 @@ def selftest():
                        and args[5].endswith('.md'),
                        [(r.get('delivered'), r.get('exit'), r.get('head')) for r in world.records()]),
                       (True, [(True, 7, 'a' * 40)]))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.env['OPENCODE_JUNIOR_CALL_SECONDS'] = '110'
+                world.env['OPENCODE_JUNIOR_CALLS'] = os.path.join(world.home, 'calls')
+                world.set_reviews([{'out': 'review out\n', 'code': 0}])
+                world.start_server()
+                code, out, err = world.call(kind='plan', pull_request='o/r#1')
+                world.wait_delivered()
+                reviews = world.reviews()
+                got = reviews[0] if reviews else {}
+                check(failures, 'helper 1 the review does not get the short-call variables',
+                      (code, out, got.get('short_env')), (0, 'review out\n', []))
             finally:
                 world.close()
 

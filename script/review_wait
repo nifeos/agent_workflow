@@ -68,6 +68,13 @@ lane/767-repeat-review-session.
 Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fleet`, minted
 2026-12-30 (UTC) by lane/919-fleet-scope.
 
+Name: provisional, `load_short_wait`, `shown`, `short_key`, `short_since`, `launcher_holder`,
+`SHORT_RUNNER`, `parked_review`, `repeat_model`, the `key` and `parked` parameters of `review` and
+`run_reviewer`, the `short`, `key` and `label` parameters of `run_launcher`, the `label` parameter
+of `review` and `run_reviewer`, the `line` parameter of `with_kind`, and the word `detached` here
+are provisional, minted 2027-01-02 (UTC) by lane/835-review-wait-short-wait in
+nifeos/agent_workflow#835.
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -161,6 +168,7 @@ Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fl
 | 4 | `event <pr> review-queued <position> (no model can answer for <capability>: <message>)` | no entry of the capability can answer now: the entry waits on the queue with its reason, `rest_until = waiting_rest()`, and `next` tries it again later; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a run of the first entry of `plan-review` or `security-plan-review-again`, or a low-risk run, left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits and `next` starts it; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (the pull request is not low-risk now)` | the same, for a review that does not count |
+| 76 | no line on standard output; short_wait's message on standard error | a short-wait run returned at the limit; run the same command again |
 | 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers or the edit record could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
@@ -172,6 +180,19 @@ Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fl
    shepherd reads the line and takes the route in its own turn instead, and passes no `--wake`: the
    launcher refuses a detached start from inside a launched session. A review that `next` started
    always starts one, from the checkout `next` ran in, with the parent that asked.
+6. Short waits. In a session where `script/opencode_junior` sets `OPENCODE_JUNIOR_CALL_SECONDS` and
+   `OPENCODE_JUNIOR_CALLS`, a `run` that is not a `carry` starts the launcher through
+   `script/short_wait.py` with a key: the first 32 hexadecimal digits of the SHA-256 of the JSON of
+   `[OPENCODE_SESSION_ID or null, *argv[1:]]`, and the label of the command the caller ran. When the
+   run is still going at the limit, the call exits 76, prints no line on standard output and
+   writes short_wait's message on standard error, while the reviewer goes on. Its review entry
+   stays on the review queue with `detached` true and `pid` the launcher of the session that waits
+   for it, and the decision's `resume`, `why` and `kind_line` and the fallback line `said`. The
+   next identical call adopts that entry, reads the run's start time from its `begun`, so that the
+   timeout counts from the run's start and the review is looked for from then, and returns to the
+   same run without deciding again or reading GitHub. When the caller's launcher is gone, `next`
+   counts a failure and starts the review again. A `carry` and every session without the two
+   variables keep today's behavior.
 
 A review is found by its opening text, as `script/stale_lanes` finds one, so a reviewer that
 posts it as a pull request comment and one that posts it as a review both count. A review older
@@ -476,15 +497,33 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
   `other-fleet` without reading a reviewer, since `next` reads no GitHub.
 - `review` treats a `Failure` of `fetch_state_body` as this fleet's pull request and starts the
   reviewer.
+- A short-wait review whose caller's launcher is gone counts a failure when `next` starts it
+  again, although the reviewer may still run.
+- A short-wait call whose argument changes starts a second run, since the key is derived from the
+  arguments.
+- A launcher command whose later arguments differ, such as a brief copy, returns to the first run,
+  since the key is the caller's command and not the launcher's.
+- A `begun` time that cannot be read falls back to the call's time, so the timeout and the review
+  search start again from the call.
+- When the caller's launcher cannot be read, the entry waits with no holder, so `next` starts the
+  review again.
+- A short-wait record with no parked entry takes the normal path and decides again, reading GitHub
+  and choosing a model.
+- A transition run that ends without a result starts again without its note.
+- A repeated call adds no continued-session note, although its first call may have chosen a
+  resume.
+- A repeated call posts its model choice without the entries that the first call skipped.
 """
 import contextlib
 import datetime
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -644,6 +683,22 @@ def load_launcher():
     return _loaded['launcher']
 
 
+def load_short_wait():
+    """`script/short_wait.py` as a module, loaded once."""
+    if 'short_wait' not in _loaded:
+        _loaded['short_wait'] = load_script('short_wait.py')
+    return _loaded['short_wait']
+
+
+def launcher_holder():
+    """The pid of this process's launcher ancestor, or None when it cannot be read."""
+    launcher = load_launcher()
+    try:
+        return launcher.launcher_ancestor()
+    except launcher.Failure:
+        return None
+
+
 def load_orchestrator():
     """`script/orchestrator.py`, loaded once, so that its errors can be caught by name."""
     if 'orchestrator' not in _loaded:
@@ -742,10 +797,36 @@ def post_choice(pr, text):
     return True
 
 
-def run_launcher(args):
+SHORT_RUNNER = (
+    "import importlib.util, json, sys\n"
+    "spec = importlib.util.spec_from_file_location('short_wait', sys.argv[1])\n"
+    "module = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(module)\n"
+    "command, name, label, key = json.loads(sys.argv[2])\n"
+    "sys.exit(module.run(command, name, label, key))\n"
+)
+
+
+def run_launcher(args, short=False, key=None, label=None):
     """`(exit code, stdout)` of the launcher, which returns when the reviewer ends."""
-    run = subprocess.run([sys.executable, LAUNCHER, *args], capture_output=True, text=True)
-    return run.returncode, run.stdout + (run.stderr if run.returncode else '')
+    if not short or load_short_wait().call_seconds(os.environ) is None:
+        run = subprocess.run([sys.executable, LAUNCHER, *args], capture_output=True, text=True)
+        return run.returncode, run.stdout + (run.stderr if run.returncode else '')
+    short_wait = load_short_wait()
+    payload = json.dumps([[sys.executable, LAUNCHER, *args], 'review_wait', label, key])
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        run = subprocess.run(
+            [sys.executable, '-c', SHORT_RUNNER, os.path.join(ROOT, 'script', 'short_wait.py'),
+             payload],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode('utf-8', 'replace')
+        stderr = err.read().decode('utf-8', 'replace')
+    if run.returncode == short_wait.AGAIN:
+        sys.stderr.write(stderr)
+        return run.returncode, ''
+    return run.returncode, stdout + (stderr if run.returncode else '')
 
 
 def github_rate_limit(error):
@@ -1139,7 +1220,9 @@ def review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=Non
         for other in orchestrator.reviews(snapshot):
             waits = other.get('brief')
             if other.get('pull_request') == pr and other.get('accepted') is True \
-                    and not orchestrator.review_held(other) and isinstance(waits, str) \
+                    and (not orchestrator.review_held(other)
+                         or other.get('detached') is True) \
+                    and isinstance(waits, str) \
                     and waits.removesuffix('\n') == brief.removesuffix('\n'):
                 tried = other.get('tried', [])
                 keep = other.get('model')
@@ -1266,6 +1349,37 @@ def with_model(pr, launcher_args):
     return [*launcher_args, '--model', choice['model']], choice
 
 
+def parked_review(pr, key):
+    """The accepted review entry of `pr` for a short-wait run, preferring a detached one."""
+    short_wait = load_short_wait()
+    if short_wait.call_seconds(os.environ) is None or short_since(key) is None:
+        return None
+    orchestrator = load_orchestrator()
+    matches = [entry for entry in orchestrator.reviews(orchestrator.snapshot())
+               if entry.get('pull_request') == pr and entry.get('accepted') is True
+               and entry.get('model') is not None]
+    for entry in matches:
+        if entry.get('detached') is True:
+            return entry
+    return matches[0] if matches else None
+
+
+def repeat_model(pr, launcher_args, entry):
+    """`(args, choice)` for a repeated call of a parked review, without reading GitHub."""
+    model = entry['model']
+    capability = entry.get('capability')
+    args = list(launcher_args)
+    if '--model' in args:
+        args[args.index('--model') + 1] = model
+    else:
+        args += ['--model', model]
+    choice = {'capability': capability,
+              'entry': _entry_with_model(capability, model) if capability else None,
+              'model': model, 'skipped': [], 'why': entry.get('why'),
+              'tried': list(entry.get('tried', []))}
+    return args, choice
+
+
 def review_kind(repository, reviews, left, security, status):
     """The line of "THE KIND OF A FINAL REVIEW" for `repository`, from what `final_reviews` and
     `security_shown` give, the reviews of `reviews` that `class_left` leaves, and the status of
@@ -1349,15 +1463,37 @@ def one_line(text, limit=300):
     return text if len(text) <= limit else text[:limit - 3] + '...'
 
 
+def shown(command, limit=100):
+    """The command on one line for a message, cut to `limit` characters."""
+    text = ' '.join(shlex.join(command).split('\n'))
+    return text if len(text) <= limit else text[:limit] + '...'
+
+
+def short_key(argv):
+    """The first 32 hexadecimal digits of the SHA-256 of the JSON of [session, *argv[1:]]."""
+    data = [os.environ.get('OPENCODE_SESSION_ID') or None, *argv[1:]]
+    return hashlib.sha256(json.dumps(data).encode('utf-8')).hexdigest()[:32]
+
+
+def short_since(key):
+    """The `at` string of the short-wait record `key`, or None."""
+    short_wait = load_short_wait()
+    folder = os.environ.get(short_wait.FOLDER) or ''
+    if not folder or not key:
+        return None
+    return short_wait.started(folder, key)
+
+
 # The brief a `with_kind` copy was made from, by the copy's path.
 _kind_sources = {}
 
 
 @contextlib.contextmanager
-def with_kind(pr, launcher_args):
+def with_kind(pr, launcher_args, line=None):
     """Gives `(launcher_args, line)`: for a brief whose first word is `final`, a copy of the brief
     that ends with `KIND_LINE`, holding what `kind` says of `pr`, or `KIND_UNREAD` when it fails,
-    and that line; for any other brief, `launcher_args` and None. The copy is removed at the end.
+    and that line; for any other brief, `launcher_args` and None. When `line` is not None it is
+    the kind line and `kind` is not called. The copy is removed at the end.
     Arguments whose brief cannot be read are given as they are, with None."""
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
@@ -1367,12 +1503,14 @@ def with_kind(pr, launcher_args):
     if text.split()[:1] != ['final']:
         yield launcher_args, None
         return
-    try:
-        line = one_line(kind(pr))
-    except Exception as error:
-        # The line is a help, so no failure to read it may stop the review.
-        print(f'review_wait: no kind for the brief: {one_line(str(error))}', file=sys.stderr)
-        line = KIND_UNREAD
+    if line is None:
+        try:
+            line = one_line(kind(pr))
+        except Exception as error:
+            # The line is a help, so no failure to read it may stop the review.
+            print(f'review_wait: no kind for the brief: {one_line(str(error))}',
+                  file=sys.stderr)
+            line = KIND_UNREAD
     with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md', delete=False) as copy:
         copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + KIND_LINE.format(line)
                    + '\n')
@@ -1652,6 +1790,23 @@ def check_entry(entry):
         week = entry.get('week_reason')
         if not isinstance(week, str) or not week:
             return 'bad week_reason'
+    if 'said' in entry:
+        if not isinstance(entry.get('said'), str):
+            return 'bad said'
+    if 'detached' in entry:
+        if entry.get('detached') is not True:
+            return 'bad detached'
+    if 'resume' in entry:
+        resume = entry.get('resume')
+        if not isinstance(resume, str) \
+                or not re.fullmatch(launcher.CLAUDE_SESSION_FORM, resume):
+            return 'bad resume'
+    if 'why' in entry:
+        if not isinstance(entry.get('why'), str):
+            return 'bad why'
+    if 'kind_line' in entry:
+        if not isinstance(entry.get('kind_line'), str):
+            return 'bad kind_line'
     timeout = entry.get('timeout')
     if not isinstance(timeout, int) or isinstance(timeout, bool) \
             or not TIMEOUTS[0] <= timeout <= TIMEOUTS[1]:
@@ -1768,7 +1923,8 @@ def _declined_by(line, model):
     return found is not None and found.group(1) == model
 
 
-def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log_to_file=True):
+def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log_to_file=True,
+                 short=False, key=None, parked=None, label=None):
     """Run the reviewer, and the next entry while one can answer.
 
     Gives `(code, line, lines, brief, later)` as the contract says. `entry` is this run's queue
@@ -1776,8 +1932,16 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
     """
     global _last_run_started
     mc = load_model_capabilities()
-    since = utc_now()
+    since = short_since(key) if short and key else None
     began = time.monotonic()
+    started_at = None
+    parsed = _utc_time(since) if since is not None else None
+    if parsed is not None:
+        began -= (datetime.datetime.now(datetime.timezone.utc) - parsed).total_seconds()
+        started_at = parsed
+    else:
+        since = utc_now()
+    first_run = True
     later = None
     current_choice = _choice_for_run(pr, launcher_args, choice, entry)
     tried = list(entry.get('tried', [])) if entry is not None \
@@ -1818,13 +1982,15 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
     while True:
         model = current_model
         capability = current_choice.get('capability')
-        gate = week_gate(pr, model)
-        if gate is not None:
-            if entry is not None:
-                entry['model'] = model
-                entry['capability'] = capability
-                entry['tried'] = list(tried)
-            return None, gate, [], None, None
+        parked_pass = first_run and parked is not None
+        if not parked_pass:
+            gate = week_gate(pr, model)
+            if gate is not None:
+                if entry is not None:
+                    entry['model'] = model
+                    entry['capability'] = capability
+                    entry['tried'] = list(tried)
+                return None, gate, [], None, None
         if entry is not None and 'week_reason' in entry:
             entry.pop('week_reason', None)
             load_orchestrator().store_review(pr, os.getpid(), entry)
@@ -1834,6 +2000,11 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
         if transition_note is not None:
             notes.append(transition_note)
             said_lines.append(transition_said)
+        if parked_pass:
+            parked_said = parked.get('said')
+            if parked_said is not None:
+                said_lines.append(parked_said)
+                transition_said = parked_said
         if low_risk_run:
             name = trailer_name(model)
             notes.append(LOW_RISK_NOTE.format(pr=pr, name=name))
@@ -1847,7 +2018,10 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
         if current_timeout is not None and '--timeout' in args:
             args[args.index('--timeout') + 1] = str(current_timeout)
         resume, earlier_url = None, None
-        if skip_decision:
+        if parked_pass:
+            resume = parked.get('resume')
+            why_text = parked.get('why')
+        elif skip_decision:
             skip_decision = False
         else:
             try:
@@ -1863,21 +2037,42 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
                 log_decision(NEW_LOG.format(pr=pr, why=why_text))
         if resume is not None:
             args += ['--resume', resume]
-            note = CONTINUED_FINAL_NOTE if review_type == 'final' else CONTINUED_PLAN_NOTE
-            notes.append(note.format(url=earlier_url))
+            if not parked_pass:
+                note = CONTINUED_FINAL_NOTE if review_type == 'final' else CONTINUED_PLAN_NOTE
+                notes.append(note.format(url=earlier_url))
+        if entry is not None:
+            if transition_said is not None:
+                entry['said'] = transition_said
+            else:
+                entry.pop('said', None)
+            for field, value in (('resume', resume), ('why', why_text),
+                                 ('kind_line', kind_line)):
+                if value is not None:
+                    entry[field] = value
+                else:
+                    entry.pop(field, None)
         copy_path = None
         if notes:
             copy_path = noted_brief_many(original_args[2], notes)
             if copy_path is not None:
                 args[2] = copy_path
         try:
-            _last_run_started = datetime.datetime.now(
-                datetime.timezone.utc).replace(microsecond=0)
-            code, output = run_launcher(args)
+            if first_run and started_at is not None:
+                _last_run_started = started_at
+            else:
+                _last_run_started = datetime.datetime.now(
+                    datetime.timezone.utc).replace(microsecond=0)
+            first_run = False
+            if short:
+                code, output = run_launcher(args, short=True, key=key, label=label)
+            else:
+                code, output = run_launcher(args)
         finally:
             if copy_path is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(copy_path)
+        if short and code == load_short_wait().AGAIN:
+            return code, '', [], None, None
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines or not RESULT.match(lines[0]):
             if resume is not None and any(RESUME_FAILED in line for line in lines):
@@ -1887,9 +2082,9 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
                     model = option_value(args, '--model') or model
                     post_choice(pr, mc.choice_text(current_choice))
                     entry_data = current_choice.get('entry')
-                    key = entry_data['key'] if isinstance(entry_data, dict) else model
+                    entry_key = entry_data['key'] if isinstance(entry_data, dict) else model
                     for index in range(len(tried) - 1, -1, -1):
-                        if tried[index] == key:
+                        if tried[index] == entry_key:
                             del tried[index]
                             break
                     if entry is not None:
@@ -1919,8 +2114,8 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
         post_choice(pr, mc.choice_text(current_choice))
         model = option_value(args, '--model') or model
         entry_data = current_choice.get('entry')
-        key = entry_data['key'] if isinstance(entry_data, dict) else model
-        tried.append(key)
+        entry_key = entry_data['key'] if isinstance(entry_data, dict) else model
+        tried.append(entry_key)
         if entry is not None:
             entry['tried'] = list(tried)
             entry['capability'] = capability
@@ -1931,7 +2126,7 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
         why = class_refusal(pr) if url is not None and low_risk_run else None
         if url is not None and why is None:
             for index in range(len(tried) - 1, -1, -1):
-                if tried[index] == key:
+                if tried[index] == entry_key:
                     del tried[index]
                     break
             if entry is not None:
@@ -1962,7 +2157,7 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None, kind_line=None, log
             current_timeout = left
             if left is not None and left >= REVIEW_SECONDS:
                 for index in range(len(tried) - 1, -1, -1):
-                    if tried[index] == key:
+                    if tried[index] == entry_key:
                         del tried[index]
                         break
                 if entry is not None:
@@ -2108,7 +2303,8 @@ def settle_refusal(pr, line, lines, entry, held, moved):
     return 3, line
 
 
-def review(pr, launcher_args, wake=None, carried=None, choice=None):
+def review(pr, launcher_args, wake=None, carried=None, choice=None, key=None, parked=None,
+           label=None):
     """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
     `(checkout, parent)` or None. `carried` is the entry of `carry`, whose process holds it and
     handles what this raises, or None. `choice` is the model choice of the run."""
@@ -2118,18 +2314,20 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
             or launcher_args[launcher_args.index('--agent') + 1:][:1] != ['pull-request-reviewer']:
         raise Failure('review_wait: the launcher arguments must be `start ... --agent '
                       'pull-request-reviewer ...`')
-    try:
-        _state, body = fetch_state_body(pr)
-    except Failure:
-        pass
-    else:
-        fleet = load_fleet_owner()
-        if fleet.fleet_of(body) != fleet.local_fleet():
-            return 3, f'event {pr} review-refused other-fleet'
+    short = carried is None and load_short_wait().call_seconds(os.environ) is not None
+    if parked is None:
+        try:
+            _state, body = fetch_state_body(pr)
+        except Failure:
+            pass
+        else:
+            fleet = load_fleet_owner()
+            if fleet.fleet_of(body) != fleet.local_fleet():
+                return 3, f'event {pr} review-refused other-fleet'
     orchestrator = load_orchestrator()
     mc = load_model_capabilities()
     pid = os.getpid()
-    if isinstance(choice, dict) and 'waiting' in choice:
+    if parked is None and isinstance(choice, dict) and 'waiting' in choice:
         waiting = choice['waiting']
         if waiting.only_lasting:
             orchestrator.drop_review(pr, pid)
@@ -2184,7 +2382,10 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
             busy = any(other.get('pull_request') == pr and orchestrator.review_held(other)
                        for other in found)
         else:
-            held = orchestrator.hold_review(entry, pid)
+            if parked is not None:
+                entry['requested'] = parked['requested']
+            held = orchestrator.hold_review(entry, pid,
+                                            adopt=launcher_holder() if short else None)
             busy = held == 'running'
         if busy:
             return 4, f'event {pr} review-queued running'
@@ -2204,12 +2405,16 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
         return entry is not None and (entry['model'] != first_model
                                       or list(entry.get('tried', [])) != first_tried)
 
+    parked_kind = None
+    if parked is not None and brief_kind(parked.get('brief')) == 'final':
+        parked_kind = parked.get('kind_line', KIND_UNREAD)
     settled = False
     error = None
     try:
-        with with_kind(pr, launcher_args) as (args, kind_line):
+        with with_kind(pr, launcher_args, line=parked_kind) as (args, kind_line):
             code, line, lines, brief, later = run_reviewer(
-                pr, args, entry, choice, kind_line=kind_line, log_to_file=carried is None)
+                pr, args, entry, choice, kind_line=kind_line, log_to_file=carried is None,
+                short=short, key=key, parked=parked, label=label)
         if code is None:
             reason = line
             if entry is None:
@@ -2224,6 +2429,15 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
             if position is None:
                 raise Failure(f'review_wait: the review of {pr} is gone from the queue')
             return 4, f'event {pr} review-queued {position} ({reason})'
+        if short and code == load_short_wait().AGAIN:
+            if entry is not None:
+                holder = launcher_holder()
+                if holder is not None:
+                    orchestrator.return_review(pr, pid, entry=entry, holder=holder)
+                else:
+                    orchestrator.return_review(pr, pid, entry=entry)
+            settled = True
+            return load_short_wait().AGAIN, ''
         if brief is None:
             code, line = settle_refusal(pr, line, lines, entry, held, moved())
         elif later is not None and (position := orchestrator.return_review(
@@ -2565,9 +2779,16 @@ def main(argv):
         wake = (options[1], options[3])
 
     def run():
-        args, choice = with_model(argv[2], launcher_args)
-        code, line = review(argv[2], args, wake, choice=choice)
-        print(line)
+        key = short_key(argv)
+        parked = parked_review(argv[2], key)
+        if parked is not None:
+            args, choice = repeat_model(argv[2], launcher_args, parked)
+        else:
+            args, choice = with_model(argv[2], launcher_args)
+        code, line = review(argv[2], args, wake, choice=choice, key=key, parked=parked,
+                            label=shown(['script/review_wait', *argv[1:]]))
+        if line:
+            print(line)
         return code
 
     return run_command(run)
@@ -3727,6 +3948,7 @@ def selftest_queue(check, home):
         selftest_sonnet(check, locals())
         selftest_choice(check, locals())
         selftest_flash(check, locals())
+        selftest_short_wait(check, locals())
     finally:
         trust.gh = real_gh
         globals()['kind'] = real_kind
@@ -5756,6 +5978,7 @@ def selftest():
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'REPO_OWNER_CONFIG',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENCODE_BIN')
     saved = {name: os.environ.get(name) for name in names}
@@ -5767,6 +5990,8 @@ def selftest():
         os.environ['OPENCODE_BIN'] = load_launcher().STAND_IN
         os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
         os.environ.pop('OPENCODE_SESSION_ID', None)
+        os.environ.pop('OPENCODE_JUNIOR_CALL_SECONDS', None)
+        os.environ.pop('OPENCODE_JUNIOR_CALLS', None)
         os.environ.pop('REPO_OWNER_CONFIG', None)
         os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
         os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
@@ -6436,6 +6661,381 @@ def selftest_week(check, home):
     finally:
         run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice, trust.gh \
             = real
+
+
+def selftest_short_wait(check, queue):
+    """The short-wait cases, with the stand-in launcher and the real `run_launcher`."""
+    (launcher, orchestrator, pr, session, reviewed, member, old, future, declined, model,
+     parents, owners, worktree, brief_path, fresh, save, entry, entries, amend, call, run,
+     arguments, reads, ran, replies, states, states_of_review, spawns, events,
+     posted_choices, real, trust, fake_fetch, fake_state, fake_spawn) = (
+        queue[name] for name in (
+            'launcher', 'orchestrator', 'pr', 'session', 'reviewed', 'member', 'old', 'future',
+            'declined', 'model', 'parents', 'owners', 'worktree', 'brief_path', 'fresh', 'save',
+            'entry', 'entries', 'amend', 'call', 'run', 'arguments', 'reads', 'ran', 'replies',
+            'states', 'states_of_review', 'spawns', 'events', 'posted_choices', 'real', 'trust',
+            'fake_fetch', 'fake_state', 'fake_spawn'))
+    saved_env = {name: os.environ.get(name) for name in (
+        'OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS',
+        'SHORT_WAIT_SELFTEST_COUNTER', 'SHORT_WAIT_SELFTEST_RELEASE',
+        'SHORT_WAIT_SELFTEST_PLAN', 'SHORT_WAIT_SELFTEST_REFUSAL',
+        'SHORT_WAIT_SELFTEST_PR')}
+    old_run_launcher = globals()['run_launcher']
+    old_launcher = globals()['LAUNCHER']
+    old_holder = globals()['launcher_holder']
+    old_fetch_pull = globals()['fetch_pull_request']
+    old_fetch_state = globals()['fetch_state_body']
+    old_trust_gh = trust.gh
+    old_review_choice = globals()['review_choice']
+    old_week_gate = globals()['week_gate']
+    old_kind = globals()['kind']
+    old_start_shepherd = globals()['start_shepherd']
+    old_transcript = launcher.claude_transcript
+    holder = [os.getpid()]
+    standin = os.path.join(os.environ['XDG_STATE_HOME'], 'short-wait-standin.py')
+    with open(standin, 'w', encoding='utf-8') as f:
+        f.write(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "counter = os.environ.get('SHORT_WAIT_SELFTEST_COUNTER')\n"
+            "plan_path = os.environ.get('SHORT_WAIT_SELFTEST_PLAN')\n"
+            "count = 0\n"
+            "if counter:\n"
+            "    try:\n"
+            "        with open(counter, encoding='utf-8') as f:\n"
+            "            count = len(f.read().splitlines())\n"
+            "    except OSError:\n"
+            "        count = 0\n"
+            "    with open(counter, 'a', encoding='utf-8') as f:\n"
+            "        f.write('run\\n')\n"
+            "refusal = os.environ.get('SHORT_WAIT_SELFTEST_REFUSAL')\n"
+            "if refusal:\n"
+            "    sys.stderr.write(refusal)\n"
+            "    sys.exit(1)\n"
+            "plan = {}\n"
+            "if plan_path:\n"
+            "    try:\n"
+            "        with open(plan_path, encoding='utf-8') as f:\n"
+            "            plans = json.load(f)\n"
+            "        plan = plans[min(count, len(plans) - 1)] if plans else {}\n"
+            "    except (OSError, ValueError):\n"
+            "        plan = {}\n"
+            "release = os.environ.get('SHORT_WAIT_SELFTEST_RELEASE')\n"
+            "if plan.get('wait', True):\n"
+            "    end = time.monotonic() + 60\n"
+            "    while release and not os.path.exists(release) and time.monotonic() < end:\n"
+            "        time.sleep(0.05)\n"
+            "out = plan.get('out')\n"
+            "if out is None:\n"
+            "    pr = os.environ.get('SHORT_WAIT_SELFTEST_PR', 'o/r#1')\n"
+            "    out = ('pull-request-reviewer ses_' + '0' * 26 + ' done ' + pr\n"
+            "           + ' exit=0 \\u00b7 reviewed\\n')\n"
+            "sys.stdout.write(out)\n"
+            "sys.exit(int(plan.get('code', 0)))\n")
+
+    def prepare(calls, release=None, counter=None, plan=None, refusal=None):
+        os.environ['OPENCODE_JUNIOR_CALL_SECONDS'] = '1'
+        os.environ['OPENCODE_JUNIOR_CALLS'] = calls
+        os.environ['SHORT_WAIT_SELFTEST_COUNTER'] = counter or ''
+        os.environ['SHORT_WAIT_SELFTEST_RELEASE'] = release or ''
+        os.environ['SHORT_WAIT_SELFTEST_PR'] = pr
+        for name, value in (('SHORT_WAIT_SELFTEST_PLAN', plan),
+                            ('SHORT_WAIT_SELFTEST_REFUSAL', refusal)):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def fresh_case():
+        fresh()
+        home = os.environ['XDG_STATE_HOME']
+        return {'home': home, 'calls': os.path.join(home, 'calls'),
+                'counter': os.path.join(home, 'counter'),
+                'release': os.path.join(home, 'release'),
+                'plan': os.path.join(home, 'plan.json')}
+
+    def short_records(folder):
+        try:
+            return [name for name in os.listdir(folder)
+                    if len(name) == 32 and os.path.isdir(os.path.join(folder, name))]
+        except OSError:
+            return []
+
+    def lines_of(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def release_now(path):
+        with open(path, 'w', encoding='utf-8'):
+            pass
+
+    try:
+        globals()['run_launcher'] = real[0]
+        globals()['LAUNCHER'] = standin
+        globals()['launcher_holder'] = lambda: holder[0]
+
+        # the return at the limit
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        holder[0] = os.getpid()
+        url = 'https://example/r/short'
+        short_session = '01234567-89ab-4cde-8f01-234567890000'
+        short_kind = f'short: since {"1" * 40} ({url})'
+        launcher.claude_transcript = lambda _session, _tree: True
+        globals()['kind'] = lambda _pr: short_kind
+        save_review_session(pr, url, {
+            'kind': 'final', 'model': model, 'session': short_session, 'ended': utc_now(),
+            'host': launcher.local_host(), 'continued': False, 'why': ''})
+        try:
+            args = arguments(text='final https://github.com/o/r/pull/1\n')
+            code, out, err = run(args)
+        finally:
+            launcher.claude_transcript = old_transcript
+            globals()['kind'] = old_kind
+            with contextlib.suppress(OSError):
+                os.unlink(review_sessions_path(pr))
+        parked = entries()
+        check('short wait: the return at the limit',
+              (code, out,
+               'review_wait: NOT FINISHED (exit 76): still running after' in err,
+               'Run exactly the same command again now' in err,
+               'script/review_wait run' in err, 'opencode_junior' in err,
+               len(parked), parked[0].get('accepted') if parked else None,
+               parked[0].get('detached') if parked else None,
+               parked[0].get('pid') if parked else None,
+               parked[0].get('resume') if parked else None,
+               parked[0].get('why') if parked else None,
+               parked[0].get('kind_line') if parked else None,
+               len(short_records(state['calls']))),
+              (76, [], True, True, True, False, 1, True, True, holder[0], short_session,
+               'the session ended 0 minutes ago', short_kind, 1))
+        release_now(state['release'])
+
+        # the shell call's output pipe closes at the limit
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        key = 'b' * 32
+        args = arguments()
+        child_code = (
+            "import importlib.machinery, importlib.util, json, sys\n"
+            "sys.dont_write_bytecode = True\n"
+            "loader = importlib.machinery.SourceFileLoader('review_wait', sys.argv[1])\n"
+            "spec = importlib.util.spec_from_loader('review_wait', loader)\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "loader.exec_module(module)\n"
+            "module.LAUNCHER = sys.argv[2]\n"
+            "status, out = module.run_launcher(json.loads(sys.argv[3]), short=True, key=sys.argv[4],"
+            " label='label')\n"
+            "print(status)\n")
+        child = subprocess.Popen(
+            [sys.executable, '-c', child_code, os.path.abspath(__file__), standin,
+             json.dumps(args), key],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(os.environ), text=True)
+        try:
+            out, _err = child.communicate(timeout=5)
+            returned = True
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            returned, out = False, ''
+        check('short wait: the shell call\'s output pipe closes at the limit',
+              (returned, out.strip(), os.path.exists(state['release']),
+               len(short_records(state['calls'])), len(lines_of(state['counter']))),
+              (True, '76', False, 1, 1))
+        release_now(state['release'])
+
+        # the call that finds the review landed
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        holder[0] = os.getpid()
+        args = arguments()
+        first_code, _first_out, _first_err = run(args)
+        release_now(state['release'])
+        states_of_review.append(reviewed)
+        code, out, _err = run(args)
+        url = reviewed['comments'][0]['html_url']
+        check('short wait: the call that finds the review landed',
+              (first_code, code, out, len(lines_of(state['counter'])), entries(),
+               short_records(state['calls'])),
+              (76, 0, [f'event {pr} review-landed {url}'], 1, [], []))
+
+        # a refusal is unchanged
+        state = fresh_case()
+        refusal = ('opencode_junior: not admitted (no slot); script/review_wait run queues a '
+                   'plan or final reviewer, and any other is started again when a slot is free\n')
+        prepare(state['calls'], release=state['release'], counter=state['counter'],
+                refusal=refusal)
+        holder[0] = os.getpid()
+        args = arguments()
+        code, out, _err = run(args)
+        parked = entries()
+        check('short wait: a refusal is unchanged',
+              (code, out, len(parked), any(e.get('detached') is True for e in parked)),
+              (4, [f'event {pr} review-queued 1 (no slot)'], 1, False))
+
+        # a session that ends during the review
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        sleeper = subprocess.Popen(['sleep', '60'])
+        try:
+            holder[0] = sleeper.pid
+            args = arguments()
+            code, _out, _err = run(args)
+            parked = entries()
+            during = call('next')
+            sleeper.kill()
+            sleeper.wait()
+            spawn_pid = os.getpid()
+            spawns.append(spawn_pid)
+            after_next = call('next')
+            entry_after = entries()
+            check('short wait: a session that ends during the review',
+                  (code, len(parked), parked[0].get('pid') if parked else None,
+                   parked[0].get('detached') if parked else None,
+                   during[0], during[1], during[2], after_next[0], after_next[1],
+                   len(entry_after),
+                   entry_after[0].get('failures') if entry_after else None,
+                   entry_after[0].get('pid') if entry_after else None,
+                   'detached' in entry_after[0] if entry_after else None),
+                  (76, 1, sleeper.pid, True, 0, ['reviews waiting 0'], '',
+                   0, [f'event {pr} review-started', 'reviews waiting 0'],
+                   1, 1, spawn_pid, False))
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait()
+            release_now(state['release'])
+
+        # a repeated call decides nothing
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        holder[0] = os.getpid()
+        args = arguments()
+        first_code, _out, _err = run(args)
+        amend(requested='2000-01-01T00:00:00Z')
+        mc = load_model_capabilities()
+
+        def waiting_choice(*_args, **_kwargs):
+            raise mc.Waiting('code-review', [])
+
+        def week_reason(*_args, **_kwargs):
+            return 'the Claude week limit'
+
+        def failing(*_args, **_kwargs):
+            raise Failure('review_wait: the read is blocked')
+
+        globals()['review_choice'] = waiting_choice
+        globals()['week_gate'] = week_reason
+        globals()['fetch_state_body'] = failing
+        globals()['fetch_pull_request'] = failing
+        trust.gh = failing
+        try:
+            second_code, second_out, _err = run(args)
+            parked = entries()
+            check('short wait: a repeated call decides nothing',
+                  (first_code, second_code, second_out, len(parked),
+                   parked[0].get('detached') if parked else None,
+                   parked[0].get('requested') if parked else None,
+                   len(lines_of(state['counter']))),
+                  (76, 76, [], 1, True, '2000-01-01T00:00:00Z', 1))
+            release_now(state['release'])
+            globals()['fetch_pull_request'] = fake_fetch
+            states_of_review.append(reviewed)
+            third_code, third_out, _err = run(args)
+            url = reviewed['comments'][0]['html_url']
+            check('short wait: a repeated call lands without deciding again',
+                  (third_code, third_out, entries()),
+                  (0, [f'event {pr} review-landed {url}'], []))
+        finally:
+            globals()['review_choice'] = old_review_choice
+            globals()['week_gate'] = old_week_gate
+            globals()['fetch_state_body'] = old_fetch_state
+            globals()['fetch_pull_request'] = old_fetch_pull
+            trust.gh = old_trust_gh
+
+        # the fallback line survives a repeated call
+        state = fresh_case()
+        with open(state['plan'], 'w', encoding='utf-8') as f:
+            json.dump([{'wait': False, 'out': declined[1], 'code': declined[0]},
+                       {'wait': True}], f)
+        prepare(state['calls'], release=state['release'], counter=state['counter'],
+                plan=state['plan'])
+        holder[0] = os.getpid()
+        args = arguments()
+        wake_args = ['--wake', '/checkout', '--parent', parents[0]]
+        captured = []
+
+        def capture_shepherd(checkout, parent, pr_arg, brief):
+            captured.append((checkout, parent, pr_arg, brief))
+            return 0, ''
+
+        globals()['start_shepherd'] = capture_shepherd
+        try:
+            def run_wake():
+                return call('run', pr, *wake_args, '--', *args)
+
+            first_code, _out, _err = run_wake()
+            parked = entries()
+            release_now(state['release'])
+            states_of_review.append(reviewed)
+            second_code, second_out, _err = run_wake()
+        finally:
+            globals()['start_shepherd'] = old_start_shepherd
+        check('short wait: the fallback line survives a repeated call',
+              (first_code, second_code, second_out, len(parked),
+               parked[0].get('said') == DECLINED_LINE.format(
+                   model=model, fallback=launcher.CLAUDE_OPUS_FALLBACK) if parked else None,
+               len(lines_of(state['counter'])), len(captured),
+               'the review does not say' in (captured[-1][3] if captured else '')),
+              (76, 0, [f'event {pr} review-landed https://r/1'], 1, True, 2, 1, True))
+
+        # without the variables
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        os.environ.pop('OPENCODE_JUNIOR_CALL_SECONDS', None)
+        os.environ.pop('OPENCODE_JUNIOR_CALLS', None)
+        release_now(state['release'])
+        holder[0] = os.getpid()
+        states_of_review.append(reviewed)
+        args = arguments()
+        code, out, _err = run(args)
+        check('short wait: without the variables',
+              (code, out, os.path.exists(state['calls']), entries()),
+              (0, [f'event {pr} review-landed https://r/1'], False, []))
+
+        # a second call whose derived arguments differ returns to the first run
+        state = fresh_case()
+        prepare(state['calls'], release=state['release'], counter=state['counter'])
+        holder[0] = os.getpid()
+        args = arguments(text='final https://github.com/o/r/pull/1\n')
+        first_code, _out, _err = run(args)
+        release_now(state['release'])
+        states_of_review.append(reviewed)
+        second_code, second_out, _err = run(args)
+        check('short wait: a second call whose derived arguments differ returns to the first run',
+              (first_code, second_code, second_out, len(lines_of(state['counter'])), entries(),
+               short_records(state['calls'])),
+              (76, 0, [f'event {pr} review-landed https://r/1'], 1, [], []))
+    finally:
+        globals()['run_launcher'] = old_run_launcher
+        globals()['LAUNCHER'] = old_launcher
+        globals()['launcher_holder'] = old_holder
+        globals()['fetch_pull_request'] = old_fetch_pull
+        globals()['fetch_state_body'] = old_fetch_state
+        trust.gh = old_trust_gh
+        globals()['review_choice'] = old_review_choice
+        globals()['week_gate'] = old_week_gate
+        globals()['kind'] = old_kind
+        globals()['start_shepherd'] = old_start_shepherd
+        launcher.claude_transcript = old_transcript
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def selftest_cases(home):
