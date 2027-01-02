@@ -2565,16 +2565,11 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
             if 'needs-owner' in found:
                 if not ('needs-owner' in to_release or date_holds):
                     continue
-                if comment_holds:
-                    continue
             release_waits.append((what, who))
         new_body = None
         removed = 0
         if release_waits:
-            try:
-                answer = run('api', f'repos/{repository}/issues/{number}')
-            except Failure:
-                raise
+            answer = run('api', f'repos/{repository}/issues/{number}')
             try:
                 fresh = json.loads(answer)
             except (ValueError, TypeError):
@@ -2582,6 +2577,8 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
             if not isinstance(fresh, dict):
                 raise Failure(f'{ref}: the issue answer is malformed')
             fresh_body = fresh.get('body')
+            if fresh_body is None:
+                fresh_body = ''
             user = fresh.get('user')
             if not isinstance(fresh_body, str) or not isinstance(user, dict):
                 raise Failure(f'{ref}: the issue answer is malformed')

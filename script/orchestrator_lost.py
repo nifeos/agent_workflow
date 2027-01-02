@@ -46,6 +46,9 @@ THE WORDS. `lost <session> <ref>`, `lost-held <ref> <reason>`, `lost-failed <ref
 `pass-briefs/lost--<owner>--<repo>--<N>--<resume|replace>.md`. A dry run prints
 `would recover <session> <ref>`.
 
+BUGS. A `Waits for:` line appended to a body whose code fence is unclosed falls inside the fence
+and holds nothing.
+
 Names: the module, `LOSS_LIMIT`, `CLAIM_SECONDS`, `lost_slots`, `lost_lines`, `gate_word`, `claim`,
 `finish`, `mark_manual`, `recover_slot`, `default_notify`, `resume_brief`, `replacement_brief`,
 `helper_pending`,
@@ -465,6 +468,8 @@ def _read_issue_body(ref):
     if not isinstance(found, dict):
         return 'the issue answer is malformed', None, None
     body = found.get('body')
+    if body is None:
+        body = ''
     user = found.get('user')
     if not isinstance(body, str) or not isinstance(user, dict):
         return 'the issue answer is malformed', None, None
@@ -487,7 +492,7 @@ def default_notify(junior, slot, count, text, gh=_gh, read=_read_issue_body, tru
         login = author.get('login') if isinstance(author, dict) else None
         if not trusted(login):
             print(f'{issue_ref}: body not edited: author is not trusted')
-        elif LOST_WAIT_LINE not in body.split('\n'):
+        elif not any(line.rstrip('\r') == LOST_WAIT_LINE for line in body.split('\n')):
             matched = re.fullmatch(r'([^/]+/[^#]+)#([0-9]+)', issue_ref)
             if matched is None:
                 return f'bad ref {issue_ref}'

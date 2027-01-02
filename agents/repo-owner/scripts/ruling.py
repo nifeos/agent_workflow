@@ -345,13 +345,6 @@ def item(repo, number):
     return found
 
 
-def item_labels(repo, number):
-    """The label names on one item, read in one call."""
-    found = item(repo, number)
-    return {label['name'] for label in found['labels']
-            if isinstance(label, dict) and isinstance(label.get('name'), str)}
-
-
 def labelled(repo, label):
     """The open items carrying one label, as item objects."""
     out = gh('api', f'repos/{repo}/issues?state=open&labels={label}&per_page=100')
@@ -409,6 +402,8 @@ def _edit_ask_wait(repo, number, reference, trusted, dry_run):
     if not isinstance(fresh, dict):
         raise config.Failure(f'{reference}: the issue answer is malformed')
     body = fresh.get('body')
+    if body is None:
+        body = ''
     user = fresh.get('user')
     if not isinstance(body, str) or not isinstance(user, dict):
         raise config.Failure(f'{reference}: the issue answer is malformed')
@@ -471,6 +466,8 @@ def pending_items(repo, settings, trusted=None):
         if found.get('pull_request'):
             continue
         body = found.get('body')
+        if body is None:
+            body = ''
         if not isinstance(body, str):
             raise config.Failure(f'{repo}#{number}: the issue has no body')
         if number not in items and _has_ask_wait(body):
@@ -640,6 +637,8 @@ def asks(repo, settings):
         if found.get('pull_request'):
             continue
         body = found.get('body')
+        if body is None:
+            body = ''
         if not isinstance(body, str):
             raise config.Failure(f'{repo}#{number}: the issue has no body')
         if any(what == _ASK_WAIT for what, _who in triage.wait_lines(body)):
@@ -1061,6 +1060,8 @@ def apply_pending(settings, dry_run=False):
         repository = found.get('repository') if isinstance(found, dict) else None
         labels = found.get('labels') if isinstance(found, dict) else None
         body = found.get('body') if isinstance(found, dict) else None
+        if body is None:
+            body = ''
         name = repository.get('nameWithOwner') if isinstance(repository, dict) else None
         if (type(number) is not int or number < 1 or not isinstance(name, str)
                 or not REPOSITORY.fullmatch(name) or not isinstance(labels, list)

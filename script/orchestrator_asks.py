@@ -57,7 +57,9 @@ here. The prefix `Claude Code login is held ` repeats `hold_refusal` of `script/
 and no test compares it either. The count of refused starts and the cause of an entry do not name
 the kind of senior, so a
 Sonnet lane that gets the label `security` with no new event keeps them. Another edit between the
-fresh read of an issue's body and the write of the `Waits for:` line is overwritten.
+fresh read of an issue's body and the write of the `Waits for:` line is overwritten. A
+`Waits for:` line appended to a body whose code fence is unclosed falls inside the fence and holds
+nothing.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -330,7 +332,11 @@ def post(round_, passing, pull_request, text, kind, posted):
         try:
             answer = round_.read(round_.gh_read, 'api', f'repos/{repository}/issues/{number}')
             found = json.loads(answer or '{}')
+            if not isinstance(found, dict):
+                raise ValueError('malformed answer')
             body = found.get('body')
+            if body is None:
+                body = ''
             user = found.get('user')
             if not isinstance(body, str) or not isinstance(user, dict):
                 raise ValueError('malformed answer')
@@ -342,7 +348,7 @@ def post(round_, passing, pull_request, text, kind, posted):
         if not round_.scripts().trust.author_trusted(login, trusted):
             print(f'{pull_request}: body not edited: author is not trusted')
             return
-        if ASK_WAIT_LINE in body.split('\n'):
+        if any(line.rstrip('\r') == ASK_WAIT_LINE for line in body.split('\n')):
             return
         new_body = (ASK_WAIT_LINE + '\n' if body == ''
                     else body.rstrip('\n') + '\n' + ASK_WAIT_LINE + '\n')
