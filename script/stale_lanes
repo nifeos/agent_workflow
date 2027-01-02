@@ -2877,8 +2877,9 @@ def selftest():
           [f'nifeos/nife#1 none idle 5m {red_route}'])
     check(64, f'{label}: untrusted main-red issue', listed(
         ready(), main_red=main_red_reader([{**red_issue, 'author': stranger}])), to_arm)
-    check(64, f'{label}: the agents App is not in [trust] bots', listed(
-        ready(), main_red=main_red_reader([{**red_issue, 'author': agents_app}])), to_arm)
+    check(64, f'{label}: the agents App is in [trust] bots', listed(
+        ready(), main_red=main_red_reader([{**red_issue, 'author': agents_app}])),
+        [f'nifeos/nife#1 none idle 5m {red_route}'])
     check(64, f'{label}: a bot in [trust] bots counts', listed(
         ready(), main_red=main_red_reader([{
             **red_issue, 'author': {'__typename': 'Bot', 'login': 'dependabot'}}])),

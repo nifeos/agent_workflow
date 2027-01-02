@@ -7767,6 +7767,8 @@ def selftest(junior, module, chosen_part):
         `triage.severity_word`, `deps.refs`, `trust.wait_trust`, `trust.author_trusted` and the
         configuration are the real ones."""
 
+        bots = frozenset(('filer[bot]', 'nife-smelter[bot]', 'nifeos-agents[bot]'))
+
         def __init__(self, *names):
             self.repos = {}
             self.leases = {}
@@ -7891,7 +7893,7 @@ def selftest(junior, module, chosen_part):
                     self.trust_fails -= 1
                 raise ValueError('trust refused')
             return shipped.trust.Trust(members=frozenset(('m',)),
-                                       bots=frozenset(('filer[bot]', 'nife-smelter[bot]')),
+                                       bots=self.bots,
                                        settings=shipped.settings['trust'])
 
         def waiting_issue(self, name, number, fields, labels):
@@ -11390,6 +11392,14 @@ def selftest(junior, module, chosen_part):
                 r = red_pass(issue={'author': {'__typename': 'Bot', 'login': 'nife-smelter'}},
                              policy={'seat_skip': ['o/r']})
                 expect('seat skip main red',
+                       (seated_in(r), r.brief,
+                        'main-red o/r#5' in r.parts, said(r, *seating)),
+                       (['o/r'],
+                        SKIPPED_SEAT_BRIEF.format(repository='o/r', reference='o/r#5'),
+                        True, []))
+                r = red_pass(issue={'author': {'__typename': 'Bot', 'login': 'nifeos-agents'}},
+                             policy={'seat_skip': ['o/r']})
+                expect('seat skip main red agents App',
                        (seated_in(r), r.brief,
                         'main-red o/r#5' in r.parts, said(r, *seating)),
                        (['o/r'],
@@ -23437,7 +23447,9 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 ask_incomplete = 'Ask: which?\n\nFails the two-way test: money; it costs.'
 
                 def ask_world():
-                    return World().add('nifeos/s', ready=[], fields={5: {'labels': ()}})
+                    world = World().add('nifeos/s', ready=[], fields={5: {'labels': ()}})
+                    world.bots = frozenset(('filer[bot]', 'nife-smelter[bot]'))
+                    return world
 
                 def ask_url(repository='nifeos/s', number=5):
                     return f'https://github.com/{repository}/issues/{number}#issuecomment-1'
@@ -23922,7 +23934,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             args[0] == shipped.settings,
                             args[1] == shipped.trust.Trust(
                                 members=frozenset(('m',)),
-                                bots=frozenset(('filer[bot]', 'nife-smelter[bot]')),
+                                bots=World.bots,
                                 settings=shipped.settings['trust']),
                             kwargs.get('graph') is graph,
                             kwargs.get('now') == now,

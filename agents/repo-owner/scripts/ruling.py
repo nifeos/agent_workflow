@@ -2331,11 +2331,17 @@ def selftest():
                  [architect_ask, comment(2, later, 'Ruling: B.', stranger)], False,
                  ('architect', architect_ask['html_url'])),
                 ('a bot ask in a gated repository', [bot_ask], True,
-                 ('ungated', bot_ask['html_url'])),
+                 ('architect', bot_ask['html_url'])),
                 ('a bot ask outside a gated repository', [bot_ask], False,
                  ('architect', bot_ask['html_url']))):
             cases.append((f'ask label verdict: {name}',
                           ask_label_verdict(comments, trusted, wait_trusted, gated), want))
+        unlisted = trust.Trust(members=trusted.members, bots=frozenset(),
+                               settings=trusted.settings)
+        cases.append((
+            'ask label verdict: a bot ask that bots does not name',
+            ask_label_verdict([bot_ask], unlisted, wait_trusted, True),
+            ('ungated', bot_ask['html_url'])))
 
         skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
                              'skills', 'writing', 'SKILL.md')

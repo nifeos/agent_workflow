@@ -72,7 +72,8 @@ BUGS.
 9. Each listed item costs its text and its whole timeline again, however long; `trust.py` caps
    only its own read of an outside issue's timeline. An outside pull request costs two reads of the
    budget.
-10. The logins in `[trust] review_bots` and `wait_bots` are trusted for nothing here.
+10. The logins in `[trust] review_bots`, and in `wait_bots` unless `bots` names a login too, are
+    trusted for nothing here.
 11. A timeline read through the App's allowance (`script/gh_reads.py`) may leave out an event that
     names a private repository.
 12. Printed is not acted on. When the session that ran the read ends before it acts, the next read

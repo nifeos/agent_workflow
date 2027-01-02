@@ -87,7 +87,7 @@ Severity gives an escaped defect its first level when the native `Priority` fiel
 for `high`, else the Severity. A level set later, by a person or by `set-priority`, is kept and not
 raised again.
 
-A trusted `main-red` label makes any issue `urgent`, and nothing lowers it while it stands.
+A trusted `main-red` label (`nifeos-agents[bot]` included) makes any issue `urgent`, and nothing lowers it while it stands.
 
 ## Severity
 

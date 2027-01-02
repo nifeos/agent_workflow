@@ -40,8 +40,6 @@ BUGS.
 - A start without `--detach` neither makes nor reads a claim. An owner session whose harness runs
   background commands starts its lanes that way (`agents/repo-owner.md`, "The top-up"), so such a
   start and another fleet's start can both go on.
-- A claim counts only from a member or a bot of `[trust] bots`. The agents' App is not one, so a
-  launcher that posts with its token refuses the start, because its claim is not read back.
 - A start that goes on with a live claim of its own fleet does not renew it. When that claim ends
   before the lane has a pull request that closes the issue, another fleet can claim the issue and
   start it too.

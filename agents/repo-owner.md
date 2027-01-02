@@ -295,10 +295,9 @@ or a shepherd close the pull request with `script/close_pull_request <pr> --done
 
 An issue labelled `escaped-defect` with no field takes its first level from its Severity, with
 `high` giving `urgent`. `inbox` writes that level to the native `Priority` field, not the body,
-never lowers a set field, and raises one to `urgent` for a trusted `main-red` label; a level set
-later by a person or `set-priority` is kept. The rubric is in `skills/escaped-defects/SKILL.md`.
+and never lowers a set field; a level set later by a person or `set-priority` is kept. The rubric is in `skills/escaped-defects/SKILL.md`.
 
-A trusted `main-red` label makes any issue `urgent`, and nothing lowers it while it stands.
+A trusted `main-red` label (`nifeos-agents[bot]` included) makes any issue `urgent`, and nothing lowers it while it stands.
 
 `inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
