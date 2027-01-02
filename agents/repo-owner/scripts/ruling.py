@@ -14,29 +14,36 @@
 the item with a line that starts `Ruling:`. This script finds that trusted reply and swaps
 `needs-architect` for `architect-ruled`; the owner records the ruling where the repository keeps
 decisions. An item held with `needs-owner` loses that label alone when a trusted ruling answers its
-newest ask.
+newest ask, and the ask's `Waits for:` line is removed from the body when its author is trusted.
 
 `pending` reads the open issues and pull requests of one repository that carry `needs-architect` or
-`needs-owner`, in ascending item number, and prints one line,
-`<owner>/<repo>#<N> <ruling text>`, for each item whose newest trusted `Ruling:` line answers it:
-newer than its newest `needs-architect` label event, or, for a `needs-owner` item, newer than its
+`needs-owner`, and open issues whose body has the ask's `Waits for:` line, in ascending item
+number, and prints one line, `<owner>/<repo>#<N> <ruling text>`, for each item whose newest trusted
+`Ruling:` line answers it: newer than its newest `needs-architect` label event, or, for a
+`needs-owner` item or an item with neither label and the ask's `Waits for:` line, newer than its
 newest trusted `Ask:` and its newest `needs-owner` label event. It changes nothing.
 
 `apply-pending` finds the open issues and pull requests carrying `needs-architect` or
 `needs-owner` across the trusted organizations with one `gh search issues` for each label, and
-applies each item with a trusted ruling, printing the lines of `apply` and a last line
+open items whose body has `a ruling on this issue's ask` with one `gh search issues` over the
+trusted owners, keeping one with neither label only when its body has the ask's `Waits for:` line;
+it applies each item with a trusted ruling, printing the lines of `apply` and a last line
 `rulings <n> applied` (or `rulings <n> would apply` with `--dry-run`). A failed search or read exits
 1 and leaves the item's label as it was.
 
 `apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect or
-needs-owner` and returns 0 when the item carries neither label; it prints
-`<owner>/<repo>#<N> unchanged: no trusted ruling` and returns 0 when no trusted ruling answers the
-item; otherwise it removes `needs-architect` and adds `architect-ruled`, and prints the ruling to
-record, or removes `needs-owner` alone and prints the ruling to record. With `--dry-run` it prints
-that it would remove the label, add `architect-ruled` where it would, and record the ruling, and
-changes nothing. When another reason keeps `needs-owner`, whoever rules takes it off and adds it
-again after the ruling: the new label event is newer than the ruling, so `pending` and `apply` pass
-the item by.
+needs-owner` and returns 0 when the item carries neither label and no ask's `Waits for:` line; it
+prints `<owner>/<repo>#<N> unchanged: no trusted ruling` and returns 0 when no trusted ruling
+answers the item; otherwise it removes `needs-architect` and adds `architect-ruled`, and prints the
+ruling to record, or removes `needs-owner` alone and prints the ruling to record. An item with
+neither label and the ask's `Waits for:` line is handled as a `needs-owner` item and removes that
+line. Every labelled branch also removes the ask's `Waits for:` line from the body, read again
+before the edit, when the body's author is trusted, and prints `<owner>/<repo>#<N> body not
+edited: author is not trusted` otherwise. With `--dry-run` it prints that it would remove the label,
+add `architect-ruled` where it would, remove the `Waits for:` line where it would, and record the
+ruling, and changes nothing. When another reason keeps `needs-owner`, whoever rules takes it off
+and adds it again after the ruling: the new label event is newer than the ruling, so `pending` and
+`apply` pass the item by.
 
 `release` removes a labeler's `needs-architect` from one pull request under rulings that the
 architect gave elsewhere. It reads all of its proof at the moment of the release: the newest final
@@ -54,8 +61,9 @@ standard error, and the label stays on.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
-`needs-architect` or `needs-owner` and every open pull request, because an ask can be on a pull
-request with neither label. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
+`needs-architect` or `needs-owner`, every open pull request, and open issues whose body has the
+ask's `Waits for:` line, because an ask can be on a pull request with neither label. The verdict is
+`owner` for an ask the owner rules provisionally or has to check before it goes
 on, `review` for an ask that claims a category, has both lines (`Fails the two-way test:` and
 `Standing rulings:`) and waits for the owner's check, `architect` for one that fails the two-way
 test, and `owner no-ask` for an item that carries `needs-architect` with no ask. An item that
@@ -77,9 +85,8 @@ act only calef can do asked with the `Fails the two-way test:` and `Standing rul
 options. When the newest ask by a writer lacks a line, the gate leaves `needs-architect` on and
 posts a comment naming what the item lacks, so the author or the owner repairs the ask; the owner
 takes the label off when the question is not the architect's. When the item carries
-`architect-ruled`, a new `needs-architect` label removes it in the same call, in the kept branch,
-in the branch that keeps the label over a missing line and in the branch that replaces the label
-with the hold, so an older ruling cannot release the new hold. It changes
+`architect-ruled`, a new `needs-architect` label removes it in the same call, in every branch that
+keeps the label, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
 every private member's ask, and an outsider never holds write permission. A withdrawn ask is not
@@ -92,9 +99,9 @@ member of a trusted organization (`altered` in `trust.py`). An item where that h
 author's comment is not decided here, since an older ask or ruling must not speak in its place:
 `pending` leaves it out, `apply` prints `<owner>/<repo>#<N> unchanged: another account edited a
 comment`, and `asks` prints it as `owner` with the comment's URL. The owner reads what was edited; a
-member then deletes the comment, or vouches for its text by an edit that changes it. `gate` replaces
-the label with `needs-owner` on an issue or a pull request on such an item, so the owner reads it;
-there the authors and the editors
+member then deletes the comment, or vouches for its text by an edit that changes it. `gate` leaves
+`needs-architect` on such an item and comments that another account edited a comment, removing a
+stale `architect-ruled` if present; there the authors and the editors
 that count are instead those who can write to the repository, member or not, and an editor is a
 person.
 
@@ -105,7 +112,7 @@ never rules: the ask comment is the question, and a ruling quoted inside it is n
 A trusted `Ruling:` line that carries a provisional mark, `(provisional)` or `<letter>,
 provisional (<date>)`, is the repository owner's provisional ruling on a two-way door, so `pending`
 and `apply` do not read it on a `needs-architect` item and it adds no `architect-ruled`; on a
-`needs-owner` item they read it.
+`needs-owner` item or an item with neither label and the ask's `Waits for:` line they read it.
 
 Exit 0 on success, 1 when GitHub or the configuration fails or a release is refused, 2 on bad
 usage.
@@ -192,8 +199,6 @@ LACKS_STANDING = 'a valid `Standing rulings:` line'
 LACKS_OWN_WORDS = "its authors' own words, since another account edited a comment"
 LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
                 'longer decides')
-REFUSED = ('`needs-architect` was replaced with `{hold}`: this item lacks {lacking}, so {step} '
-           '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling").')
 KEPT = ('`needs-architect` stays on: this item lacks {lacking}, so {step} '
         '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling"). '
         'The author or the owner repairs the ask; the owner takes the label off when the '
@@ -340,13 +345,6 @@ def item(repo, number):
     return found
 
 
-def item_labels(repo, number):
-    """The label names on one item, read in one call."""
-    found = item(repo, number)
-    return {label['name'] for label in found['labels']
-            if isinstance(label, dict) and isinstance(label.get('name'), str)}
-
-
 def labelled(repo, label):
     """The open items carrying one label, as item objects."""
     out = gh('api', f'repos/{repo}/issues?state=open&labels={label}&per_page=100')
@@ -363,8 +361,70 @@ def labelled(repo, label):
     return listed
 
 
+_ASK_WAIT = "a ruling on this issue's ask"
+
+
+def _has_ask_wait(body):
+    """True when `body` has a `Waits for:` line whose wait is `a ruling on this issue's ask`."""
+    import triage
+    return isinstance(body, str) and any(
+        what == _ASK_WAIT for what, _who in triage.wait_lines(body))
+
+
+def _remove_ask_wait(body):
+    """`(body, removed)` with each `Waits for:` line outside fenced code whose wait is
+    `a ruling on this issue's ask` removed."""
+    import triage
+    lines = body.split('\n')
+    outside = dict(triage._fence_outside(body))
+    kept = []
+    removed = 0
+    for index, raw in enumerate(lines):
+        if index in outside:
+            stripped = re.sub(r'^[\s>*-]*', '', outside[index])
+            match = triage.WAIT_LINE.match(stripped)
+            if match and match.group(1).strip() == _ASK_WAIT:
+                removed += 1
+                continue
+        kept.append(raw)
+    return '\n'.join(kept), removed
+
+
+def _edit_ask_wait(repo, number, reference, trusted, dry_run):
+    """Remove the ask's `Waits for:` line from a freshly read issue body when its author is
+    trusted, and print what it did or why it left the body alone."""
+    import triage
+    out = gh('api', f'repos/{repo}/issues/{number}')
+    try:
+        fresh = json.loads(out or '{}')
+    except ValueError:
+        raise config.Failure(f'{reference}: the issue answer is not JSON')
+    if not isinstance(fresh, dict):
+        raise config.Failure(f'{reference}: the issue answer is malformed')
+    body = fresh.get('body')
+    if body is None:
+        body = ''
+    user = fresh.get('user')
+    if not isinstance(body, str) or not isinstance(user, dict):
+        raise config.Failure(f'{reference}: the issue answer is malformed')
+    new_body, removed = _remove_ask_wait(body)
+    if not removed:
+        return
+    login = triage.author_login({'login': user.get('login'),
+                                 'is_bot': user.get('type') == 'Bot'})
+    if not trust.author_trusted(login, trusted):
+        print(f'{reference} body not edited: author is not trusted')
+        return
+    if dry_run:
+        print(f'{reference} would remove Waits for line')
+    else:
+        gh('issue', 'edit', str(number), '-R', repo, '--body', new_body)
+        print(f'{reference} removed Waits for line')
+
+
 def _pending_refs(repo, items, trusted):
-    """The `(reference, ruling)` pairs of `repo` for `items`, number to label names."""
+    """The `(reference, ruling)` pairs of `repo` for `items`, number to label names. An item with
+    neither label is treated as `needs-owner`, with `since` the ask's time."""
     found_items = []
     for number in sorted(items):
         labels = items[number]
@@ -379,9 +439,10 @@ def _pending_refs(repo, items, trusted):
             if ask is None or fails_category(ask.get('body')) is not None:
                 continue
             since = ask['created_at']
-            label_since = latest_label_since(events, OWNER_HOLD)
-            if label_since is not None and label_since > since:
-                since = label_since
+            if OWNER_HOLD in labels:
+                label_since = latest_label_since(events, OWNER_HOLD)
+                if label_since is not None and label_since > since:
+                    since = label_since
             ruling = find_ruling(comments, trusted, since, provisional=True)
         if ruling is not None:
             found_items.append((f'{repo}#{number}', ruling[1]))
@@ -389,13 +450,27 @@ def _pending_refs(repo, items, trusted):
 
 
 def pending_items(repo, settings, trusted=None):
-    """The `(reference, ruling)` pairs of `repo` whose labelled item has a trusted ruling."""
+    """The `(reference, ruling)` pairs of `repo` whose labelled item or open issue with the ask's
+    `Waits for:` line has a trusted ruling."""
     if trusted is None:
         trusted = trust.load_trust(settings, run=gh)
     items = {}
     for label in (LABEL, OWNER_HOLD):
         for found in labelled(repo, label):
             number = found['number']
+            items[number] = item_names(found, f'{repo}#{number}')
+    for found in pages(f'repos/{repo}/issues?state=open&per_page=100'):
+        number = found.get('number') if isinstance(found, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise config.Failure(f'{repo}: an issue in the list has no number')
+        if found.get('pull_request'):
+            continue
+        body = found.get('body')
+        if body is None:
+            body = ''
+        if not isinstance(body, str):
+            raise config.Failure(f'{repo}#{number}: the issue has no body')
+        if number not in items and _has_ask_wait(body):
             items[number] = item_names(found, f'{repo}#{number}')
     return _pending_refs(repo, items, trusted)
 
@@ -542,8 +617,9 @@ def item_names(found, reference):
 def asks(repo, settings):
     """Print each open item whose newest trusted ask waits on a ruling, and change nothing.
 
-    Reads items carrying `needs-architect` or `needs-owner` and every open pull request, because
-    an ask can be on a pull request with neither label."""
+    Reads items carrying `needs-architect` or `needs-owner`, every open pull request, and open
+    issues whose body has the ask's `Waits for:` line."""
+    import triage
     trusted = trust.load_trust(settings, run=gh)
     items = {}
     for label in (LABEL, OWNER_HOLD):
@@ -554,6 +630,19 @@ def asks(repo, settings):
         if not isinstance(number, int) or isinstance(number, bool) or number < 1:
             raise config.Failure(f'{repo}: a pull request in the list has no number')
         items.setdefault(number, found)
+    for found in pages(f'repos/{repo}/issues?state=open&per_page=100'):
+        number = found.get('number') if isinstance(found, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise config.Failure(f'{repo}: an issue in the list has no number')
+        if found.get('pull_request'):
+            continue
+        body = found.get('body')
+        if body is None:
+            body = ''
+        if not isinstance(body, str):
+            raise config.Failure(f'{repo}#{number}: the issue has no body')
+        if any(what == _ASK_WAIT for what, _who in triage.wait_lines(body)):
+            items.setdefault(number, found)
     for number in sorted(items):
         found = items[number]
         reference = f'{repo}#{number}'
@@ -610,7 +699,8 @@ def writes(repo, user, bots):
 
 def gate(target, settings):
     """Keep the label on a valid ask; when a line is missing, keep the label and comment what the
-    item lacks; only a comment that another account edited replaces the label with the hold.
+    item lacks; when another account edited a comment, keep the label and comment that another
+    account edited a comment.
 
     Every branch removes a stale `architect-ruled`, so an older ruling cannot release the new
     hold."""
@@ -646,19 +736,12 @@ def gate(target, settings):
         text = ask.get('body')
         before = ask.get('created_at')
     if edited:
-        missing = [LACKS_OWN_WORDS]
-        hold = OWNER_HOLD
-        gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
-           '-f', f'labels[]={hold}')
-        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
         if RULED in labels:
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
             print(f'{reference} removed architect-ruled')
         gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-           '-f', 'body=' + REFUSED.format(
-               hold=hold, lacking=' and '.join(missing),
-               step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
-        print(f'{reference} replaced needs-architect with {hold}')
+           '-f', 'body=' + KEPT.format(lacking=LACKS_OWN_WORDS, step=CHECK_FIRST))
+        print(f'{reference} kept needs-architect: another account edited a comment')
         return 0
     missing = lacks(text, earlier_ruling(comments, counts, before))
     if not missing:
@@ -685,16 +768,21 @@ def apply(target, settings, dry_run, trusted=None):
     non-provisional trusted ruling is newer than its newest `needs-architect` label event; when it
     also carries `needs-owner` and the same ruling answers its newest trusted, not withdrawn
     `Ask:` and its newest `needs-owner` label event, it removes `needs-owner` in the same step.
-    An item carrying only `needs-owner` needs a newest trusted, not withdrawn `Ask:` whose body
-    does not fail the two-way test and a trusted ruling, provisional or not, newer than that ask
-    and its newest `needs-owner` label event; it removes `needs-owner` alone and never adds
-    `architect-ruled`. An item carrying neither label is left alone with no read of its comments
-    or events. An item whose trusted comment another account edited is left alone."""
+    An item carrying only `needs-owner`, or neither label and the ask's `Waits for:` line, needs a
+    newest trusted, not withdrawn `Ask:` whose body does not fail the two-way test and a trusted
+    ruling, provisional or not, newer than that ask and its newest `needs-owner` label event; it
+    removes `needs-owner` alone and never adds `architect-ruled`. Every labelled branch also
+    removes the ask's `Waits for:` line from the body, read again before the edit, when the body's
+    author is trusted. An item carrying neither label and no ask's `Waits for:` line is left alone
+    with no read of its comments or events. An item whose trusted comment another account edited
+    is left alone."""
     repo, _, number_text = target.partition('#')
     number = int(number_text)
     reference = f'{repo}#{number}'
-    labels = item_labels(repo, number)
-    if LABEL not in labels and OWNER_HOLD not in labels:
+    found = item(repo, number)
+    labels = item_names(found, reference)
+    ask_wait_only = LABEL not in labels and OWNER_HOLD not in labels
+    if ask_wait_only and not _has_ask_wait(found.get('body')):
         print(f'{reference} unchanged: no needs-architect or needs-owner')
         return 0
     if trusted is None:
@@ -705,8 +793,8 @@ def apply(target, settings, dry_run, trusted=None):
         print(f'{reference} unchanged: another account edited a comment')
         return 0
     if LABEL in labels:
-        found = find_ruling(comments, trusted, latest_label_since(events, LABEL))
-        if found is None:
+        ruling = find_ruling(comments, trusted, latest_label_since(events, LABEL))
+        if ruling is None:
             print(f'{reference} unchanged: no trusted ruling')
             return 0
         remove_owner = False
@@ -719,12 +807,13 @@ def apply(target, settings, dry_run, trusted=None):
                     since = label_since
                 created = next((comment.get('created_at') for comment in comments
                                 if isinstance(comment, dict)
-                                and comment.get('id') == found[0]), None)
+                                and comment.get('id') == ruling[0]), None)
                 remove_owner = isinstance(created, str) and created > since
         if dry_run:
             print(f'{reference} would remove needs-architect')
             print(f'{reference} would add architect-ruled')
-            print(f'{reference} would record ruling: {found[1]}')
+            _edit_ask_wait(repo, number, reference, trusted, True)
+            print(f'{reference} would record ruling: {ruling[1]}')
             if remove_owner:
                 print(f'{reference} would remove needs-owner')
             return 0
@@ -735,7 +824,8 @@ def apply(target, settings, dry_run, trusted=None):
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{OWNER_HOLD}')
         print(f'{reference} removed needs-architect')
         print(f'{reference} added architect-ruled')
-        print(f'{reference} record ruling: {found[1]}')
+        _edit_ask_wait(repo, number, reference, trusted, False)
+        print(f'{reference} record ruling: {ruling[1]}')
         if remove_owner:
             print(f'{reference} removed needs-owner')
         return 0
@@ -747,20 +837,25 @@ def apply(target, settings, dry_run, trusted=None):
         print(f'{reference} unchanged: the ask fails the two-way test')
         return 0
     since = ask['created_at']
-    label_since = latest_label_since(events, OWNER_HOLD)
-    if label_since is not None and label_since > since:
-        since = label_since
-    found = find_ruling(comments, trusted, since, provisional=True)
-    if found is None:
+    if OWNER_HOLD in labels:
+        label_since = latest_label_since(events, OWNER_HOLD)
+        if label_since is not None and label_since > since:
+            since = label_since
+    ruling = find_ruling(comments, trusted, since, provisional=True)
+    if ruling is None:
         print(f'{reference} unchanged: no trusted ruling')
         return 0
     if dry_run:
-        print(f'{reference} would remove needs-owner')
-        print(f'{reference} would record ruling: {found[1]}')
+        if not ask_wait_only:
+            print(f'{reference} would remove needs-owner')
+        _edit_ask_wait(repo, number, reference, trusted, True)
+        print(f'{reference} would record ruling: {ruling[1]}')
         return 0
-    gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{OWNER_HOLD}')
-    print(f'{reference} removed needs-owner')
-    print(f'{reference} record ruling: {found[1]}')
+    if not ask_wait_only:
+        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{OWNER_HOLD}')
+        print(f'{reference} removed needs-owner')
+    _edit_ask_wait(repo, number, reference, trusted, False)
+    print(f'{reference} record ruling: {ruling[1]}')
     return 0
 
 
@@ -952,6 +1047,31 @@ def apply_pending(settings, dry_run=False):
             names = {entry.get('name') for entry in labels
                      if isinstance(entry, dict) and isinstance(entry.get('name'), str)}
             items.setdefault((name, number), names)
+    out = gh('search', 'issues', '"a ruling on this issue\'s ask"', *owners, '--state', 'open',
+             '--match', 'body', '--limit', '200', '--json', 'number,repository,labels,body')
+    try:
+        listed = json.loads(out or '[]')
+    except (ValueError, TypeError):
+        raise config.Failure('the search answer is not JSON')
+    if not isinstance(listed, list):
+        raise config.Failure('the search answer is not a list')
+    for found in listed:
+        number = found.get('number') if isinstance(found, dict) else None
+        repository = found.get('repository') if isinstance(found, dict) else None
+        labels = found.get('labels') if isinstance(found, dict) else None
+        body = found.get('body') if isinstance(found, dict) else None
+        if body is None:
+            body = ''
+        name = repository.get('nameWithOwner') if isinstance(repository, dict) else None
+        if (type(number) is not int or number < 1 or not isinstance(name, str)
+                or not REPOSITORY.fullmatch(name) or not isinstance(labels, list)
+                or not isinstance(body, str)):
+            raise config.Failure('the search answer is malformed')
+        names = {entry.get('name') for entry in labels
+                 if isinstance(entry, dict) and isinstance(entry.get('name'), str)}
+        if LABEL not in names and OWNER_HOLD not in names and not _has_ask_wait(body):
+            continue
+        items.setdefault((name, number), names)
     by_repo = {}
     for (repo, number), names in items.items():
         by_repo.setdefault(repo, {})[number] = names
@@ -1532,15 +1652,23 @@ def selftest():
     def fake(*args):
         calls.append(args)
         if args[:2] == ('search', 'issues'):
-            label = args[args.index('--label') + 1] if '--label' in args else ''
-            repos = sorted({repo for (repo, name), numbers in label_lists.items()
-                            if name == label and numbers})
-            if '--include-prs' not in args:
-                repos = [repo for repo in repos if repo != 'o/pronly']
+            if '--label' in args:
+                label = args[args.index('--label') + 1]
+                repos = sorted({repo for (repo, name), numbers in label_lists.items()
+                                if name == label and numbers})
+                if '--include-prs' not in args:
+                    repos = [repo for repo in repos if repo != 'o/pronly']
+                return json.dumps([
+                    {'number': number, 'repository': {'nameWithOwner': repo},
+                     'labels': [{'name': name}
+                                for name in found_items[(repo, number)]['labels']]}
+                    for repo in repos for number in label_lists.get((repo, label), [])])
             return json.dumps([
                 {'number': number, 'repository': {'nameWithOwner': repo},
-                 'labels': [{'name': name} for name in found_items[(repo, number)]['labels']]}
-                for repo in repos for number in label_lists.get((repo, label), [])])
+                 'labels': [{'name': name} for name in found['labels']],
+                 'body': found['body']}
+                for (repo, number), found in sorted(found_items.items())
+                if _has_ask_wait(found['body'])])
         if args[:2] == ('api', 'graphql'):
             return edits({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
         if args[:3] == ('api', '--paginate', '--slurp'):
@@ -1561,10 +1689,21 @@ def selftest():
                 repo = page.group(1)
                 return json.dumps([[item_of(repo, number)
                                     for number in pull_lists.get(repo, [])]])
+            page = re.fullmatch(
+                r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues\?state=open&per_page=100',
+                path)
+            if page is not None:
+                repo = page.group(1)
+                return json.dumps([[item_of(repo, number)
+                                    for (name, number) in sorted(found_items)
+                                    if name == repo]])
             raise config.Failure(f'unexpected path {path}')
         if args[:2] == ('api', '--paginate'):
             return 'member\n'
         if args[:2] in (('api', '-X'), ('api', '--method')):
+            writes.append(args)
+            return ''
+        if args[:2] == ('issue', 'edit'):
             writes.append(args)
             return ''
         listed = re.fullmatch(
@@ -1672,6 +1811,14 @@ def selftest():
         body='Fails the two-way test: public name; it names.')
     add('o/asks', 45, [LABEL], user=member, body='An ask without the line.')
     add('o/asks', 46, [LABEL], body='Fails the two-way test: money; it costs.')
+    u47 = 'https://github.com/o/asks/issues/47#issuecomment-470'
+    ask_wait_line = ("Waits for: a ruling on this issue's ask; "
+                     'the repository owner looks again after it is ruled')
+    add('o/asks', 47, body=ask_wait_line, comments=[[
+        comment(470, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.', url=u47)]])
+    add('o/asks', 48, body=ask_wait_line)
+    add('o/asks', 49, body='Waits for: release o/t v1.0; calef looks again Monday', comments=[[
+        comment(490, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.')]])
     add('o/asks', 61)
     listing('o/asks', LABEL, [40, 42, 44, 45, 46])
     listing('o/asks', OWNER_HOLD, [41, 43])
@@ -1893,6 +2040,18 @@ def selftest():
     listing('o/owner', LABEL, [8, 9])
     listing('o/owner', OWNER_HOLD, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
 
+    add('o/askwait', 1, body=ask_wait_line, user=member, comments=[[
+        comment(2001, '2027-03-01T01:00:00Z', ask_plain),
+        comment(2002, '2027-03-01T02:00:00Z', 'Ruling: Ask wait one.')]])
+    add('o/askwait', 2, [OWNER_HOLD], body=ask_wait_line, user=member, events=own_events,
+        comments=[[
+            comment(2011, '2027-03-01T01:00:00Z', ask_plain),
+            comment(2012, '2027-03-01T02:00:00Z', 'Ruling: Ask wait two.')]])
+    add('o/askwait', 3, [OWNER_HOLD], body=ask_wait_line, user=stranger, events=own_events,
+        comments=[[
+            comment(2021, '2027-03-01T01:00:00Z', ask_plain),
+            comment(2022, '2027-03-01T02:00:00Z', 'Ruling: Ask wait three.')]])
+
     report = trust.HOSTILE_REPORT
     add('o/report', 1, comments=[[comment(970, asked, report, bot),
                                   comment(971, asked, 'Stale.', bot)]])
@@ -2112,7 +2271,8 @@ def selftest():
              f'o/asks#43 review {u43}\n'
              'o/asks#44 architect https://github.com/o/asks/issues/44\n'
              'o/asks#45 owner no-ask\n'
-             'o/asks#46 owner no-ask\n', ())))
+             'o/asks#46 owner no-ask\n'
+             f'o/asks#47 owner {u47}\n', ())))
 
         edited = [run_main(argv)[:3] for argv in (
             ['pending', 'o/edited'], ['apply', 'o/edited#1'], ['asks', 'o/edited'],
@@ -2125,11 +2285,18 @@ def selftest():
              (0, 'o/edited#1 owner u902\no/edited#2 owner u903\no/edited#3 owner no-ask\n'
                  'o/edited#5 architect https://github.com/o/r/issues/0#issuecomment-907\n', ''),
              *((0, f'o/edited#{number} {said}\n', '') for number, said in (
-                 (2, 'replaced needs-architect with needs-owner'),
-                 (4, 'replaced needs-architect with needs-owner'),
+                 (2, 'kept needs-architect: another account edited a comment'),
+                 (4, 'kept needs-architect: another account edited a comment'),
                  (5, 'kept needs-architect: money'), (6, 'kept needs-architect: money'),
-                 (7, 'replaced needs-architect with needs-owner'),
+                 (7, 'kept needs-architect: another account edited a comment'),
                  (8, 'kept needs-architect: money')))]))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/edited#2'])
+        cases.append((
+            'gate keeps the label and comments over an edited comment',
+            (rc, out, made_writes),
+            (0, 'o/edited#2 kept needs-architect: another account edited a comment\n',
+             left_writes('o/edited', 2, LACKS_OWN_WORDS, check_first))))
 
         asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
         cases.append((
@@ -2526,6 +2693,184 @@ def selftest():
             'an owner-held item with an edited comment is unchanged',
             (rc, out, made_writes),
             (0, 'o/owner#12 unchanged: another account edited a comment\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['pending', 'o/askwait'])
+        cases.append((
+            'pending lists an open issue with the ask wait line',
+            (rc, out, made_writes),
+            (0, 'o/askwait#1 Ask wait one.\n'
+                'o/askwait#2 Ask wait two.\n'
+                'o/askwait#3 Ask wait three.\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(
+            ['apply', 'o/askwait#1', '--dry-run'])
+        cases.append((
+            'apply dry run on an issue with no label and the ask wait line',
+            (rc, out, made_writes),
+            (0, 'o/askwait#1 would remove Waits for line\n'
+                'o/askwait#1 would record ruling: Ask wait one.\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/askwait#1'])
+        cases.append((
+            'apply removes the ask wait line from an issue with no label',
+            (rc, out, made_writes),
+            (0, 'o/askwait#1 removed Waits for line\n'
+                'o/askwait#1 record ruling: Ask wait one.\n',
+             (('issue', 'edit', '1', '-R', 'o/askwait', '--body', ''),))))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/askwait#2'])
+        cases.append((
+            'apply removes needs-owner and the ask wait line in one step',
+            (rc, out, made_writes),
+            (0, 'o/askwait#2 removed needs-owner\n'
+                'o/askwait#2 removed Waits for line\n'
+                'o/askwait#2 record ruling: Ask wait two.\n',
+             (('api', '-X', 'DELETE', 'repos/o/askwait/issues/2/labels/needs-owner'),
+              ('issue', 'edit', '2', '-R', 'o/askwait', '--body', '')))))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/askwait#3'])
+        cases.append((
+            'apply leaves the ask wait line when the body author is not trusted',
+            (rc, out, made_writes),
+            (0, 'o/askwait#3 removed needs-owner\n'
+                'o/askwait#3 body not edited: author is not trusted\n'
+                'o/askwait#3 record ruling: Ask wait three.\n',
+             (('api', '-X', 'DELETE', 'repos/o/askwait/issues/3/labels/needs-owner'),))))
+
+        base_gh = globals()['gh']
+
+        def with_gh(wrapper, run):
+            globals()['gh'] = wrapper
+            try:
+                return run()
+            finally:
+                globals()['gh'] = base_gh
+
+        def fresh_after_first(answer):
+            seen = [0]
+
+            def wrapped(*args):
+                if args == ('api', 'repos/o/askwait/issues/1'):
+                    seen[0] += 1
+                    if seen[0] == 2:
+                        return answer
+                return base_gh(*args)
+            return wrapped
+
+        for name, answer, want in (
+                ('the issue answer is not JSON', 'not json',
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is not JSON\n', ())),
+                ('the issue answer is not a dict', '[]',
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a body of the wrong type',
+                 json.dumps({'body': 5, 'user': {'login': 'calef', 'type': 'User'}}),
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a user of the wrong type',
+                 json.dumps({'body': ask_wait_line, 'user': None}),
+                 (1, '', 'ruling.py: o/askwait#1: the issue answer is malformed\n', ())),
+                ('the issue answer has a null body',
+                 json.dumps({'body': None, 'user': {'login': 'calef', 'type': 'User'}}),
+                 (0, 'o/askwait#1 record ruling: Ask wait one.\n', '', ()))):
+            found = with_gh(fresh_after_first(answer),
+                            lambda: run_main(['apply', 'o/askwait#1']))
+            cases.append((f'apply removing the ask wait line when {name}',
+                          (found[0], found[1], found[2], found[4]), want))
+
+        def list_answer(repo, pages_text):
+            path = f'repos/{repo}/issues?state=open&per_page=100'
+
+            def wrapped(*args):
+                if args[:3] == ('api', '--paginate', '--slurp') and args[3] == path:
+                    return pages_text
+                return base_gh(*args)
+            return wrapped
+
+        null_list = json.dumps([[{'number': 1, 'body': None}]])
+        pull_list = json.dumps([[{'number': 2, 'body': 5,
+                                  'pull_request': {'url': 'https://github.com/o/x/pull/2'}}]])
+        nonumber_list = json.dumps([[{'body': ''}]])
+        badbody_list = json.dumps([[{'number': 3, 'body': 5}]])
+        for command, repo, pages_text, want in (
+                ('pending', 'o/null', null_list, (0, '', '')),
+                ('asks', 'o/null', null_list, (0, '', '')),
+                ('pending', 'o/pullskip', pull_list, (0, '', '')),
+                ('asks', 'o/pullskip', pull_list, (0, '', '')),
+                ('pending', 'o/nonumber', nonumber_list,
+                 (1, '', 'ruling.py: o/nonumber: an issue in the list has no number\n')),
+                ('asks', 'o/nonumber', nonumber_list,
+                 (1, '', 'ruling.py: o/nonumber: an issue in the list has no number\n')),
+                ('pending', 'o/badbody', badbody_list,
+                 (1, '', 'ruling.py: o/badbody#3: the issue has no body\n')),
+                ('asks', 'o/badbody', badbody_list,
+                 (1, '', 'ruling.py: o/badbody#3: the issue has no body\n'))):
+            found = with_gh(list_answer(repo, pages_text),
+                            lambda: run_main([command, repo]))
+            cases.append((f'{command} reads the open issue list: {repo} {pages_text}',
+                          found[:3], want))
+
+        def body_search(second_answer):
+            def wrapped(*args):
+                if args[:2] == ('search', 'issues'):
+                    if '--match' in args:
+                        return second_answer
+                    return '[]'
+                return base_gh(*args)
+            return wrapped
+
+        null_search = json.dumps([{
+            'number': 1, 'repository': {'nameWithOwner': 'o/askwait'},
+            'labels': [], 'body': None}])
+        found = with_gh(body_search(null_search),
+                        lambda: run_main(['apply-pending']))
+        cases.append(('apply-pending takes a null body in the ask wait search as empty',
+                      (found[0], found[1], found[2], found[4]),
+                      (0, 'rulings 0 applied\n', '', ())))
+        for name, answer, message in (
+                ('not JSON', 'not json', 'the search answer is not JSON'),
+                ('not a list', '{}', 'the search answer is not a list'),
+                ('malformed', json.dumps([{
+                    'number': 1, 'repository': {'nameWithOwner': 'o/askwait'},
+                    'labels': [], 'body': 5}]), 'the search answer is malformed')):
+            found = with_gh(body_search(answer), lambda: run_main(['apply-pending']))
+            cases.append((f'apply-pending refuses an ask wait search answer that is {name}',
+                          (found[0], found[2]),
+                          (1, f'ruling.py: {message}\n')))
+
+        current_gh = globals()['gh']
+        searches = []
+
+        def only_ask_wait_search(*args):
+            if args[:2] == ('search', 'issues'):
+                if '--match' in args:
+                    searches.append(args)
+                    return json.dumps([
+                        {'number': 1, 'repository': {'nameWithOwner': 'o/askwait'},
+                         'labels': [], 'body': ask_wait_line},
+                        {'number': 4, 'repository': {'nameWithOwner': 'o/askwait'},
+                         'labels': [], 'body': "prose mentions a ruling on this issue's ask"}])
+                return '[]'
+            return current_gh(*args)
+
+        try:
+            globals()['gh'] = only_ask_wait_search
+            dry_pending = run_main(['apply-pending', '--dry-run'])
+            real_pending = run_main(['apply-pending'])
+        finally:
+            globals()['gh'] = current_gh
+        cases.append((
+            'apply-pending finds an issue with no label by its ask wait line',
+            (dry_pending[0], dry_pending[1], dry_pending[4],
+             real_pending[0], real_pending[1], real_pending[4],
+             len(searches), '"a ruling on this issue\'s ask"' in searches[0],
+             '--match' in searches[0], 'number,repository,labels,body' in searches[0]),
+            (0, 'o/askwait#1 would remove Waits for line\n'
+                'o/askwait#1 would record ruling: Ask wait one.\n'
+                'rulings 1 would apply\n', (),
+             0, 'o/askwait#1 removed Waits for line\n'
+                'o/askwait#1 record ruling: Ask wait one.\n'
+                'rulings 1 applied\n',
+             (('issue', 'edit', '1', '-R', 'o/askwait', '--body', ''),),
+             2, True, True, True)))
 
         saved_refs, saved_apply, saved_apply_pending = _pending_refs, apply, apply_pending
         try:

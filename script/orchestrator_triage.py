@@ -37,8 +37,9 @@ it prints `would triage <repository>`, `would revisit <repository>` or `skip tri
 unchanged`, and does not write the record.
 
 THE REVISIT LIST. From the waiting graph's accepted open issues, the pass also collects each
-repository's `triage.old_issues_from_graph` up to `triage.REVISIT_LIMIT` (three), oldest creation
-first, and passes them to the same `issue-triager` start as the missing-field issues of that
+repository's `triage.old_issues_from_graph` up to `triage.REVISIT_LIMIT` (three), those whose
+look-again date has come first, then the rest oldest creation first, and passes them to the same
+`issue-triager` start as the missing-field issues of that
 repository, or starts one for a repository with only old issues. A repository whose issues are
 unchanged rests as for a missing-field issue. The brief names the missing-field issues and the
 revisit issues separately. A malformed issue in one repository counts `triage-failed` and the

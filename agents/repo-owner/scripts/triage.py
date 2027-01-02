@@ -28,7 +28,9 @@
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
 `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings` and `batching`) keep it out of
-the ready list; `hold` refuses `blocked`, which is retired on issues and pull requests. An
+the ready list, and a `Waits for:` line outside fenced code holds an issue whatever the wait names;
+`hold` refuses `blocked` and `needs-owner`, which are retired on issues and pull requests, while
+`release` still removes an existing `needs-owner` label. An
 assignee means a lane has claimed it. `list` and `untriaged` exclude a
 claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
 issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
@@ -50,8 +52,10 @@ standard error; the exit code stays 0.
 `ready` also holds an issue whose body has a `Not before:` line outside fenced code until that day
 begins in UTC, or whenever the line has no valid date; with two valid lines the later holds,
 whatever their order. A malformed line is named on standard error as `triage: #<N>: Not before line
-has no valid date: <line>`. The trust gate decides first: an issue that is not accepted is kept
-without its body being read, and carries no warning.
+has no valid date: <line>`. After that check it holds an issue whose body has a `Waits for:` line
+outside fenced code that `wait_lines` matches, whatever the wait names, and adds no warning. The
+trust gate decides first: an issue that is not accepted is kept without its body being read, and
+carries no warning.
 
 `ready` prints the accepted issues in the order of `order_of_work.place`: a red `main`; urgent
 work, started or not, oldest first; started work high to low, oldest first within each level; work
@@ -85,11 +89,11 @@ number, as `#<N> <title> [<priority text>] <behind> behind: <reason>`. An issue 
 in `labels['closed']`, `labels['ignore']` or `labels['ledger']` is skipped. The reason is the first
 that applies: `not triaged` when it carries no ready label; `claim` when it has an assignee;
 `hold: <labels>` with the sorted hold labels separated by `, ` when it carries one; `Not before
-<day>` or `Not before line has no valid date` when a `Not before:` line holds it, checked for an
-accepted issue that has a ready label, no hold label, no blocker and no assignee; `deps.py
-refusals` when `deps.refusals` prints a refusal; `deps.py refusals unread` when that read raises
-`Failure`; otherwise the issue is startable and is not listed. With no line it prints nothing and
-exits 0.
+<day>` or `Not before line has no valid date` when a `Not before:` line holds it; `Waits for <what>`
+for the first `wait_lines` entry when no `Not before:` line holds it, checked for an accepted issue
+that has a ready label, no hold label, no blocker and no assignee; `deps.py refusals` when
+`deps.refusals` prints a refusal; `deps.py refusals unread` when that read raises `Failure`;
+otherwise the issue is startable and is not listed. With no line it prints nothing and exits 0.
 
 `list` and `ready` print an issue's title only when its author is trusted or `trust.py` accepts it.
 An issue that is not accepted is printed as `#<number> untrusted intake`, with no title, body or
@@ -139,9 +143,9 @@ its oldest trusted one that starts with the prefix; `[triage] host_days` default
 incomplete fleet-agent issue with a trusted `Triage: missing` comment is not waiting on its author:
 `missing` lists it for the owner to fill, and `stale` reports it as waiting on its owner.
 
-An issue carrying any configured hold label (`labels.holds`) is skipped by `missing`, which cannot
-finish it, and an incomplete held issue is not reported by `stale`. A complete held issue is still
-reported by `stale`, and `inbox` labels it as at the base.
+An issue carrying any configured hold label (`labels.holds`) or a `Waits for:` line is held:
+`missing` skips it, which cannot finish it, and an incomplete held issue is not reported by
+`stale`. A complete held issue is still reported by `stale`, and `inbox` labels it as at the base.
 
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, `age_hours`,
@@ -248,9 +252,9 @@ changes nothing. `inbox` prints one line for each acted
 or untrusted issue and a final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
-untriaged issue from a trusted author that lacks a field, does not carry a configured hold label,
-and either carries no trusted `Triage: missing` comment or is fleet-agent-filed, oldest first, at
-most the configured budget. An issue that is not accepted prints `#<number> untrusted intake`
+untriaged issue from a trusted author that lacks a field, does not carry a configured hold label or
+a `Waits for:` line, and either carries no trusted `Triage: missing` comment or is fleet-agent-filed,
+oldest first, at most the configured budget. An issue that is not accepted prints `#<number> untrusted intake`
 before the budget check and does not count against it. An accepted issue whose author is outside
 `[trust]` is skipped silently, without a missing line or an `untrusted intake` line, and does not
 count against the budget, because the owner fills only issues authored by a trusted author and must
@@ -270,7 +274,8 @@ every turn (`skills/escaped-defects/SKILL.md`).
 `#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request is merged
 or closed, whose lane claim comment has no pull request after 6 hours, whose person claim has no
 pull request after 14 days, or which is assigned with no claim comment after 6 hours. It skips an
-issue carrying an ignored, held, closed or ledger label, and an issue with no assignee; an issue
+issue carrying an ignored, held, closed or ledger label, or a `Waits for:` line, and an issue with
+no assignee; an issue
 that is not accepted prints `#<number> untrusted intake` and no title or detail. It loads trust
 once, reads the issues once, prints nothing else, and returns 0. A claim marker is an HTML comment
 on its own line of the form
@@ -302,11 +307,12 @@ claim had `assigned=yes`. It never closes an issue. A claim pull closed or merge
 the claim and returns None. A person's claim with no lane and an assignment with no claim comment
 are left alone.
 
-`revisit` prints up to three open issues that nobody has looked at for 14 days, each as
-`#<number> <title>`, oldest creation first. It takes each accepted issue, held and claimed ones
-included, whose `updatedAt` is more than 14 days before now and that carries no ignored, ledger or
-closed label. An issue that is not accepted is skipped and not printed. It changes nothing. It takes
-no issue number, `--label`, `--dry-run`, `--write` or `--priority`.
+`revisit` prints up to three open issues that nobody has looked at for 14 days or whose `Waits for:`
+look-again date has come, each as `#<number> <title>`, those whose look-again date has come first,
+then each by creation. It takes each accepted issue, held and claimed ones included, whose
+`updatedAt` is more than 14 days before now or whose `wait_look_again_due` is true, and that carries
+no ignored, ledger or closed label. An issue that is not accepted is skipped and not printed. It
+changes nothing. It takes no issue number, `--label`, `--dry-run`, `--write` or `--priority`.
 
 `inbox`, `missing`, `stale`, `list`, `ready` and `revisit` load trust once with
 `trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
@@ -375,12 +381,18 @@ takes no `--label` and no `--dry-run`.
 `release-over` scans the accepted open issues of the waiting graph and releases a hold label whose
 wait is over: `batching` on a cleanup list when its repository has no other ready issue;
 `needs-owner` on an issue whose valid `Not before:` date has begun; and `needs-owner` when every
-`Waits for:` line of the issue is a `release <owner>/<repo> <tag>` wait whose tag exists. It prints
-`<ref>: release <label>` for each release and ends with `release-over: <n> holds`; `--dry-run`
-prints `would release <ref> <label>` for each and writes nothing. A hold is left alone when the
-body has a future or malformed date, a `Waits for:` line that is not a matching wait line, a
-release tag read that fails, or a trusted comment whose first non-fenced line begins `Ask:` or
-`Needs:`, or has a line outside fenced code that `WAIT_LINE` matches.
+`Waits for:` line of the issue is a `release <owner>/<repo> <tag>` wait whose tag exists. It also
+removes a `Waits for:` release line whose tag exists from every accepted issue, with or without a
+hold label, and from an issue carrying `needs-owner` only when `needs-owner` is released in the
+same run or a valid `Not before:` date still decides the label. Before it edits a body it reads
+the issue again for its body and author, edits only when the author is trusted, and removes the
+lines from that fresh body. It prints `<ref>: release <label>` for each release, `<ref>: removed
+wait line` for each removed wait line, and ends with `release-over: <n> holds`; `--dry-run` prints
+`would release <ref> <label>` and `would remove <ref> wait line` and writes nothing. A hold is left
+alone when the body has a future or malformed date, a `Waits for:` line that is not a matching wait
+line, a release tag read that fails, or a trusted comment whose first non-fenced line begins `Ask:`
+or `Needs:`, or has a line outside fenced code that `WAIT_LINE` matches; a release wait line whose
+tag does not exist or whose issue body is not editable stays too.
 
 `for_owner` still serves `stale` and the triage-only run's `missing`; the pass no longer uses it
 for an untriaged seat. `needs_fields` gives the accepted untriaged issues that lack a field, held
@@ -433,7 +445,7 @@ BUGS.
     line as startable.
 20. A circle is printed by `triage.py` and not written to any issue.
 21. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
-    still counts an issue that a `Not before:` line holds.
+    still counts an issue that a `Not before:` line or a `Waits for:` line holds.
 22. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
     hides a later `Not before:` line. So does a code block that opens on a list item's own line,
     such as `- ```sh`, since only its closing marker is seen.
@@ -454,15 +466,22 @@ BUGS.
 30. A merged closing pull request that left the issue open holds the claim.
 31. A claim with no pull request names no fleet, so any fleet's pass may release it.
 32. `release-over` reads each release target's tags once; a failed tag read leaves that wait's hold
-    in place. It releases only the waits named above, so `needs-bench`, `needs-settings`,
-    `needs-architect` and other `needs-owner` holds are left alone.
+    in place. It removes a release wait line only when its tag exists and its issue body may be
+    edited; a line inside a fence, a non-release wait line, a release wait line whose tag does not
+    exist, and `needs-bench`, `needs-settings`, `needs-architect` and other `needs-owner` holds are
+    left alone.
 33. `release-over` acts on the labels and bodies of the waiting graph read, so a label added or
     removed after that read is not seen, and removing a label that was already removed fails the
     command.
 34. The waiting graph search reads at most 1000 open issues.
 35. `release-over` reads a candidate `needs-owner` issue's comments through REST, which names only
     the comment's author and not an editor, so a comment edited by another account is trusted by
-    its author; a failed comment read leaves the hold in place.
+    its author; a failed comment read leaves the hold in place. Before it edits a body it reads the
+    issue again for its body and author, and a failed or malformed read raises `Failure`.
+36. `release-over` reads an issue's body again before editing it, so an edit by another account
+    between that fresh read and the body write is overwritten.
+37. `release-over` writes each issue as it goes, so a failed read of one issue ends the run after
+    the earlier issues' writes.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -503,7 +522,8 @@ nifeos/agent_workflow#1136; `_load_fleet_owner` is private. The command `release
 `release_over`, `WAITS_FOR_LINE` and `old_issues_from_graph` are provisional, minted 2027-01-02
 (UTC) in nifeos/agent_workflow#821; `WAIT_LINE`, `RELEASE_WAIT` and `wait_lines` keep the
 provisional names minted 2026-12-28 (UTC) by lane/852-daily-waits-check, now defined here and
-shared with `findings.py`.
+shared with `findings.py`. `unfenced_lines`, `stripped_unfenced`, `OWNER_HOLD` and
+`wait_look_again_due` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 """
 
 import argparse
@@ -541,10 +561,13 @@ FIELDS = (
 BLOCKED_NAMES = ('blocked-by', 'blocked by')
 # The label that no longer holds an issue, and what `hold` answers to it.
 RETIRED_HOLD = 'blocked'
-RETIRED_ANSWER = ('the label blocked is retired on issues and pull requests: record the wait '
-                  'with a `Blocked-by:` line or a native dependency, or hold it with needs-owner, '
-                  'needs-settings, needs-bench or batching (agents/repo-owner.md, "What holds '
-                  'an issue")')
+RETIRED_ANSWER = ('the label blocked is retired on issues and pull requests: hold blocked items '
+                  'with needs-settings, needs-bench or batching, or record the wait with a '
+                  '`Waits for:` line (agents/repo-owner.md, "What holds an issue")')
+OWNER_HOLD = 'needs-owner'
+_OWNER_HOLD_ANSWER = ('the label needs-owner is retired: record the wait with a `Waits for:` line '
+                      'in the issue body, or hold it with needs-settings, needs-bench or batching '
+                      '(agents/repo-owner.md, "What holds an issue")')
 HOLD_DESCRIPTIONS = {
     'needs-owner': "Waits for the repository's owner to decide or review.",
     'needs-settings': 'Waits for a repository setting that somebody must apply.',
@@ -565,7 +588,7 @@ NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
 WAITS_FOR_LINE = re.compile(r'^\s*Waits for:')
-WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b.*$')
+WAIT_LINE = re.compile(r'^\s*Waits for:\s*(\S.*?)\s*;\s*(\S(?:.*\S)?)\s+looks again\b(.*)$')
 RELEASE_WAIT = re.compile(r'^release\s+([A-Za-z0-9-]+/[A-Za-z0-9._-]+)\s+(\S+)$')
 AFTER_MERGE = re.compile(
     r'\b(?:after (?:the |its |this |it )?(?:merge|merges|last part lands|last part|last one|[0-9]+)'
@@ -923,19 +946,15 @@ def untriaged(items, labels):
             and not classify(i, labels)['ledger']]
 
 
-def not_before(body, current):
-    """`(held, day, bad)` of an issue body and an aware UTC datetime `current`.
+def _fence_outside(body):
+    """Yield `(index, line)` for each line of `body` outside fenced code.
 
-    `day` is the latest valid `Not before: <YYYY-MM-DD>; <reason>` line outside fenced code, or
-    None; `bad` is the first line beginning `Not before:` that has no valid date, or None; `held`
-    is true when `bad` is not None or `day` is later than `current`'s date. A fence opens on a line
-    whose first non-space characters are three or more backticks or tildes, unless a backtick
-    opener has a further backtick on the line, and closes on a line of the same character, at
-    least as long, with nothing but spaces after it; an unclosed fence runs to the end."""
-    day = None
-    bad = None
+    A fence opens on a line whose first non-space characters are three or more backticks or
+    tildes, unless a backtick opener has a further backtick on the line, and closes on a line of
+    the same character, at least as long, with nothing but spaces after it; an unclosed fence
+    runs to the end."""
     fence = None
-    for raw in (body or '').split('\n'):
+    for index, raw in enumerate((body or '').split('\n')):
         line = raw[:-1] if raw.endswith('\r') else raw
         stripped = line.lstrip()
         if fence is not None:
@@ -959,6 +978,30 @@ def not_before(body, current):
             if run >= 3:
                 fence = ('~', run)
                 continue
+        yield index, line
+
+
+def unfenced_lines(body):
+    """Yield each line of `body` outside fenced code."""
+    for _index, line in _fence_outside(body):
+        yield line
+
+
+def stripped_unfenced(body):
+    """Yield each line of `body` outside fenced code, with list and quote marks removed."""
+    for line in unfenced_lines(body):
+        yield re.sub(r'^[\s>*-]*', '', line)
+
+
+def not_before(body, current):
+    """`(held, day, bad)` of an issue body and an aware UTC datetime `current`.
+
+    `day` is the latest valid `Not before: <YYYY-MM-DD>; <reason>` line outside fenced code, or
+    None; `bad` is the first line beginning `Not before:` that has no valid date, or None; `held`
+    is true when `bad` is not None or `day` is later than `current`'s date."""
+    day = None
+    bad = None
+    for line in unfenced_lines(body):
         if not line.startswith('Not before:'):
             continue
         found = NOT_BEFORE_LINE.match(line)
@@ -996,6 +1039,8 @@ def ready(items, labels, current=None, accepted=None, warnings=None):
         if held:
             if bad is not None and warnings is not None:
                 warnings.append((issue['number'], bad))
+            continue
+        if wait_lines(issue.get('body') or ''):
             continue
         kept.append(issue)
     return kept
@@ -1617,8 +1662,9 @@ def settle_lapsed_claim(repo, issue, labels, trusted, current, dry=False, run=No
 
 
 def is_held(issue, labels):
-    """True when the issue carries any configured hold label."""
-    return bool(names(issue) & set(labels['holds']))
+    """True when the issue carries any configured hold label or a `Waits for:` line."""
+    return (bool(names(issue) & set(labels['holds']))
+            or bool(wait_lines(issue.get('body') or '')))
 
 
 def created_at(issue):
@@ -1689,26 +1735,34 @@ def _is_old_issue(issue, labels, current):
     if state['ledger'] or state['closed']:
         return False
     cutoff = current - datetime.timedelta(days=REVISIT_DAYS)
-    return updated_at(issue) < cutoff
+    return (updated_at(issue) < cutoff
+            or wait_look_again_due(issue.get('body') or '', current))
+
+
+def _revisit_order(issue, current):
+    due = wait_look_again_due(issue.get('body') or '', current)
+    return (not due, created_at(issue), issue['number'])
 
 
 def old_issues(repo, items, labels, trusted, current):
-    """The accepted issues of `items` that nobody has looked at for REVISIT_DAYS, oldest creation
-    first, held and claimed ones included."""
+    """The accepted issues of `items` that nobody has looked at for REVISIT_DAYS or whose
+    look-again date has come, those whose date has come first, then each by creation, held and
+    claimed ones included."""
     kept = []
     for issue in items:
         if not issue_accepted(repo, issue, trusted):
             continue
         if _is_old_issue(issue, labels, current):
             kept.append(issue)
-    return sorted(kept, key=lambda issue: (created_at(issue), issue['number']))
+    return sorted(kept, key=lambda issue: _revisit_order(issue, current))
 
 
 def old_issues_from_graph(items, labels, current, limit=REVISIT_LIMIT):
-    """Up to `limit` old accepted issues of a waiting graph, oldest creation first."""
+    """Up to `limit` old accepted issues of a waiting graph, those whose look-again date has come
+    first, then each by creation."""
     kept = [issue for issue in items
             if issue.get('accepted') and _is_old_issue(issue, labels, current)]
-    return sorted(kept, key=lambda issue: (created_at(issue), issue['number']))[:limit]
+    return sorted(kept, key=lambda issue: _revisit_order(issue, current))[:limit]
 
 
 def now():
@@ -2193,8 +2247,9 @@ def claimed(repo, settings):
     closed_labels = set(labels['closed'])
     for issue in items:
         found = names(issue)
-        if (found & ignored or found & holds or labels['ledger'] in found
-                or found & closed_labels or not issue.get('assignees')):
+        if (found & ignored or found & holds or wait_lines(issue.get('body') or '')
+                or labels['ledger'] in found or found & closed_labels
+                or not issue.get('assignees')):
             continue
         if not issue_accepted(repo, issue, trusted):
             print(f"#{issue['number']} untrusted intake")
@@ -2282,8 +2337,8 @@ def text_priority(repos, settings):
 
 
 def revisit(repo, settings):
-    """Print up to REVISIT_LIMIT old issues to look at again, oldest creation first, and change
-    nothing."""
+    """Print up to REVISIT_LIMIT old issues to look at again, those whose look-again date has come
+    first, then each by creation, and change nothing."""
     labels = settings['labels']
     trusted = trust.load_trust(settings, run=gh)
     current = now()
@@ -2320,10 +2375,14 @@ def blockers(repo, settings):
             if holds:
                 reason = f"hold: {', '.join(holds)}"
             else:
-                held, day, bad = not_before(issue.get('body') or '', now())
+                body = issue.get('body') or ''
+                held, day, bad = not_before(body, now())
+                waits = wait_lines(body)
                 if held:
                     reason = ('Not before line has no valid date' if bad is not None
                               else f'Not before {day.isoformat()}')
+                elif waits:
+                    reason = f'Waits for {waits[0][0]}'
                 else:
                     try:
                         found = deps.refusals(repo, issue['number'], run=gh, trusted=trusted)
@@ -2344,13 +2403,31 @@ def blockers(repo, settings):
 
 
 def wait_lines(body):
-    """A list of `(what, who)` for each `Waits for:` line of `body`."""
+    """A list of `(what, who)` for each `Waits for:` line of `body` outside fenced code."""
     found = []
-    for line in sonnet_fallback.lines(body or ''):
+    for line in stripped_unfenced(body):
         match = WAIT_LINE.match(line)
         if match:
             found.append((match.group(1).strip(), match.group(2).strip()))
     return found
+
+
+def wait_look_again_due(body, current):
+    """Whether a `Waits for:` line's first valid date after `looks again` is on or before
+    `current`'s UTC date."""
+    for line in stripped_unfenced(body):
+        match = WAIT_LINE.match(line)
+        if not match:
+            continue
+        for found in re.finditer(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', match.group(3)):
+            try:
+                when = datetime.datetime.strptime(found.group(0), '%Y-%m-%d').date()
+            except ValueError:
+                continue
+            if when <= current.date():
+                return True
+            break
+    return False
 
 
 def _comment_wait(repo, number, run, trusted):
@@ -2386,8 +2463,26 @@ def _comment_wait(repo, number, run, trusted):
     return False
 
 
+def _remove_wait_lines(body, targets):
+    """`body` with each line outside fenced code matching one of `targets` removed, and the count."""
+    lines = body.split('\n')
+    outside = dict(_fence_outside(body))
+    kept = []
+    removed = 0
+    for index, raw in enumerate(lines):
+        if index in outside:
+            stripped = re.sub(r'^[\s>*-]*', '', outside[index])
+            match = WAIT_LINE.match(stripped)
+            if match and (match.group(1).strip(), match.group(2).strip()) in targets:
+                removed += 1
+                continue
+        kept.append(raw)
+    return '\n'.join(kept), removed
+
+
 def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
-    """Release hold labels whose wait is over, and print each release."""
+    """Release hold labels whose wait is over, remove release wait lines whose tag exists, and
+    print each release or removal."""
     import deps  # here, since deps imports this module
     run = run or gh
     if current is None:
@@ -2399,7 +2494,6 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
     issues = waiting['issues']
     accepted = sorted((issue for issue in issues.values() if issue.get('accepted')),
                       key=lambda issue: str(issue.get('ref') or '').lower())
-    hold_labels = set(labels['holds'])
     ignored = (set(labels['closed']) | set(labels.get('ignore', ()))
                | {labels['ledger']})
     groups = {}
@@ -2409,8 +2503,6 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
                           for repository, items in groups.items()}
     tags = {}
     for issue in accepted:
-        if 'needs-owner' not in names(issue):
-            continue
         for what, _who in wait_lines(issue.get('body') or ''):
             match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
             if not match or match.group(1) in tags:
@@ -2423,27 +2515,28 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
                 tags[target] = set()
             else:
                 tags[target] = {line.strip() for line in out.splitlines() if line.strip()}
-    released = []
+    count = 0
     for issue in accepted:
         found = names(issue)
-        holds = found & hold_labels
-        if not holds:
-            continue
         repository = issue['repository']
         number = issue['number']
         ref = issue.get('ref') or f'{repository}#{number}'
         body = issue.get('body') or ''
+        waits = wait_lines(body)
+        unmatched = sum(1 for line in stripped_unfenced(body)
+                        if WAITS_FOR_LINE.match(line)) != len(waits)
+        if unmatched:
+            continue
         to_release = []
         if ('batching' in found and not (found & ignored)
                 and not ready_repositories[repository.lower()]):
             to_release.append('batching')
+        date_holds = False
+        comment_holds = False
         if 'needs-owner' in found:
             _held, day, bad = not_before(body, current)
             date_holds = bad is not None or (day is not None and day > current.date())
-            waits = wait_lines(body)
-            unmatched = sum(1 for line in sonnet_fallback.lines(body)
-                            if WAITS_FOR_LINE.match(line)) != len(waits)
-            if not date_holds and not unmatched:
+            if not date_holds:
                 if waits:
                     targets = []
                     for what, _who in waits:
@@ -2464,15 +2557,57 @@ def release_over(settings, dry_run=False, trusted=None, run=None, current=None):
                     comment_holds = True
                 if comment_holds:
                     to_release.remove('needs-owner')
+        release_waits = []
+        for what, who in waits:
+            match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
+            if not match:
+                continue
+            target, tag = match.group(1), match.group(2)
+            if tag not in tags.get(target, set()):
+                continue
+            if 'needs-owner' in found:
+                if not ('needs-owner' in to_release or date_holds):
+                    continue
+            release_waits.append((what, who))
+        new_body = None
+        removed = 0
+        if release_waits:
+            answer = run('api', f'repos/{repository}/issues/{number}')
+            try:
+                fresh = json.loads(answer)
+            except (ValueError, TypeError):
+                raise Failure(f'{ref}: the issue answer is not JSON')
+            if not isinstance(fresh, dict):
+                raise Failure(f'{ref}: the issue answer is malformed')
+            fresh_body = fresh.get('body')
+            if fresh_body is None:
+                fresh_body = ''
+            user = fresh.get('user')
+            if not isinstance(fresh_body, str) or not isinstance(user, dict):
+                raise Failure(f'{ref}: the issue answer is malformed')
+            if not trust.author_trusted(
+                    author_login({'login': user.get('login'),
+                                  'is_bot': user.get('type') == 'Bot'}), trusted):
+                print(f'{ref}: body not edited: author is not trusted')
+                continue
+            new_body, removed = _remove_wait_lines(fresh_body, release_waits)
         for label in sorted(to_release):
-            released.append((ref, repository, number, label))
-    for ref, repository, number, label in released:
-        if dry_run:
-            print(f'would release {ref} {label}')
-            continue
-        run('issue', 'edit', str(number), '-R', repository, '--remove-label', label)
-        print(f'{ref}: release {label}')
-    print(f'release-over: {len(released)} holds')
+            if dry_run:
+                print(f'would release {ref} {label}')
+            else:
+                run('issue', 'edit', str(number), '-R', repository, '--remove-label', label)
+                print(f'{ref}: release {label}')
+            count += 1
+        if removed:
+            if dry_run:
+                for _ in range(removed):
+                    print(f'would remove {ref} wait line')
+            else:
+                run('issue', 'edit', str(number), '-R', repository, '--body', new_body)
+                for _ in range(removed):
+                    print(f'{ref}: removed wait line')
+            count += removed
+    print(f'release-over: {count} holds')
     return 0
 
 
@@ -2674,6 +2809,8 @@ def main(argv):
         if args.command == 'hold':
             if args.label == RETIRED_HOLD:
                 raise Failure(RETIRED_ANSWER)
+            if args.label == OWNER_HOLD:
+                raise Failure(_OWNER_HOLD_ANSWER)
             color = palette.find(args.label)
             if color is not None:
                 ensure_label(args.repo, args.label, color,
@@ -3376,6 +3513,7 @@ def selftest():
                       '**Acceptance:** the label\n**Dependencies:** none\n**Priority:** high\n')
         half_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                        '**Dependencies:** none\n')
+        wait_line = ('Waits for: the repository owner to decide; calef looks again 2026-12-21\n')
         saved_gh = globals()['gh']
         saved_config = os.environ.pop(config.ENV, None)
         fleet_id = '01a28a5e-52db-7577-ae0f-1cf594cfb160'
@@ -3642,6 +3780,11 @@ def selftest():
         release_rc, _, _ = run_main(['release', 'o/r', '102', '--label', 'blocked'], fake)
         release_blocked = called(recorded, 'issue', 'edit', '102', '-R', 'o/r',
                                  '--remove-label', 'blocked')
+        fake, recorded = fake_inbox([held_issue])
+        release_owner_rc, _, _ = run_main(
+            ['release', 'o/r', '102', '--label', 'needs-owner'], fake)
+        release_owner = called(recorded, 'issue', 'edit', '102', '-R', 'o/r',
+                               '--remove-label', 'needs-owner')
         held_fixture = issue(102, '2026-12-17T00:00:00Z', fleet_body,
                              author={'login': 'calef'}, label_names=('needs-architect',),
                              comments=[triage_comment,
@@ -3656,12 +3799,12 @@ def selftest():
              (hold_blocked_rc, hold_blocked_out, hold_blocked_err, hold_blocked_calls),
              (1, '', f'triage.py: {RETIRED_ANSWER}\n', [])))
         cases.append(
-            ('hold needs-owner creates the label with its description',
-             (hold_owner_rc, hold_owner, hold_owner_err),
-             (0, [('label', 'create', 'needs-owner', '-R', 'o/r', '--color',
-                   palette.color('needs-owner'), '--description',
-                   HOLD_DESCRIPTIONS['needs-owner']),
-                  ('issue', 'edit', '102', '-R', 'o/r', '--add-label', 'needs-owner')], '')))
+            ('hold refuses the retired needs-owner label',
+             (hold_owner_rc, hold_owner_out, hold_owner_err, hold_owner),
+             (1, '', f'triage.py: {_OWNER_HOLD_ANSWER}\n', [])))
+        cases.append(
+            ('release still removes needs-owner',
+             (release_owner_rc, release_owner), (0, True)))
         cases.append(
             ('agent-filed issue without Acceptance gets needs-architect',
              (hold_architect_rc, hold_architect,
@@ -4094,6 +4237,28 @@ def selftest():
                 len([call for call in recorded if 'query=' + deps.WAITING_QUERY in call]),
                 1))
 
+            wait_ready_items = [
+                {'number': 81, 'title': 'waiting', 'labels': [{'name': 'triaged'}],
+                 'assignees': [],
+                 'body': 'Waits for: release o/t v1.0; calef looks again Monday'},
+                {'number': 82, 'title': 'plain', 'labels': [{'name': 'triaged'}],
+                 'assignees': [], 'body': ''},
+                {'number': 83, 'title': 'fenced backticks', 'labels': [{'name': 'triaged'}],
+                 'assignees': [],
+                 'body': '```\nWaits for: release o/t v1.0; calef looks again Monday\n```'},
+                {'number': 84, 'title': 'fenced tildes', 'labels': [{'name': 'triaged'}],
+                 'assignees': [],
+                 'body': '~~~\nWaits for: release o/t v1.0; calef looks again Monday\n~~~'},
+                {'number': 85, 'title': 'malformed', 'labels': [{'name': 'triaged'}],
+                 'assignees': [], 'body': 'Waits for: release o/t v1.0'},
+            ]
+            wait_ready_kept = ready(
+                wait_ready_items, labels,
+                current=datetime.datetime(2026, 12, 21, 0, 0, tzinfo=datetime.timezone.utc))
+            cases.append((
+                'ready holds a Waits for line and ignores fenced and malformed lines',
+                [i['number'] for i in wait_ready_kept], [82, 83, 84, 85]))
+
             fixture_f = [ready_issue(40, 'low'),
                          ready_issue(41, 'high', body='Blocked-by: #40'),
                          ready_issue(42, 'medium')]
@@ -4321,6 +4486,12 @@ def selftest():
                     (rc, out.splitlines(), err),
                     (0, ['#4 issue 4 claim lapsed: assigned to @calef, no claim comment'],
                      '')))
+                rc, out, err = claimed_run(
+                    [issue(13, '2026-12-01T00:00:00Z', wait_line,
+                           assignees=('calef',))], {})
+                cases.append((
+                    'claimed omits an assigned issue held by a Waits for: line',
+                    (rc, out.splitlines(), err), (0, [], '')))
                 rc, out, err = claimed_run(
                     [issue(10, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                            assigned_at='2026-12-19T22:00:00Z')], {})
@@ -6615,6 +6786,15 @@ def selftest():
             fake, recorded = fake_inbox(fixture_m)
             rc, out, err = run_main(['missing', 'o/r', '4'], fake)
             cases.append(('missing refuses an issue number', rc, 2))
+            fixture_wait = [
+                issue(65, '2026-12-18T00:00:00Z', half_fields + wait_line),
+                issue(66, '2026-12-18T01:00:00Z', half_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_wait)
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append((
+                'missing leaves out an issue held by a Waits for: line and lists one without it',
+                (rc, out.splitlines()), (0, ['#66 missing: Acceptance'])))
 
             escaped_full = escaped_prefix.format(severity='high')
             escaped_no_severity = escaped_full.replace('Severity: high\n', '')
@@ -6792,6 +6972,12 @@ def selftest():
                           all_fields.replace('**Priority:** high\n', ''),
                           comments=[comment('Triage: missing Priority.')], priority='low'),
                 ],
+                'o/waitline': [
+                    issue(120, '2026-12-17T00:00:00Z', half_fields + wait_line),
+                ],
+                'o/waitline-none': [
+                    issue(121, '2026-12-17T00:00:00Z', half_fields),
+                ],
                 'o/outside': [
                     issue(49, '2026-12-18T00:00:00Z', '', title='refused outside',
                           author={'login': 'outsider'}),
@@ -6846,6 +7032,22 @@ def selftest():
                 'o/revisit-none': [
                     issue(80, '2026-12-01T00:00:00Z', '', title='not old',
                           updated='2026-12-19T00:00:00Z'),
+                ],
+                'o/revisit-waits': [
+                    issue(91, '2026-12-10T00:00:00Z',
+                          'Waits for: release o/t v1.0; calef looks again 2026-12-20',
+                          title='due wait', updated='2026-12-20T00:00:00Z'),
+                    issue(92, '2026-12-09T00:00:00Z',
+                          'Waits for: release o/t v1.0; calef looks again 2027-01-01',
+                          title='future wait', updated='2026-12-20T00:00:00Z'),
+                    issue(93, '2026-12-08T00:00:00Z',
+                          'Waits for: release o/t v1.0; calef looks again each sweep',
+                          title='no date wait', updated='2026-12-20T00:00:00Z'),
+                    issue(94, '2026-12-01T00:00:00Z', '', title='old no wait',
+                          updated='2026-12-05T00:00:00Z'),
+                    issue(95, '2026-12-07T00:00:00Z',
+                          'Waits for: release o/t v1.0; calef looks again 2026-02-30',
+                          title='invalid date wait', updated='2026-12-20T00:00:00Z'),
                 ],
                 'o/tp1': [
                     issue(1, '2026-12-01T00:00:00Z', '**Priority:** high\n'),
@@ -6980,6 +7182,10 @@ def selftest():
                 cases.append(
                     ('stale reports an accepted outside issue', (rc, out),
                      (0, 'o/outside#50 48h\n')))
+                rc, out, _ = run_main(['stale', 'o/waitline', 'o/waitline-none'], fake_stale)
+                cases.append((
+                    'stale leaves out an incomplete issue held by a Waits for: line',
+                    (rc, out), (0, 'o/waitline-none#121 72h\n')))
                 # not by age, so that the order of `items` shows
                 mine = [by_repo['o/old'][2], by_repo['o/old'][0], by_repo['o/old'][1],
                         by_repo['o/heldcomplete'][0], held_fixture, by_repo['o/fleet'][0],
@@ -6999,6 +7205,13 @@ def selftest():
                 cases.append(
                     ('for_owner keeps a host-account issue after host_days',
                      [i['number'] for i in got], [108]))
+                got = for_owner('o/r', [
+                    issue(122, '2026-12-18T00:00:00Z', half_fields + wait_line),
+                    issue(123, '2026-12-18T00:00:00Z', half_fields),
+                ], labels, fleet_trust, settings)
+                cases.append((
+                    'for_owner leaves out an incomplete issue held by a Waits for: line',
+                    [i['number'] for i in got], [123]))
                 rc, out, _ = run_main(['revisit', 'o/revisit'], fake_stale)
                 cases += [
                     ('revisit lists an old issue', (rc, out.splitlines()),
@@ -7026,6 +7239,11 @@ def selftest():
                 rc, out, _ = run_main(['revisit', 'o/revisit-none'], fake_stale)
                 cases.append(
                     ('revisit: none old prints nothing', (rc, out), (0, '')))
+                rc, out, _ = run_main(['revisit', 'o/revisit-waits'], fake_stale)
+                cases.append((
+                    'revisit: a due wait line is listed first, a future or undated one is not',
+                    (rc, out.splitlines()),
+                    (0, ['#91 due wait', '#94 old no wait'])))
                 graph_items = [
                     dict(by_repo['o/revisit'][0], accepted=True),
                     dict(by_repo['o/revisit'][1], accepted=True),
@@ -7037,11 +7255,12 @@ def selftest():
                     dict(by_repo['o/revisit-four'][0], accepted=True),
                     dict(by_repo['o/revisit-four'][2], accepted=True),
                     dict(by_repo['o/revisit-four'][1], accepted=False),
+                    dict(by_repo['o/revisit-waits'][0], accepted=True),
                 ]
                 graph_old = old_issues_from_graph(graph_items, labels, fake_now())
                 cases.append((
-                    'old_issues_from_graph filters accepted old issues and stops at three',
-                    [issue['number'] for issue in graph_old], [71, 23, 21]))
+                    'old_issues_from_graph filters accepted old issues, due first, stops at three',
+                    [issue['number'] for issue in graph_old], [91, 71, 23]))
                 revisit_usage_got = []
                 for argv in (['revisit'], ['revisit', 'o/r', '4'],
                              ['revisit', 'o/r', '--label', 'blocked'],
@@ -7206,6 +7425,20 @@ def selftest():
                     (0, ['#16 issue 16 [no priority] 1 behind: Not before 2026-12-21',
                          '#18 issue 18 [no priority] 1 behind: '
                          'Not before line has no valid date'], '')))
+
+                wait_blockers = [
+                    date_issue(19, '').copy(),
+                    issue(104, '2026-12-18T00:00:00Z', 'Blocked-by: #19'),
+                ]
+                wait_blockers[0]['body'] = (
+                    'Waits for: release o/t v1.0; calef looks again Monday')
+                fake, _ = ready_fixture(wait_blockers)
+                rc, out, err = run_main(['blockers', 'o/r'], fake)
+                cases.append((
+                    'blockers lists a Waits for line as the reason',
+                    (rc, out.splitlines(), err),
+                    (0, ['#19 issue 19 [no priority] 1 behind: '
+                         'Waits for release o/t v1.0'], '')))
             finally:
                 globals()['now'] = saved_now
         finally:
@@ -7217,10 +7450,11 @@ def selftest():
     trusted = trust.Trust(members=frozenset({'calef'}), bots=frozenset(),
                           settings=settings['trust'])
 
-    def release_issue(repo, number, labels_, body='', accepted=True):
+    def release_issue(repo, number, labels_, body='', accepted=True, author=None):
         return {'ref': f'{repo}#{number}', 'repository': repo, 'number': number,
                 'title': f'issue {number}', 'labels': [{'name': name} for name in labels_],
-                'body': body, 'assignees': [], 'accepted': accepted}
+                'body': body, 'assignees': [], 'accepted': accepted,
+                'author': author or {'login': 'calef', 'is_bot': False}}
 
     release_graph = {'issues': {
         'o/a#1': release_issue('o/a', 1, ('triaged', 'batching')),
@@ -7271,6 +7505,13 @@ def selftest():
         'o/g#1': release_issue('o/g', 1, ('triaged', 'needs-owner'),
                                'Waits for: release o/t v1.0; calef looks again Monday',
                                accepted=False),
+        'o/h#1': release_issue('o/h', 1, ('triaged',),
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
+        'o/i#1': release_issue('o/i', 1, ('triaged',),
+                               '```\nWaits for: release o/fenced v1.0; '
+                               'calef looks again Monday\n```'),
+        'o/j#1': release_issue('o/j', 1, ('triaged', 'needs-owner'),
+                               'Waits for: release o/t v1.0; calef looks again Monday'),
     }, 'edges': [], 'cycles': [], 'order': {}}
     release_calls = []
 
@@ -7279,6 +7520,8 @@ def selftest():
         if args[:2] == ('api', '--paginate') and len(args) > 3 and args[2] == '--slurp':
             path = args[3]
             if path.startswith('repos/o/c/issues/6/'):
+                raise Failure('comments unread')
+            if path.startswith('repos/o/j/issues/1/'):
                 raise Failure('comments unread')
             if path.startswith('repos/o/c/issues/4/'):
                 return json.dumps([[{'user': {'login': 'calef'},
@@ -7292,6 +7535,17 @@ def selftest():
             if args[2].startswith('repos/o/fail/'):
                 raise Failure('tags unread')
             return 'v1.0\n'
+        if args[:1] == ('api',) and len(args) == 2 and args[1].startswith('repos/'):
+            found = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/([0-9]+)', args[1])
+            if not found:
+                raise Failure(f'unexpected gh call: {args}')
+            key = f'{found.group(1)}#{found.group(2)}'
+            issue = release_graph['issues'][key]
+            author = issue.get('author') or {'login': 'calef', 'is_bot': False}
+            return json.dumps({
+                'body': issue.get('body') or '',
+                'user': {'login': author.get('login'),
+                         'type': 'Bot' if author.get('is_bot') else 'User'}})
         if args[:2] == ('issue', 'edit'):
             return ''
         raise Failure(f'unexpected gh call: {args}')
@@ -7310,10 +7564,20 @@ def selftest():
             dry_rc = main(['release-over', '--dry-run'])
         dry_lines = dry_out.getvalue().splitlines()
         dry_writes = [call for call in release_calls if call[:2] == ('issue', 'edit')]
-        dry_reads = [call[3] if call[2] == '--slurp' else call[2]
-                     for call in release_calls if call[:1] == ('api',)]
+        dry_reads = []
+        for call in release_calls:
+            if call[:1] != ('api',):
+                continue
+            if len(call) > 3 and call[2] == '--slurp':
+                dry_reads.append(call[3])
+            elif len(call) > 2 and call[2].startswith('repos/'):
+                dry_reads.append(call[2])
+            elif len(call) > 1 and call[1].startswith('repos/'):
+                dry_reads.append(call[1])
         dry_tag_reads = [path for path in dry_reads if path.endswith('/tags?per_page=100')]
         dry_comment_reads = [path for path in dry_reads if '/comments?per_page=100' in path]
+        dry_issue_reads = [path for path in dry_reads
+                           if re.fullmatch(r'repos/[^/]+/[^/]+/issues/[0-9]+', path)]
         release_calls.clear()
         real_out = io.StringIO()
         with contextlib.redirect_stdout(real_out):
@@ -7335,14 +7599,19 @@ def selftest():
         globals()['gh'] = saved_gh
     cases.append((
         'release-over dry run lists the over holds and writes nothing',
-        (dry_rc, dry_lines, dry_writes, dry_tag_reads, dry_comment_reads),
+        (dry_rc, dry_lines, dry_writes, dry_tag_reads, dry_comment_reads, dry_issue_reads),
         (0, ['would release o/a#1 batching',
              'would release o/c#1 needs-owner',
              'would release o/c#5 needs-owner',
              'would release o/d#1 needs-owner',
+             'would remove o/d#1 wait line',
              'would release o/d#4 needs-owner',
+             'would remove o/d#4 wait line',
+             'would remove o/d#5 wait line',
              'would release o/d#9 needs-owner',
-             'release-over: 6 holds'], [],
+             'would remove o/d#9 wait line',
+             'would remove o/h#1 wait line',
+             'release-over: 11 holds'], [],
          ['repos/o/t/tags?per_page=100', 'repos/o/fail/tags?per_page=100'],
          ['repos/o/c/issues/1/comments?per_page=100',
           'repos/o/c/issues/4/comments?per_page=100',
@@ -7350,7 +7619,10 @@ def selftest():
           'repos/o/c/issues/6/comments?per_page=100',
           'repos/o/d/issues/1/comments?per_page=100',
           'repos/o/d/issues/4/comments?per_page=100',
-          'repos/o/d/issues/9/comments?per_page=100'])))
+          'repos/o/d/issues/9/comments?per_page=100',
+          'repos/o/j/issues/1/comments?per_page=100'],
+         ['repos/o/d/issues/1', 'repos/o/d/issues/4', 'repos/o/d/issues/5',
+          'repos/o/d/issues/9', 'repos/o/h/issues/1'])))
     cases.append((
         'release-over releases only over holds',
         (real_rc, real_lines, real_writes),
@@ -7358,19 +7630,86 @@ def selftest():
              'o/c#1: release needs-owner',
              'o/c#5: release needs-owner',
              'o/d#1: release needs-owner',
+             'o/d#1: removed wait line',
              'o/d#4: release needs-owner',
+             'o/d#4: removed wait line',
+             'o/d#5: removed wait line',
              'o/d#9: release needs-owner',
-             'release-over: 6 holds'],
+             'o/d#9: removed wait line',
+             'o/h#1: removed wait line',
+             'release-over: 11 holds'],
          [('issue', 'edit', '1', '-R', 'o/a', '--remove-label', 'batching'),
           ('issue', 'edit', '1', '-R', 'o/c', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '5', '-R', 'o/c', '--remove-label', 'needs-owner'),
           ('issue', 'edit', '1', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '1', '-R', 'o/d', '--body', ''),
           ('issue', 'edit', '4', '-R', 'o/d', '--remove-label', 'needs-owner'),
-          ('issue', 'edit', '9', '-R', 'o/d', '--remove-label', 'needs-owner')])))
+          ('issue', 'edit', '4', '-R', 'o/d', '--body', ''),
+          ('issue', 'edit', '5', '-R', 'o/d', '--body', 'Not before: 2026-12-25; later'),
+          ('issue', 'edit', '9', '-R', 'o/d', '--remove-label', 'needs-owner'),
+          ('issue', 'edit', '9', '-R', 'o/d', '--body', 'Not before: 2026-12-20; weekly'),
+          ('issue', 'edit', '1', '-R', 'o/h', '--body', '')])))
     cases.append((
         'release-over refuses extra arguments and reports an unread graph',
         (usage_rc, failure_rc, failure_err.getvalue().strip()),
         (2, 1, 'triage.py: graph down')))
+
+    def single_release(body, fresh_answer, labels_=('triaged',)):
+        issue = release_issue('o/x', 1, labels_, body)
+        graph = {'issues': {'o/x#1': issue}, 'edges': [], 'cycles': [], 'order': {}}
+        writes = []
+
+        def run(*args, input_text=None):
+            if args[:2] == ('issue', 'edit'):
+                writes.append(args)
+                return ''
+            if args[:2] == ('api', '--paginate') and len(args) > 2:
+                if args[2].startswith('repos/o/t/tags'):
+                    return 'v1.0\n'
+                if len(args) > 3 and args[2] == '--slurp':
+                    return json.dumps([[]])
+            if (args[:1] == ('api',) and len(args) == 2
+                    and args[1] == 'repos/o/x/issues/1'):
+                return fresh_answer
+            raise Failure(f'unexpected gh call: {args}')
+
+        out = io.StringIO()
+        saved_waiting = deps.waiting_graph
+        try:
+            deps.waiting_graph = lambda _settings, trusted=None, run=None: graph
+            with contextlib.redirect_stdout(out):
+                rc = release_over(settings, run=run, trusted=trusted, current=current)
+            return (rc, out.getvalue().splitlines(), writes)
+        except Failure as err:
+            return (1, str(err), writes)
+        finally:
+            deps.waiting_graph = saved_waiting
+
+    wait_body = 'Waits for: release o/t v1.0; calef looks again Monday'
+    trusted_author = {'login': 'calef', 'type': 'User'}
+    for name, fresh_answer, want in (
+            ('a null body is taken as empty',
+             json.dumps({'body': None, 'user': trusted_author}),
+             (0, ['release-over: 0 holds'], [])),
+            ('an untrusted author leaves the body alone',
+             json.dumps({'body': wait_body, 'user': {'login': 'stranger', 'type': 'User'}}),
+             (0, ['o/x#1: body not edited: author is not trusted', 'release-over: 0 holds'], [])),
+            ('a non-JSON answer fails',
+             'not json', (1, 'o/x#1: the issue answer is not JSON', [])),
+            ('an answer that is not a dict fails',
+             '[]', (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a body of the wrong type fails',
+             json.dumps({'body': 5, 'user': trusted_author}),
+             (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a user of the wrong type fails',
+             json.dumps({'body': wait_body, 'user': None}),
+             (1, 'o/x#1: the issue answer is malformed', [])),
+            ('a trusted author removes the wait line',
+             json.dumps({'body': wait_body, 'user': trusted_author}),
+             (0, ['o/x#1: removed wait line', 'release-over: 1 holds'],
+              [('issue', 'edit', '1', '-R', 'o/x', '--body', '')]))):
+        cases.append((f'release-over fresh body read: {name}',
+                      single_release(wait_body, fresh_answer), want))
     def comment_run(answer):
         def run(*args, input_text=None):
             if args[:3] == ('api', '--paginate', '--slurp'):

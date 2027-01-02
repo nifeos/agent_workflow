@@ -1873,13 +1873,15 @@ are provisional, minted 2027-01-01 (UTC) in nifeos/agent_workflow#821.
 
 A pass also runs `agents/repo-owner/scripts/ruling.py apply-pending` before the ask labeler: it
 searches both organizations for open items carrying `needs-architect` or `needs-owner`, one search
-for each label, and applies each trusted ruling on the repositories that have one. The item loses
-`needs-architect` and gains `architect-ruled`, or loses the `needs-owner` hold that its ruling
+for each label, and open items whose body has the ask's `Waits for:` line, and applies each trusted
+ruling on the repositories that have one. The item loses `needs-architect` and gains
+`architect-ruled`, or loses the `needs-owner` hold or the ask's `Waits for:` line that its ruling
 answers; the pass line notes `rulings <n> applied` when any changed, and a failed or timed-out run
 notes `rulings-unread` with the exit status or timeout. A dry run runs nothing. In one measured
 pass with 35 open items carrying either label and two pending rulings, the job made 117 `gh`
 calls: two searches (one per label, with pull requests), two member-list reads, 37 reads of
-events, 37 of comments, 37 GraphQL edit checks and two item reads. It reads every open item
+events, 37 of comments, 37 GraphQL edit checks and two item reads, plus one search for the ask's
+`Waits for:` line and one fresh item read for each applied item. It reads every open item
 carrying either label because a trusted ruling can arrive at any time; no repository without
 either label is read. The names `RULING_SECONDS`, `RULING_PATH`, `Round.apply_rulings`, the note
 `rulings <n> applied` and the word `rulings-unread` are provisional, minted 2027-01-02 (UTC) in
@@ -1900,13 +1902,16 @@ the writes of each migrated item. The names `DEPS_MIGRATE_SECONDS`, `DEPS_PATH`,
 A pass also runs `agents/repo-owner/scripts/triage.py release-over` after the dependency migration
 job: it releases a `batching` hold on a cleanup list whose repository has no other ready issue, and
 a `needs-owner` hold whose valid `Not before:` date has begun or whose every `Waits for:` line
-names a release whose tag is cut, unless the body has another wait line or a trusted comment has a
-first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that `WAIT_LINE`
-matches. The pass line notes `holds <n> released` when any label
-was released, and a failed or timed-out run notes `holds-unread` with the exit status or timeout.
+names a release whose tag is cut, and removes a release wait line whose tag exists from an accepted
+issue body, read again before the edit, unless the body has another wait line or a trusted comment
+has a first non-fenced line beginning `Ask:` or `Needs:`, or a line outside fenced code that
+`WAIT_LINE` matches. The pass line notes `holds <n> released` when any label was released or wait
+line removed, and a failed or timed-out run notes `holds-unread` with the exit status or timeout.
 A dry run runs nothing. In one measured dry run with 3 over holds, the job made 5 `gh` calls: two
 member-list reads, one waiting-graph search read, one tag read and one comment read for the
-candidate `needs-owner` issue; a real run adds one label edit per released hold. The names
+candidate `needs-owner` issue, plus one fresh issue read for each issue whose release wait line it
+would remove; a real run adds one label edit per released hold and one body edit per issue whose
+release wait line it removes. The names
 `RELEASE_HOLDS_SECONDS`, `TRIAGE_PATH`, `Round.release_holds`, the note `holds <n> released` and
 the word `holds-unread` are provisional, minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 
@@ -1964,14 +1969,15 @@ had an unread acceptance, prints each line that holds ` missing: `, `untrusted i
 ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
 `triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
 `pass.json`. From the waiting graph's accepted open issues it also collects each repository's up to
-three oldest issues that nobody has looked at for 14 days (`triage.old_issues_from_graph`), which
+three oldest issues that nobody has looked at for 14 days or whose look-again date has come, those
+whose date has come first, then each by creation (`triage.old_issues_from_graph`), which
 makes no GitHub read of its own. It
 starts one `issue-triager` for each repository whose accepted untriaged issues still lack a field
 (`triage.needs_fields`, held issues included) or that has revisit issues, after writing
 `triage_agents` and unless a live row or queue entry has the repository as its lane
 (`triage-busy <repository>`). The brief names missing-field issues and revisit issues separately.
 The agent fills only what the issues' own text and trusted links support, asks with an `Ask:`
-comment and `needs-owner` hold when a fact cannot be filled without inventing one, sets native
+comment and a `Waits for:` line when a fact cannot be filled without inventing one, sets native
 dependencies and the security class, attaches a parent named in the text, comments `Possible
 duplicate of <reference>.` once without adding a label and still fills the fields, sets an unset
 Priority and never raises or lowers a set one, and runs `triage.py inbox` at the end. For each
@@ -2035,26 +2041,29 @@ pays for both queries of that batch. The login query costs 4 GraphQL points on a
 pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
 run-list reads are 61 a pass and 732 an hour at the 61 active repositories, plus 288 times those
 GraphQL points. The ruling job makes two `gh search issues` reads for `needs-architect` and
-`needs-owner`, plus the reads of every open item carrying either label: 117 `gh` calls in one
-measured pass with 35 such items and two pending rulings. The dependency migration job makes two
+`needs-owner` and one for the ask's `Waits for:` line, plus the reads of every open item carrying
+either label: 117 `gh` calls in one measured pass with 35 such items and two pending rulings, plus
+that search and one fresh item read for each applied item. The dependency migration job makes two
 `gh search issues` reads for `Blocked-by:` and `Blocked-on:`, plus `deps.py migrate` on each
 repository with such a line: 12 `gh` calls in one measured dry run with one repository and two
 issues. The hold-release job makes two member-list reads, one waiting-graph search read, one tag
-read per release target and one comment read per candidate `needs-owner` issue: 5 `gh` calls in
-one measured dry run with 3 over holds, plus one label edit per released hold in a real run. The
-settings and labels check makes the active repository list (two REST requests), one `weekly.yml`
-read and one `Cargo.toml` read per active repository, one `check-settings` run per active
-repository (its own reads), one `main` run more for each repository whose pin reports a
-difference, the organization member lists once (two requests), and one labels read per active
-repository through the shared `main` clone. In one measured dry run with 61 active repositories,
-it took 1520 s. The finding job makes one GraphQL read of a repository's open issues for each
-unhanded pair of repository and kind, and filing one issue costs 4 requests: 1 issue create, 1
-GraphQL read of the native Priority field, 1 GraphQL mutation to set it and 1 issue comment. Once
-a UTC day, when due, a pass also runs `script/app_installations report`, about 190 JWT requests
-and five `gh` reads. A red repository costs one more REST request for its open `main-red` issues,
-plus 2 requests for the trusted author lists in the pass, and filing one costs 5 requests: 1 label
-create (passed over when the label exists), 1 issue create, 1 GraphQL read of the native Priority
-field, 1 GraphQL mutation to set it and 1 issue comment. A pass with a free slot also reads
+ read per release target, one comment read per candidate `needs-owner` issue and one fresh issue
+read per issue whose release wait line it would remove: 5 `gh` calls in one measured dry run with
+3 over holds, plus those fresh issue reads; a real run adds one label edit per released hold and
+one body edit per issue whose release wait line it removes. The settings and labels check makes
+the active repository list (two REST requests), one `weekly.yml` read and one `Cargo.toml` read
+per active repository, one `check-settings` run per active repository (its own reads), one `main`
+run more for each repository whose pin reports a difference, the organization member lists once
+(two requests), and one labels read per active repository through the shared `main` clone. In one
+measured dry run with 61 active repositories, it took 1520 s. The finding job makes one GraphQL
+read of a repository's open issues for each unhanded pair of repository and kind, and filing one
+issue costs 4 requests: 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL
+mutation to set it and 1 issue comment. Once a UTC day, when due, a pass also runs
+`script/app_installations report`, about 190 JWT requests and five `gh` reads. A red repository
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 six-hour list, the reviews, the standing lanes, the ready watch targets and the issue-state step
@@ -3217,10 +3226,11 @@ valid `Fails the two-way test:` line and a valid `Standing rulings:` line; other
 label on and says in a comment which line is missing, so the author or the owner can repair the
 ask. The owner takes the label off when the question is not the architect's. While an account that
 is neither the author nor a person who can write to the repository was the last to edit a comment by
-someone who can write, it replaces the label with `needs-owner` on an issue or a pull request, and says so in a
+someone who can write, it leaves `needs-architect` on and comments that another account edited a
 comment. In every case it removes an `architect-ruled` left from an earlier
-ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
-labelled items whose reason the owner audits. A pass labels a whole ask at once
+ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner,
+including open issues with the ask's `Waits for:` line, and the labelled items whose reason the
+owner audits. A pass labels a whole ask at once
 (`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`
 verdict, at its next turn, and files no escaped defect for a label that went on with its ask or by a pass.
 

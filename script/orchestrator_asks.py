@@ -5,18 +5,19 @@ Opus, and on an issue when it cannot start the ordinary engineer of it.
 not a command. It loads nothing: the caller passes the modules that a function reads.
 
 THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a person or another
-agent can move, gets one `Ask:` comment and the label that names its reason, `needs-architect` when
-it fails the two-way test or `needs-owner` otherwise, so that the reason is on the pull request and
-not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
-`STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review,
-the end of its junior or the end of a named wait. The comment holds the lane by rule 10 of
-`script/sonnet_fallback.py`, and `ruling.py asks` finds it.
+agent can move, gets one `Ask:` comment and, when it fails the two-way test, the label
+`needs-architect`, so that the reason is on the pull request and not only in `pass.log`. A
+non-architect ask adds no label; its `Ask:` comment holds the pull request. There are two kinds of
+due lane: a Sonnet lane, one with a `STOP sonnet-fallback`, and an Opus lane, a security lane after
+an answered plan or final review, the end of its junior or the end of a named wait. The comment
+holds the lane by rule 10 of `script/sonnet_fallback.py`, and `ruling.py asks` finds it.
 
 An ask can also be on an issue: an open issue whose ordinary engineer a pass cannot start
 (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event is
 `label <time>`, the time the ready label was last set by a trusted account. On an issue the comment
-holds nothing: the label `needs-owner` does, and where that label was refused, the count of runs or
-of refused starts since the ready label was set.
+holds nothing: the `Waits for:` line `Waits for: a ruling on this issue's ask; the repository owner
+looks again after it is ruled` holds it, added to the body when its author is trusted, and where
+that line was refused, the count of runs or of refused starts since the ready label was set.
 
 What is published: the constants of this file, the event, and nothing else. No message of the
 launcher, no path and no text of the pull request, save that the event of an ended wait names its
@@ -24,11 +25,10 @@ items, which are taken from the lines of the lane. The list of causes, CAUSES, i
 goes through the `gh` login of the host, with which a pass already writes owner lines and hold
 issues.
 
-The bounds. A pass posts at most ASKS comments, each with one label request. The label request
-carries the ask's reason label, `needs-architect` when the ask fails the two-way test or
-`needs-owner` otherwise, and for an ask that fails the two-way test the pass then removes
-`architect-ruled`. A failed label write fails the pass: no second comment is posted, and a label
-that was not set stays missing until a person adds it. A lane gets at most one ask for one cause of
+The bounds. A pass posts at most ASKS comments; an ask that fails the two-way test also asks for
+the label `needs-architect`, and the pass then removes `architect-ruled`. A failed label write
+fails the pass: no second comment is posted, and a label that was not set stays missing until a
+person adds it. A lane gets at most one ask for one cause of
 one event, and none while an ask there has no ruling, so each further ask needs a ruling by a
 trusted author first. After an ask about a cause in SECURITY a lane gets no other ask about its
 Sonnet senior. Posting an ask never removes or repeats `needs-architect` or `needs-owner`;
@@ -56,9 +56,10 @@ wording of `script/opencode_junior`, and no test compares them, so a change ther
 here. The prefix `Claude Code login is held ` repeats `hold_refusal` of `script/claude_login.py`,
 and no test compares it either. The count of refused starts and the cause of an entry do not name
 the kind of senior, so a
-Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
-no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
-then pick its color, and the owner's label repair corrects that.
+Sonnet lane that gets the label `security` with no new event keeps them. Another edit between the
+fresh read of an issue's body and the write of the `Waits for:` line is overwritten. A
+`Waits for:` line appended to a body whose code fence is unclosed falls inside the fence and holds
+nothing.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -72,9 +73,11 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 2026-12-30 (UTC) in nifeos/agent_workflow#1036. The issue ask's `ISSUE_ASK`, `NAMES` for
 `issue`, `ISSUE_CAUSES`, `cause_text` for `issue` and `issue_text` are provisional, minted
 2026-12-29 (UTC) in nifeos/agent_workflow#943. `FAILS` and `architect_ask` are provisional, minted
-2026-12-30 (UTC) in nifeos/agent_workflow#948.
+2026-12-30 (UTC) in nifeos/agent_workflow#948. `ASK_WAIT` and `ASK_WAIT_LINE` are provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 """
 
+import json
 import re
 
 # the comments that one pass posts at most
@@ -137,6 +140,8 @@ STANDING_LINE = ('Standing rulings: `skills/queue/SKILL.md` and any earlier ruli
 # the last option of each ask, and the recommendation to clear the cause
 CLOSE = '- C. Close the pull request. Cost to reverse: reopening it.'
 CLEAR = 'Recommendation: A, because the work so far stays and only this cause holds it.'
+ASK_WAIT = "a ruling on this issue's ask"
+ASK_WAIT_LINE = (f'Waits for: {ASK_WAIT}; the repository owner looks again after it is ruled')
 
 
 def cause_text(kind, key):
@@ -252,17 +257,18 @@ def issue_text(key, event):
     options = ('Options:',
                '- A. Clear the cause (read the reports of two ended engineers, or the pass log for '
                'three refused starts), then remove and set again the ready label (the label '
-               '`triaged` in the shipped configuration), post the ruling, and remove `needs-owner`: '
-               'a pass starts the ordinary engineer again. Cost to reverse: nothing outside this '
-               'issue.',
+               '`triaged` in the shipped configuration), post the ruling, and remove the '
+               '`Waits for:` line: a pass starts the ordinary engineer again. Cost to reverse: '
+               'nothing outside this issue.',
                '- B. A person starts the lane in the foreground (`start` with `--issue` and no '
-               '`--detach`), and leaves `needs-owner` on the issue until its draft is open. Cost '
-               'to reverse: nothing outside this issue.',
+               '`--detach`), and leaves the `Waits for:` line on the issue until its draft is open. '
+               'Cost to reverse: nothing outside this issue.',
                '- C. Close the issue. Cost to reverse: reopening it.')
     paragraphs = [ISSUE_ASK,
                   STANDING_LINE,
-                  'Background: the issue is open, ready and has no pull request. The label '
-                  '`needs-owner` keeps it out of the ready list until this is ruled.',
+                  "Background: the issue is open, ready and has no pull request. "
+                  "`Waits for: a ruling on this issue's ask` keeps the issue out of the ready "
+                  'list until this is ruled.',
                   f'Cause: {cause_text("issue", key)}.',
                   f'Event: `{event}`.',
                   '\n'.join(options),
@@ -296,10 +302,11 @@ def asked(node, kind, key, event, fallback, trusted):
 
 
 def post(round_, passing, pull_request, text, kind, posted):
-    """Comment `text` on `pull_request`, which may be an issue, label it with the reason of the
-    ask, `needs-architect` when it fails the two-way test or `needs-owner` otherwise, remove an
-    `architect-ruled` left from an earlier ruling for an architect ask, and call `posted` once the
-    comment is posted."""
+    """Comment `text` on `pull_request`, which may be an issue, add `needs-architect` when the ask
+    fails the two-way test and remove an `architect-ruled` left from an earlier ruling for it, hold
+    an issue with `ASK_WAIT_LINE` when its author is trusted, and call `posted` once the comment is
+    posted. A non-architect ask on a pull request adds no label and edits no body; its `Ask:`
+    comment holds it."""
     repository, _, number = pull_request.partition('#')
     path = f'repos/{repository}/issues/{number}'
     try:
@@ -308,15 +315,12 @@ def post(round_, passing, pull_request, text, kind, posted):
         round_.count('ask-failed', f'{pull_request} {err}')
         return
     posted()
-    labels = ['needs-architect'] if architect_ask(text) else ['needs-owner']
-    args = ['api', '-X', 'POST', path + '/labels']
-    for label in labels:
-        args += ['-f', 'labels[]=' + label]
-    try:
-        round_.read(round_.gh_read, *args)
-    except passing.ReadFailed as err:
-        raise round_.junior.Failure(f'{pull_request}: ask labels not set: {err}')
     if architect_ask(text):
+        try:
+            round_.read(round_.gh_read, 'api', '-X', 'POST', path + '/labels',
+                        '-f', 'labels[]=needs-architect')
+        except passing.ReadFailed as err:
+            raise round_.junior.Failure(f'{pull_request}: ask labels not set: {err}')
         try:
             round_.read(round_.gh_read, 'api', '-X', 'DELETE',
                         path + '/labels/architect-ruled')
@@ -324,3 +328,32 @@ def post(round_, passing, pull_request, text, kind, posted):
             if 'HTTP 404' not in str(err):
                 raise round_.junior.Failure(
                     f'{pull_request}: architect-ruled not removed: {err}')
+    if kind == 'issue':
+        try:
+            answer = round_.read(round_.gh_read, 'api', f'repos/{repository}/issues/{number}')
+            found = json.loads(answer or '{}')
+            if not isinstance(found, dict):
+                raise ValueError('malformed answer')
+            body = found.get('body')
+            if body is None:
+                body = ''
+            user = found.get('user')
+            if not isinstance(body, str) or not isinstance(user, dict):
+                raise ValueError('malformed answer')
+        except (passing.ReadFailed, ValueError, TypeError) as err:
+            raise round_.junior.Failure(f'{pull_request}: ask hold not set: {err}')
+        trusted = round_.trust(round_.scripts())
+        login = round_.scripts().triage.author_login(
+            {'login': user.get('login'), 'is_bot': user.get('type') == 'Bot'})
+        if not round_.scripts().trust.author_trusted(login, trusted):
+            print(f'{pull_request}: body not edited: author is not trusted')
+            return
+        if any(line.rstrip('\r') == ASK_WAIT_LINE for line in body.split('\n')):
+            return
+        new_body = (ASK_WAIT_LINE + '\n' if body == ''
+                    else body.rstrip('\n') + '\n' + ASK_WAIT_LINE + '\n')
+        try:
+            round_.read(round_.gh_read, 'api', '-X', 'PATCH',
+                        f'repos/{repository}/issues/{number}', '-f', 'body=' + new_body)
+        except passing.ReadFailed as err:
+            raise round_.junior.Failure(f'{pull_request}: ask hold not set: {err}')

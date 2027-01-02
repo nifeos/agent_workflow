@@ -36,8 +36,8 @@ THREE LOSSES. The host state keeps `lost`: a map from the lower-case issue or pu
 `{"count", "keys", "notified", "claim"}`. `keys` holds each loss with its outcome (`started`,
 `notified`, `manual`, `failed`, `held` or `claimed`). The third loss of one issue increments the
 count to `LOSS_LIMIT` (3) and goes to the maintainer instead of a fourth start: no owner starts,
-the label `needs-owner` is added and then a comment is written when GitHub answers, and the reason
-is kept in the state and printed by `status`. A loss whose start is refused by a limit or a busy
+the issue gets a `Waits for:` line when its author is trusted and then a comment is written when
+GitHub answers, and the reason is kept in the state and printed by `status`. A loss whose start is refused by a limit or a busy
 run is `held` and may be tried again by a later pass or helper server without counting a second
 loss; a permanent refusal is `failed` and not retried.
 
@@ -46,11 +46,15 @@ THE WORDS. `lost <session> <ref>`, `lost-held <ref> <reason>`, `lost-failed <ref
 `pass-briefs/lost--<owner>--<repo>--<N>--<resume|replace>.md`. A dry run prints
 `would recover <session> <ref>`.
 
+BUGS. A `Waits for:` line appended to a body whose code fence is unclosed falls inside the fence
+and holds nothing.
+
 Names: the module, `LOSS_LIMIT`, `CLAIM_SECONDS`, `lost_slots`, `lost_lines`, `gate_word`, `claim`,
 `finish`, `mark_manual`, `recover_slot`, `default_notify`, `resume_brief`, `replacement_brief`,
 `helper_pending`,
 `lost_key`, `lane_live`, `launcher_message`, `session_of`, `TRANSIENT` and the words above are
-provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions.
+provisional, minted 2027-01-01 (UTC) by lane/894-lost-sessions. `LOST_WAIT_LINE` is provisional,
+minted 2027-01-02 (UTC) in nifeos/agent_workflow#821.
 """
 
 import contextlib
@@ -68,6 +72,8 @@ TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 PREFIX = 'opencode_junior: '
 LOST_FORM = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$')
+LOST_WAIT_LINE = ('Waits for: a person to start the lane again; '
+                  'the repository owner looks again after a person starts it')
 
 
 def utc_now(now=None):
@@ -410,14 +416,24 @@ def replacement_brief(slot, helpers):
 
 
 def notify_text(slot, count):
-    """The text that goes to the maintainer when an issue has lost its owner `count` times."""
+    """The text that goes to the maintainer when an issue has lost its owner `count` times. A
+    pull request slot gets an `Ask:` comment that holds it until a ruling."""
     pull_request = slot.get('pull_request')
     lines = [f"Owner lost {count} times on {slot['ref']}: a person must start it again.",
              f"Last session: {slot['session']} in {slot['worktree']}."]
     if pull_request and pull_request != slot['ref']:
         lines.append(f'Pull request: {pull_request}.')
     lines.append('script/orchestrator status shows the slot and the losses.')
-    return '\n'.join(lines) + '\n'
+    issue = slot.get('issue') or (None if pull_request else slot.get('ref'))
+    if issue:
+        lines.append('After the lane is started, remove the line "Waits for: a person to start the '
+                     f'lane again" from {issue}.')
+    text = '\n'.join(lines) + '\n'
+    if pull_request:
+        text = (f'Ask: how does this lane go on, since its owner was lost {count} times?\n\n'
+                'Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do '
+                'not say how this lane goes on after this event.\n\n' + text)
+    return text
 
 
 def _gh(args):
@@ -431,16 +447,66 @@ def _gh(args):
     return None
 
 
-def default_notify(junior, slot, count, text, gh=_gh):
-    """Comment on the item and put its hold label on it; return a note or None."""
+def _read_issue_body(ref):
+    """`(problem, body, author)` of the issue `ref`."""
+    matched = re.fullmatch(r'([^/]+/[^#]+)#([0-9]+)', ref)
+    if matched is None:
+        return f'bad ref {ref}', None, None
+    repository, number = matched.groups()
+    try:
+        done = subprocess.run(['gh', 'api', f'repos/{repository}/issues/{number}'],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=GH_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return str(err), None, None
+    if done.returncode != 0:
+        return done.stderr.strip() or f'exit {done.returncode}', None, None
+    try:
+        found = json.loads(done.stdout or '{}')
+    except ValueError:
+        return 'the issue answer is not JSON', None, None
+    if not isinstance(found, dict):
+        return 'the issue answer is malformed', None, None
+    body = found.get('body')
+    if body is None:
+        body = ''
+    user = found.get('user')
+    if not isinstance(body, str) or not isinstance(user, dict):
+        return 'the issue answer is malformed', None, None
+    return None, body, {'login': user.get('login'), 'is_bot': user.get('type') == 'Bot'}
+
+
+def default_notify(junior, slot, count, text, gh=_gh, read=_read_issue_body, trusted=None):
+    """Put `LOST_WAIT_LINE` on the issue when its author is trusted, and comment on the item;
+    return a note or None. A problem returns it and adds no label."""
+    issue_ref = slot.get('issue') or (None if slot.get('pull_request') else slot['ref'])
+    if issue_ref:
+        problem, body, author = read(issue_ref)
+        if problem is not None:
+            return problem
+        if trusted is None:
+            trust = junior.load_repo_script('trust')
+            settings = junior.load_repo_script('config').load()
+            lists = trust.load_trust(settings, run=junior.gh_read)
+            trusted = lambda login: trust.author_trusted(login, lists)
+        login = author.get('login') if isinstance(author, dict) else None
+        if not trusted(login):
+            print(f'{issue_ref}: body not edited: author is not trusted')
+        elif not any(line.rstrip('\r') == LOST_WAIT_LINE for line in body.split('\n')):
+            matched = re.fullmatch(r'([^/]+/[^#]+)#([0-9]+)', issue_ref)
+            if matched is None:
+                return f'bad ref {issue_ref}'
+            repository, number = matched.groups()
+            new_body = (LOST_WAIT_LINE + '\n' if body == ''
+                        else body.rstrip('\n') + '\n' + LOST_WAIT_LINE + '\n')
+            problem = gh(['issue', 'edit', number, '-R', repository, '--body', new_body])
+            if problem is not None:
+                return problem
     ref = slot.get('pull_request') or slot['ref']
     matched = re.fullmatch(r'([^/]+/[^#]+)#([0-9]+)', ref)
     if matched is None:
         return None
     repository, number = matched.groups()
-    problem = gh(['issue', 'edit', number, '-R', repository, '--add-label', 'needs-owner'])
-    if problem is not None:
-        return problem
     return gh(['issue', 'comment', number, '-R', repository, '--body', text])
 
 

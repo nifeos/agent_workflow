@@ -1813,6 +1813,10 @@ def selftest_seat_lanes_2(expect):
                seat_lane('Not before: 2099-01-01; x\n', 'notbefore'),
                ('2', 'opencode_junior: senior refused: o/r#7 is not ready: a Not before line '
                      'holds it', None))
+        expect('seat lane 24 a Waits for line refuses a seat lane',
+               seat_lane('Waits for: release o/t v1.0; calef looks again Monday\n', 'waitsfor'),
+               ('2', 'opencode_junior: senior refused: o/r#7 is not ready: a Waits for line '
+                     'holds it', None))
 
         f.put_blockers(['o/r#8'])
         before = f.state_files()
